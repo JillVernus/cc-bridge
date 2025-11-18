@@ -239,3 +239,91 @@ func TestFormatJSONBytesForLog(t *testing.T) {
 
 	t.Logf("格式化结果:\n%s", result)
 }
+
+// TestCodexResponsesFormat 测试 Codex Responses API 格式的压缩显示
+func TestCodexResponsesFormat(t *testing.T) {
+	encrypted := strings.Repeat("synthetic-", 60)
+	input := map[string]interface{}{
+		"input": []interface{}{
+			map[string]interface{}{
+				"role": "assistant",
+				"content": []interface{}{
+					map[string]interface{}{
+						"type": "output_text",
+						"text": "The demo app lists tasks.",
+					},
+				},
+			},
+			map[string]interface{}{
+				"role": "user",
+				"content": []interface{}{
+					map[string]interface{}{
+						"type": "input_text",
+						"text": "Show the task list in the attached example.",
+					},
+					map[string]interface{}{
+						"type": "input_image",
+					},
+				},
+			},
+			map[string]interface{}{
+				"type":              "reasoning",
+				"content":           nil,
+				"encrypted_content": encrypted,
+				"summary": []interface{}{
+					map[string]interface{}{
+						"type": "summary_text",
+						"text": "Inspecting the example layout",
+					},
+				},
+			},
+			map[string]interface{}{
+				"call_id":   "call_example",
+				"name":      "shell",
+				"type":      "function_call",
+				"arguments": `{"command":["ls","src"],"workdir":"/example/app"}`,
+			},
+		},
+	}
+
+	result := FormatJSONForLog(input, 500)
+
+	// 验证 input 数组被压缩成单行
+	lines := strings.Split(result, "\n")
+	var inputArrayLines []string
+	inInputArray := false
+	for _, line := range lines {
+		if strings.Contains(line, `"input":`) {
+			inInputArray = true
+		}
+		if inInputArray {
+			inputArrayLines = append(inputArrayLines, line)
+			if strings.Contains(line, "]") && !strings.Contains(line, "[") {
+				break
+			}
+		}
+	}
+
+	// 验证每个 message 对象都在单行
+	inputArrayStr := strings.Join(inputArrayLines, "\n")
+	if !strings.Contains(inputArrayStr, `{"role": "assistant"`) {
+		t.Error("input 数组中的 message 对象应该被压缩成单行")
+	}
+
+	// 验证 reasoning 类型被压缩
+	if !strings.Contains(result, `"type": "reasoning"`) {
+		t.Error("应该包含 reasoning 类型")
+	}
+
+	// 验证 function_call 类型被压缩
+	if !strings.Contains(result, `"type": "function_call"`) {
+		t.Error("应该包含 function_call 类型")
+	}
+
+	// 验证 encrypted_content 被截断
+	if !strings.Contains(result, `"encrypted_content": "`+encrypted[:100]+`..."`) {
+		t.Error("encrypted_content 应该被截断")
+	}
+
+	t.Logf("Codex Responses 格式化结果:\n%s", result)
+}
