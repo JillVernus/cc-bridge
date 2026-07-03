@@ -335,7 +335,7 @@ func TestHandleResponsesSuccess_UsesFirstStreamPayloadWhenResponsesDeltaArrivesL
 		"responses-2",
 		false,
 		false,
-	nil,
+		nil,
 	)
 
 	got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
@@ -498,7 +498,7 @@ func TestHandleResponsesSuccess_TerminalCompletedOutputDoesNotRecordFirstToken(t
 		"responses-2",
 		false,
 		false,
-	nil,
+		nil,
 	)
 
 	got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
@@ -607,6 +607,70 @@ func TestHandleResponsesSuccess_CompletesAfterResponsesTerminalEventWithoutEOF(t
 	}
 	if !strings.Contains(responseBody[completedIndex:], "\n\n") {
 		t.Fatalf("expected response.completed SSE frame delimiter to be forwarded before closing, body=%q", responseBody)
+	}
+}
+
+func TestHandleResponsesSuccess_FirstTokenDurationUsesUpstreamDispatchTime(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cfgManager := newTestConfigManager(t)
+	reqLogManager := newTestRequestLogManager(t)
+
+	startTime := time.Now().Add(-20 * time.Second)
+	requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/responses", "responses", "gpt-5", true, 2, "responses-2")
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"stream":true}`))
+
+	upstreamRequest := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses", nil)
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header: http.Header{
+			"Content-Type": []string{"text/event-stream"},
+		},
+		Body: io.NopCloser(strings.NewReader(strings.Join([]string{
+			`event: response.output_text.delta`,
+			`data: {"type":"response.output_text.delta","delta":"Hi"}`,
+			``,
+			`event: response.completed`,
+			`data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Hi"}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}`,
+			``,
+		}, "\n"))),
+		Request: requestWithUpstreamRequestSentAt(upstreamRequest, time.Now().Add(-10*time.Millisecond)),
+	}
+
+	upstream := &config.UpstreamConfig{
+		Index:       2,
+		Name:        "responses-2",
+		ServiceType: "responses",
+	}
+	envCfg := &config.EnvConfig{LogLevel: "error"}
+
+	handleResponsesSuccess(
+		c,
+		resp,
+		nil,
+		upstream,
+		envCfg,
+		cfgManager,
+		nil,
+		startTime,
+		&types.ResponsesRequest{Model: "gpt-5", Stream: true},
+		[]byte(`{"model":"gpt-5","stream":true}`),
+		reqLogManager,
+		requestLogID,
+		nil,
+		2,
+		"responses-2",
+		false,
+		false,
+		nil,
+	)
+
+	got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
+	if got.FirstTokenDurationMs > 500 {
+		t.Fatalf("firstTokenDurationMs should use upstream dispatch time, got %dms", got.FirstTokenDurationMs)
 	}
 }
 
@@ -910,7 +974,7 @@ func TestChatStreamAndFinalize_PropagatesFirstTokenToRequestLog(t *testing.T) {
 		Name:        "chat-4",
 		ServiceType: "openai_chat",
 	}
-	finalizeChatSuccessLog(reqLogManager, requestLogID, startTime, "gpt-5", upstream, http.StatusOK, firstTokenTime, nil)
+	finalizeChatSuccessLog(reqLogManager, requestLogID, startTime, startTime, "gpt-5", upstream, http.StatusOK, firstTokenTime, nil)
 
 	got, err := reqLogManager.GetByID(requestLogID)
 	if err != nil {
@@ -924,6 +988,59 @@ func TestChatStreamAndFinalize_PropagatesFirstTokenToRequestLog(t *testing.T) {
 	}
 	if got.FirstTokenDurationMs <= 0 {
 		t.Fatalf("expected positive firstTokenDurationMs, got %d", got.FirstTokenDurationMs)
+	}
+}
+
+func TestChatStreamAndFinalize_FirstTokenDurationUsesUpstreamDispatchTime(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cfgManager := newTestConfigManager(t)
+	reqLogManager := newTestRequestLogManager(t)
+
+	startTime := time.Now().Add(-20 * time.Second)
+	requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/chat/completions", "openai_chat", "gpt-5", true, 4, "chat-4")
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"stream":true}`))
+
+	upstreamRequestSentAt := time.Now().Add(-10 * time.Millisecond)
+	upstreamRequest := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/chat/completions", nil)
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header: http.Header{
+			"Content-Type": []string{"text/event-stream"},
+		},
+		Body:    io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"hello chat\"}}]}\n\ndata: [DONE]\n\n")),
+		Request: requestWithUpstreamRequestSentAt(upstreamRequest, upstreamRequestSentAt),
+	}
+
+	upstream := &config.UpstreamConfig{
+		Index:       4,
+		Name:        "chat-4",
+		ServiceType: "openai_chat",
+	}
+	req := &types.ChatCompletionsRequest{Model: "gpt-5", Stream: true}
+
+	statusCode, firstTokenTime, firstTokenBase, usage, err := handleChatUpstreamResponse(c, cfgManager, upstream, req, resp, requestLogID, reqLogManager)
+	if err != nil {
+		t.Fatalf("handleChatUpstreamResponse failed: %v", err)
+	}
+	if statusCode != http.StatusOK {
+		t.Fatalf("statusCode = %d, want %d", statusCode, http.StatusOK)
+	}
+	if firstTokenTime == nil {
+		t.Fatalf("expected firstTokenTime from chat stream")
+	}
+	if !firstTokenBase.Equal(upstreamRequestSentAt) {
+		t.Fatalf("firstTokenBase = %v, want %v", firstTokenBase, upstreamRequestSentAt)
+	}
+
+	finalizeChatSuccessLog(reqLogManager, requestLogID, startTime, firstTokenBase, "gpt-5", upstream, statusCode, firstTokenTime, usage)
+
+	got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
+	if got.FirstTokenDurationMs > 500 {
+		t.Fatalf("firstTokenDurationMs should use upstream dispatch time, got %dms", got.FirstTokenDurationMs)
 	}
 }
 
@@ -958,7 +1075,7 @@ func TestChatStreamAndFinalize_FallsBackToFirstPayloadToRequestLog(t *testing.T)
 		Name:        "chat-4",
 		ServiceType: "openai_chat",
 	}
-	finalizeChatSuccessLog(reqLogManager, requestLogID, startTime, "gpt-5", upstream, http.StatusOK, firstTokenTime, nil)
+	finalizeChatSuccessLog(reqLogManager, requestLogID, startTime, startTime, "gpt-5", upstream, http.StatusOK, firstTokenTime, nil)
 
 	got, err := reqLogManager.GetByID(requestLogID)
 	if err != nil {

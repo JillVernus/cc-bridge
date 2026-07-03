@@ -1262,7 +1262,7 @@ func sendGeminiRequest(req *http.Request, upstream *config.UpstreamConfig, envCf
 		log.Printf("🌐 [Gemini] 实际请求URL: %s", req.URL.String())
 	}
 
-	return client.Do(req)
+	return client.Do(requestWithUpstreamRequestSentAt(req, time.Now()))
 }
 
 // handleGeminiSuccess handles successful Gemini response
@@ -1392,7 +1392,7 @@ func handleGeminiSuccess(
 				CompleteTime:         completeTime,
 				DurationMs:           durationMs,
 				FirstTokenTime:       firstTokenTime,
-				FirstTokenDurationMs: firstTokenDurationFromStart(startTime, firstTokenTime),
+				FirstTokenDurationMs: firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
 				Type:                 upstream.ServiceType,
 				ProviderName:         upstream.Name,
 				HTTPStatus:           recordHTTPStatus,

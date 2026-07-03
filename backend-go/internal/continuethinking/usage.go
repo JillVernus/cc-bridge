@@ -24,7 +24,7 @@ type RoundUsage struct {
 	Truncated            bool      // true iff this round hit the 518n-2 fingerprint
 	N                    int       // truncation tier (0 if not truncated)
 	ContinueThinkingRole string    // "hold" for continued rounds, "folded_return" for the final folded round
-	FirstEventAt         time.Time // wall-clock time the round's first `data:` payload was read (first-token proxy signal); zero if none
+	FirstEventAt         time.Time // wall-clock time the round's first non-terminal upstream payload was read (first-token proxy signal); zero if none
 	RequestSentAt        time.Time // wall-clock time the round's upstream request was dispatched (TTFT base); zero if unknown
 	RoundCompleteAt      time.Time // wall-clock time the round's upstream stream finished
 

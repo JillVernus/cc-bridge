@@ -414,11 +414,12 @@ type responsesWebSocketLogTracker struct {
 	channelName string
 	header      http.Header
 
-	requestLogID string
-	startTime    time.Time
-	model        string
-	completed    bool
-	requestCount int // Track number of requests seen
+	requestLogID  string
+	startTime     time.Time
+	requestSentAt time.Time
+	model         string
+	completed     bool
+	requestCount  int // Track number of requests seen
 
 	firstTokenDetector *utils.FirstTokenDetector
 	firstTokenTime     *time.Time
@@ -469,6 +470,7 @@ func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte) {
 
 	t.requestCount++ // Increment request counter
 	t.startTime = time.Now()
+	t.requestSentAt = t.startTime
 	t.completed = false
 	t.firstTokenTime = nil
 	t.firstPayloadTime = nil
@@ -519,6 +521,20 @@ func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte) {
 	t.requestLogID = record.ID
 }
 
+func (t *responsesWebSocketLogTracker) markUpstreamRequestSent(sentAt time.Time) {
+	if t == nil || sentAt.IsZero() {
+		return
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.requestLogID == "" || t.completed {
+		return
+	}
+	t.requestSentAt = sentAt
+}
+
 func (t *responsesWebSocketLogTracker) observeUpstreamMessage(payload []byte) {
 	if t == nil || t.manager == nil {
 		return
@@ -550,13 +566,25 @@ func (t *responsesWebSocketLogTracker) observeFirstTokenPayload(payload []byte) 
 	if t.requestLogID == "" || t.completed || len(strings.TrimSpace(string(payload))) == 0 {
 		return
 	}
-	if t.firstPayloadTime == nil {
+	eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
+	if t.firstPayloadTime == nil && !isResponsesWebSocketFirstTokenTerminal(eventType) {
 		ts := time.Now()
 		t.firstPayloadTime = &ts
 	}
 	if t.firstTokenDetector != nil && t.firstTokenTime == nil {
 		markFirstTokenIfDetected(t.firstTokenDetector.ObserveLine("data: "+string(payload)), &t.firstTokenTime)
 	}
+}
+
+func isResponsesWebSocketFirstTokenTerminal(eventType string) bool {
+	eventType = strings.TrimSpace(eventType)
+	if eventType == "" {
+		return false
+	}
+	if eventType == "error" || eventType == "response.failed" || eventType == "response.incomplete" {
+		return true
+	}
+	return isResponsesFinalizationEventType(eventType)
 }
 
 func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
@@ -569,12 +597,18 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 
 	completeTime := time.Now()
 	firstTokenTime := t.firstTokenTime
-	if firstTokenTime == nil {
+	if shouldUseFirstResponsesStreamPayload(upstreamServiceType(t.upstream)) && t.firstPayloadTime != nil {
+		firstTokenTime = t.firstPayloadTime
+	} else if firstTokenTime == nil {
 		firstTokenTime = t.firstPayloadTime
 	}
 	usage, responseModel := extractCodexUsageFromSSE("data: " + string(payload))
 	if responseModel == "" {
 		responseModel = strings.TrimSpace(gjson.GetBytes(payload, "response.model").String())
+	}
+	firstTokenBase := t.requestSentAt
+	if firstTokenBase.IsZero() {
+		firstTokenBase = t.startTime
 	}
 	record := &requestlog.RequestLog{
 		Status:               requestlog.StatusCompleted,
@@ -585,7 +619,7 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 		Model:                t.model,
 		ResponseModel:        responseModel,
 		FirstTokenTime:       firstTokenTime,
-		FirstTokenDurationMs: firstTokenDurationFromStart(t.startTime, firstTokenTime),
+		FirstTokenDurationMs: firstTokenDurationFromStart(firstTokenBase, firstTokenTime),
 		HTTPStatus:           http.StatusOK,
 		Stream:               true,
 		Transport:            "ws",
@@ -715,6 +749,14 @@ func (t *responsesWebSocketLogTracker) completeErrorLocked(status int, message s
 		return
 	}
 	completeTime := time.Now()
+	firstTokenBase := t.requestSentAt
+	if firstTokenBase.IsZero() {
+		firstTokenBase = t.startTime
+	}
+	firstTokenTime := t.firstTokenTime
+	if shouldUseFirstResponsesStreamPayload(upstreamServiceType(t.upstream)) && t.firstPayloadTime != nil {
+		firstTokenTime = t.firstPayloadTime
+	}
 	record := &requestlog.RequestLog{
 		Status:               requestlog.StatusError,
 		CompleteTime:         completeTime,
@@ -723,8 +765,8 @@ func (t *responsesWebSocketLogTracker) completeErrorLocked(status int, message s
 		ProviderName:         upstreamName(t.upstream),
 		Model:                t.model,
 		HTTPStatus:           status,
-		FirstTokenTime:       t.firstTokenTime,
-		FirstTokenDurationMs: firstTokenDurationFromStart(t.startTime, t.firstTokenTime),
+		FirstTokenTime:       firstTokenTime,
+		FirstTokenDurationMs: firstTokenDurationFromStart(firstTokenBase, firstTokenTime),
 		Stream:               true,
 		Transport:            "ws",
 		Endpoint:             "/v1/responses",
@@ -888,9 +930,13 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 					logTracker.observeUpstreamMessage(payload)
 				}
 			}
+			sentAt := time.Now()
 			if err := dst.WriteMessage(msgType, payload); err != nil {
 				errCh <- err
 				return
+			}
+			if logTracker != nil && src == clientConn && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
+				logTracker.markUpstreamRequestSent(sentAt)
 			}
 		}
 	}

@@ -7,8 +7,6 @@ import (
 	"io"
 	"strings"
 	"time"
-
-	"github.com/JillVernus/cc-bridge/internal/utils"
 )
 
 // Done is the sentinel yielded by IncrementalSSE for the `data: [DONE]` line.
@@ -36,9 +34,8 @@ func IncrementalSSE(r io.Reader) []Event {
 }
 
 // IncrementalSSEWithTiming is like IncrementalSSE but also returns the wall-clock
-// time the first content-bearing `data:` line was read (the request's first-token
-// signal). Falls back to the first any `data:` line if no content event is seen.
-// Zero if no payload was read.
+// time the first non-terminal `data:` payload was read. Zero if no non-terminal
+// payload was read.
 func IncrementalSSEWithTiming(r io.Reader) ([]Event, time.Time) {
 	return incrementalSSE(r)
 }
@@ -46,8 +43,6 @@ func IncrementalSSEWithTiming(r io.Reader) ([]Event, time.Time) {
 func incrementalSSE(r io.Reader) ([]Event, time.Time) {
 	var events []Event
 	var firstPayloadAt time.Time
-	var firstAnyAt time.Time
-	detector := utils.NewFirstTokenDetector(utils.FirstTokenProtocolResponsesSSE)
 	reader := bufio.NewReader(r)
 	var dataLines []string
 	var sawAny bool
@@ -88,10 +83,7 @@ func incrementalSSE(r io.Reader) ([]Event, time.Time) {
 			val := strings.TrimPrefix(line, "data:")
 			val = strings.TrimPrefix(val, " ")
 			dataLines = append(dataLines, val)
-			if firstAnyAt.IsZero() {
-				firstAnyAt = time.Now()
-			}
-			if firstPayloadAt.IsZero() && detector.ObserveLine(line) {
+			if firstPayloadAt.IsZero() && isFirstTokenTimingPayload(val) {
 				firstPayloadAt = time.Now()
 			}
 		default:
@@ -109,11 +101,29 @@ func incrementalSSE(r io.Reader) ([]Event, time.Time) {
 	// Flush a trailing event with no terminating blank line.
 	flush()
 
-	if firstPayloadAt.IsZero() {
-		firstPayloadAt = firstAnyAt
-	}
 	_ = sawAny
 	return events, firstPayloadAt
+}
+
+func isFirstTokenTimingPayload(payload string) bool {
+	payload = strings.TrimSpace(payload)
+	if payload == "" || payload == Done {
+		return false
+	}
+
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(payload), &obj); err != nil || obj == nil {
+		return true
+	}
+	eventType, _ := obj["type"].(string)
+	eventType = strings.TrimSpace(eventType)
+	if eventType == "" {
+		return true
+	}
+	if isTerminal(eventType) || isErrorEvent(eventType) {
+		return false
+	}
+	return !(strings.HasPrefix(eventType, "response.") && strings.HasSuffix(eventType, ".done"))
 }
 
 // SerializeEvent renders one event downstream as

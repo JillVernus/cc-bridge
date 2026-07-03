@@ -123,7 +123,7 @@ func TestContinueThinkingRoundLogAttribution(t *testing.T) {
 		round2Usage := round1Usage
 		round2Usage.Round = 2
 		id := finalizeContinueThinkingRoundLog(
-			mgr, "prev-round-1-id", 2, round2Usage, upstream, originalReq,
+			mgr, "", 2, round2Usage, upstream, originalReq,
 			7, "codex-oauth", false, "", false, start, "sse", client,
 		)
 		if id == "" {

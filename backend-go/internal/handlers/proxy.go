@@ -2526,7 +2526,7 @@ func sendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 		}
 	}
 
-	return client.Do(req)
+	return client.Do(requestWithUpstreamRequestSentAt(req, time.Now()))
 }
 
 // trackMessagesUsage tracks usage for Messages API channels based on quota type
@@ -2946,7 +2946,7 @@ func handleStreamResponse(
 				CompleteTime:         completeTime,
 				DurationMs:           durationMs,
 				FirstTokenTime:       firstTokenTime,
-				FirstTokenDurationMs: firstTokenDurationFromStart(startTime, firstTokenTime),
+				FirstTokenDurationMs: firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
 				Type:                 upstream.ServiceType,
 				ProviderName:         upstream.Name,
 				ServiceTier:          serviceTierForFastMode(isFastMode),
@@ -3028,7 +3028,7 @@ func handleStreamResponse(
 				CompleteTime:         completeTime,
 				DurationMs:           completeTime.Sub(startTime).Milliseconds(),
 				FirstTokenTime:       firstTokenTime,
-				FirstTokenDurationMs: firstTokenDurationFromStart(startTime, firstTokenTime),
+				FirstTokenDurationMs: firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
 				Type:                 upstream.ServiceType,
 				ProviderName:         upstream.Name,
 				ServiceTier:          serviceTierForFastMode(isFastMode),

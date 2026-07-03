@@ -2701,7 +2701,7 @@ func sendResponsesRequest(req *http.Request, upstream *config.UpstreamConfig, en
 		}
 	}
 
-	return client.Do(req)
+	return client.Do(requestWithUpstreamRequestSentAt(req, time.Now()))
 }
 
 // handleResponsesSuccess 处理成功的 Responses 响应
@@ -2763,7 +2763,7 @@ func handleResponsesSuccess(
 		// upstream rounds into one downstream SSE response. The fold consumes
 		// resp.Body and finalizes per-round request logs itself.
 		if ctOpener != nil && continueThinkingApplies(upstream) {
-			runContinueThinkingFold(c, resp, envCfg, cfgManager, originalReq, originalRequestJSON, reqLogManager, requestLogID, usageManager, upstream, logChannelIndex, logChannelName, isFastMode, effectiveServiceTier, serviceTierOverridden, startTime, ctOpener)
+			runContinueThinkingFold(c, resp, envCfg, cfgManager, originalReq, originalRequestJSON, reqLogManager, requestLogID, usageManager, upstream, logChannelIndex, logChannelName, isFastMode, effectiveServiceTier, serviceTierOverridden, startTime, upstreamRequestSentAtFromResponse(resp, startTime), ctOpener)
 			return
 		}
 
@@ -2945,7 +2945,7 @@ func handleResponsesSuccess(
 				CompleteTime:         completeTime,
 				DurationMs:           durationMs,
 				FirstTokenTime:       firstTokenTime,
-				FirstTokenDurationMs: firstTokenDurationFromStart(startTime, firstTokenTime),
+				FirstTokenDurationMs: firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
 				Type:                 upstreamType,
 				ProviderName:         upstream.Name,
 				ResponseModel:        responseModel,

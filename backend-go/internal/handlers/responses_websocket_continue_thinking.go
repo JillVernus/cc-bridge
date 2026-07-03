@@ -13,7 +13,6 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/JillVernus/cc-bridge/internal/types"
-	"github.com/JillVernus/cc-bridge/internal/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/tidwall/gjson"
@@ -43,6 +42,10 @@ type wsFoldDriver struct {
 	// overwritten by each OpenContinuation.
 	reqBody   []byte
 	reqSentAt time.Time
+	nextRound int
+
+	onRoundStart      func(round int, requestBody []byte, sentAt time.Time) string
+	onRoundOpenFailed func(round int, requestLogID string, sentAt time.Time, statusCode int, err error)
 
 	// readErr / writeErr capture the first fatal transport error so the
 	// orchestrator can tear down the connection after Fold returns.
@@ -53,10 +56,9 @@ type wsFoldDriver struct {
 // ReadRound reads upstream frames until a terminal event or transport error.
 func (d *wsFoldDriver) ReadRound(ctx context.Context) (continuethinking.RoundInput, bool) {
 	var events []continuethinking.Event
-	var firstPayloadAt, firstContentAt, completeAt time.Time
+	var firstPayloadAt, completeAt time.Time
 	var respBuf bytes.Buffer
 	sawTerminal := false
-	detector := utils.NewFirstTokenDetector(utils.FirstTokenProtocolResponsesSSE)
 
 	for {
 		msgType, payload, err := d.upstream.ReadMessage()
@@ -69,12 +71,6 @@ func (d *wsFoldDriver) ReadRound(ctx context.Context) (continuethinking.RoundInp
 			continue
 		}
 		ts := time.Now()
-		if firstPayloadAt.IsZero() {
-			firstPayloadAt = ts
-		}
-		if firstContentAt.IsZero() && detector.ObserveLine("data: "+string(payload)) {
-			firstContentAt = ts
-		}
 		if respBuf.Len() > 0 {
 			respBuf.WriteByte('\n')
 		}
@@ -82,10 +78,16 @@ func (d *wsFoldDriver) ReadRound(ctx context.Context) (continuethinking.RoundInp
 
 		var obj map[string]any
 		if err := json.Unmarshal(payload, &obj); err != nil || obj == nil {
+			if firstPayloadAt.IsZero() {
+				firstPayloadAt = ts
+			}
 			continue
 		}
 		events = append(events, continuethinking.Event{Data: obj})
 		t, _ := obj["type"].(string)
+		if firstPayloadAt.IsZero() && !continuethinking.IsTerminalType(t) && !continuethinking.IsErrorType(t) && !(strings.HasPrefix(t, "response.") && strings.HasSuffix(t, ".done")) {
+			firstPayloadAt = ts
+		}
 		// Stop on response.* terminals AND on bare `error` frames (credit
 		// exhausted / rate limited mid-connection). An error frame is not a
 		// response.* terminal, so without this the read loop would block on
@@ -97,13 +99,6 @@ func (d *wsFoldDriver) ReadRound(ctx context.Context) (continuethinking.RoundInp
 		}
 	}
 
-	// Prefer first-content timing (mirrors raw proxy's FirstTokenDetector); fall
-	// back to first-any-event when no content-bearing event appeared.
-	effectiveFirstAt := firstContentAt
-	if effectiveFirstAt.IsZero() {
-		effectiveFirstAt = firstPayloadAt
-	}
-
 	// A read error before any events were seen means the round could not be read
 	// at all (treated as an upstream error by the fold).
 	if len(events) == 0 && !sawTerminal {
@@ -112,7 +107,7 @@ func (d *wsFoldDriver) ReadRound(ctx context.Context) (continuethinking.RoundInp
 
 	return continuethinking.RoundInput{
 		Events:         events,
-		FirstPayloadAt: effectiveFirstAt,
+		FirstPayloadAt: firstPayloadAt,
 		RequestSentAt:  d.reqSentAt,
 		CompleteAt:     completeAt,
 		StatusCode:     200,
@@ -139,8 +134,21 @@ func (d *wsFoldDriver) OpenContinuation(ctx context.Context, payload map[string]
 	}
 	d.reqBody = b
 	d.reqSentAt = time.Now()
+	round := d.nextRound
+	if round <= 0 {
+		round = 2
+	}
+	d.nextRound = round + 1
+
+	var requestLogID string
+	if d.onRoundStart != nil {
+		requestLogID = d.onRoundStart(round, b, d.reqSentAt)
+	}
 	if err := d.upstream.WriteMessage(websocket.TextMessage, b); err != nil {
 		d.writeErr = err
+		if d.onRoundOpenFailed != nil {
+			d.onRoundOpenFailed(round, requestLogID, d.reqSentAt, 0, err)
+		}
 		return false
 	}
 	return true
@@ -250,6 +258,7 @@ func runResponsesWebSocketFoldTurn(
 	// context (the WS fold has no pre-created log row) so every folded row is
 	// attributed to the same client as the original request.
 	client := clientAttributionFromFrame(fc.c, createFrame)
+	pendingRoundLogIDs := make(map[int]string)
 
 	debugLogEnabled := fc.cfgManager != nil && fc.cfgManager.GetDebugLogConfig().Enabled
 
@@ -283,6 +292,29 @@ func runResponsesWebSocketFoldTurn(
 		upstream:  upstreamConn,
 		reqBody:   round1Frame,
 		reqSentAt: startTime,
+		nextRound: 2,
+		onRoundStart: func(round int, requestBody []byte, sentAt time.Time) string {
+			if fc.reqLog == nil {
+				return ""
+			}
+			id := createContinueThinkingPendingRoundLog(
+				fc.reqLog, round, requestBody, sentAt, fc.upstream, originalReq,
+				fc.channelID, fc.channelName, serviceTier, false, "ws", client,
+			)
+			if id != "" {
+				pendingRoundLogIDs[round] = id
+			}
+			return id
+		},
+		onRoundOpenFailed: func(round int, roundLogID string, sentAt time.Time, statusCode int, err error) {
+			if fc.reqLog == nil || roundLogID == "" {
+				return
+			}
+			markContinueThinkingPendingRoundError(
+				fc.reqLog, roundLogID, round, sentAt, statusCode, err, fc.upstream,
+				originalReq, fc.channelID, fc.channelName, serviceTier, false, "ws",
+			)
+		},
 	}
 
 	// Dispatch round 1 upstream before folding (the fold's first ReadRound reads
@@ -298,8 +330,12 @@ func runResponsesWebSocketFoldTurn(
 			if fc.reqLog == nil {
 				return
 			}
-			roundLogID := finalizeContinueThinkingRoundLog(
-				fc.reqLog, requestLogID, round, u, fc.upstream, originalReq,
+			roundLogID := requestLogID
+			if round > 1 {
+				roundLogID = pendingRoundLogIDs[round]
+			}
+			roundLogID = finalizeContinueThinkingRoundLog(
+				fc.reqLog, roundLogID, round, u, fc.upstream, originalReq,
 				fc.channelID, fc.channelName, isFastMode, serviceTier, false, startTime, "ws", client,
 			)
 			if debugLogEnabled && roundLogID != "" {
@@ -341,7 +377,8 @@ func runResponsesWebSocketFoldTurn(
 		return normalizeResponsesWebSocketCloseError(driver.readErr)
 	}
 	return nil
-	}
+}
+
 // normalizeResponsesWebSocketCloseError maps a normal WebSocket close to nil so
 // clean disconnects are not treated as failures.
 func normalizeResponsesWebSocketCloseError(err error) error {

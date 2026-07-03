@@ -201,6 +201,7 @@ func runContinueThinkingFold(
 	effectiveServiceTier string,
 	serviceTierOverridden bool,
 	startTime time.Time,
+	round1RequestSentAt time.Time,
 	opener continuethinking.RoundOpener,
 ) {
 	flusher, _ := c.Writer.(http.Flusher)
@@ -230,6 +231,7 @@ func runContinueThinkingFold(
 	// round-1 log row so continuation rounds (Add path) are attributed to the
 	// same client as the original request.
 	client := clientAttributionFromLog(reqLogManager, requestLogID)
+	pendingRoundLogIDs := make(map[int]string)
 
 	// Round-1 upstream request body for the per-round debug trace: prefer the
 	// body captured in the gin context (set by the debug middleware), else fall
@@ -246,16 +248,42 @@ func runContinueThinkingFold(
 		Round1StatusCode:    resp.StatusCode,
 		Round1Headers:       resp.Header,
 		Round1RequestBody:   round1ReqBody,
-		Round1RequestSentAt: startTime,
+		Round1RequestSentAt: round1RequestSentAt,
 		BaseBody:            baseBody,
 		OrigInput:           origInput,
 		OpenRound:           opener,
+		OnRoundStart: func(round int, requestBody []byte, sentAt time.Time) string {
+			if reqLogManager == nil || requestLogID == "" {
+				return ""
+			}
+			id := createContinueThinkingPendingRoundLog(
+				reqLogManager, round, requestBody, sentAt, upstream, originalReq,
+				channelIndex, channelName, effectiveServiceTier, serviceTierOverridden, "sse", client,
+			)
+			if id != "" {
+				pendingRoundLogIDs[round] = id
+			}
+			return id
+		},
+		OnRoundOpenFailed: func(round int, roundLogID string, sentAt time.Time, statusCode int, err error) {
+			if reqLogManager == nil || roundLogID == "" {
+				return
+			}
+			markContinueThinkingPendingRoundError(
+				reqLogManager, roundLogID, round, sentAt, statusCode, err, upstream,
+				originalReq, channelIndex, channelName, effectiveServiceTier, serviceTierOverridden, "sse",
+			)
+		},
 		OnRoundUsage: func(round int, u continuethinking.RoundUsage) {
 			if reqLogManager == nil || requestLogID == "" {
 				return
 			}
-			roundLogID := finalizeContinueThinkingRoundLog(
-				reqLogManager, requestLogID, round, u, upstream, originalReq,
+			roundLogID := requestLogID
+			if round > 1 {
+				roundLogID = pendingRoundLogIDs[round]
+			}
+			roundLogID = finalizeContinueThinkingRoundLog(
+				reqLogManager, roundLogID, round, u, upstream, originalReq,
 				channelIndex, channelName, isFastMode, effectiveServiceTier, serviceTierOverridden, startTime, "sse", client,
 			)
 			if debugLogEnabled && roundLogID != "" {
@@ -344,11 +372,121 @@ func clientAttributionFromFrame(c *gin.Context, createFrame []byte) clientAttrib
 	return attr
 }
 
+func createContinueThinkingPendingRoundLog(
+	reqLogManager *requestlog.Manager,
+	round int,
+	requestBody []byte,
+	sentAt time.Time,
+	upstream *config.UpstreamConfig,
+	originalReq *types.ResponsesRequest,
+	logChannelIndex int,
+	logChannelName string,
+	effectiveServiceTier string,
+	serviceTierOverridden bool,
+	transport string,
+	client clientAttribution,
+) string {
+	if reqLogManager == nil || sentAt.IsZero() {
+		return ""
+	}
+
+	model := modelOf(originalReq)
+	if model == "" {
+		model = strings.TrimSpace(gjson.GetBytes(requestBody, "model").String())
+	}
+
+	providerType := ""
+	providerName := ""
+	if upstream != nil {
+		providerType = upstream.ServiceType
+		providerName = upstream.Name
+	}
+
+	record := &requestlog.RequestLog{
+		Status:          requestlog.StatusPending,
+		InitialTime:     sentAt,
+		Type:            providerType,
+		ProviderName:    providerName,
+		Model:           model,
+		ReasoningEffort: strings.TrimSpace(gjson.GetBytes(requestBody, "reasoning.effort").String()),
+		Stream:          true,
+		Transport:       transport,
+		ChannelID:       logChannelIndex,
+		ChannelName:     logChannelName,
+		Endpoint:        "/v1/responses",
+		FailoverInfo:    "continue_thinking round " + itoaInt(round),
+		ClientID:        client.clientID,
+		SessionID:       client.sessionID,
+		APIKeyID:        client.apiKeyID,
+	}
+	applyResponsesServiceTierMetadata(record, effectiveServiceTier, serviceTierOverridden)
+	if err := reqLogManager.Add(record); err != nil {
+		log.Printf("⚠️ continue-thinking round-%d pending log create failed: %v", round, err)
+		return ""
+	}
+	return record.ID
+}
+
+func markContinueThinkingPendingRoundError(
+	reqLogManager *requestlog.Manager,
+	requestLogID string,
+	round int,
+	sentAt time.Time,
+	statusCode int,
+	err error,
+	upstream *config.UpstreamConfig,
+	originalReq *types.ResponsesRequest,
+	logChannelIndex int,
+	logChannelName string,
+	effectiveServiceTier string,
+	serviceTierOverridden bool,
+	transport string,
+) {
+	if reqLogManager == nil || requestLogID == "" {
+		return
+	}
+	if statusCode <= 0 {
+		statusCode = http.StatusBadGateway
+	}
+	completeTime := time.Now()
+	durationMs := completeTime.Sub(sentAt).Milliseconds()
+	if durationMs < 0 {
+		durationMs = 0
+	}
+
+	providerType := ""
+	providerName := ""
+	if upstream != nil {
+		providerType = upstream.ServiceType
+		providerName = upstream.Name
+	}
+
+	errMsg := errStringOrDefault(err, "continue-thinking continuation round failed to open")
+	record := &requestlog.RequestLog{
+		Status:        requestlog.StatusError,
+		CompleteTime:  completeTime,
+		DurationMs:    durationMs,
+		Type:          providerType,
+		ProviderName:  providerName,
+		Model:         modelOf(originalReq),
+		HTTPStatus:    statusCode,
+		Stream:        true,
+		Transport:     transport,
+		ChannelID:     logChannelIndex,
+		ChannelName:   logChannelName,
+		Error:         errMsg,
+		UpstreamError: errMsg,
+		FailoverInfo:  "continue_thinking round " + itoaInt(round),
+	}
+	applyResponsesServiceTierMetadata(record, effectiveServiceTier, serviceTierOverridden)
+	if updateErr := reqLogManager.Update(requestLogID, record); updateErr != nil {
+		log.Printf("⚠️ continue-thinking round-%d pending log error update failed: %v", round, updateErr)
+	}
+}
+
 // finalizeContinueThinkingRoundLog writes/finalizes one request log entry for a
-// continue-thinking round. Round 1 updates the existing requestLogID with
-// round-1 usage; continuation rounds create a new pending log (mirroring the
-// existing failover new-pending-log pattern) marked via FailoverInfo so folded
-// rounds are distinguishable in the main log.
+// continue-thinking round. If requestLogID is provided, the existing pending row
+// is finalized in place; otherwise a new completed row is appended.
 func finalizeContinueThinkingRoundLog(
 	reqLogManager *requestlog.Manager,
 	requestLogID string,
@@ -436,12 +574,11 @@ func finalizeContinueThinkingRoundLog(
 	}
 	applyResponsesServiceTierMetadata(record, effectiveServiceTier, serviceTierOverridden)
 
-	// Round 1 with an existing log row (the HTTP/SSE path pre-creates one):
-	// finalize it in place. Otherwise (round > 1, or a transport like WebSocket
-	// that has no pre-created row) append a new log entry.
-	if round == 1 && requestLogID != "" {
+	// Existing row (round 1 client request, or a pre-created continuation row):
+	// finalize it in place. Otherwise append a completed row.
+	if requestLogID != "" {
 		if err := reqLogManager.Update(requestLogID, record); err != nil {
-			log.Printf("⚠️ continue-thinking round-1 log update failed: %v", err)
+			log.Printf("⚠️ continue-thinking round-%d log update failed: %v", round, err)
 			return ""
 		}
 		return requestLogID

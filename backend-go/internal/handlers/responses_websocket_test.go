@@ -676,10 +676,73 @@ func TestSanitizeCodexOAuthWebSocketClientPayload_StripsEncryptedReasoning(t *te
 	}
 }
 
+func TestResponsesWebSocketLogTracker_FirstTokenDurationUsesUpstreamDispatchTime(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	reqLogManager := newTestRequestLogManager(t)
+	upstream := &config.UpstreamConfig{
+		Index:       7,
+		Name:        "responses-ws",
+		ServiceType: "responses",
+	}
+	tracker := newResponsesWebSocketLogTracker(nil, nil, reqLogManager, upstream, nil, nil)
+	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5","input":[]}`))
+
+	tracker.mu.Lock()
+	tracker.startTime = time.Now().Add(-20 * time.Second)
+	tracker.mu.Unlock()
+
+	tracker.markUpstreamRequestSent(time.Now().Add(-10 * time.Millisecond))
+	tracker.observeUpstreamMessage([]byte(`{"type":"response.output_text.delta","delta":"hello"}`))
+	tracker.observeUpstreamMessage([]byte(`{"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`))
+
+	recent, err := reqLogManager.GetRecent(&requestlog.RequestLogFilter{Limit: 1})
+	if err != nil {
+		t.Fatalf("GetRecent failed: %v", err)
+	}
+	if len(recent.Requests) != 1 {
+		t.Fatalf("request log count = %d, want 1", len(recent.Requests))
+	}
+	if recent.Requests[0].FirstTokenDurationMs > 500 {
+		t.Fatalf("firstTokenDurationMs should use upstream dispatch time, got %dms", recent.Requests[0].FirstTokenDurationMs)
+	}
+}
+
+func TestResponsesWebSocketLogTracker_UsesFirstPayloadBeforeContent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	reqLogManager := newTestRequestLogManager(t)
+	upstream := &config.UpstreamConfig{
+		Index:       7,
+		Name:        "responses-ws",
+		ServiceType: "responses",
+	}
+	tracker := newResponsesWebSocketLogTracker(nil, nil, reqLogManager, upstream, nil, nil)
+	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5","input":[]}`))
+	tracker.markUpstreamRequestSent(time.Now())
+	tracker.observeUpstreamMessage([]byte(`{"type":"response.created","response":{"id":"resp_1","model":"gpt-5"}}`))
+	time.Sleep(80 * time.Millisecond)
+	tracker.observeUpstreamMessage([]byte(`{"type":"response.output_text.delta","delta":"hello"}`))
+	tracker.observeUpstreamMessage([]byte(`{"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`))
+
+	recent, err := reqLogManager.GetRecent(&requestlog.RequestLogFilter{Limit: 1})
+	if err != nil {
+		t.Fatalf("GetRecent failed: %v", err)
+	}
+	if len(recent.Requests) != 1 {
+		t.Fatalf("request log count = %d, want 1", len(recent.Requests))
+	}
+	if recent.Requests[0].FirstTokenDurationMs > 40 {
+		t.Fatalf("firstTokenDurationMs should use first upstream payload before content, got %dms", recent.Requests[0].FirstTokenDurationMs)
+	}
+}
+
 func TestResponsesWebSocketContinueThinkingLogsHeldAndFoldedRows(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	round2Seen := make(chan struct{})
+	allowRound2Response := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
@@ -713,6 +776,8 @@ func TestResponsesWebSocketContinueThinkingLogsHeldAndFoldedRows(t *testing.T) {
 			t.Errorf("round 2 payload type = %s", payload)
 			return
 		}
+		close(round2Seen)
+		<-allowRound2Response
 		for _, frame := range []string{
 			`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","role":"assistant","content":[]}}`,
 			`{"type":"response.output_text.delta","output_index":0,"delta":"done"}`,
@@ -766,6 +831,28 @@ func TestResponsesWebSocketContinueThinkingLogsHeldAndFoldedRows(t *testing.T) {
 	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5","input":[]}`)); err != nil {
 		t.Fatalf("client write failed: %v", err)
 	}
+	select {
+	case <-round2Seen:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for round 2 dispatch")
+	}
+
+	pendingRecent, err := reqLogManager.GetRecent(&requestlog.RequestLogFilter{Limit: 10})
+	if err != nil {
+		t.Fatalf("GetRecent pending failed: %v", err)
+	}
+	foundPendingRound2 := false
+	for _, record := range pendingRecent.Requests {
+		if record.Status == requestlog.StatusPending && record.FailoverInfo == "continue_thinking round 2" {
+			foundPendingRound2 = true
+			break
+		}
+	}
+	if !foundPendingRound2 {
+		t.Fatalf("missing pending round 2 continuation row after dispatch: %+v", pendingRecent.Requests)
+	}
+	close(allowRound2Response)
+
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 	for {
 		_, payload, err := conn.ReadMessage()

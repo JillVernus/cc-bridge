@@ -41,6 +41,11 @@ type Deps struct {
 
 	// OnRoundUsage reports each round's real upstream usage for logging. May be nil.
 	OnRoundUsage func(round int, u RoundUsage)
+	// OnRoundStart reports when a continuation round is dispatched upstream.
+	// It returns an optional log row ID that callers may associate with the round.
+	OnRoundStart func(round int, requestBody []byte, sentAt time.Time) string
+	// OnRoundOpenFailed reports a continuation dispatch failure after OnRoundStart.
+	OnRoundOpenFailed func(round int, requestLogID string, sentAt time.Time, statusCode int, err error)
 
 	// Log, if non-nil, is used for the per-round decision log line.
 	Log func(format string, args ...any)
@@ -51,13 +56,16 @@ type Deps struct {
 // entry point the /v1/responses streaming handler imports.
 func FoldStream(ctx context.Context, deps Deps) []byte {
 	d := &sseDriver{
-		opener:      deps.OpenRound,
-		body:        deps.Round1Body,
-		statusCode:  deps.Round1StatusCode,
-		reqBody:     deps.Round1RequestBody,
-		reqSentAt:   deps.Round1RequestSentAt,
-		respStatus:  deps.Round1StatusCode,
-		respHeaders: deps.Round1Headers,
+		opener:            deps.OpenRound,
+		body:              deps.Round1Body,
+		statusCode:        deps.Round1StatusCode,
+		reqBody:           deps.Round1RequestBody,
+		reqSentAt:         deps.Round1RequestSentAt,
+		respStatus:        deps.Round1StatusCode,
+		respHeaders:       deps.Round1Headers,
+		nextRound:         2,
+		onRoundStart:      deps.OnRoundStart,
+		onRoundOpenFailed: deps.OnRoundOpenFailed,
 	}
 	Fold(ctx, d, FoldConfig{
 		BaseBody:     deps.BaseBody,
@@ -80,6 +88,10 @@ type sseDriver struct {
 	reqSentAt   time.Time
 	respStatus  int
 	respHeaders http.Header
+	nextRound   int
+
+	onRoundStart      func(round int, requestBody []byte, sentAt time.Time) string
+	onRoundOpenFailed func(round int, requestLogID string, sentAt time.Time, statusCode int, err error)
 
 	out []byte
 }
@@ -111,14 +123,30 @@ func (d *sseDriver) OpenContinuation(ctx context.Context, payload map[string]any
 		d.reqBody = b
 	}
 	d.reqSentAt = time.Now()
+	round := d.nextRound
+	if round <= 0 {
+		round = 2
+	}
+	d.nextRound = round + 1
+
+	var requestLogID string
+	if d.onRoundStart != nil {
+		requestLogID = d.onRoundStart(round, d.reqBody, d.reqSentAt)
+	}
 	resp, err := d.opener(ctx, payload)
 	if err != nil || resp == nil {
+		if d.onRoundOpenFailed != nil {
+			d.onRoundOpenFailed(round, requestLogID, d.reqSentAt, 0, err)
+		}
 		return false
 	}
 	d.respStatus = resp.StatusCode
 	d.respHeaders = resp.Header
 	if resp.StatusCode >= 400 {
 		_ = resp.Body.Close()
+		if d.onRoundOpenFailed != nil {
+			d.onRoundOpenFailed(round, requestLogID, d.reqSentAt, resp.StatusCode, nil)
+		}
 		return false
 	}
 	d.body = resp.Body

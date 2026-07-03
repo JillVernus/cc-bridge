@@ -2,11 +2,32 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/utils"
 )
+
+type upstreamRequestSentAtKey struct{}
+
+func requestWithUpstreamRequestSentAt(req *http.Request, sentAt time.Time) *http.Request {
+	if req == nil || sentAt.IsZero() {
+		return req
+	}
+	return req.WithContext(context.WithValue(req.Context(), upstreamRequestSentAtKey{}, sentAt))
+}
+
+func upstreamRequestSentAtFromResponse(resp *http.Response, fallback time.Time) time.Time {
+	if resp == nil || resp.Request == nil {
+		return fallback
+	}
+	if sentAt, ok := resp.Request.Context().Value(upstreamRequestSentAtKey{}).(time.Time); ok && !sentAt.IsZero() {
+		return sentAt
+	}
+	return fallback
+}
 
 func streamDetectorForServiceType(serviceType string) *utils.FirstTokenDetector {
 	switch strings.ToLower(strings.TrimSpace(serviceType)) {

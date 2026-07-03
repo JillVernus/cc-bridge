@@ -1,8 +1,11 @@
 package continuethinking
 
 import (
+	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIncrementalSSE_BasicEvents(t *testing.T) {
@@ -78,6 +81,28 @@ func TestIncrementalSSE_IgnoresEventAndCommentLines(t *testing.T) {
 	events := IncrementalSSE(in)
 	if len(events) != 1 || events[0].Data["type"] != "response.created" {
 		t.Fatalf("comment/event lines should be ignored: %+v", events)
+	}
+}
+
+func TestIncrementalSSEWithTiming_UsesFirstNonTerminalPayload(t *testing.T) {
+	pr, pw := io.Pipe()
+	start := time.Now()
+
+	go func() {
+		defer pw.Close()
+		_, _ = fmt.Fprint(pw, "event: response.created\n")
+		_, _ = fmt.Fprint(pw, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n")
+		time.Sleep(80 * time.Millisecond)
+		_, _ = fmt.Fprint(pw, "event: response.output_text.delta\n")
+		_, _ = fmt.Fprint(pw, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n")
+	}()
+
+	_, firstAt := IncrementalSSEWithTiming(pr)
+	if firstAt.IsZero() {
+		t.Fatalf("expected first payload timing")
+	}
+	if elapsed := firstAt.Sub(start); elapsed > 40*time.Millisecond {
+		t.Fatalf("first payload timing should use response.created, got %s", elapsed)
 	}
 }
 
