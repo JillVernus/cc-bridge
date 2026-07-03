@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// ClientManager HTTP 客户端管理器
 type ClientManager struct {
 	mu      sync.RWMutex
 	clients map[string]*http.Client
@@ -18,14 +17,10 @@ var globalManager = &ClientManager{
 	clients: make(map[string]*http.Client),
 }
 
-// GetManager 获取全局客户端管理器
 func GetManager() *ClientManager {
 	return globalManager
 }
 
-// GetStandardClient 获取标准客户端（有超时，用于普通请求）
-// 注意：启用自动压缩让Go处理gzip，配合请求头清理确保正确解压
-// responseHeaderTimeout: 响应头超时（秒），0 表示使用默认值 30 秒
 func (cm *ClientManager) GetStandardClient(timeout time.Duration, insecure bool, responseHeaderTimeout int) *http.Client {
 	if responseHeaderTimeout <= 0 {
 		responseHeaderTimeout = 30
@@ -42,7 +37,6 @@ func (cm *ClientManager) GetStandardClient(timeout time.Duration, insecure bool,
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	// 双重检查，避免重复创建
 	if client, ok := cm.clients[key]; ok {
 		return client
 	}
@@ -51,7 +45,7 @@ func (cm *ClientManager) GetStandardClient(timeout time.Duration, insecure bool,
 		MaxIdleConns:          100,
 		MaxIdleConnsPerHost:   10,
 		IdleConnTimeout:       90 * time.Second,
-		DisableCompression:    false, // 启用自动压缩，让Go处理gzip
+		DisableCompression:    false,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: time.Duration(responseHeaderTimeout) * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
@@ -71,8 +65,6 @@ func (cm *ClientManager) GetStandardClient(timeout time.Duration, insecure bool,
 	return client
 }
 
-// GetStreamClient 获取流式客户端（无超时，用于 SSE 流式响应）
-// responseHeaderTimeout: 响应头超时（秒），0 表示使用默认值 30 秒
 func (cm *ClientManager) GetStreamClient(insecure bool, responseHeaderTimeout int) *http.Client {
 	if responseHeaderTimeout <= 0 {
 		responseHeaderTimeout = 30
@@ -89,16 +81,15 @@ func (cm *ClientManager) GetStreamClient(insecure bool, responseHeaderTimeout in
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	// 双重检查
 	if client, ok := cm.clients[key]; ok {
 		return client
 	}
 
 	transport := &http.Transport{
-		MaxIdleConns:          200, // 流式连接池更大
+		MaxIdleConns:          200,
 		MaxIdleConnsPerHost:   20,
 		IdleConnTimeout:       120 * time.Second,
-		DisableCompression:    false, // 允许 gzip 自动解压，避免代理转发压缩流但缺少 Content-Encoding
+		DisableCompression:    false,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: time.Duration(responseHeaderTimeout) * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
@@ -111,7 +102,7 @@ func (cm *ClientManager) GetStreamClient(insecure bool, responseHeaderTimeout in
 
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   0, // 流式请求无超时
+		Timeout:   0,
 	}
 
 	cm.clients[key] = client

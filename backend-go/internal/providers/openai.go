@@ -17,17 +17,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// OpenAIProvider OpenAI 提供商
 type OpenAIProvider struct{}
 
-// ConvertToProviderRequest 转换为 OpenAI 请求
 func (p *OpenAIProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	// 读取和解析原始请求体
 	originalBodyBytes, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read request body: %w", err)
 	}
-	// 恢复请求体，以便gin context可以被其他地方再次读取（尽管这里我们已经完全处理了）
 	c.Request.Body = io.NopCloser(bytes.NewReader(originalBodyBytes))
 
 	var claudeReq types.ClaudeRequest
@@ -35,7 +31,6 @@ func (p *OpenAIProvider) ConvertToProviderRequest(c *gin.Context, upstream *conf
 		return nil, originalBodyBytes, fmt.Errorf("failed to parse Claude request body: %w", err)
 	}
 
-	// --- 复用旧的转换逻辑 ---
 	openaiReq := &types.OpenAIRequest{
 		Model:       config.RedirectModel(claudeReq.Model, upstream),
 		Messages:    p.convertMessages(&claudeReq),
@@ -49,28 +44,21 @@ func (p *OpenAIProvider) ConvertToProviderRequest(c *gin.Context, upstream *conf
 		openaiReq.MaxCompletionTokens = 65535
 	}
 
-	// 转换工具
 	if len(claudeReq.Tools) > 0 {
 		openaiReq.Tools = p.convertTools(claudeReq.Tools)
 		openaiReq.ToolChoice = "auto"
 	}
-	// --- 转换逻辑结束 ---
 
 	reqBodyBytes, err := json.Marshal(openaiReq)
 	if err != nil {
 		return nil, originalBodyBytes, fmt.Errorf("failed to marshal OpenAI request body: %w", err)
 	}
 
-	// 构建URL - baseURL可能已包含版本号(如/v1, /v2, /v1beta, /v2alpha等),需要智能拼接
 	baseURL := strings.TrimSuffix(upstream.BaseURL, "/")
 
-	// 检查baseURL是否以版本号结尾(如/v1, /v2, /v1beta, /v2alpha等)
-	// 使用正则表达式匹配 /v\d+[a-z]* 的模式(v后跟数字,可选字母后缀)
 	versionPattern := regexp.MustCompile(`/v\d+[a-z]*$`)
 	hasVersionSuffix := versionPattern.MatchString(baseURL)
 
-	// 如果baseURL已经包含版本号,直接拼接/chat/completions
-	// 否则拼接/v1/chat/completions
 	endpoint := "/chat/completions"
 	if !hasVersionSuffix {
 		endpoint = "/v1" + endpoint
@@ -82,19 +70,15 @@ func (p *OpenAIProvider) ConvertToProviderRequest(c *gin.Context, upstream *conf
 		return nil, originalBodyBytes, fmt.Errorf("failed to create OpenAI request: %w", err)
 	}
 
-	// 使用统一的头部处理逻辑（透明代理）
-	// 保留客户端的大部分 headers，只移除/替换必要的认证和代理相关 headers
 	req.Header = utils.PrepareUpstreamHeaders(c, req.URL.Host)
 	utils.SetAuthenticationHeader(req.Header, apiKey)
 
 	return req, originalBodyBytes, nil
 }
 
-// convertMessages 转换消息
 func (p *OpenAIProvider) convertMessages(claudeReq *types.ClaudeRequest) []types.OpenAIMessage {
 	messages := []types.OpenAIMessage{}
 
-	// 添加系统消息
 	if claudeReq.System != nil {
 		systemText := extractSystemText(claudeReq.System)
 		if systemText != "" {
@@ -105,7 +89,6 @@ func (p *OpenAIProvider) convertMessages(claudeReq *types.ClaudeRequest) []types
 		}
 	}
 
-	// 转换普通消息
 	for _, msg := range claudeReq.Messages {
 		openaiMsg := p.convertMessage(msg)
 		messages = append(messages, openaiMsg...)
@@ -114,11 +97,9 @@ func (p *OpenAIProvider) convertMessages(claudeReq *types.ClaudeRequest) []types
 	return messages
 }
 
-// convertMessage 转换单个消息
 func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIMessage {
 	messages := []types.OpenAIMessage{}
 
-	// 如果是字符串内容
 	if str, ok := msg.Content.(string); ok {
 		if msg.Role != "tool" {
 			messages = append(messages, types.OpenAIMessage{
@@ -129,7 +110,6 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIM
 		return messages
 	}
 
-	// 如果是内容数组
 	contents, ok := msg.Content.([]interface{})
 	if !ok {
 		return messages
@@ -188,10 +168,8 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIM
 		}
 	}
 
-	// 添加工具结果
 	messages = append(messages, toolResults...)
 
-	// 添加文本和工具调用
 	if len(textContents) > 0 || len(toolCalls) > 0 {
 		role := normalizeRole(msg.Role)
 		if role != "tool" {
@@ -216,7 +194,6 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIM
 	return messages
 }
 
-// convertTools 转换工具
 func (p *OpenAIProvider) convertTools(claudeTools []types.ClaudeTool) []types.OpenAITool {
 	tools := []types.OpenAITool{}
 
@@ -234,28 +211,23 @@ func (p *OpenAIProvider) convertTools(claudeTools []types.ClaudeTool) []types.Op
 	return tools
 }
 
-// cleanJsonSchema 清理 JSON Schema，移除某些上游不支持的字段
 func cleanJsonSchema(schema interface{}) interface{} {
 	if schema == nil {
 		return schema
 	}
 
-	// 如果是 map，递归清理
 	if schemaMap, ok := schema.(map[string]interface{}); ok {
 		cleaned := make(map[string]interface{})
 
 		for key, value := range schemaMap {
-			// 移除不需要的字段
 			if key == "$schema" || key == "title" || key == "examples" || key == "additionalProperties" {
 				continue
 			}
-			// 移除 format 字段（当类型为 string 时）
 			if key == "format" {
 				if schemaType, hasType := schemaMap["type"]; hasType && schemaType == "string" {
 					continue
 				}
 			}
-			// 递归处理嵌套对象
 			if key == "properties" || key == "items" {
 				cleaned[key] = cleanJsonSchema(value)
 			} else if valueMap, isMap := value.(map[string]interface{}); isMap {
@@ -274,7 +246,6 @@ func cleanJsonSchema(schema interface{}) interface{} {
 		return cleaned
 	}
 
-	// 如果是数组，递归清理每个元素
 	if schemaSlice, ok := schema.([]interface{}); ok {
 		cleaned := make([]interface{}, len(schemaSlice))
 		for i, item := range schemaSlice {
@@ -283,11 +254,9 @@ func cleanJsonSchema(schema interface{}) interface{} {
 		return cleaned
 	}
 
-	// 其他类型直接返回
 	return schema
 }
 
-// ConvertToClaudeResponse 转换为 Claude 响应
 func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error) {
 	var openaiResp types.OpenAIResponse
 	if err := json.Unmarshal(providerResp.Body, &openaiResp); err != nil {
@@ -305,7 +274,6 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		choice := openaiResp.Choices[0]
 		msg := choice.Message
 
-		// 添加文本内容
 		if str, ok := msg.Content.(string); ok && str != "" {
 			claudeResp.Content = append(claudeResp.Content, types.ClaudeContent{
 				Type: "text",
@@ -313,7 +281,6 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 			})
 		}
 
-		// 添加工具调用
 		for _, toolCall := range msg.ToolCalls {
 			var input interface{}
 			json.Unmarshal([]byte(toolCall.Function.Arguments), &input)
@@ -326,7 +293,6 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 			})
 		}
 
-		// 设置停止原因
 		if len(msg.ToolCalls) > 0 {
 			claudeResp.StopReason = "tool_use"
 		} else if choice.FinishReason == "length" {
@@ -336,7 +302,6 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		}
 	}
 
-	// 添加使用统计
 	if openaiResp.Usage != nil {
 		claudeResp.Usage = &types.Usage{
 			InputTokens:  openaiResp.Usage.PromptTokens,
@@ -347,7 +312,6 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 	return claudeResp, nil
 }
 
-// HandleStreamResponse 处理流式响应
 func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string, <-chan error, error) {
 	eventChan := make(chan string, 100)
 	errChan := make(chan error, 1)
@@ -366,7 +330,6 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 		toolCallAccumulator := make(map[int]*ToolCallAccumulator)
 		toolUseStopEmitted := false
 
-		// 文本块状态跟踪
 		textBlockStarted := false
 		textBlockIndex := 0
 
@@ -389,7 +352,6 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 				continue
 			}
 
-			// 检查是否有错误
 			if errObj, ok := chunk["error"]; ok {
 				errChan <- fmt.Errorf("upstream error: %v", errObj)
 				return
@@ -410,9 +372,7 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 				continue
 			}
 
-			// 处理文本内容
 			if content, ok := delta["content"].(string); ok && content != "" {
-				// 如果是第一个文本块,发送 content_block_start
 				if !textBlockStarted {
 					startEvent := map[string]interface{}{
 						"type":  "content_block_start",
@@ -427,7 +387,6 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 					textBlockStarted = true
 				}
 
-				// 发送 content_block_delta
 				deltaEvent := map[string]interface{}{
 					"type":  "content_block_delta",
 					"index": textBlockIndex,
@@ -440,9 +399,7 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 				eventChan <- fmt.Sprintf("event: content_block_delta\ndata: %s\n\n", deltaJSON)
 			}
 
-			// 处理工具调用
 			if toolCalls, ok := delta["tool_calls"].([]interface{}); ok {
-				// 如果有文本块正在进行,先关闭它
 				if textBlockStarted {
 					stopEvent := map[string]interface{}{
 						"type":  "content_block_stop",
@@ -465,13 +422,11 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 						index = int(idx)
 					}
 
-					// 获取或创建累加器
 					if _, exists := toolCallAccumulator[index]; !exists {
 						toolCallAccumulator[index] = &ToolCallAccumulator{}
 					}
 					acc := toolCallAccumulator[index]
 
-					// 累积数据
 					if id, ok := toolCall["id"].(string); ok {
 						acc.ID = id
 					}
@@ -485,7 +440,6 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 						}
 					}
 
-					// 检查是否完整
 					if acc.ID != "" && acc.Name != "" && acc.Arguments != "" {
 						var args interface{}
 						if err := json.Unmarshal([]byte(acc.Arguments), &args); err == nil {
@@ -500,9 +454,7 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 				}
 			}
 
-			// 处理结束原因
 			if finishReason, ok := choice["finish_reason"].(string); ok {
-				// 如果有未关闭的文本块,先关闭它
 				if textBlockStarted {
 					stopEvent := map[string]interface{}{
 						"type":  "content_block_stop",
@@ -527,7 +479,6 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 			}
 		}
 
-		// 确保流结束时关闭任何未关闭的文本块
 		if textBlockStarted {
 			stopEvent := map[string]interface{}{
 				"type":  "content_block_stop",
@@ -538,13 +489,10 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 		}
 
 		if err := scanner.Err(); err != nil {
-			// 在 tool_use 场景下，客户端主动断开是正常行为
-			// 如果已经发送了 tool_use stop 事件，并且错误是连接断开相关的，则忽略该错误
 			errMsg := err.Error()
 			if toolUseStopEmitted && (strings.Contains(errMsg, "broken pipe") ||
 				strings.Contains(errMsg, "connection reset") ||
 				strings.Contains(errMsg, "EOF")) {
-				// 这是预期的客户端行为，不报告错误
 				return
 			}
 			errChan <- err
@@ -554,14 +502,12 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 	return eventChan, errChan, nil
 }
 
-// ToolCallAccumulator 工具调用累加器
 type ToolCallAccumulator struct {
 	ID        string
 	Name      string
 	Arguments string
 }
 
-// processToolUsePart 处理工具使用部分
 func processToolUsePart(id, name string, input interface{}, index int) []string {
 	events := []string{}
 
@@ -602,14 +548,11 @@ func processToolUsePart(id, name string, input interface{}, index int) []string 
 	return events
 }
 
-// 辅助函数
-
 func extractSystemText(system interface{}) string {
 	if str, ok := system.(string); ok {
 		return str
 	}
 
-	// 可能是数组
 	arr, ok := system.([]interface{})
 	if !ok {
 		return ""

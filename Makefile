@@ -7,23 +7,23 @@ NC=\033[0m
 .PHONY: help dev run build clean frontend-dev frontend-build embed-frontend sync-version
 
 help:
-	@echo "$(GREEN)CC-Bridge - 可用命令:$(NC)"
+	@echo "$(GREEN)CC-Bridge - Available commands:$(NC)"
 	@echo ""
-	@echo "$(YELLOW)开发:$(NC)"
-	@echo "  make dev            - Go 后端热重载开发(不含前端)"
-	@echo "  make run            - 构建前端并运行 Go 后端"
-	@echo "  make frontend-dev   - 前端开发服务器"
+	@echo "$(YELLOW)Development:$(NC)"
+	@echo "  make dev            - Run Go hot reload and frontend dev servers"
+	@echo "  make run            - Build frontend assets and run the Go service"
+	@echo "  make frontend-dev   - Run the frontend development server"
 	@echo ""
-	@echo "$(YELLOW)构建:$(NC)"
-	@echo "  make build          - 构建前端并编译 Go 后端"
-	@echo "  make frontend-build - 仅构建前端"
-	@echo "  make clean          - 清理构建文件"
+	@echo "$(YELLOW)Build:$(NC)"
+	@echo "  make build          - Build frontend assets and Go binary"
+	@echo "  make frontend-build - Build frontend assets"
+	@echo "  make clean          - Clean build files"
 	@echo ""
-	@echo "$(YELLOW)版本:$(NC)"
-	@echo "  make sync-version   - 同步 VERSION 到 frontend/package.json"
+	@echo "$(YELLOW)Version:$(NC)"
+	@echo "  make sync-version   - Sync VERSION into frontend/package.json"
 
 dev:
-	@echo "$(GREEN)🚀 启动前后端开发模式...$(NC)"
+	@echo "$(GREEN)🚀 Starting development servers...$(NC)"
 	@cd frontend && bun run dev &
 	@cd backend-go && $(MAKE) dev
 
@@ -35,18 +35,18 @@ build: embed-frontend
 
 # Sync VERSION to frontend/package.json
 sync-version:
-	@echo "$(GREEN)🔄 同步版本号...$(NC)"
+	@echo "$(GREEN)🔄 Syncing version...$(NC)"
 	@VERSION=$$(cat VERSION | tr -d 'v' | tr -d '\n'); \
 	if [ -f frontend/package.json ]; then \
 		sed -i.bak 's/"version": "[^"]*"/"version": "'$$VERSION'"/' frontend/package.json && \
 		rm -f frontend/package.json.bak && \
-		echo "$(GREEN)✅ frontend/package.json 版本已更新为 $$VERSION$(NC)"; \
+		echo "$(GREEN)✅ frontend/package.json version set to $$VERSION$(NC)"; \
 	fi
 
 embed-frontend: sync-version
-	@echo "$(GREEN)📦 构建前端...$(NC)"
+	@echo "$(GREEN)📦 Building frontend assets...$(NC)"
 	@cd frontend && bun run build
-	@echo "$(GREEN)📋 嵌入前端到 Go 后端...$(NC)"
+	@echo "$(GREEN)📋 Copying frontend assets for Go embed...$(NC)"
 	@rm -rf backend-go/frontend/dist
 	@mkdir -p backend-go/frontend/dist
 	@cp -r frontend/dist/* backend-go/frontend/dist/

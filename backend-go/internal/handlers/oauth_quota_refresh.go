@@ -131,7 +131,7 @@ func refreshResponsesChannelOAuthQuota(c *gin.Context, cfgManager *config.Config
 	}
 	if updatedTokens != nil {
 		if saveErr := cfgManager.UpdateResponsesOAuthTokensByName(upstream.Name, updatedTokens); saveErr != nil {
-			log.Printf("⚠️ [OAuth] 保存刷新后的 token 失败: %v", saveErr)
+			log.Printf("⚠️ [OAuth] failed to save refreshed token: %v", saveErr)
 		}
 	}
 
@@ -172,7 +172,7 @@ func resetResponsesChannelOAuthQuota(c *gin.Context, cfgManager *config.ConfigMa
 	}
 	if updatedTokens != nil {
 		if saveErr := cfgManager.UpdateResponsesOAuthTokensByName(upstream.Name, updatedTokens); saveErr != nil {
-			log.Printf("⚠️ [OAuth] 保存刷新后的 token 失败: %v", saveErr)
+			log.Printf("⚠️ [OAuth] failed to save refreshed token: %v", saveErr)
 		}
 	}
 

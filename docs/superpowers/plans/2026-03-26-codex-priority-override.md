@@ -171,7 +171,7 @@ round-trip and SSE fetch paths.
 **Files:**
 - Modify: `frontend/src/components/AddChannelModal.vue`
 - Modify: `frontend/src/locales/en.ts`
-- Modify: `frontend/src/locales/zh-CN.ts`
+- Modify: `frontend/src/locales/en.ts`
 
 - [ ] **Step 1: Add form state for the override field**
 
@@ -200,14 +200,14 @@ both create and update requests.
 - [ ] **Step 5: Add i18n strings**
 
 Add localized labels, descriptions, and option text in `en.ts` and
-`zh-CN.ts`.
+`en.ts`.
 
 ### Task 5: Add The Override Icon To The Main Log Table
 
 **Files:**
 - Modify: `frontend/src/components/RequestLogTable.vue`
 - Modify: `frontend/src/locales/en.ts`
-- Modify: `frontend/src/locales/zh-CN.ts`
+- Modify: `frontend/src/locales/en.ts`
 
 - [ ] **Step 1: Reuse the existing fast-mode icon placement**
 

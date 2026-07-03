@@ -16,7 +16,7 @@ const expectSourceOrder = (source: string, markers: string[]) => {
 describe('RequestLogTable top panels', () => {
   test('hides the active session card while keeping the date filter resize splitter', async () => {
     const source = await readRequestLogTableSource()
-    const dateFilterIndex = source.indexOf('<!-- 日期筛选 -->')
+    const dateFilterIndex = source.indexOf('class="panel-wrapper date-filter-panel"')
     expect(dateFilterIndex).toBeGreaterThan(0)
 
     const topPanelTemplate = source.slice(0, dateFilterIndex)

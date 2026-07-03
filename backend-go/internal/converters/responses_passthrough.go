@@ -5,15 +5,9 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/types"
 )
 
-// ============== Responses 透传转换器 ==============
-
-// ResponsesPassthroughConverter 实现 Responses → Responses 透传
-// 用于上游服务本身就是 Responses API 的场景
 type ResponsesPassthroughConverter struct{}
 
-// ToProviderRequest 透传 Responses 请求（不做转换）
 func (c *ResponsesPassthroughConverter) ToProviderRequest(sess *session.Session, req *types.ResponsesRequest) (interface{}, error) {
-	// 直接返回原始请求
 	return map[string]interface{}{
 		"model":                req.Model,
 		"instructions":         req.Instructions,
@@ -32,16 +26,12 @@ func (c *ResponsesPassthroughConverter) ToProviderRequest(sess *session.Session,
 	}, nil
 }
 
-// FromProviderResponse 透传 Responses 响应（不做转换）
 func (c *ResponsesPassthroughConverter) FromProviderResponse(resp map[string]interface{}, sessionID string) (*types.ResponsesResponse, error) {
-	// 直接解析为 ResponsesResponse
-	// 注意：这里假设上游返回的就是标准 Responses 格式
 	id, _ := resp["id"].(string)
 	model, _ := resp["model"].(string)
 	status, _ := resp["status"].(string)
 	previousID, _ := resp["previous_id"].(string)
 
-	// 解析 output
 	output := []types.ResponsesItem{}
 	if outputArr, ok := resp["output"].([]interface{}); ok {
 		for _, item := range outputArr {
@@ -59,7 +49,6 @@ func (c *ResponsesPassthroughConverter) FromProviderResponse(resp map[string]int
 		}
 	}
 
-	// 解析 usage
 	usage := types.ResponsesUsage{}
 	if usageMap, ok := resp["usage"].(map[string]interface{}); ok {
 		if promptTokens, ok := usageMap["prompt_tokens"].(float64); ok {
@@ -83,7 +72,6 @@ func (c *ResponsesPassthroughConverter) FromProviderResponse(resp map[string]int
 	}, nil
 }
 
-// GetProviderName 获取上游服务名称
 func (c *ResponsesPassthroughConverter) GetProviderName() string {
 	return "Responses API (Passthrough)"
 }

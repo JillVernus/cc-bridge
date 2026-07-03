@@ -5,7 +5,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// GetPricing 获取定价配置
 func GetPricing() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		pm := pricing.GetManager()
@@ -19,7 +18,6 @@ func GetPricing() gin.HandlerFunc {
 	}
 }
 
-// UpdatePricing 更新定价配置
 func UpdatePricing() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		pm := pricing.GetManager()
@@ -34,7 +32,6 @@ func UpdatePricing() gin.HandlerFunc {
 			return
 		}
 
-		// 验证配置
 		if config.Models == nil {
 			config.Models = make(map[string]pricing.ModelPricing)
 		}
@@ -48,7 +45,7 @@ func UpdatePricing() gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "定价配置已更新",
+			"message": "Pricing config updated",
 			"config":  config,
 		})
 	}
@@ -61,7 +58,6 @@ type modelPricingRequest struct {
 	pricing.ModelPricing
 }
 
-// AddModelPricing 添加或更新单个模型的定价
 func AddModelPricing() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		pm := pricing.GetManager()
@@ -88,14 +84,13 @@ func AddModelPricing() gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "模型定价已更新",
+			"message": "Model pricing updated",
 			"model":   req.Model,
 			"pricing": req.ModelPricing,
 		})
 	}
 }
 
-// DeleteModelPricing 删除单个模型的定价
 func DeleteModelPricing() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		pm := pricing.GetManager()
@@ -129,7 +124,7 @@ func DeleteModelPricing() gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "模型定价已删除",
+			"message": "Model pricing deleted",
 			"model":   req.Model,
 		})
 	}
@@ -170,7 +165,7 @@ func AddModelPricingLegacy() gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "模型定价已更新",
+			"message": "Model pricing updated",
 			"model":   modelName,
 			"pricing": modelPricing,
 		})
@@ -212,13 +207,12 @@ func DeleteModelPricingLegacy() gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "模型定价已删除",
+			"message": "Model pricing deleted",
 			"model":   modelName,
 		})
 	}
 }
 
-// ResetPricingToDefault 重置定价配置为默认值
 func ResetPricingToDefault() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		pm := pricing.GetManager()
@@ -234,7 +228,7 @@ func ResetPricingToDefault() gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "定价配置已重置为默认值",
+			"message": "Pricing config reset to defaults",
 			"config":  defaultConfig,
 		})
 	}

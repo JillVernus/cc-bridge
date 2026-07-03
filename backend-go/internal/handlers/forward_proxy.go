@@ -13,10 +13,10 @@ func GetForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if fpServer == nil {
 			c.JSON(http.StatusOK, gin.H{
-				"enabled":            false,
-				"discoveryEnabled":   false,
-				"interceptDomains":   []string{},
-				"domainAliases":      map[string]string{},
+				"enabled":          false,
+				"discoveryEnabled": false,
+				"interceptDomains": []string{},
+				"domainAliases":    map[string]string{},
 				"xInitiatorOverride": forwardproxy.XInitiatorOverrideConfig{
 					Enabled:         false,
 					Mode:            forwardproxy.XInitiatorOverrideModeFixedWindow,
@@ -56,7 +56,7 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 
 		var req struct {
 			Enabled            *bool                                  `json:"enabled"`
-			DiscoveryEnabled  *bool                                  `json:"discoveryEnabled"`
+			DiscoveryEnabled   *bool                                  `json:"discoveryEnabled"`
 			InterceptDomains   []string                               `json:"interceptDomains"`
 			DomainAliases      map[string]string                      `json:"domainAliases"`
 			XInitiatorOverride *forwardproxy.XInitiatorOverrideConfig `json:"xInitiatorOverride"`

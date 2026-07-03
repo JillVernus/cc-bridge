@@ -87,7 +87,6 @@
     </v-card>
   </v-dialog>
 
-  <!-- 添加/编辑模型定价对话框 -->
   <v-dialog v-model="showAddModelDialog" max-width="450">
     <v-card class="modal-card">
       <v-card-title class="d-flex align-center modal-header pa-4">
@@ -172,7 +171,6 @@
     </v-card>
   </v-dialog>
 
-  <!-- 删除模型确认对话框 -->
   <v-dialog v-model="showDeleteModelDialog" max-width="400">
     <v-card class="modal-card">
       <v-card-title class="d-flex align-center modal-header pa-4 text-error">
@@ -189,7 +187,6 @@
     </v-card>
   </v-dialog>
 
-  <!-- 重置定价确认对话框 -->
   <v-dialog v-model="showResetPricingDialog" max-width="400">
     <v-card class="modal-card">
       <v-card-title class="d-flex align-center modal-header pa-4 text-warning">
@@ -372,7 +369,6 @@ const resetPricing = async () => {
   }
 }
 
-// 格式化缓存价格：null/undefined 显示 "-"（使用默认值），0 显示 "$0"（免费）
 const formatCachePrice = (price: number | null | undefined): string => {
   if (price === null || price === undefined) {
     return '-'

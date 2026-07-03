@@ -5,8 +5,6 @@ import (
 	"strings"
 )
 
-// TruncateJSONIntelligently 智能截断JSON中的长文本内容,保持结构完整
-// 只截断字符串值,不影响JSON结构
 func TruncateJSONIntelligently(data interface{}, maxTextLength int) interface{} {
 	if data == nil {
 		return nil
@@ -41,8 +39,6 @@ func TruncateJSONIntelligently(data interface{}, maxTextLength int) interface{} 
 	}
 }
 
-// SimplifyToolsArray 简化tools数组为名称列表,减少日志输出
-// 将完整的工具定义简化为只显示工具名称
 func SimplifyToolsArray(data interface{}) interface{} {
 	if data == nil {
 		return nil
@@ -59,7 +55,6 @@ func SimplifyToolsArray(data interface{}) interface{} {
 	case map[string]interface{}:
 		result := make(map[string]interface{}, len(v))
 		for key, value := range v {
-			// 如果是tools字段且是数组,提取工具名称
 			if key == "tools" {
 				if toolsArray, ok := value.([]interface{}); ok {
 					simplifiedTools := make([]interface{}, len(toolsArray))
@@ -70,7 +65,6 @@ func SimplifyToolsArray(data interface{}) interface{} {
 					continue
 				}
 			}
-			// 如果是content字段且是数组,标记为需要紧凑显示
 			if key == "content" {
 				if contentArray, ok := value.([]interface{}); ok {
 					result[key] = compactContentArray(contentArray)
@@ -86,23 +80,18 @@ func SimplifyToolsArray(data interface{}) interface{} {
 	}
 }
 
-// compactContentArray 紧凑显示content数组
-// 只保留type和text/id/name等关键字段的简短摘要
 func compactContentArray(contents []interface{}) []interface{} {
 	result := make([]interface{}, len(contents))
 	for i, item := range contents {
 		if contentMap, ok := item.(map[string]interface{}); ok {
 			compact := make(map[string]interface{})
 
-			// 保留type字段
 			if contentType, ok := contentMap["type"].(string); ok {
 				compact["type"] = contentType
 
-				// 根据类型保留关键信息
 				switch contentType {
 				case "text":
 					if text, ok := contentMap["text"].(string); ok {
-						// 文本内容截断到前200个字符
 						if len(text) > 200 {
 							compact["text"] = text[:200] + "..."
 						} else {
@@ -110,7 +99,6 @@ func compactContentArray(contents []interface{}) []interface{} {
 						}
 					}
 				case "input_text", "output_text":
-					// Responses API 的 input/output 类型
 					if text, ok := contentMap["text"].(string); ok {
 						if len(text) > 200 {
 							compact["text"] = text[:200] + "..."
@@ -125,7 +113,6 @@ func compactContentArray(contents []interface{}) []interface{} {
 					if name, ok := contentMap["name"].(string); ok {
 						compact["name"] = name
 					}
-					// input字段紧凑显示 - 保留结构但截断长字符串值
 					if input, ok := contentMap["input"]; ok {
 						compactInput := truncateInputValues(input, 200)
 						compact["input"] = compactInput
@@ -134,7 +121,6 @@ func compactContentArray(contents []interface{}) []interface{} {
 					if toolUseID, ok := contentMap["tool_use_id"].(string); ok {
 						compact["tool_use_id"] = toolUseID
 					}
-					// content字段显示前200字符
 					if content, ok := contentMap["content"].(string); ok {
 						if len(content) > 200 {
 							compact["content"] = content[:200] + "..."
@@ -152,8 +138,6 @@ func compactContentArray(contents []interface{}) []interface{} {
 						}
 					}
 				case "reasoning":
-					// Codex Responses API 的 reasoning 类型
-					// 保留 summary，截断 encrypted_content
 					if summary, ok := contentMap["summary"]; ok {
 						compact["summary"] = summary
 					}
@@ -164,19 +148,16 @@ func compactContentArray(contents []interface{}) []interface{} {
 							compact["encrypted_content"] = encryptedContent
 						}
 					}
-					// 保留其他可能的字段（如 content）
 					if content, ok := contentMap["content"]; ok {
 						compact["content"] = content
 					}
 				case "function_call":
-					// Codex Responses API 的 function_call 类型
 					if callID, ok := contentMap["call_id"].(string); ok {
 						compact["call_id"] = callID
 					}
 					if name, ok := contentMap["name"].(string); ok {
 						compact["name"] = name
 					}
-					// arguments 字段截断显示
 					if args, ok := contentMap["arguments"].(string); ok {
 						if len(args) > 200 {
 							compact["arguments"] = args[:200] + "..."
@@ -185,11 +166,9 @@ func compactContentArray(contents []interface{}) []interface{} {
 						}
 					}
 				case "function_call_output":
-					// Codex Responses API 的 function_call_output 类型
 					if callID, ok := contentMap["call_id"].(string); ok {
 						compact["call_id"] = callID
 					}
-					// output 字段截断显示
 					if output, ok := contentMap["output"].(string); ok {
 						if len(output) > 200 {
 							compact["output"] = output[:200] + "..."
@@ -207,8 +186,6 @@ func compactContentArray(contents []interface{}) []interface{} {
 	return result
 }
 
-// truncateInputValues 递归截断input对象中的长字符串值
-// 保留JSON结构,只截断字符串值到指定长度
 func truncateInputValues(data interface{}, maxLength int) interface{} {
 	switch v := data.(type) {
 	case string:
@@ -236,20 +213,16 @@ func truncateInputValues(data interface{}, maxLength int) interface{} {
 	}
 }
 
-// extractToolName 从工具定义中提取名称
-// 支持Claude格式(tool.name)和OpenAI格式(tool.function.name)
 func extractToolName(tool interface{}) interface{} {
 	toolMap, ok := tool.(map[string]interface{})
 	if !ok {
 		return tool
 	}
 
-	// 检查Claude格式: tool.name
 	if name, ok := toolMap["name"].(string); ok {
 		return name
 	}
 
-	// 检查OpenAI格式: tool.function.name
 	if function, ok := toolMap["function"].(map[string]interface{}); ok {
 		if name, ok := function["name"].(string); ok {
 			return name
@@ -259,59 +232,48 @@ func extractToolName(tool interface{}) interface{} {
 	return tool
 }
 
-// SimplifyToolsInJSON 简化JSON字节数组中的tools字段
-// 这是一个便利函数,直接处理JSON字节
 func SimplifyToolsInJSON(jsonData []byte) []byte {
 	var data interface{}
 	if err := json.Unmarshal(jsonData, &data); err != nil {
-		return jsonData // 如果不是有效JSON,返回原始数据
+		return jsonData
 	}
 
 	simplifiedData := SimplifyToolsArray(data)
 
 	simplifiedBytes, err := json.Marshal(simplifiedData)
 	if err != nil {
-		return jsonData // 如果序列化失败,返回原始数据
+		return jsonData
 	}
 
 	return simplifiedBytes
 }
 
-// FormatJSONForLog 格式化JSON用于日志输出
-// 先简化tools,再截断长文本,最后美化格式
 func FormatJSONForLog(data interface{}, maxTextLength int) string {
-	// 先简化tools和content数组
 	simplified := SimplifyToolsArray(data)
-	// 再截断长文本
 	truncated := TruncateJSONIntelligently(simplified, maxTextLength)
 
-	// 使用自定义格式化来实现content数组的紧凑显示
 	result := formatJSONWithCompactArrays(truncated, "", 0)
 
 	return result
 }
 
-// formatMapAsOneLine 将map格式化为单行JSON
 func formatMapAsOneLine(m map[string]interface{}) string {
 	if len(m) == 0 {
 		return "{}"
 	}
 
 	var pairs []string
-	// 按照特定顺序输出字段（type优先，然后其他字段）
 	if typeVal, ok := m["type"]; ok {
 		typeJSON, _ := json.Marshal(typeVal)
 		pairs = append(pairs, `"type": `+string(typeJSON))
 	}
 
-	// 其他字段按字母顺序
 	for k, v := range m {
 		if k == "type" {
-			continue // 已经处理过
+			continue
 		}
 		keyJSON, _ := json.Marshal(k)
 
-		// 对于input字段，使用紧凑的单行显示
 		if k == "input" {
 			if inputMap, ok := v.(map[string]interface{}); ok {
 				valueStr := formatInputMapCompact(inputMap)
@@ -320,7 +282,6 @@ func formatMapAsOneLine(m map[string]interface{}) string {
 			}
 		}
 
-		// 对于长字符串字段（如 encrypted_content, arguments, output），进行截断
 		if k == "encrypted_content" || k == "arguments" || k == "output" || k == "text" {
 			if strVal, ok := v.(string); ok {
 				maxLen := 100
@@ -343,7 +304,6 @@ func formatMapAsOneLine(m map[string]interface{}) string {
 	return "{" + strings.Join(pairs, ", ") + "}"
 }
 
-// formatInputMapCompact 将input map紧凑格式化为单行
 func formatInputMapCompact(m map[string]interface{}) string {
 	if len(m) == 0 {
 		return "{}"
@@ -359,25 +319,19 @@ func formatInputMapCompact(m map[string]interface{}) string {
 	return "{" + strings.Join(pairs, ", ") + "}"
 }
 
-// formatMessageAsOneLine 将message对象（包含role和content）格式化为紧凑的一行
-// 格式：{role: "user", content: [...]}
 func formatMessageAsOneLine(m map[string]interface{}) string {
 	var parts []string
 
-	// 先输出role
 	if role, ok := m["role"]; ok {
 		roleJSON, _ := json.Marshal(role)
 		parts = append(parts, `"role": `+string(roleJSON))
 	}
 
-	// 再输出content（紧凑格式）
 	if content, ok := m["content"]; ok {
-		// 如果content是字符串，直接输出
 		if contentStr, isString := content.(string); isString {
 			contentJSON, _ := json.Marshal(contentStr)
 			parts = append(parts, `"content": `+string(contentJSON))
 		} else if contentArray, isArray := content.([]interface{}); isArray {
-			// content数组已经是紧凑格式，直接格式化
 			contentItems := make([]string, len(contentArray))
 			for i, item := range contentArray {
 				if itemMap, ok := item.(map[string]interface{}); ok {
@@ -394,7 +348,6 @@ func formatMessageAsOneLine(m map[string]interface{}) string {
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 
-// formatJSONWithCompactArrays 自定义JSON格式化,对content数组使用紧凑单行显示
 func formatJSONWithCompactArrays(data interface{}, indent string, depth int) string {
 	switch v := data.(type) {
 	case nil:
@@ -419,40 +372,30 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 			return "[]"
 		}
 
-		// 检查是否是已经紧凑化的content数组
 		isCompactContent := false
 		isInputArray := false
 		isToolsArray := false
 
 		if len(v) > 0 {
-			// 检查第一个元素判断数组类型
 			if firstItem, ok := v[0].(map[string]interface{}); ok {
 				if typeVal, ok := firstItem["type"].(string); ok {
-					// 如果第一个元素有type字段,且看起来是content项,使用紧凑格式
 					if typeVal == "text" || typeVal == "tool_use" || typeVal == "tool_result" || typeVal == "image" ||
 						typeVal == "input_text" || typeVal == "output_text" {
 						isCompactContent = true
 					}
-					// 检查是否是 Codex input 数组中的特殊类型对象
-					// 这些对象应该被单独压缩成一行
 					if typeVal == "reasoning" || typeVal == "function_call" || typeVal == "function_call_output" {
 						isCompactContent = true
 					}
 				}
-				// 检查是否是 input 数组（包含 message 对象，有 role 字段）
-				// 或者包含 Codex 特殊类型对象
 				if _, hasRole := firstItem["role"]; hasRole {
 					isInputArray = true
 				} else if typeVal, ok := firstItem["type"].(string); ok {
-					// 如果数组包含 reasoning/function_call 等类型，也当作 input 数组处理
 					if typeVal == "reasoning" || typeVal == "function_call" || typeVal == "function_call_output" {
 						isInputArray = true
 					}
 				}
 			} else if _, ok := v[0].(string); ok {
-				// 如果数组元素都是字符串,可能是tools数组（已简化为工具名）
 				isToolsArray = true
-				// 验证是否所有元素都是字符串
 				for _, item := range v {
 					if _, ok := item.(string); !ok {
 						isToolsArray = false
@@ -463,10 +406,8 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 		}
 
 		if isCompactContent {
-			// 紧凑单行显示 - 每个content项压缩为单行
 			items := make([]string, len(v))
 			for i, item := range v {
-				// 将单个content项格式化为单行JSON
 				if itemMap, ok := item.(map[string]interface{}); ok {
 					compactItem := formatMapAsOneLine(itemMap)
 					items[i] = compactItem
@@ -478,15 +419,12 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 		}
 
 		if isInputArray {
-			// input 数组（包含 message 对象和特殊类型对象）使用紧凑单行显示
 			items := make([]string, len(v))
 			for i, item := range v {
 				if itemMap, ok := item.(map[string]interface{}); ok {
-					// 检查是否是 message 对象（有 role 字段）
 					if _, hasRole := itemMap["role"]; hasRole {
 						items[i] = formatMessageAsOneLine(itemMap)
 					} else if typeVal, hasType := itemMap["type"].(string); hasType {
-						// 检查是否是特殊类型对象（reasoning, function_call 等）
 						if typeVal == "reasoning" || typeVal == "function_call" || typeVal == "function_call_output" {
 							items[i] = formatMapAsOneLine(itemMap)
 						} else {
@@ -503,17 +441,14 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 		}
 
 		if isToolsArray {
-			// tools数组使用紧凑的单行显示
 			items := make([]string, len(v))
 			for i, item := range v {
 				itemJSON, _ := json.Marshal(item)
 				items[i] = string(itemJSON)
 			}
-			// 始终使用单行显示所有工具
 			return "[" + strings.Join(items, ", ") + "]"
 		}
 
-		// 普通数组的多行显示
 		items := make([]string, len(v))
 		for i, item := range v {
 			items[i] = indent + "  " + formatJSONWithCompactArrays(item, indent+"  ", depth+1)
@@ -525,17 +460,13 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 			return "{}"
 		}
 
-		// 检查是否是message对象（包含role和content字段）
 		if _, hasRole := v["role"]; hasRole {
 			if _, hasContent := v["content"]; hasContent {
-				// 这是一个message对象，使用紧凑的单行显示
 				return formatMessageAsOneLine(v)
 			}
 		}
 
-		// 检查是否是包含 type 字段的特殊对象（reasoning, function_call, function_call_output 等）
 		if typeVal, hasType := v["type"].(string); hasType {
-			// 这些类型的对象使用紧凑的单行显示
 			if typeVal == "reasoning" || typeVal == "function_call" || typeVal == "function_call_output" ||
 				typeVal == "text" || typeVal == "tool_use" || typeVal == "tool_result" || typeVal == "image" ||
 				typeVal == "input_text" || typeVal == "output_text" {
@@ -543,7 +474,6 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 			}
 		}
 
-		// 对于普通map,使用多行显示
 		var keys []string
 		for k := range v {
 			keys = append(keys, k)
@@ -563,11 +493,9 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 	}
 }
 
-// FormatJSONBytesForLog 格式化JSON字节数组用于日志输出
 func FormatJSONBytesForLog(jsonData []byte, maxTextLength int) string {
 	var data interface{}
 	if err := json.Unmarshal(jsonData, &data); err != nil {
-		// 如果不是有效JSON,按字符串处理
 		str := string(jsonData)
 		if len(str) > 500 {
 			return str[:500] + "..."
@@ -578,7 +506,6 @@ func FormatJSONBytesForLog(jsonData []byte, maxTextLength int) string {
 	return FormatJSONForLog(data, maxTextLength)
 }
 
-// MaskSensitiveHeaders 脱敏敏感请求头
 func MaskSensitiveHeaders(headers map[string]string) map[string]string {
 	sensitiveKeys := map[string]bool{
 		"authorization":  true,
@@ -603,7 +530,6 @@ func MaskSensitiveHeaders(headers map[string]string) map[string]string {
 	return masked
 }
 
-// MaskAPIKey 掩码API密钥
 func MaskAPIKey(key string) string {
 	if key == "" {
 		return ""

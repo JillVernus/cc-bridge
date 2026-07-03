@@ -15,7 +15,6 @@ import (
 // CRUD operations for /v1/chat/completions channel management
 // ============================================================================
 
-// GetChatUpstreams 获取 Chat 渠道列表
 func GetChatUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		refreshConfigIfNewer(cfgManager)
@@ -66,7 +65,6 @@ func GetChatUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// AddChatUpstream 添加 Chat 渠道
 func AddChatUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -176,7 +174,6 @@ func AddChatUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// UpdateChatUpstream 更新 Chat 渠道
 func UpdateChatUpstream(cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		expectedRevision, ok := parseIfMatchExpectedRevision(c)
@@ -227,7 +224,6 @@ func UpdateChatUpstream(cfgManager *config.ConfigManager, channelScheduler *sche
 	}
 }
 
-// DeleteChatUpstream 删除 Chat 渠道
 func DeleteChatUpstream(cfgManager *config.ConfigManager, channelRateLimiter *middleware.ChannelRateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		expectedRevision, ok := parseIfMatchExpectedRevision(c)
@@ -270,7 +266,6 @@ func DeleteChatUpstream(cfgManager *config.ConfigManager, channelRateLimiter *mi
 	}
 }
 
-// AddChatApiKey 添加 Chat 渠道的 API 密钥
 func AddChatApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		indexStr := c.Param("id")
@@ -306,7 +301,6 @@ func AddChatApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// DeleteChatApiKeyByIndex 删除 Chat 渠道的 API 密钥（按索引）
 func DeleteChatApiKeyByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		indexStr := c.Param("id")
@@ -349,7 +343,6 @@ func DeleteChatApiKeyByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// SetChatChannelStatus 设置 Chat 渠道状态
 func SetChatChannelStatus(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		indexStr := c.Param("id")
@@ -385,7 +378,6 @@ func SetChatChannelStatus(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// ReorderChatChannels 重新排序 Chat 渠道
 func ReorderChatChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -409,12 +401,10 @@ func ReorderChatChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// GetChatChannelMetrics 获取 Chat 渠道指标
 func GetChatChannelMetrics(cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler) gin.HandlerFunc {
 	return getChannelMetricsByType(channelScheduler.GetChatMetricsManager(), cfgManager, metricsChannelTypeChat)
 }
 
-// SetChatLoadBalance 设置 Chat 负载均衡策略
 func SetChatLoadBalance(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {

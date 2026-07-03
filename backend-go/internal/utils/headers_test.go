@@ -98,7 +98,7 @@ func TestPrepareUpstreamHeaders(t *testing.T) {
 		shouldExist map[string]bool
 	}{
 		{
-			name: "移除代理相关头部",
+			name: "remove proxy-related headers",
 			headers: map[string]string{
 				"Content-Type":      "application/json",
 				"x-proxy-key":       "secret",
@@ -115,7 +115,7 @@ func TestPrepareUpstreamHeaders(t *testing.T) {
 			},
 		},
 		{
-			name: "保留其他头部",
+			name: "keep other headers",
 			headers: map[string]string{
 				"Content-Type":  "application/json",
 				"User-Agent":    "TestClient/1.0",
@@ -135,26 +135,21 @@ func TestPrepareUpstreamHeaders(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// 创建测试请求
 			req := httptest.NewRequest("POST", "/test", nil)
 			for k, v := range tt.headers {
 				req.Header.Set(k, v)
 			}
 
-			// 创建Gin上下文
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
 			c.Request = req
 
-			// 调用函数
 			result := PrepareUpstreamHeaders(c, tt.targetHost)
 
-			// 验证Host头部
 			if result.Get("Host") != tt.wantHost {
 				t.Errorf("Host = %v, want %v", result.Get("Host"), tt.wantHost)
 			}
 
-			// 验证头部是否存在
 			for header, shouldExist := range tt.shouldExist {
 				exists := result.Get(header) != ""
 				if exists != shouldExist {
@@ -173,19 +168,19 @@ func TestSetAuthenticationHeader(t *testing.T) {
 		wantAuthorization string
 	}{
 		{
-			name:              "Claude官方格式密钥",
+			name:              "official Claude-format key",
 			apiKey:            "sk-ant-api03-1234567890",
 			wantXApiKey:       "sk-ant-api03-1234567890",
 			wantAuthorization: "",
 		},
 		{
-			name:              "通用Bearer格式密钥",
+			name:              "generic Bearer-format key",
 			apiKey:            "sk-1234567890abcdef",
 			wantXApiKey:       "",
 			wantAuthorization: "Bearer sk-1234567890abcdef",
 		},
 		{
-			name:              "其他格式密钥",
+			name:              "other key format",
 			apiKey:            "custom-key-format",
 			wantXApiKey:       "",
 			wantAuthorization: "Bearer custom-key-format",
@@ -226,7 +221,6 @@ func TestSetGeminiAuthenticationHeader(t *testing.T) {
 		t.Errorf("x-goog-api-key = %v, want %v", got, apiKey)
 	}
 
-	// 验证其他认证头被删除
 	if headers.Get("authorization") != "" {
 		t.Errorf("authorization should be empty, got %v", headers.Get("authorization"))
 	}
@@ -244,35 +238,35 @@ func TestEnsureCompatibleUserAgent(t *testing.T) {
 		shouldBeChanged bool
 	}{
 		{
-			name:            "Claude服务 - 空User-Agent",
+			name:            "Claude service - empty User-Agent",
 			serviceType:     "claude",
 			initialUA:       "",
 			expectedUA:      "claude-cli/2.1.12 (external, cli)",
 			shouldBeChanged: true,
 		},
 		{
-			name:            "Claude服务 - 非Claude-CLI User-Agent",
+			name:            "Claude service - non-Claude-CLI User-Agent",
 			serviceType:     "claude",
 			initialUA:       "Mozilla/5.0",
 			expectedUA:      "claude-cli/2.1.12 (external, cli)",
 			shouldBeChanged: true,
 		},
 		{
-			name:            "Claude服务 - 已有Claude-CLI User-Agent",
+			name:            "Claude service - existing Claude-CLI User-Agent",
 			serviceType:     "claude",
 			initialUA:       "claude-cli/2.1.12 (external, cli)",
 			expectedUA:      "claude-cli/2.1.12 (external, cli)",
 			shouldBeChanged: false,
 		},
 		{
-			name:            "非Claude服务 - 保留原User-Agent",
+			name:            "non-Claude service - keep original User-Agent",
 			serviceType:     "openai",
 			initialUA:       "CustomClient/1.0",
 			expectedUA:      "CustomClient/1.0",
 			shouldBeChanged: false,
 		},
 		{
-			name:            "Gemini服务 - 保留原User-Agent",
+			name:            "Gemini service - keep original User-Agent",
 			serviceType:     "gemini",
 			initialUA:       "GeminiClient/2.0",
 			expectedUA:      "GeminiClient/2.0",

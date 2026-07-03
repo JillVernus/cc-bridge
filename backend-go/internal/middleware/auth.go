@@ -35,23 +35,19 @@ func secureCompare(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-// WebAuthMiddleware Web 访问控制中间件
 func WebAuthMiddleware(envCfg *config.EnvConfig, cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return WebAuthMiddlewareWithAPIKey(envCfg, cfgManager, nil)
 }
 
-// WebAuthMiddlewareWithAPIKey Web 访问控制中间件（支持 API Key 验证）
 func WebAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigManager, apiKeyManager *apikey.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 
-		// 公开端点直接放行
 		if path == envCfg.HealthCheckPath {
 			c.Next()
 			return
 		}
 
-		// 管理端点需要访问密钥（即使 Web UI 被禁用）
 		if envCfg.IsDevelopment() && path == "/admin/dev/info" {
 			if !validateAndSetContext(c, envCfg, apiKeyManager, true) {
 				return
@@ -68,19 +64,16 @@ func WebAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.Co
 			return
 		}
 
-		// 静态资源文件直接放行
 		if isStaticResource(path) {
 			c.Next()
 			return
 		}
 
-		// API 代理端点后续处理
 		if isProxyAPIPath(path) {
 			c.Next()
 			return
 		}
 
-		// 如果禁用了 Web UI，返回 404
 		if !envCfg.EnableWebUI {
 			c.JSON(404, gin.H{
 				"error":   "Web UI disabled",
@@ -90,13 +83,11 @@ func WebAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.Co
 			return
 		}
 
-		// SPA 页面路由直接交给前端处理，但需要排除 /api* 路径
 		if path == "/" || path == "/index.html" || (!strings.Contains(path, ".") && !strings.HasPrefix(path, "/api")) {
 			c.Next()
 			return
 		}
 
-		// 检查访问密钥（仅对管理 API 请求）
 		if strings.HasPrefix(path, "/api") {
 			// Special case: allow non-admin API keys with explicit endpoint permission.
 			if path == "/api/messages/channels/current" {
@@ -107,8 +98,6 @@ func WebAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.Co
 					return
 				}
 			} else {
-				// 🔒 安全修复: 其他管理 API 端点都需要 admin 权限
-				// 管理操作包括: 渠道配置、日志查看、定价设置、备份恢复等
 				if !validateAndSetContext(c, envCfg, apiKeyManager, true) {
 					return
 				}
@@ -132,7 +121,7 @@ func validateAndSetContext(c *gin.Context, envCfg *config.EnvConfig, apiKeyManag
 		if vk := apiKeyManager.Validate(providedKey); vk != nil {
 			// Check admin requirement
 			if requireAdmin && !vk.IsAdmin {
-				log.Printf("🔒 [权限不足] IP: %s | Path: %s | Time: %s | Key: %s",
+				log.Printf("🔒 [text] IP: %s | Path: %s | Time: %s | Key: %s",
 					clientIP, logPath, timestamp, vk.Name)
 				c.JSON(403, gin.H{
 					"error":   "Forbidden",
@@ -151,7 +140,7 @@ func validateAndSetContext(c *gin.Context, envCfg *config.EnvConfig, apiKeyManag
 			c.Set(ContextKeyValidatedKey, vk)
 
 			if envCfg.ShouldLog("info") {
-				log.Printf("✅ [认证成功] IP: %s | Path: %s | Time: %s | Key: %s",
+				log.Printf("✅ [text] IP: %s | Path: %s | Time: %s | Key: %s",
 					clientIP, logPath, timestamp, vk.Name)
 			}
 			return true
@@ -168,18 +157,18 @@ func validateAndSetContext(c *gin.Context, envCfg *config.EnvConfig, apiKeyManag
 		c.Set(ContextKeyValidatedKey, (*apikey.ValidatedKey)(nil))
 
 		if envCfg.ShouldLog("info") {
-			log.Printf("✅ [认证成功] IP: %s | Path: %s | Time: %s | Key: master",
+			log.Printf("✅ [text] IP: %s | Path: %s | Time: %s | Key: master",
 				clientIP, logPath, timestamp)
 		}
 		return true
 	}
 
 	// Authentication failed
-	reason := "密钥无效"
+	reason := "text"
 	if providedKey == "" {
-		reason = "密钥缺失"
+		reason = "text"
 	}
-	log.Printf("🔒 [认证失败] IP: %s | Path: %s | Time: %s | Reason: %s",
+	log.Printf("🔒 [authentication failed] IP: %s | Path: %s | Time: %s | Reason: %s",
 		clientIP, logPath, timestamp, reason)
 
 	c.JSON(401, gin.H{
@@ -190,7 +179,6 @@ func validateAndSetContext(c *gin.Context, envCfg *config.EnvConfig, apiKeyManag
 	return false
 }
 
-// isStaticResource 判断是否为静态资源
 func isStaticResource(path string) bool {
 	staticExtensions := []string{
 		"/assets/", ".css", ".js", ".ico", ".png", ".jpg",
@@ -206,9 +194,7 @@ func isStaticResource(path string) bool {
 	return false
 }
 
-// getAPIKey 获取 API 密钥
 func getAPIKey(c *gin.Context) string {
-	// 从 header 获取
 	if key := c.GetHeader("x-api-key"); key != "" {
 		return key
 	}
@@ -219,7 +205,6 @@ func getAPIKey(c *gin.Context) string {
 	}
 
 	if auth := c.GetHeader("Authorization"); auth != "" {
-		// 移除 Bearer 前缀
 		return strings.TrimPrefix(auth, "Bearer ")
 	}
 
@@ -235,12 +220,10 @@ func isProxyAPIPath(path string) bool {
 	return strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "/v1beta/") || strings.HasPrefix(path, "/v1alpha/")
 }
 
-// ProxyAuthMiddleware 代理访问控制中间件
 func ProxyAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 	return ProxyAuthMiddlewareWithAPIKey(envCfg, nil)
 }
 
-// ProxyAuthMiddlewareWithAPIKey 代理访问控制中间件（支持 API Key 验证）
 func ProxyAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, apiKeyManager *apikey.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		providedKey := getAPIKey(c)
@@ -273,7 +256,7 @@ func ProxyAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, apiKeyManager *apik
 		}
 
 		if envCfg.ShouldLog("warn") {
-			log.Printf("🔒 代理访问密钥验证失败 - IP: %s", c.ClientIP())
+			log.Printf("🔒 Invalid access key - IP: %s", c.ClientIP())
 		}
 
 		c.JSON(401, gin.H{
@@ -283,13 +266,11 @@ func ProxyAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, apiKeyManager *apik
 	}
 }
 
-// WebAuthMiddlewareWithAPIKeyAndFailureLimiter Web 访问控制中间件（支持认证失败限制）
 func WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg *config.EnvConfig, cfgManager *config.ConfigManager, apiKeyManager *apikey.Manager, failureLimiter *AuthFailureRateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 		clientIP := c.ClientIP()
 
-		// 检查 IP 是否被封禁
 		if failureLimiter != nil && failureLimiter.IsBlocked(clientIP) {
 			c.JSON(429, gin.H{
 				"error":   "Too Many Requests",
@@ -299,13 +280,11 @@ func WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg *config.EnvConfig, cfgM
 			return
 		}
 
-		// 公开端点直接放行
 		if path == envCfg.HealthCheckPath {
 			c.Next()
 			return
 		}
 
-		// 管理端点需要访问密钥（即使 Web UI 被禁用）
 		if envCfg.IsDevelopment() && path == "/admin/dev/info" {
 			if !validateAndSetContextWithFailureLimiter(c, envCfg, apiKeyManager, true, failureLimiter) {
 				return
@@ -322,19 +301,16 @@ func WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg *config.EnvConfig, cfgM
 			return
 		}
 
-		// 静态资源文件直接放行
 		if isStaticResource(path) {
 			c.Next()
 			return
 		}
 
-		// API 代理端点后续处理
 		if isProxyAPIPath(path) {
 			c.Next()
 			return
 		}
 
-		// 如果禁用了 Web UI，返回 404
 		if !envCfg.EnableWebUI {
 			c.JSON(404, gin.H{
 				"error":   "Web UI disabled",
@@ -344,13 +320,11 @@ func WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg *config.EnvConfig, cfgM
 			return
 		}
 
-		// SPA 页面路由直接交给前端处理，但需要排除 /api* 路径
 		if path == "/" || path == "/index.html" || (!strings.Contains(path, ".") && !strings.HasPrefix(path, "/api")) {
 			c.Next()
 			return
 		}
 
-		// 检查访问密钥（仅对管理 API 请求）
 		if strings.HasPrefix(path, "/api") {
 			// Special case: allow non-admin API keys with explicit endpoint permission.
 			if path == "/api/messages/channels/current" {
@@ -361,8 +335,6 @@ func WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg *config.EnvConfig, cfgM
 					return
 				}
 			} else {
-				// 🔒 安全修复: 其他管理 API 端点都需要 admin 权限
-				// 管理操作包括: 渠道配置、日志查看、定价设置、备份恢复等
 				if !validateAndSetContextWithFailureLimiter(c, envCfg, apiKeyManager, true, failureLimiter) {
 					return
 				}
@@ -373,7 +345,6 @@ func WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg *config.EnvConfig, cfgM
 	}
 }
 
-// validateAndSetContextWithFailureLimiter 验证 API 密钥并记录失败（支持暴力破解防护）
 func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvConfig, apiKeyManager *apikey.Manager, requireAdmin bool, failureLimiter *AuthFailureRateLimiter) bool {
 	providedKey := getAPIKey(c)
 	clientIP := c.ClientIP()
@@ -385,7 +356,7 @@ func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvC
 		if vk := apiKeyManager.Validate(providedKey); vk != nil {
 			// Check admin requirement
 			if requireAdmin && !vk.IsAdmin {
-				log.Printf("🔒 [权限不足] IP: %s | Path: %s | Time: %s | Key: %s",
+				log.Printf("🔒 [text] IP: %s | Path: %s | Time: %s | Key: %s",
 					clientIP, logPath, timestamp, vk.Name)
 				c.JSON(403, gin.H{
 					"error":   "Forbidden",
@@ -395,7 +366,6 @@ func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvC
 				return false
 			}
 
-			// 认证成功，清除失败记录
 			if failureLimiter != nil {
 				failureLimiter.ClearFailures(clientIP)
 			}
@@ -409,7 +379,7 @@ func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvC
 			c.Set(ContextKeyValidatedKey, vk)
 
 			if envCfg.ShouldLog("info") {
-				log.Printf("✅ [认证成功] IP: %s | Path: %s | Time: %s | Key: %s",
+				log.Printf("✅ [text] IP: %s | Path: %s | Time: %s | Key: %s",
 					clientIP, logPath, timestamp, vk.Name)
 			}
 			return true
@@ -418,7 +388,6 @@ func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvC
 
 	// Fallback to bootstrap admin key (PROXY_ACCESS_KEY)
 	if secureCompare(providedKey, envCfg.ProxyAccessKey) {
-		// 认证成功，清除失败记录
 		if failureLimiter != nil {
 			failureLimiter.ClearFailures(clientIP)
 		}
@@ -432,22 +401,21 @@ func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvC
 		c.Set(ContextKeyValidatedKey, (*apikey.ValidatedKey)(nil))
 
 		if envCfg.ShouldLog("info") {
-			log.Printf("✅ [认证成功] IP: %s | Path: %s | Time: %s | Key: master",
+			log.Printf("✅ [text] IP: %s | Path: %s | Time: %s | Key: master",
 				clientIP, logPath, timestamp)
 		}
 		return true
 	}
 
-	// 认证失败，记录失败次数
 	if failureLimiter != nil {
 		failureLimiter.RecordFailure(clientIP)
 	}
 
-	reason := "密钥无效"
+	reason := "text"
 	if providedKey == "" {
-		reason = "密钥缺失"
+		reason = "text"
 	}
-	log.Printf("🔒 [认证失败] IP: %s | Path: %s | Time: %s | Reason: %s",
+	log.Printf("🔒 [authentication failed] IP: %s | Path: %s | Time: %s | Reason: %s",
 		clientIP, logPath, timestamp, reason)
 
 	c.JSON(401, gin.H{

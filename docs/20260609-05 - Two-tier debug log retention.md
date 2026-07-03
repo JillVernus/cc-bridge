@@ -63,7 +63,7 @@ This preserves diagnostic value while reducing storage and sensitive data exposu
    - Shows "Body expired (retention policy)" message when body is null but headers exist
    - Preserves existing v-if logic to conditionally render bodies
 
-4. **Localization** (`locales/en.ts`, `locales/zh-CN.ts`):
+4. **Localization** (`locales/en.ts`, `locales/en.ts`):
    - Added `fullRetentionHours`, `fullRetentionDescription`, `headerRetentionHours`, `headerRetentionDescription`
    - Added `debugModal.bodyExpired` for expired body indicator
 

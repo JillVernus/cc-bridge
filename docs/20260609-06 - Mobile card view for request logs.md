@@ -76,7 +76,7 @@ Add a mobile card view that automatically activates on small screens (≤768px):
 - ✅ Correct field names: `inputTokens`, `outputTokens`, `clientId`, `offset`
 - ✅ Functions exist: `formatTimingMetric`, `formatNumber`, `formatPriceDetailed`, `openDebugModal`
 - ✅ Frontend builds successfully
-- ✅ Translations added for English and Chinese
+- ✅ Translations added for English and non-English
 - ⏳ Visual testing on iOS Safari needed (requires actual device)
 
 ## Commits

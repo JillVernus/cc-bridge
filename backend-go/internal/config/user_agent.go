@@ -282,6 +282,6 @@ func (cm *ConfigManager) resolveResponsesUserAgentLocked(incoming string) string
 
 func (cm *ConfigManager) saveUserAgentLocked() {
 	if err := cm.saveConfigLocked(cm.config); err != nil {
-		log.Printf("⚠️ 保存 User-Agent 配置失败: %v", err)
+		log.Printf("⚠️ text User-Agent text: %v", err)
 	}
 }

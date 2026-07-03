@@ -280,7 +280,7 @@ func (m *UsageManager) ResetUsage(channelIndex int) error {
 		LastResetAt: time.Now(),
 	}
 
-	log.Printf("🔄 Messages 渠道 [%d] 配额已重置", channelIndex)
+	log.Printf("🔄 Messages channel [%d] text", channelIndex)
 	return m.save()
 }
 
@@ -295,7 +295,7 @@ func (m *UsageManager) ResetResponsesUsage(channelIndex int) error {
 		LastResetAt: time.Now(),
 	}
 
-	log.Printf("🔄 Responses 渠道 [%d] 配额已重置", channelIndex)
+	log.Printf("🔄 Responses channel [%d] text", channelIndex)
 	return m.save()
 }
 
@@ -310,7 +310,7 @@ func (m *UsageManager) ResetGeminiUsage(channelIndex int) error {
 		LastResetAt: time.Now(),
 	}
 
-	log.Printf("🔄 Gemini 渠道 [%d] 配额已重置", channelIndex)
+	log.Printf("🔄 Gemini channel [%d] text", channelIndex)
 	return m.save()
 }
 
@@ -617,9 +617,9 @@ func (m *UsageManager) checkAndAutoReset() {
 
 		if shouldReset {
 			if err := m.ResetUsage(i); err != nil {
-				log.Printf("⚠️ 自动重置 Messages 渠道 [%d] 配额失败: %v", i, err)
+				log.Printf("⚠️ text Messages channel [%d] text: %v", i, err)
 			} else {
-				log.Printf("⏰ Messages 渠道 [%d] %s 配额已自动重置 (模式: %s)", i, upstream.Name, upstream.QuotaResetMode)
+				log.Printf("⏰ Messages channel [%d] %s text (text: %s)", i, upstream.Name, upstream.QuotaResetMode)
 			}
 		}
 	}
@@ -650,9 +650,9 @@ func (m *UsageManager) checkAndAutoReset() {
 
 		if shouldReset {
 			if err := m.ResetResponsesUsage(i); err != nil {
-				log.Printf("⚠️ 自动重置 Responses 渠道 [%d] 配额失败: %v", i, err)
+				log.Printf("⚠️ text Responses channel [%d] text: %v", i, err)
 			} else {
-				log.Printf("⏰ Responses 渠道 [%d] %s 配额已自动重置 (模式: %s)", i, upstream.Name, upstream.QuotaResetMode)
+				log.Printf("⏰ Responses channel [%d] %s text (text: %s)", i, upstream.Name, upstream.QuotaResetMode)
 			}
 		}
 	}
@@ -681,9 +681,9 @@ func (m *UsageManager) checkAndAutoReset() {
 
 		if shouldReset {
 			if err := m.ResetGeminiUsage(i); err != nil {
-				log.Printf("⚠️ 自动重置 Gemini 渠道 [%d] 配额失败: %v", i, err)
+				log.Printf("⚠️ text Gemini channel [%d] text: %v", i, err)
 			} else {
-				log.Printf("⏰ Gemini 渠道 [%d] %s 配额已自动重置 (模式: %s)", i, upstream.Name, upstream.QuotaResetMode)
+				log.Printf("⏰ Gemini channel [%d] %s text (text: %s)", i, upstream.Name, upstream.QuotaResetMode)
 			}
 		}
 	}

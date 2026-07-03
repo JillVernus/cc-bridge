@@ -29,7 +29,7 @@ Create a new `model-aliases.json` config with manager, API endpoints, and fronte
 | `frontend/src/components/ModelAliasSettings.vue` | **Create** - Settings dialog |
 | `frontend/src/components/AddChannelModal.vue` | **Modify** - Fetch from config |
 | `frontend/src/locales/en.ts` | **Modify** - Add i18n strings |
-| `frontend/src/locales/zh-CN.ts` | **Modify** - Add i18n strings |
+| `frontend/src/locales/en.ts` | **Modify** - Add i18n strings |
 | `frontend/src/App.vue` | **Modify** - Add settings button/dialog |
 
 ### Config
@@ -103,7 +103,7 @@ Modify `frontend/src/components/AddChannelModal.vue`:
 - Fallback to defaults if fetch fails
 
 ### Step 8: Frontend - Add i18n Strings
-Add to both `en.ts` and `zh-CN.ts`:
+Add to both `en.ts` and `en.ts`:
 ```typescript
 modelAliases: {
   title: 'Model Aliases',

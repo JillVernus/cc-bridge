@@ -7,17 +7,17 @@ func TestIsTruncationPattern(t *testing.T) {
 		tokens int
 		want   bool
 	}{
-		{516, true},   // n=1, the common Codex cap
-		{1034, true},  // n=2
-		{1552, true},  // n=3
-		{2070, true},  // n=4
-		{2588, true},  // n=5
-		{3106, true},  // n=6
-		{3624, true},  // n=7
-		{500, false},  // natural finish
+		{516, true},  // n=1, the common Codex cap
+		{1034, true}, // n=2
+		{1552, true}, // n=3
+		{2070, true}, // n=4
+		{2588, true}, // n=5
+		{3106, true}, // n=6
+		{3624, true}, // n=7
+		{500, false}, // natural finish
 		{520, false},
 		{1000, false},
-		{515, false},  // just below first trigger
+		{515, false}, // just below first trigger
 		{0, false},
 		{-1, false},
 	}

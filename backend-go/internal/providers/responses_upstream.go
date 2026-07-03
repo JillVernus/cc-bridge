@@ -17,8 +17,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// ResponsesUpstreamProvider 将 Claude Messages 请求转换为 Responses API 格式
-// 用于 /v1/messages 端点转发到 Responses API 上游
 type ResponsesUpstreamProvider struct{}
 
 // responsesOptionalFields captures optional/raw request shapes that are needed by
@@ -33,9 +31,7 @@ type responsesOptionalFields struct {
 	HasSpeed      bool
 }
 
-// ConvertToProviderRequest 将 Claude Messages 请求转换为 Responses API 格式
 func (p *ResponsesUpstreamProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	// 读取原始请求体
 	originalBodyBytes, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read request body: %w", err)
@@ -47,13 +43,11 @@ func (p *ResponsesUpstreamProvider) ConvertToProviderRequest(c *gin.Context, ups
 		return nil, originalBodyBytes, fmt.Errorf("failed to parse Claude request: %w", err)
 	}
 
-	// 同步保留原始 map 形态，供可选字段/tool shape 提取（不影响现有兼容行为）
 	var rawRequest map[string]interface{}
 	if len(originalBodyBytes) > 0 {
 		_ = json.Unmarshal(originalBodyBytes, &rawRequest)
 	}
 
-	// 转换为 Responses API 格式
 	responsesReq := p.convertToResponsesRequest(&claudeReq, upstream, rawRequest)
 	if promptCacheKey := extractPromptCacheKeyForResponsesBridge(c, rawRequest); promptCacheKey != "" {
 		if existing, _ := responsesReq["prompt_cache_key"].(string); strings.TrimSpace(existing) == "" {
@@ -66,7 +60,6 @@ func (p *ResponsesUpstreamProvider) ConvertToProviderRequest(c *gin.Context, ups
 		return nil, originalBodyBytes, fmt.Errorf("failed to marshal Responses request body: %w", err)
 	}
 
-	// 构建目标 URL
 	targetURL := p.buildTargetURL(upstream)
 
 	req, err := http.NewRequest("POST", targetURL, bytes.NewReader(reqBodyBytes))
@@ -74,7 +67,6 @@ func (p *ResponsesUpstreamProvider) ConvertToProviderRequest(c *gin.Context, ups
 		return nil, originalBodyBytes, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	// 设置请求头
 	req.Header = utils.PrepareUpstreamHeaders(c, req.URL.Host)
 	utils.SetAuthenticationHeader(req.Header, apiKey)
 	req.Header.Set("Content-Type", "application/json")
@@ -136,7 +128,6 @@ func extractSessionIDFromCompoundUserID(compoundUserID string) string {
 	return sessionID
 }
 
-// convertToResponsesRequest 将 Claude 请求转换为 Responses 请求
 func (p *ResponsesUpstreamProvider) convertToResponsesRequest(
 	claudeReq *types.ClaudeRequest,
 	upstream *config.UpstreamConfig,
@@ -155,7 +146,6 @@ func (p *ResponsesUpstreamProvider) convertToResponsesRequest(
 		"stream": claudeReq.Stream,
 	}
 
-	// 转换 system 为 instructions
 	if claudeReq.System != nil {
 		systemText := extractSystemText(claudeReq.System)
 		if systemText != "" {
@@ -163,11 +153,9 @@ func (p *ResponsesUpstreamProvider) convertToResponsesRequest(
 		}
 	}
 
-	// 转换 messages 为 input
 	input := p.convertMessagesToInput(claudeReq.Messages)
 	req["input"] = input
 
-	// 复制其他参数
 	if claudeReq.MaxTokens > 0 {
 		req["max_output_tokens"] = claudeReq.MaxTokens
 	}
@@ -189,7 +177,6 @@ func (p *ResponsesUpstreamProvider) convertToResponsesRequest(
 		req["service_tier"] = serviceTier
 	}
 
-	// 转换 tools
 	convertedTools := []map[string]interface{}{}
 	if len(claudeReq.Tools) > 0 {
 		convertedTools = p.convertTools(claudeReq.Tools, optionalFields.RawTools)
@@ -362,7 +349,6 @@ func formatResponsesDisplayModel(model string, reasoningEffort string) string {
 	return fmt.Sprintf("%s (%s)", baseModel, effort)
 }
 
-// convertMessagesToInput 将 Claude messages 转换为 Responses input
 func (p *ResponsesUpstreamProvider) convertMessagesToInput(messages []types.ClaudeMessage) []map[string]interface{} {
 	input := []map[string]interface{}{}
 
@@ -376,10 +362,7 @@ func (p *ResponsesUpstreamProvider) convertMessagesToInput(messages []types.Clau
 	return input
 }
 
-// convertMessageToInputItems 将单个 Claude message 转换为一个或多个 Responses input items
-// 规则：文本块按原顺序聚合；遇到 tool_use/tool_result 先 flush 文本，再追加工具项。
 func (p *ResponsesUpstreamProvider) convertMessageToInputItems(msg types.ClaudeMessage) []map[string]interface{} {
-	// 处理字符串内容
 	if str, ok := msg.Content.(string); ok {
 		return []map[string]interface{}{{
 			"type":    "message",
@@ -388,7 +371,6 @@ func (p *ResponsesUpstreamProvider) convertMessageToInputItems(msg types.ClaudeM
 		}}
 	}
 
-	// 处理内容数组
 	contents, ok := msg.Content.([]interface{})
 	if !ok {
 		return nil
@@ -428,7 +410,6 @@ func (p *ResponsesUpstreamProvider) convertMessageToInputItems(msg types.ClaudeM
 			name, _ := content["name"].(string)
 			input := content["input"]
 
-			// 将 input 序列化为 JSON 字符串
 			inputJSON, _ := json.Marshal(input)
 
 			items = append(items, map[string]interface{}{
@@ -475,11 +456,9 @@ func (p *ResponsesUpstreamProvider) convertMessageToInputItems(msg types.ClaudeM
 	return items
 }
 
-// convertTools 将 Claude tools 转换为 Responses tools
 func (p *ResponsesUpstreamProvider) convertTools(claudeTools []types.ClaudeTool, rawTools []map[string]interface{}) []map[string]interface{} {
 	tools := []map[string]interface{}{}
 
-	// 优先使用 raw tools：可保留 struct 无法表达的内置工具形态
 	if len(rawTools) > 0 {
 		for _, rawTool := range rawTools {
 			converted, ok := p.convertRawTool(rawTool)
@@ -735,11 +714,9 @@ func convertResponsesUsageToClaudeUsage(usageMap map[string]interface{}) *types.
 	return usage
 }
 
-// buildTargetURL 构建目标 URL
 func (p *ResponsesUpstreamProvider) buildTargetURL(upstream *config.UpstreamConfig) string {
 	baseURL := strings.TrimSuffix(upstream.BaseURL, "/")
 
-	// 检测 baseURL 是否以版本号结尾
 	versionPattern := regexp.MustCompile(`/v\d+[a-z]*$`)
 	hasVersionSuffix := versionPattern.MatchString(baseURL)
 
@@ -749,7 +726,6 @@ func (p *ResponsesUpstreamProvider) buildTargetURL(upstream *config.UpstreamConf
 	return baseURL + "/v1/responses"
 }
 
-// ConvertToClaudeResponse 将 Responses 响应转换为 Claude 响应
 func (p *ResponsesUpstreamProvider) ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error) {
 	var responsesResp map[string]interface{}
 	if err := json.Unmarshal(providerResp.Body, &responsesResp); err != nil {
@@ -763,7 +739,6 @@ func (p *ResponsesUpstreamProvider) ConvertToClaudeResponse(providerResp *types.
 		Content: []types.ClaudeContent{},
 	}
 
-	// 转换 output 为 content
 	if output, ok := responsesResp["output"].([]interface{}); ok {
 		for _, item := range output {
 			itemMap, ok := item.(map[string]interface{})
@@ -775,7 +750,6 @@ func (p *ResponsesUpstreamProvider) ConvertToClaudeResponse(providerResp *types.
 
 			switch itemType {
 			case "message":
-				// 提取 content
 				if content, ok := itemMap["content"].([]interface{}); ok {
 					for _, c := range content {
 						if cMap, ok := c.(map[string]interface{}); ok {
@@ -824,10 +798,8 @@ func (p *ResponsesUpstreamProvider) ConvertToClaudeResponse(providerResp *types.
 		}
 	}
 
-	// 设置 stop_reason
 	if status, ok := responsesResp["status"].(string); ok {
 		if status == "completed" {
-			// 检查是否有 tool_use
 			hasToolUse := false
 			for _, c := range claudeResp.Content {
 				if c.Type == "tool_use" {
@@ -843,7 +815,6 @@ func (p *ResponsesUpstreamProvider) ConvertToClaudeResponse(providerResp *types.
 		}
 	}
 
-	// 转换 usage
 	if usageMap, ok := responsesResp["usage"].(map[string]interface{}); ok {
 		if usage := convertResponsesUsageToClaudeUsage(usageMap); usage != nil {
 			claudeResp.Usage = usage
@@ -853,7 +824,6 @@ func (p *ResponsesUpstreamProvider) ConvertToClaudeResponse(providerResp *types.
 	return claudeResp, nil
 }
 
-// HandleStreamResponse 处理流式响应
 func (p *ResponsesUpstreamProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string, <-chan error, error) {
 	eventChan := make(chan string, 100)
 	errChan := make(chan error, 1)
@@ -1179,7 +1149,6 @@ func (p *ResponsesUpstreamProvider) HandleStreamResponse(body io.ReadCloser) (<-
 				continue
 			}
 
-			// 处理 Responses API 流式事件
 			eventType, _ := chunk["type"].(string)
 
 			switch eventType {
@@ -1194,7 +1163,6 @@ func (p *ResponsesUpstreamProvider) HandleStreamResponse(body io.ReadCloser) (<-
 				}
 
 			case "response.output_text.delta":
-				// 文本增量
 				if delta, ok := chunk["delta"].(string); ok {
 					if model := extractEventModel(chunk); model != "" {
 						messageModel = model
@@ -1204,7 +1172,6 @@ func (p *ResponsesUpstreamProvider) HandleStreamResponse(body io.ReadCloser) (<-
 					}
 					emitMessageStart()
 					if !textBlockStarted {
-						// 发送 content_block_start
 						textBlockIndex = nextBlockIndex
 						nextBlockIndex++
 						startEvent := map[string]interface{}{
@@ -1219,7 +1186,6 @@ func (p *ResponsesUpstreamProvider) HandleStreamResponse(body io.ReadCloser) (<-
 						textBlockStarted = true
 					}
 
-					// 发送 content_block_delta
 					deltaEvent := map[string]interface{}{
 						"type":  "content_block_delta",
 						"index": textBlockIndex,

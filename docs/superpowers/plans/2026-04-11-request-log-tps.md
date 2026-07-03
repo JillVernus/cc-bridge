@@ -54,7 +54,7 @@ git commit -m "feat: add request log tps helper"
 **Files:**
 - Modify: `frontend/src/components/RequestLogTable.vue`
 - Modify: `frontend/src/locales/en.ts`
-- Modify: `frontend/src/locales/zh-CN.ts`
+- Modify: `frontend/src/locales/en.ts`
 
 - [ ] **Step 1: Write the failing integration expectation**
 
@@ -81,7 +81,7 @@ Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add frontend/src/components/RequestLogTable.vue frontend/src/locales/en.ts frontend/src/locales/zh-CN.ts
+git add frontend/src/components/RequestLogTable.vue frontend/src/locales/en.ts frontend/src/locales/en.ts
 git commit -m "feat: show request log tps in table"
 ```
 

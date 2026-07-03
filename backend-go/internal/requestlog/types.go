@@ -50,10 +50,10 @@ type RequestLog struct {
 	FirstTokenDurationMs     int64      `json:"firstTokenDurationMs"`
 	CompleteTime             time.Time  `json:"completeTime"`
 	DurationMs               int64      `json:"durationMs"`
-	Type                     string     `json:"type"`                      // claude, openai, gemini (service type)
-	ProviderName             string     `json:"providerName"`              // actual provider/channel name
-	Model                    string     `json:"model"`                     // 请求的模型名称
-	ResponseModel            string     `json:"responseModel"`             // 响应中的模型名称（可能与请求不同）
+	Type                     string     `json:"type"`         // claude, openai, gemini (service type)
+	ProviderName             string     `json:"providerName"` // actual provider/channel name
+	Model                    string     `json:"model"`
+	ResponseModel            string     `json:"responseModel"`
 	ReasoningEffort          string     `json:"reasoningEffort,omitempty"` // Codex reasoning effort (low/medium/high/xhigh)
 	ServiceTier              string     `json:"serviceTier,omitempty"`     // Codex service tier (e.g. "priority" for fast mode)
 	ServiceTierOverridden    bool       `json:"serviceTierOverridden,omitempty"`
@@ -65,29 +65,27 @@ type RequestLog struct {
 	CacheReadInputTokens     int        `json:"cacheReadInputTokens"`
 	TotalTokens              int        `json:"totalTokens"`
 	Price                    float64    `json:"price"`
-	// 成本明细
-	InputCost           float64 `json:"inputCost"`
-	OutputCost          float64 `json:"outputCost"`
-	CacheCreationCost   float64 `json:"cacheCreationCost"`
-	CacheReadCost       float64 `json:"cacheReadCost"`
-	PricedByTargetModel bool    `json:"pricedByTargetModel,omitempty"` // True when cost was calculated using the target (redirected) model's pricing
-	// 其他字段
-	HTTPStatus    int       `json:"httpStatus"`
-	Stream        bool      `json:"stream"`
-	Transport     string    `json:"transport,omitempty"` // http, sse, ws
-	ChannelID     int       `json:"channelId"`
-	ChannelUID    string    `json:"channelUid,omitempty"`
-	ChannelName   string    `json:"channelName"`
-	Endpoint      string    `json:"endpoint"`            // /v1/messages or /v1/responses
-	Domain        string    `json:"domain,omitempty"`    // Request domain (forward-proxy intercepted host)
-	ClientID      string    `json:"clientId,omitempty"`  // Client/machine identifier
-	SessionID     string    `json:"sessionId,omitempty"` // Claude Code conversation session ID
-	APIKeyID      *int64    `json:"apiKeyId"`            // API key ID for tracking (nil = not set, 0 = master key)
-	Error         string    `json:"error,omitempty"`
-	UpstreamError string    `json:"upstreamError,omitempty"` // 上游服务原始错误信息
-	FailoverInfo  string    `json:"failoverInfo,omitempty"`  // Failover handling info: "429:QUOTA_EXHAUSTED > suspended > Failover to channel 2"
-	HasDebugData  bool      `json:"hasDebugData"`            // Whether debug data (headers/body) is available
-	CreatedAt     time.Time `json:"createdAt"`
+	InputCost                float64    `json:"inputCost"`
+	OutputCost               float64    `json:"outputCost"`
+	CacheCreationCost        float64    `json:"cacheCreationCost"`
+	CacheReadCost            float64    `json:"cacheReadCost"`
+	PricedByTargetModel      bool       `json:"pricedByTargetModel,omitempty"` // True when cost was calculated using the target (redirected) model's pricing
+	HTTPStatus               int        `json:"httpStatus"`
+	Stream                   bool       `json:"stream"`
+	Transport                string     `json:"transport,omitempty"` // http, sse, ws
+	ChannelID                int        `json:"channelId"`
+	ChannelUID               string     `json:"channelUid,omitempty"`
+	ChannelName              string     `json:"channelName"`
+	Endpoint                 string     `json:"endpoint"`            // /v1/messages or /v1/responses
+	Domain                   string     `json:"domain,omitempty"`    // Request domain (forward-proxy intercepted host)
+	ClientID                 string     `json:"clientId,omitempty"`  // Client/machine identifier
+	SessionID                string     `json:"sessionId,omitempty"` // Claude Code conversation session ID
+	APIKeyID                 *int64     `json:"apiKeyId"`            // API key ID for tracking (nil = not set, 0 = master key)
+	Error                    string     `json:"error,omitempty"`
+	UpstreamError            string     `json:"upstreamError,omitempty"`
+	FailoverInfo             string     `json:"failoverInfo,omitempty"` // Failover handling info: "429:QUOTA_EXHAUSTED > suspended > Failover to channel 2"
+	HasDebugData             bool       `json:"hasDebugData"`           // Whether debug data (headers/body) is available
+	CreatedAt                time.Time  `json:"createdAt"`
 }
 
 // UsageData represents normalized usage data across all providers

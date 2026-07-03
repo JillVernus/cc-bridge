@@ -2,22 +2,21 @@ package handlers
 
 import (
 	"fmt"
-	"net/http" // 新增
+	"net/http"
 	"strconv"
 	"strings"
-	"sync" // 新增
-	"time" // 新增
+	"sync"
+	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/auth/codex"
 	"github.com/JillVernus/cc-bridge/internal/config"
-	"github.com/JillVernus/cc-bridge/internal/httpclient" // 新增
+	"github.com/JillVernus/cc-bridge/internal/httpclient"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/quota"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/gin-gonic/gin"
 )
 
-// maskAPIKeys 掩码 API 密钥列表（使用 proxy.go 中的 maskAPIKey）
 func maskAPIKeys(keys []string) []string {
 	masked := make([]string, len(keys))
 	for i, key := range keys {
@@ -379,17 +378,14 @@ func applyResponsesImportToMessagesUpdate(
 	return nil
 }
 
-// GetUpstreams 获取上游列表 (兼容前端 channels 字段名)
 func GetUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		refreshConfigIfNewer(cfgManager)
 		cfg, revision := cfgManager.GetConfigWithRevision()
 		writeConfigRevisionETag(c, revision)
 
-		// 为每个upstream添加index字段
 		upstreams := make([]gin.H, len(cfg.Upstream))
 		for i, up := range cfg.Upstream {
-			// 获取带默认值的 status 和 priority
 			status := config.GetChannelStatus(&up)
 			priority := config.GetChannelPriority(&up, i)
 
@@ -438,7 +434,6 @@ func GetUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// AddUpstream 添加上游
 func AddUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req addUpstreamRequest
@@ -479,18 +474,15 @@ func AddUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		writeConfigRevisionETag(c, revision)
 		identity := findChannelIdentityByIDOrName(cfg.Upstream, upstream.ID, upstream.Name)
 
-		// 🔒 安全修复: 不返回 upstream 数据，防止 API 密钥泄露
 		c.JSON(200, gin.H{
 			"success": true,
-			"message": "上游已添加",
+			"message": "Upstream added",
 			"id":      identity["id"],
 			"index":   identity["index"],
 		})
 	}
 }
 
-// UpdateUpstream 更新上游
-// sch 用于在单 key 更换时重置熔断状态
 func UpdateUpstream(cfgManager *config.ConfigManager, sch *scheduler.ChannelScheduler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		expectedRevision, ok := parseIfMatchExpectedRevision(c)
@@ -532,7 +524,6 @@ func UpdateUpstream(cfgManager *config.ConfigManager, sch *scheduler.ChannelSche
 			return
 		}
 
-		// 单 key 更换时重置熔断状态
 		if shouldResetMetrics && sch != nil {
 			sch.ResetChannelMetrics(id, false)
 		}
@@ -544,17 +535,15 @@ func UpdateUpstream(cfgManager *config.ConfigManager, sch *scheduler.ChannelSche
 		writeConfigRevisionETag(c, revision)
 		identity := channelIdentity(cfg.Upstream, id)
 
-		// 🔒 安全修复: 不返回 upstream 数据，防止 API 密钥泄露
 		c.JSON(200, gin.H{
 			"success": true,
-			"message": "上游已更新",
+			"message": "Upstream updated",
 			"id":      identity["id"],
 			"index":   identity["index"],
 		})
 	}
 }
 
-// DeleteUpstream 删除上游
 func DeleteUpstream(cfgManager *config.ConfigManager, channelRateLimiter *middleware.ChannelRateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		expectedRevision, ok := parseIfMatchExpectedRevision(c)
@@ -589,19 +578,17 @@ func DeleteUpstream(cfgManager *config.ConfigManager, channelRateLimiter *middle
 			channelRateLimiter.ClearChannel(id)
 		}
 
-		// 🔒 安全修复: 只返回身份元数据，防止 API 密钥泄露
 		_, revision := cfgManager.GetConfigWithRevision()
 		writeConfigRevisionETag(c, revision)
 		c.JSON(200, gin.H{
 			"success": true,
-			"message": "上游已删除",
+			"message": "Upstream deleted",
 			"id":      removed.ID,
 			"index":   id,
 		})
 	}
 }
 
-// AddApiKey 添加 API 密钥
 func AddApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		idStr := c.Param("id")
@@ -633,13 +620,12 @@ func AddApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "API密钥已添加",
+			"message": "API key added",
 			"success": true,
 		})
 	}
 }
 
-// DeleteApiKey 删除 API 密钥 (支持URL路径参数)
 // Deprecated: Use DeleteApiKeyByIndex instead to avoid exposing keys in URLs
 func DeleteApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -650,7 +636,6 @@ func DeleteApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 
-		// 从URL路径参数获取apiKey
 		apiKey := c.Param("apiKey")
 		if apiKey == "" {
 			c.JSON(400, gin.H{"error": "API key is required"})
@@ -671,12 +656,11 @@ func DeleteApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "API密钥已删除",
+			"message": "API key deleted",
 		})
 	}
 }
 
-// DeleteApiKeyByIndex 通过索引删除 API 密钥（安全：不在URL中暴露密钥）
 func DeleteApiKeyByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelID, err := strconv.Atoi(c.Param("id"))
@@ -704,11 +688,10 @@ func DeleteApiKeyByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 
-		c.JSON(200, gin.H{"message": "API密钥已删除", "success": true})
+		c.JSON(200, gin.H{"message": "API key deleted", "success": true})
 	}
 }
 
-// MoveApiKeyToTopByIndex 通过索引将 API 密钥移到最前面（安全：不在URL中暴露密钥）
 func MoveApiKeyToTopByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelID, err := strconv.Atoi(c.Param("id"))
@@ -736,11 +719,10 @@ func MoveApiKeyToTopByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 
-		c.JSON(200, gin.H{"message": "API密钥已置顶", "success": true})
+		c.JSON(200, gin.H{"message": "API key moved to top", "success": true})
 	}
 }
 
-// MoveApiKeyToBottomByIndex 通过索引将 API 密钥移到最后面（安全：不在URL中暴露密钥）
 func MoveApiKeyToBottomByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelID, err := strconv.Atoi(c.Param("id"))
@@ -768,11 +750,10 @@ func MoveApiKeyToBottomByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc
 			return
 		}
 
-		c.JSON(200, gin.H{"message": "API密钥已置底", "success": true})
+		c.JSON(200, gin.H{"message": "API key moved to bottom", "success": true})
 	}
 }
 
-// DeleteResponsesApiKeyByIndex 通过索引删除 Responses 渠道 API 密钥（安全：不在URL中暴露密钥）
 func DeleteResponsesApiKeyByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelID, err := strconv.Atoi(c.Param("id"))
@@ -800,11 +781,10 @@ func DeleteResponsesApiKeyByIndex(cfgManager *config.ConfigManager) gin.HandlerF
 			return
 		}
 
-		c.JSON(200, gin.H{"message": "API密钥已删除", "success": true})
+		c.JSON(200, gin.H{"message": "API key deleted", "success": true})
 	}
 }
 
-// MoveResponsesApiKeyToTopByIndex 通过索引将 Responses 渠道 API 密钥移到最前面
 func MoveResponsesApiKeyToTopByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelID, err := strconv.Atoi(c.Param("id"))
@@ -832,11 +812,10 @@ func MoveResponsesApiKeyToTopByIndex(cfgManager *config.ConfigManager) gin.Handl
 			return
 		}
 
-		c.JSON(200, gin.H{"message": "API密钥已置顶", "success": true})
+		c.JSON(200, gin.H{"message": "API key moved to top", "success": true})
 	}
 }
 
-// MoveResponsesApiKeyToBottomByIndex 通过索引将 Responses 渠道 API 密钥移到最后面
 func MoveResponsesApiKeyToBottomByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelID, err := strconv.Atoi(c.Param("id"))
@@ -864,11 +843,10 @@ func MoveResponsesApiKeyToBottomByIndex(cfgManager *config.ConfigManager) gin.Ha
 			return
 		}
 
-		c.JSON(200, gin.H{"message": "API密钥已置底", "success": true})
+		c.JSON(200, gin.H{"message": "API key moved to bottom", "success": true})
 	}
 }
 
-// UpdateLoadBalance 更新负载均衡策略
 func UpdateLoadBalance(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -889,13 +867,12 @@ func UpdateLoadBalance(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message":  "负载均衡策略已更新",
+			"message":  "Load balancing strategy updated",
 			"strategy": req.Strategy,
 		})
 	}
 }
 
-// UpdateResponsesLoadBalance 更新 Responses 负载均衡策略
 func UpdateResponsesLoadBalance(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -916,13 +893,12 @@ func UpdateResponsesLoadBalance(cfgManager *config.ConfigManager) gin.HandlerFun
 		}
 
 		c.JSON(200, gin.H{
-			"message":  "Responses 负载均衡策略已更新",
+			"message":  "Responses Load balancing strategy updated",
 			"strategy": req.Strategy,
 		})
 	}
 }
 
-// UpdateGeminiLoadBalance 更新 Gemini 负载均衡策略
 func UpdateGeminiLoadBalance(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -943,13 +919,12 @@ func UpdateGeminiLoadBalance(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message":  "Gemini 负载均衡策略已更新",
+			"message":  "Gemini Load balancing strategy updated",
 			"strategy": req.Strategy,
 		})
 	}
 }
 
-// PingChannel Ping单个渠道
 func PingChannel(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		idStr := c.Param("id")
@@ -968,7 +943,6 @@ func PingChannel(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		channel := config.Upstream[id]
 		startTime := time.Now()
 
-		// 简化测试：只检查连通性，不关心HTTP状态码
 		testURL := strings.TrimSuffix(channel.BaseURL, "/")
 
 		client := httpclient.GetManager().GetStandardClient(5*time.Second, channel.InsecureSkipVerify, 0)
@@ -982,7 +956,6 @@ func PingChannel(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		latency := time.Since(startTime).Milliseconds()
 
 		if err != nil {
-			// 网络连接失败
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
 				"latency": latency,
@@ -993,7 +966,6 @@ func PingChannel(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 		defer resp.Body.Close()
 
-		// 只要能完成请求就算成功，不检查HTTP状态码
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
 			"latency": latency,
@@ -1002,7 +974,6 @@ func PingChannel(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// PingAllChannels Ping所有渠道
 func PingAllChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg := cfgManager.GetConfig()
@@ -1015,7 +986,6 @@ func PingAllChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				defer wg.Done()
 
 				startTime := time.Now()
-				// 简化测试：只检查连通性，不关心HTTP状态码
 				testURL := strings.TrimSuffix(ch.BaseURL, "/")
 
 				client := httpclient.GetManager().GetStandardClient(5*time.Second, ch.InsecureSkipVerify, 0)
@@ -1029,13 +999,11 @@ func PingAllChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				latency := time.Since(startTime).Milliseconds()
 
 				if err != nil {
-					// 网络连接失败
 					results <- gin.H{"id": id, "name": ch.Name, "latency": latency, "status": "error", "error": err.Error()}
 					return
 				}
 				defer resp.Body.Close()
 
-				// 只要能完成请求就算成功，不检查HTTP状态码
 				results <- gin.H{"id": id, "name": ch.Name, "latency": latency, "status": "healthy"}
 			}(i, channel)
 		}
@@ -1139,9 +1107,6 @@ func TestCompositeMapping(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// ============== Responses 渠道管理 API ==============
-
-// GetResponsesUpstreams 获取 Responses 上游列表
 func GetResponsesUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		refreshConfigIfNewer(cfgManager)
@@ -1150,7 +1115,6 @@ func GetResponsesUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 
 		upstreams := make([]gin.H, len(cfg.ResponsesUpstream))
 		for i, up := range cfg.ResponsesUpstream {
-			// 获取带默认值的 status 和 priority
 			status := config.GetChannelStatus(&up)
 			priority := config.GetChannelPriority(&up, i)
 
@@ -1200,7 +1164,6 @@ func GetResponsesUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// AddResponsesUpstream 添加 Responses 上游
 func AddResponsesUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var upstream config.UpstreamConfig
@@ -1244,8 +1207,6 @@ func AddResponsesUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// UpdateResponsesUpstream 更新 Responses 上游
-// sch 用于在单 key 更换时重置熔断状态
 func UpdateResponsesUpstream(cfgManager *config.ConfigManager, sch *scheduler.ChannelScheduler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		expectedRevision, ok := parseIfMatchExpectedRevision(c)
@@ -1287,7 +1248,6 @@ func UpdateResponsesUpstream(cfgManager *config.ConfigManager, sch *scheduler.Ch
 			return
 		}
 
-		// 单 key 更换时重置熔断状态
 		if shouldResetMetrics && sch != nil {
 			sch.ResetChannelMetrics(id, true)
 		}
@@ -1317,7 +1277,6 @@ func UpdateResponsesUpstream(cfgManager *config.ConfigManager, sch *scheduler.Ch
 	}
 }
 
-// DeleteResponsesUpstream 删除 Responses 上游
 func DeleteResponsesUpstream(cfgManager *config.ConfigManager, channelRateLimiter *middleware.ChannelRateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		expectedRevision, ok := parseIfMatchExpectedRevision(c)
@@ -1365,7 +1324,6 @@ func DeleteResponsesUpstream(cfgManager *config.ConfigManager, channelRateLimite
 	}
 }
 
-// AddResponsesApiKey 添加 Responses 渠道 API 密钥
 func AddResponsesApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		idStr := c.Param("id")
@@ -1397,13 +1355,12 @@ func AddResponsesApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "API密钥已添加",
+			"message": "API key added",
 			"success": true,
 		})
 	}
 }
 
-// DeleteResponsesApiKey 删除 Responses 渠道 API 密钥
 func DeleteResponsesApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		idStr := c.Param("id")
@@ -1433,12 +1390,11 @@ func DeleteResponsesApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		c.JSON(200, gin.H{
-			"message": "API密钥已删除",
+			"message": "API key deleted",
 		})
 	}
 }
 
-// MoveApiKeyToTop 将 API 密钥移到最前面
 func MoveApiKeyToTop(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, err := strconv.Atoi(c.Param("id"))
@@ -1455,11 +1411,10 @@ func MoveApiKeyToTop(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(200, gin.H{"message": "API密钥已置顶"})
+		c.JSON(200, gin.H{"message": "API key moved to top"})
 	}
 }
 
-// MoveApiKeyToBottom 将 API 密钥移到最后面
 func MoveApiKeyToBottom(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, err := strconv.Atoi(c.Param("id"))
@@ -1476,11 +1431,10 @@ func MoveApiKeyToBottom(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(200, gin.H{"message": "API密钥已置底"})
+		c.JSON(200, gin.H{"message": "API key moved to bottom"})
 	}
 }
 
-// MoveResponsesApiKeyToTop 将 Responses 渠道 API 密钥移到最前面
 func MoveResponsesApiKeyToTop(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, err := strconv.Atoi(c.Param("id"))
@@ -1497,11 +1451,10 @@ func MoveResponsesApiKeyToTop(cfgManager *config.ConfigManager) gin.HandlerFunc 
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(200, gin.H{"message": "API密钥已置顶"})
+		c.JSON(200, gin.H{"message": "API key moved to top"})
 	}
 }
 
-// MoveResponsesApiKeyToBottom 将 Responses 渠道 API 密钥移到最后面
 func MoveResponsesApiKeyToBottom(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, err := strconv.Atoi(c.Param("id"))
@@ -1518,13 +1471,10 @@ func MoveResponsesApiKeyToBottom(cfgManager *config.ConfigManager) gin.HandlerFu
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(200, gin.H{"message": "API密钥已置底"})
+		c.JSON(200, gin.H{"message": "API key moved to bottom"})
 	}
 }
 
-// ============== 多渠道调度 API ==============
-
-// ReorderChannels 重新排序渠道优先级
 func ReorderChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -1545,12 +1495,11 @@ func ReorderChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 
 		c.JSON(200, gin.H{
 			"success": true,
-			"message": "渠道优先级已更新",
+			"message": "Channel priority updated",
 		})
 	}
 }
 
-// ReorderResponsesChannels 重新排序 Responses 渠道优先级
 func ReorderResponsesChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -1571,12 +1520,11 @@ func ReorderResponsesChannels(cfgManager *config.ConfigManager) gin.HandlerFunc 
 
 		c.JSON(200, gin.H{
 			"success": true,
-			"message": "Responses 渠道优先级已更新",
+			"message": "Responses Channel priority updated",
 		})
 	}
 }
 
-// SetChannelStatus 设置渠道状态
 func SetChannelStatus(cfgManager *config.ConfigManager, sch *scheduler.ChannelScheduler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		idStr := c.Param("id")
@@ -1608,13 +1556,12 @@ func SetChannelStatus(cfgManager *config.ConfigManager, sch *scheduler.ChannelSc
 
 		c.JSON(200, gin.H{
 			"success": true,
-			"message": "渠道状态已更新",
+			"message": "Channel status updated",
 			"status":  req.Status,
 		})
 	}
 }
 
-// SetResponsesChannelStatus 设置 Responses 渠道状态
 func SetResponsesChannelStatus(cfgManager *config.ConfigManager, sch *scheduler.ChannelScheduler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		idStr := c.Param("id")
@@ -1653,7 +1600,7 @@ func SetResponsesChannelStatus(cfgManager *config.ConfigManager, sch *scheduler.
 
 		c.JSON(200, gin.H{
 			"success": true,
-			"message": "Responses 渠道状态已更新",
+			"message": "Responses Channel status updated",
 			"status":  req.Status,
 		})
 	}
@@ -1931,7 +1878,6 @@ func buildResponsesChannelOAuthStatusPayload(channelIndex int, upstream *config.
 	return response, http.StatusOK
 }
 
-// GetDebugLogConfig 获取调试日志配置
 func GetDebugLogConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg := cfgManager.GetDebugLogConfig()
@@ -1946,7 +1892,6 @@ func GetDebugLogConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// UpdateDebugLogConfig 更新调试日志配置
 func UpdateDebugLogConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -1997,14 +1942,12 @@ func UpdateDebugLogConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// GetUserAgentConfig 获取 User-Agent 回退/捕获配置
 func GetUserAgentConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.JSON(http.StatusOK, cfgManager.GetUserAgentConfig())
 	}
 }
 
-// UpdateUserAgentConfig 更新 User-Agent 回退配置（管理员可编辑）
 func UpdateUserAgentConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -2038,7 +1981,6 @@ func UpdateUserAgentConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// GetOutboundHeaderPolicy 获取全局出站请求头移除规则
 func GetOutboundHeaderPolicy(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg := cfgManager.GetOutboundHeaderPolicy()
@@ -2049,7 +1991,6 @@ func GetOutboundHeaderPolicy(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// UpdateOutboundHeaderPolicy 更新全局出站请求头移除规则
 func UpdateOutboundHeaderPolicy(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -2083,7 +2024,6 @@ func UpdateOutboundHeaderPolicy(cfgManager *config.ConfigManager) gin.HandlerFun
 	}
 }
 
-// GetResponsesWebSocketConfig 获取 Responses WebSocket 传输配置
 func GetResponsesWebSocketConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg := cfgManager.GetResponsesWebSocketConfig()
@@ -2093,7 +2033,6 @@ func GetResponsesWebSocketConfig(cfgManager *config.ConfigManager) gin.HandlerFu
 	}
 }
 
-// UpdateResponsesWebSocketConfig 更新 Responses WebSocket 传输配置
 func UpdateResponsesWebSocketConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -2122,7 +2061,6 @@ func UpdateResponsesWebSocketConfig(cfgManager *config.ConfigManager) gin.Handle
 	}
 }
 
-// GetFailoverConfig 获取故障转移配置
 func GetFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg := cfgManager.GetFailoverConfig()
@@ -2133,7 +2071,6 @@ func GetFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// UpdateFailoverConfig 更新故障转移配置
 func UpdateFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -2204,7 +2141,6 @@ func UpdateFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// ResetFailoverConfig 重置故障转移配置为默认值
 func ResetFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg := config.FailoverConfig{

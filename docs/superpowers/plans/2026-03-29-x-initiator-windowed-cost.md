@@ -176,7 +176,7 @@ Expected: PASS.
 - Modify: `frontend/src/components/ForwardProxySettings.vue`
 - Modify: `frontend/src/components/ForwardProxyDiscoveryView.vue`
 - Modify: `frontend/src/locales/en.ts`
-- Modify: `frontend/src/locales/zh-CN.ts`
+- Modify: `frontend/src/locales/en.ts`
 
 - [ ] **Step 1: Extend frontend API types first**
 
@@ -207,7 +207,7 @@ Expected: PASS.
 **Files:**
 - Modify: `frontend/src/components/RequestLogTable.vue`
 - Modify: `frontend/src/locales/en.ts`
-- Modify: `frontend/src/locales/zh-CN.ts`
+- Modify: `frontend/src/locales/en.ts`
 
 - [ ] **Step 1: Update computed helpers for the new mode**
 

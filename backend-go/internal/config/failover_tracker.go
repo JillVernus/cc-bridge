@@ -46,20 +46,17 @@ type FailoverDecision struct {
 	ChainComplete  bool // True if this is the final action in the chain
 }
 
-// FailoverTracker 跟踪每个渠道/API key 组合的连续错误计数
 type FailoverTracker struct {
 	mu       sync.RWMutex
 	counters map[string]map[string]int // key: "channelIdx:apiKey", value: map[errorCodeGroup]count
 }
 
-// NewFailoverTracker 创建新的故障转移跟踪器
 func NewFailoverTracker() *FailoverTracker {
 	return &FailoverTracker{
 		counters: make(map[string]map[string]int),
 	}
 }
 
-// makeKey 生成渠道+apiKey的组合键
 func makeKey(channelIdx int, apiKey string) string {
 	return strconv.Itoa(channelIdx) + ":" + apiKey
 }
@@ -366,15 +363,13 @@ func (ft *FailoverTracker) decideWithThreshold(channelIdx int, apiKey string, er
 	}
 }
 
-// findMatchingRule 找到匹配给定状态码的规则 (LEGACY - kept for ShouldFailover compatibility)
-// 返回匹配的规则和错误码组标识（用于计数器key）
 func findMatchingRule(statusCode int, rules []FailoverRule) (*FailoverRule, string) {
 	statusStr := strconv.Itoa(statusCode)
 
 	for i := range rules {
 		rule := &rules[i]
 		if rule.ErrorCodes == "others" {
-			continue // 最后处理 others
+			continue
 		}
 
 		codes := strings.Split(rule.ErrorCodes, ",")
@@ -387,7 +382,6 @@ func findMatchingRule(statusCode int, rules []FailoverRule) (*FailoverRule, stri
 		}
 	}
 
-	// 没有精确匹配，查找 "others" 规则
 	for i := range rules {
 		rule := &rules[i]
 		if rule.ErrorCodes == "others" {
@@ -398,19 +392,12 @@ func findMatchingRule(statusCode int, rules []FailoverRule) (*FailoverRule, stri
 	return nil, ""
 }
 
-// ShouldFailover 检查是否应该触发故障转移 (LEGACY - for backward compatibility)
-// 返回 (shouldFailover, isQuotaRelated)
-// 如果返回 true，表示已达到阈值，应该切换到下一个 key/channel
-//
 // Deprecated: Use DecideAction() instead. This function is kept for rollback only.
 // All handlers now use DecideAction() for unified failover logic.
 func (ft *FailoverTracker) ShouldFailover(channelIdx int, apiKey string, statusCode int, failoverConfig *FailoverConfig) (shouldFailover bool, isQuotaRelated bool) {
-	// 检查是否为配额相关错误（用于特殊处理）
 	isQuotaRelated = statusCode == 429
 
-	// 如果未启用自定义故障转移规则，使用传统行为
 	if failoverConfig == nil || !failoverConfig.Enabled {
-		// 传统行为：429/401/403 立即触发故障转移
 		if statusCode == 429 || statusCode == 401 || statusCode == 403 {
 			return true, isQuotaRelated
 		}
@@ -419,14 +406,11 @@ func (ft *FailoverTracker) ShouldFailover(channelIdx int, apiKey string, statusC
 
 	rules := failoverConfig.Rules
 	if len(rules) == 0 {
-		// 没有规则，使用默认规则
 		rules = GetDefaultFailoverRules()
 	}
 
-	// 找到匹配的规则
 	rule, errorGroup := findMatchingRule(statusCode, rules)
 	if rule == nil {
-		// 没有匹配的规则，不触发故障转移
 		return false, isQuotaRelated
 	}
 
@@ -465,7 +449,6 @@ func (ft *FailoverTracker) ShouldFailover(channelIdx int, apiKey string, statusC
 	return false, isQuotaRelated
 }
 
-// ResetOnSuccess 成功响应时重置所有计数器
 func (ft *FailoverTracker) ResetOnSuccess(channelIdx int, apiKey string) {
 	key := makeKey(channelIdx, apiKey)
 
@@ -475,7 +458,6 @@ func (ft *FailoverTracker) ResetOnSuccess(channelIdx int, apiKey string) {
 	delete(ft.counters, key)
 }
 
-// ResetChannel 重置整个渠道的所有计数器（用于渠道被删除或重置时）
 func (ft *FailoverTracker) ResetChannel(channelIdx int) {
 	prefix := strconv.Itoa(channelIdx) + ":"
 
@@ -489,7 +471,6 @@ func (ft *FailoverTracker) ResetChannel(channelIdx int) {
 	}
 }
 
-// GetErrorCount 获取当前错误计数（用于调试/监控）
 func (ft *FailoverTracker) GetErrorCount(channelIdx int, apiKey string, errorGroup string) int {
 	key := makeKey(channelIdx, apiKey)
 

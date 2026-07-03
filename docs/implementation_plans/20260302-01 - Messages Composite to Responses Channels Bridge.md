@@ -243,7 +243,7 @@ Files:
 - `frontend/src/components/CompositeChannelEditor.vue`
 - `frontend/src/components/AddChannelModal.vue`
 - `frontend/src/locales/en.ts`
-- `frontend/src/locales/zh-CN.ts`
+- `frontend/src/locales/en.ts`
 - `frontend/src/App.vue` (if data wiring changes needed)
 
 Work:

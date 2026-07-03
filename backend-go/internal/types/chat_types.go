@@ -5,7 +5,6 @@ package types
 // For /v1/chat/completions incoming endpoint
 // ============================================================================
 
-// ChatCompletionsRequest OpenAI Chat Completions 请求结构
 type ChatCompletionsRequest struct {
 	Model               string                   `json:"model"`
 	Messages            []ChatCompletionsMessage `json:"messages"`
@@ -26,12 +25,10 @@ type ChatCompletionsRequest struct {
 	Stop                interface{}              `json:"stop,omitempty"` // string | []string
 }
 
-// StreamOptions 流式选项
 type StreamOptions struct {
 	IncludeUsage bool `json:"include_usage,omitempty"`
 }
 
-// ChatCompletionsMessage OpenAI Chat 消息
 type ChatCompletionsMessage struct {
 	Role       string                    `json:"role"`              // system, user, assistant, tool
 	Content    interface{}               `json:"content,omitempty"` // string | null | []ContentPart
@@ -40,19 +37,16 @@ type ChatCompletionsMessage struct {
 	ToolCallID string                    `json:"tool_call_id,omitempty"` // For tool role
 }
 
-// ContentPart 多模态内容部分（仅支持文本）
 type ContentPart struct {
 	Type string `json:"type"` // text
 	Text string `json:"text,omitempty"`
 }
 
-// ChatCompletionsTool OpenAI 工具定义
 type ChatCompletionsTool struct {
 	Type     string                      `json:"type"` // function
 	Function ChatCompletionsToolFunction `json:"function"`
 }
 
-// ChatCompletionsToolFunction 工具函数定义
 type ChatCompletionsToolFunction struct {
 	Name        string      `json:"name"`
 	Description string      `json:"description,omitempty"`
@@ -60,7 +54,6 @@ type ChatCompletionsToolFunction struct {
 	Strict      bool        `json:"strict,omitempty"`
 }
 
-// ChatCompletionsToolCall 工具调用
 type ChatCompletionsToolCall struct {
 	ID       string                          `json:"id"`
 	Type     string                          `json:"type"` // function
@@ -68,7 +61,6 @@ type ChatCompletionsToolCall struct {
 	Index    *int                            `json:"index,omitempty"` // For streaming
 }
 
-// ChatCompletionsToolCallFunction 工具调用函数
 type ChatCompletionsToolCallFunction struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
@@ -78,7 +70,6 @@ type ChatCompletionsToolCallFunction struct {
 // Response Types
 // ============================================================================
 
-// ChatCompletionsResponse 非流式响应
 type ChatCompletionsResponse struct {
 	ID                string                  `json:"id"`
 	Object            string                  `json:"object"` // chat.completion
@@ -89,14 +80,12 @@ type ChatCompletionsResponse struct {
 	SystemFingerprint string                  `json:"system_fingerprint,omitempty"`
 }
 
-// ChatCompletionsChoice 响应选项
 type ChatCompletionsChoice struct {
 	Index        int                    `json:"index"`
 	Message      ChatCompletionsMessage `json:"message"`
 	FinishReason string                 `json:"finish_reason,omitempty"` // stop, length, content_filter, tool_calls
 }
 
-// ChatCompletionsUsage Token 使用统计
 type ChatCompletionsUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
@@ -107,7 +96,6 @@ type ChatCompletionsUsage struct {
 // Streaming Types
 // ============================================================================
 
-// ChatCompletionsChunk 流式响应块
 type ChatCompletionsChunk struct {
 	ID                string                       `json:"id"`
 	Object            string                       `json:"object"` // chat.completion.chunk
@@ -118,14 +106,12 @@ type ChatCompletionsChunk struct {
 	SystemFingerprint string                       `json:"system_fingerprint,omitempty"`
 }
 
-// ChatCompletionsChunkChoice 流式响应选项
 type ChatCompletionsChunkChoice struct {
 	Index        int                       `json:"index"`
 	Delta        ChatCompletionsChunkDelta `json:"delta"`
 	FinishReason *string                   `json:"finish_reason"` // null until final chunk
 }
 
-// ChatCompletionsChunkDelta 流式增量内容
 type ChatCompletionsChunkDelta struct {
 	Role      string                    `json:"role,omitempty"`
 	Content   *string                   `json:"content,omitempty"`
@@ -136,13 +122,11 @@ type ChatCompletionsChunkDelta struct {
 // Tool Choice Types
 // ============================================================================
 
-// ToolChoiceFunction 指定工具选择
 type ToolChoiceFunction struct {
 	Type     string                   `json:"type"` // function
 	Function ToolChoiceFunctionDetail `json:"function"`
 }
 
-// ToolChoiceFunctionDetail 工具选择详情
 type ToolChoiceFunctionDetail struct {
 	Name string `json:"name"`
 }
@@ -151,7 +135,6 @@ type ToolChoiceFunctionDetail struct {
 // Helper Methods
 // ============================================================================
 
-// GetMaxTokens 获取最大 token 数（优先 max_completion_tokens）
 func (r *ChatCompletionsRequest) GetMaxTokens() int {
 	if r.MaxCompletionTokens != nil {
 		return *r.MaxCompletionTokens
@@ -162,7 +145,6 @@ func (r *ChatCompletionsRequest) GetMaxTokens() int {
 	return 0
 }
 
-// GetTemperature 获取温度（默认 1.0）
 func (r *ChatCompletionsRequest) GetTemperature() float64 {
 	if r.Temperature != nil {
 		return *r.Temperature
@@ -170,7 +152,6 @@ func (r *ChatCompletionsRequest) GetTemperature() float64 {
 	return 1.0
 }
 
-// GetTopP 获取 top_p（默认 1.0）
 func (r *ChatCompletionsRequest) GetTopP() float64 {
 	if r.TopP != nil {
 		return *r.TopP
@@ -178,13 +159,10 @@ func (r *ChatCompletionsRequest) GetTopP() float64 {
 	return 1.0
 }
 
-// ShouldIncludeUsage 检查是否应在流式响应中包含 usage
 func (r *ChatCompletionsRequest) ShouldIncludeUsage() bool {
 	return r.StreamOptions != nil && r.StreamOptions.IncludeUsage
 }
 
-// GetToolChoiceString 将 tool_choice 转换为字符串表示
-// 返回: "none", "auto", "required", 或 function name
 func (r *ChatCompletionsRequest) GetToolChoiceString() string {
 	if r.ToolChoice == nil {
 		return "auto"

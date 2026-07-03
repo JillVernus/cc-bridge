@@ -4,14 +4,12 @@ import vuetify from 'vite-plugin-vuetify'
 import { resolve } from 'path'
 
 export default defineConfig(({ mode }) => {
-  // 加载环境变量
   const env = loadEnv(mode, process.cwd(), '')
 
   const frontendPort = parseInt(env.VITE_FRONTEND_PORT || '5173')
   const backendUrl = env.VITE_PROXY_TARGET || 'http://localhost:3001'
 
   return {
-    // 使用绝对路径，适配 Go 嵌入式部署
     base: '/',
 
     plugins: [
@@ -47,9 +45,7 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: 'dist',
       emptyOutDir: true,
-      // 确保资源路径正确
       assetsDir: 'assets',
-      // 优化代码分割
       rollupOptions: {
         output: {
           manualChunks: {

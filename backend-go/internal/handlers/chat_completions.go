@@ -171,7 +171,7 @@ func ChatCompletionsHandlerWithAPIKey(
 				APIKeyID:    apiKeyID,
 			}
 			if err := reqLogManager.Add(pendingLog); err != nil {
-				log.Printf("⚠️ 创建 chat pending 请求日志失败: %v", err)
+				log.Printf("⚠️ text chat pending text: %v", err)
 			} else {
 				requestLogID = pendingLog.ID
 			}

@@ -12,7 +12,7 @@ describe('isRetryableDebugLogError', () => {
   })
 
   test('does not retry on unrelated errors', () => {
-    expect(isRetryableDebugLogError(new Error('认证失败，请重新输入访问密钥'))).toBe(false)
+    expect(isRetryableDebugLogError(new Error('authentication failed, please enter the access key again'))).toBe(false)
     expect(isRetryableDebugLogError(new Error('internal server error'))).toBe(false)
   })
 })

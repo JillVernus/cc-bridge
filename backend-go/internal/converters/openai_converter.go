@@ -5,27 +5,20 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/types"
 )
 
-// ============== OpenAI Chat Completions 转换器 ==============
-
-// OpenAIChatConverter 实现 Responses → OpenAI Chat Completions 转换
 type OpenAIChatConverter struct{}
 
-// ToProviderRequest 将 Responses 请求转换为 OpenAI Chat Completions 格式
 func (c *OpenAIChatConverter) ToProviderRequest(sess *session.Session, req *types.ResponsesRequest) (interface{}, error) {
-	// 转换 messages
 	messages, err := ResponsesToOpenAIChatMessages(sess, req.Input, req.Instructions)
 	if err != nil {
 		return nil, err
 	}
 
-	// 构建 OpenAI 请求
 	openaiReq := map[string]interface{}{
 		"model":    req.Model,
 		"messages": messages,
 		"stream":   req.Stream,
 	}
 
-	// 复制其他参数
 	if req.MaxTokens > 0 {
 		openaiReq["max_tokens"] = req.MaxTokens
 	}
@@ -54,42 +47,32 @@ func (c *OpenAIChatConverter) ToProviderRequest(sess *session.Session, req *type
 	return openaiReq, nil
 }
 
-// FromProviderResponse 将 OpenAI Chat 响应转换为 Responses 格式
 func (c *OpenAIChatConverter) FromProviderResponse(resp map[string]interface{}, sessionID string) (*types.ResponsesResponse, error) {
 	return OpenAIChatResponseToResponses(resp, sessionID)
 }
 
-// GetProviderName 获取上游服务名称
 func (c *OpenAIChatConverter) GetProviderName() string {
 	return "OpenAI Chat Completions"
 }
 
-// ============== OpenAI Completions 转换器 ==============
-
-// OpenAICompletionsConverter 实现 Responses → OpenAI Completions 转换
 type OpenAICompletionsConverter struct{}
 
-// ToProviderRequest 将 Responses 请求转换为 OpenAI Completions 格式
 func (c *OpenAICompletionsConverter) ToProviderRequest(sess *session.Session, req *types.ResponsesRequest) (interface{}, error) {
-	// 提取纯文本（Completions API 不支持 messages）
 	prompt, err := ExtractTextFromResponses(sess, req.Input)
 	if err != nil {
 		return nil, err
 	}
 
-	// 如果有 instructions，添加到 prompt 前面
 	if req.Instructions != "" {
 		prompt = req.Instructions + "\n\n" + prompt
 	}
 
-	// 构建 OpenAI Completions 请求
 	completionsReq := map[string]interface{}{
 		"model":  req.Model,
 		"prompt": prompt,
 		"stream": req.Stream,
 	}
 
-	// 复制其他参数
 	if req.MaxTokens > 0 {
 		completionsReq["max_tokens"] = req.MaxTokens
 	}
@@ -115,12 +98,10 @@ func (c *OpenAICompletionsConverter) ToProviderRequest(sess *session.Session, re
 	return completionsReq, nil
 }
 
-// FromProviderResponse 将 OpenAI Completions 响应转换为 Responses 格式
 func (c *OpenAICompletionsConverter) FromProviderResponse(resp map[string]interface{}, sessionID string) (*types.ResponsesResponse, error) {
 	return OpenAICompletionsResponseToResponses(resp, sessionID)
 }
 
-// GetProviderName 获取上游服务名称
 func (c *OpenAICompletionsConverter) GetProviderName() string {
 	return "OpenAI Completions"
 }

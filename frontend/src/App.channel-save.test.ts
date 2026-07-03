@@ -30,7 +30,7 @@ describe('channel save sequencing', () => {
     expect(appSource).toContain('const createdChannel = buildCreatedChannel(channel, mutationResponse)')
     expect(appSource).toContain('mergeSavedChannel(createdChannel)')
     expect(appSource).toContain('const quickAddChannel = createdChannel')
-    expect(appSource).not.toContain('await refreshChannels() // 先刷新获取新渠道的 index')
+    expect(appSource).not.toContain('await refreshChannels() // refresh before editing the created channel')
   })
 
   test('409 Conflict shows a conflict toast and refreshes channel state', async () => {
@@ -56,7 +56,7 @@ describe('channel save sequencing', () => {
 
     expect(appSource).toMatch(/catch \(err\) \{\s*if \(isConflictError\(err\)\) \{\s*throw err\s*\}/)
     expect(appSource).not.toMatch(
-      /catch \(err\) \{\s*console\.warn\('设置快速添加优先级失败:', err\)\s*\/\/ 不影响主流程，只是提示\s*\}/
+      /catch \(err\) \{\s*console\.warn\('failed to set quick-add priority:', err\)\s*\/\/ Does not affect the main save flow\.\s*\}/
     )
   })
 

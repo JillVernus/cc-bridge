@@ -65,7 +65,7 @@ Code review identified several issues in the mobile card view implementations (v
 2. **Translation i18n Fix** (`RequestLogTable.vue:89, 137`):
    - Removed `.toLowerCase()` from `t('requestLog.requests')`
    - Changed chip size from `x-small` to `small` for better touch targets
-   - Now displays "requests" or "个请求" correctly in all languages
+   - Now displays the request unit correctly.
 
 3. **Touch Target Improvements**:
    - Increased chip size from `x-small` to `small` (better tap area)
@@ -105,14 +105,14 @@ Code review identified several issues in the mobile card view implementations (v
 ### 2. Translation toLowerCase() Issue
 **Problem**: 
 ```vue
-{{ t('requestLog.requests').toLowerCase() }}  <!-- Breaks Chinese/Japanese -->
+{{ t('requestLog.requests').toLowerCase() }}  <!-- Breaks non-English -->
 ```
 **Solution A**: Create dedicated lowercase translations
 ```ts
 // en.ts
 requestsLowercase: 'requests',
-// zh-CN.ts  
-requestsLowercase: '个请求',  // Keep as is, no lowercase concept
+// en.ts
+requestsLowercase: 'requests',
 ```
 **Solution B**: Only apply toLowerCase for English
 ```vue
@@ -166,7 +166,7 @@ requestsLowercase: '个请求',  // Keep as is, no lowercase concept
 ## Testing Checklist (Manual)
 
 - [ ] Session ID tooltip appears in mobile summary (session groupBy)
-- [ ] Chinese/Japanese text displays correctly (no broken lowercase)
+- [ ] non-English text displays correctly (no broken lowercase)
 - [ ] Touch targets feel natural on phone (subjective, needs real device)
 - [ ] Screen reader announces card content correctly (VoiceOver/TalkBack)
 - [ ] Long session/client IDs show tooltip on press

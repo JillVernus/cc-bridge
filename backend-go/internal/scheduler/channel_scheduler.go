@@ -25,14 +25,13 @@ type SuspensionChecker interface {
 	IsChannelSuspended(channelID int, channelType string) (bool, time.Time, string)
 }
 
-// ChannelScheduler 多渠道调度器
 type ChannelScheduler struct {
 	mu                      sync.RWMutex
 	configManager           *config.ConfigManager
-	messagesMetricsManager  *metrics.MetricsManager // Messages 渠道指标
-	responsesMetricsManager *metrics.MetricsManager // Responses 渠道指标
-	geminiMetricsManager    *metrics.MetricsManager // Gemini 渠道指标
-	chatMetricsManager      *metrics.MetricsManager // Chat 渠道指标
+	messagesMetricsManager  *metrics.MetricsManager
+	responsesMetricsManager *metrics.MetricsManager
+	geminiMetricsManager    *metrics.MetricsManager
+	chatMetricsManager      *metrics.MetricsManager
 	traceAffinity           *session.TraceAffinityManager
 	suspensionChecker       SuspensionChecker // For checking quota channel suspension
 	// Round-robin counters for channel-level load balancing
@@ -42,7 +41,6 @@ type ChannelScheduler struct {
 	chatRoundRobinCounter      int
 }
 
-// NewChannelScheduler 创建多渠道调度器
 func NewChannelScheduler(
 	cfgManager *config.ConfigManager,
 	messagesMetrics *metrics.MetricsManager,
@@ -66,7 +64,6 @@ func (s *ChannelScheduler) SetSuspensionChecker(checker SuspensionChecker) {
 	s.suspensionChecker = checker
 }
 
-// getMetricsManager 根据类型获取对应的指标管理器
 func (s *ChannelScheduler) getMetricsManager(isResponses bool) *metrics.MetricsManager {
 	if isResponses {
 		return s.responsesMetricsManager
@@ -106,11 +103,10 @@ func (s *ChannelScheduler) upstreamHasCredentials(upstream *config.UpstreamConfi
 	return false
 }
 
-// SelectionResult 渠道选择结果
 type SelectionResult struct {
 	Upstream     *config.UpstreamConfig
 	ChannelIndex int
-	Reason       string // 选择原因（用于日志）
+	Reason       string
 	TargetPool   string // messages | responses
 
 	// Composite channel fields (populated when routing through a composite channel)
@@ -122,9 +118,6 @@ type SelectionResult struct {
 	FailedChannelKey      int // Request-scope failure key (pool-safe for mixed-pool composites)
 }
 
-// SelectChannel 选择最佳渠道
-// 优先级: 促销期渠道 > Trace亲和（促销渠道失败时回退） > 渠道优先级顺序
-// allowedChannels: API key 允许的渠道ID列表，nil 表示允许所有渠道
 // model: The requested model name (used for composite channel routing)
 func (s *ChannelScheduler) SelectChannel(
 	ctx context.Context,
@@ -137,7 +130,6 @@ func (s *ChannelScheduler) SelectChannel(
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	// 获取活跃渠道列表
 	activeChannels := s.getActiveChannels(isResponses)
 	if len(activeChannels) == 0 {
 		return nil, fmt.Errorf("no active channels available")
@@ -151,24 +143,19 @@ func (s *ChannelScheduler) SelectChannel(
 		}
 	}
 
-	// 获取对应类型的指标管理器
 	metricsManager := s.getMetricsManager(isResponses)
 
-	// 检查是否启用了管理员故障转移设置（如果启用则禁用电路断路器）
 	cfg := s.configManager.GetConfig()
-	useCircuitBreaker := !cfg.Failover.Enabled // Failover.Enabled=true 时禁用电路断路器
+	useCircuitBreaker := !cfg.Failover.Enabled
 
-	// 0. 检查促销期渠道（最高优先级）
 	promotedChannel := s.findPromotedChannel(activeChannels, isResponses)
 	if promotedChannel != nil && !failedChannels[promotedChannel.Index] {
-		// 检查是否被暂停
 		if suspended, until, reason := s.isChannelSuspended(promotedChannel.Index, isResponses); suspended {
-			log.Printf("⏸️ 促销渠道 [%d] %s 被暂停 (原因: %s, 恢复: %s)", promotedChannel.Index, promotedChannel.Name, reason, until.Format(time.RFC3339))
+			log.Printf("⏸️ Promoted channel [%d] %s is suspended (reason: %s, until: %s)", promotedChannel.Index, promotedChannel.Name, reason, until.Format(time.RFC3339))
 		} else if !useCircuitBreaker || metricsManager.IsChannelHealthyByIdentity(promotedChannel.Index, promotedChannel.ID) {
-			// 促销渠道存在且未失败，检查是否健康（仅当电路断路器启用时）
 			upstream := s.getUpstreamByIndex(promotedChannel.Index, isResponses)
 			if s.upstreamHasCredentials(upstream, isResponses) {
-				log.Printf("🎉 促销期优先选择渠道: [%d] %s (user: %s)", promotedChannel.Index, upstream.Name, maskUserID(userID))
+				log.Printf("🎉 Selected promoted channel: [%d] %s (user: %s)", promotedChannel.Index, upstream.Name, maskUserID(userID))
 				result := &SelectionResult{
 					Upstream:     upstream,
 					ChannelIndex: promotedChannel.Index,
@@ -181,35 +168,31 @@ func (s *ChannelScheduler) SelectChannel(
 				log.Printf("⚠️ [Composite] Failed to resolve promoted channel [%d] %s: %v", promotedChannel.Index, upstream.Name, err)
 				failedChannels[promotedChannel.Index] = true
 			} else if upstream != nil {
-				log.Printf("⚠️ 促销渠道 [%d] %s 无可用密钥，跳过", promotedChannel.Index, upstream.Name)
+				log.Printf("⚠️ Promoted channel [%d] %s has no credentials; skipping", promotedChannel.Index, upstream.Name)
 			}
 		} else {
-			log.Printf("⚠️ 促销渠道 [%d] %s 不健康，跳过", promotedChannel.Index, promotedChannel.Name)
+			log.Printf("⚠️ Promoted channel [%d] %s is unhealthy; skipping", promotedChannel.Index, promotedChannel.Name)
 		}
 	} else if promotedChannel != nil {
-		log.Printf("⚠️ 促销渠道 [%d] %s 已在本次请求中失败，跳过", promotedChannel.Index, promotedChannel.Name)
+		log.Printf("⚠️ Promoted channel [%d] %s already failed in this request; skipping", promotedChannel.Index, promotedChannel.Name)
 	}
 
-	// 1. 检查 Trace 亲和性（促销渠道失败时或无促销渠道时）
 	if userID != "" {
 		if preferredIdx, ok := s.traceAffinity.GetPreferredChannel(userID); ok {
 			for _, ch := range activeChannels {
 				if ch.Index == preferredIdx && !failedChannels[preferredIdx] {
-					// 检查渠道状态：只有 active 状态才使用亲和性
 					if ch.Status != "active" {
-						log.Printf("⏸️ 跳过亲和渠道 [%d] %s: 状态为 %s (user: %s)", preferredIdx, ch.Name, ch.Status, maskUserID(userID))
+						log.Printf("⏸️ Trace-affinity channel [%d] %s status is %s (user: %s)", preferredIdx, ch.Name, ch.Status, maskUserID(userID))
 						continue
 					}
-					// 检查是否被暂停
 					if suspended, until, reason := s.isChannelSuspended(preferredIdx, isResponses); suspended {
-						log.Printf("⏸️ 跳过亲和渠道 [%d] %s: 被暂停 (原因: %s, 恢复: %s, user: %s)", preferredIdx, ch.Name, reason, until.Format(time.RFC3339), maskUserID(userID))
+						log.Printf("⏸️ Trace-affinity channel [%d] %s is suspended (reason: %s, until: %s, user: %s)", preferredIdx, ch.Name, reason, until.Format(time.RFC3339), maskUserID(userID))
 						continue
 					}
-					// 检查渠道是否健康（仅当电路断路器启用时）
 					if !useCircuitBreaker || metricsManager.IsChannelHealthyByIdentity(preferredIdx, ch.ID) {
 						upstream := s.getUpstreamByIndex(preferredIdx, isResponses)
 						if upstream != nil {
-							log.Printf("🎯 Trace亲和选择渠道: [%d] %s (user: %s)", preferredIdx, upstream.Name, maskUserID(userID))
+							log.Printf("🎯 Selected trace-affinity channel: [%d] %s (user: %s)", preferredIdx, upstream.Name, maskUserID(userID))
 							result := &SelectionResult{
 								Upstream:     upstream,
 								ChannelIndex: preferredIdx,
@@ -231,27 +214,23 @@ func (s *ChannelScheduler) SelectChannel(
 	// 2. Build list of healthy candidate channels
 	var healthyCandidates []ChannelInfo
 	for _, ch := range activeChannels {
-		// 跳过本次请求已经失败的渠道
 		if failedChannels[ch.Index] {
 			continue
 		}
 
-		// 跳过非 active 状态的渠道（suspended 等）
 		if ch.Status != "active" {
-			log.Printf("⏸️ 跳过非活跃渠道: [%d] %s (状态: %s)", ch.Index, ch.Name, ch.Status)
+			log.Printf("⏸️ Skipping channel: [%d] %s (status: %s)", ch.Index, ch.Name, ch.Status)
 			continue
 		}
 
-		// 跳过失败率过高的渠道（已熔断或即将熔断）- 仅当电路断路器启用时
 		if useCircuitBreaker && !metricsManager.IsChannelHealthyByIdentity(ch.Index, ch.ID) {
-			log.Printf("⚠️ 跳过不健康渠道: [%d] %s (失败率: %.1f%%)",
+			log.Printf("⚠️ Skipping unhealthy channel: [%d] %s (failure rate: %.1f%%)",
 				ch.Index, ch.Name, metricsManager.CalculateFailureRateByIdentity(ch.Index, ch.ID)*100)
 			continue
 		}
 
-		// 跳过被暂停的配额渠道（因配额耗尽等原因）
 		if suspended, until, reason := s.isChannelSuspended(ch.Index, isResponses); suspended {
-			log.Printf("⏸️ 跳过暂停渠道: [%d] %s (原因: %s, 恢复时间: %s)",
+			log.Printf("⏸️ Skipping suspended channel: [%d] %s (reason: %s, until: %s)",
 				ch.Index, ch.Name, reason, until.Format(time.RFC3339))
 			continue
 		}
@@ -263,7 +242,6 @@ func (s *ChannelScheduler) SelectChannel(
 	}
 
 	if len(healthyCandidates) == 0 {
-		// 3. 所有健康渠道都失败，选择失败率最低的作为降级
 		return s.selectFallbackChannel(activeChannels, failedChannels, isResponses, model, metricsManager, useCircuitBreaker)
 	}
 
@@ -291,7 +269,7 @@ func (s *ChannelScheduler) SelectChannel(
 			reason = "random"
 		}
 
-		log.Printf("✅ 选择渠道: [%d] %s (策略: %s)", ch.Index, upstream.Name, reason)
+		log.Printf("✅ Selected channel: [%d] %s (reason: %s)", ch.Index, upstream.Name, reason)
 		result := &SelectionResult{
 			Upstream:     upstream,
 			ChannelIndex: ch.Index,
@@ -305,11 +283,9 @@ func (s *ChannelScheduler) SelectChannel(
 		failedChannels[ch.Index] = true
 	}
 
-	// 4. 所有健康渠道都失败，选择失败率最低的作为降级
 	return s.selectFallbackChannel(activeChannels, failedChannels, isResponses, model, metricsManager, useCircuitBreaker)
 }
 
-// findPromotedChannel 查找处于促销期的渠道
 func (s *ChannelScheduler) findPromotedChannel(activeChannels []ChannelInfo, isResponses bool) *ChannelInfo {
 	for i := range activeChannels {
 		ch := &activeChannels[i]
@@ -319,7 +295,7 @@ func (s *ChannelScheduler) findPromotedChannel(activeChannels []ChannelInfo, isR
 		upstream := s.getUpstreamByIndex(ch.Index, isResponses)
 		if upstream != nil {
 			if config.IsChannelInPromotion(upstream) {
-				log.Printf("🎉 找到促销渠道: [%d] %s (promotionUntil: %v)", ch.Index, upstream.Name, upstream.PromotionUntil)
+				log.Printf("🎉 Found promoted channel: [%d] %s (promotionUntil: %v)", ch.Index, upstream.Name, upstream.PromotionUntil)
 				return ch
 			}
 		}
@@ -665,7 +641,6 @@ func (s *ChannelScheduler) isTargetChannelAvailable(
 	return true
 }
 
-// selectFallbackChannel 选择降级渠道（失败率最低的）
 func (s *ChannelScheduler) selectFallbackChannel(
 	activeChannels []ChannelInfo,
 	failedChannels map[int]bool,
@@ -676,23 +651,20 @@ func (s *ChannelScheduler) selectFallbackChannel(
 ) (*SelectionResult, error) {
 	var bestChannel *ChannelInfo
 	var bestUpstream *config.UpstreamConfig
-	bestFailureRate := float64(2) // 初始化为不可能的值
+	bestFailureRate := float64(2)
 
 	for i := range activeChannels {
 		ch := &activeChannels[i]
 		if failedChannels[ch.Index] {
 			continue
 		}
-		// 跳过非 active 状态的渠道
 		if ch.Status != "active" {
 			continue
 		}
-		// 跳过被暂停的配额渠道
 		if suspended, _, _ := s.isChannelSuspended(ch.Index, isResponses); suspended {
 			continue
 		}
 
-		// 获取上游配置并检查是否有可用的 API Key（复合渠道除外）
 		upstream := s.getUpstreamByIndex(ch.Index, isResponses)
 		if upstream == nil {
 			continue
@@ -710,7 +682,7 @@ func (s *ChannelScheduler) selectFallbackChannel(
 	}
 
 	if bestChannel != nil && bestUpstream != nil {
-		log.Printf("⚠️ 降级选择渠道: [%d] %s (失败率: %.1f%%)",
+		log.Printf("⚠️ Selected fallback channel: [%d] %s (failure rate: %.1f%%)",
 			bestChannel.Index, bestUpstream.Name, bestFailureRate*100)
 		result := &SelectionResult{
 			Upstream:     bestUpstream,
@@ -730,7 +702,6 @@ func (s *ChannelScheduler) selectFallbackChannel(
 	return nil, fmt.Errorf("all channels are unavailable")
 }
 
-// ChannelInfo 渠道信息（用于排序）
 type ChannelInfo struct {
 	Index    int
 	ID       string // Stable channel ID for permission matching
@@ -739,7 +710,6 @@ type ChannelInfo struct {
 	Status   string
 }
 
-// getActiveChannels 获取活跃渠道列表（按优先级排序）
 func (s *ChannelScheduler) getActiveChannels(isResponses bool) []ChannelInfo {
 	cfg := s.configManager.GetConfig()
 
@@ -750,19 +720,17 @@ func (s *ChannelScheduler) getActiveChannels(isResponses bool) []ChannelInfo {
 		upstreams = cfg.Upstream
 	}
 
-	// 筛选活跃渠道
 	var activeChannels []ChannelInfo
 	for i, upstream := range upstreams {
 		status := upstream.Status
 		if status == "" {
-			status = "active" // 默认为活跃
+			status = "active"
 		}
 
-		// 只选择 active 状态的渠道（suspended 也算在活跃序列中，但会被健康检查过滤）
 		if status != "disabled" {
 			priority := upstream.Priority
 			if priority == 0 {
-				priority = i // 默认优先级为索引
+				priority = i
 			}
 
 			activeChannels = append(activeChannels, ChannelInfo{
@@ -775,7 +743,6 @@ func (s *ChannelScheduler) getActiveChannels(isResponses bool) []ChannelInfo {
 		}
 	}
 
-	// 按优先级排序（数字越小优先级越高）
 	sort.Slice(activeChannels, func(i, j int) bool {
 		return activeChannels[i].Priority < activeChannels[j].Priority
 	})
@@ -783,8 +750,6 @@ func (s *ChannelScheduler) getActiveChannels(isResponses bool) []ChannelInfo {
 	return activeChannels
 }
 
-// getUpstreamByIndex 根据索引获取上游配置
-// 注意：返回的是副本，避免指向 slice 元素的指针在 slice 重分配后失效
 func (s *ChannelScheduler) getUpstreamByIndex(index int, isResponses bool) *config.UpstreamConfig {
 	cfg := s.configManager.GetConfig()
 
@@ -796,7 +761,6 @@ func (s *ChannelScheduler) getUpstreamByIndex(index int, isResponses bool) *conf
 	}
 
 	if index >= 0 && index < len(upstreams) {
-		// 返回副本，避免返回指向 slice 元素的指针
 		upstream := upstreams[index]
 		return &upstream
 	}
@@ -819,17 +783,14 @@ func (s *ChannelScheduler) getGeminiChannelIdentityByIndex(index int) (string, s
 	return strings.TrimSpace(upstream.ID), strings.TrimSpace(upstream.Name)
 }
 
-// RecordSuccess 记录渠道成功
 func (s *ChannelScheduler) RecordSuccess(channelIndex int, isResponses bool) {
 	s.RecordSuccessWithStatus(channelIndex, isResponses, 0)
 }
 
-// RecordSuccessWithStatus 记录渠道成功（可选状态码）
 func (s *ChannelScheduler) RecordSuccessWithStatus(channelIndex int, isResponses bool, statusCode int) {
 	s.RecordSuccessWithStatusDetail(channelIndex, isResponses, statusCode, "", "")
 }
 
-// RecordSuccessWithStatusDetail 记录渠道成功（可选状态码、模型和渠道名）
 func (s *ChannelScheduler) RecordSuccessWithStatusDetail(channelIndex int, isResponses bool, statusCode int, model, channelName string, routedChannelName ...string) {
 	channelID, fallbackName := s.getChannelIdentityByIndex(channelIndex, isResponses)
 	ownerName := strings.TrimSpace(channelName)
@@ -839,17 +800,14 @@ func (s *ChannelScheduler) RecordSuccessWithStatusDetail(channelIndex int, isRes
 	s.getMetricsManager(isResponses).RecordSuccessWithStatusDetailByIdentity(channelIndex, channelID, statusCode, model, ownerName, routedChannelName...)
 }
 
-// RecordFailure 记录渠道失败
 func (s *ChannelScheduler) RecordFailure(channelIndex int, isResponses bool) {
 	s.RecordFailureWithStatus(channelIndex, isResponses, 0)
 }
 
-// RecordFailureWithStatus 记录渠道失败（可选状态码）
 func (s *ChannelScheduler) RecordFailureWithStatus(channelIndex int, isResponses bool, statusCode int) {
 	s.RecordFailureWithStatusDetail(channelIndex, isResponses, statusCode, "", "")
 }
 
-// RecordFailureWithStatusDetail 记录渠道失败（可选状态码、模型和渠道名）
 func (s *ChannelScheduler) RecordFailureWithStatusDetail(channelIndex int, isResponses bool, statusCode int, model, channelName string, routedChannelName ...string) {
 	channelID, fallbackName := s.getChannelIdentityByIndex(channelIndex, isResponses)
 	ownerName := strings.TrimSpace(channelName)
@@ -859,36 +817,30 @@ func (s *ChannelScheduler) RecordFailureWithStatusDetail(channelIndex int, isRes
 	s.getMetricsManager(isResponses).RecordFailureWithStatusDetailByIdentity(channelIndex, channelID, statusCode, model, ownerName, routedChannelName...)
 }
 
-// SetTraceAffinity 设置 Trace 亲和
 func (s *ChannelScheduler) SetTraceAffinity(userID string, channelIndex int) {
 	if userID != "" {
 		s.traceAffinity.SetPreferredChannel(userID, channelIndex)
 	}
 }
 
-// UpdateTraceAffinity 更新 Trace 亲和时间（续期）
 func (s *ChannelScheduler) UpdateTraceAffinity(userID string) {
 	if userID != "" {
 		s.traceAffinity.UpdateLastUsed(userID)
 	}
 }
 
-// GetMessagesMetricsManager 获取 Messages 渠道指标管理器
 func (s *ChannelScheduler) GetMessagesMetricsManager() *metrics.MetricsManager {
 	return s.messagesMetricsManager
 }
 
-// GetResponsesMetricsManager 获取 Responses 渠道指标管理器
 func (s *ChannelScheduler) GetResponsesMetricsManager() *metrics.MetricsManager {
 	return s.responsesMetricsManager
 }
 
-// GetTraceAffinityManager 获取 Trace 亲和性管理器
 func (s *ChannelScheduler) GetTraceAffinityManager() *session.TraceAffinityManager {
 	return s.traceAffinity
 }
 
-// ResetChannelMetrics 重置渠道指标（用于恢复熔断）
 func (s *ChannelScheduler) ResetChannelMetrics(channelIndex int, isResponses bool) {
 	channelID, _ := s.getChannelIdentityByIndex(channelIndex, isResponses)
 	if channelID != "" {
@@ -898,17 +850,14 @@ func (s *ChannelScheduler) ResetChannelMetrics(channelIndex int, isResponses boo
 	s.getMetricsManager(isResponses).Reset(channelIndex)
 }
 
-// GetActiveChannelCount 获取活跃渠道数量
 func (s *ChannelScheduler) GetActiveChannelCount(isResponses bool) int {
 	return len(s.getActiveChannels(isResponses))
 }
 
-// IsMultiChannelMode 判断是否为多渠道模式
 func (s *ChannelScheduler) IsMultiChannelMode(isResponses bool) bool {
 	return s.GetActiveChannelCount(isResponses) > 1
 }
 
-// maskUserID 掩码 user_id（保护隐私）
 func maskUserID(userID string) string {
 	if len(userID) <= 16 {
 		return "***"
@@ -926,7 +875,6 @@ type GeminiChannelInfo struct {
 	Priority int
 }
 
-// SelectGeminiChannel 选择 Gemini 渠道
 func (s *ChannelScheduler) SelectGeminiChannel(
 	ctx context.Context,
 	failedChannels map[int]bool,
@@ -1158,7 +1106,6 @@ type ChatChannelInfo struct {
 	Priority int
 }
 
-// SelectChatChannel 选择 Chat 渠道
 func (s *ChannelScheduler) SelectChatChannel(
 	ctx context.Context,
 	failedChannels map[int]bool,

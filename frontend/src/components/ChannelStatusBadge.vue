@@ -14,8 +14,12 @@
             <div>{{ t('status.requestCount') }}: {{ metrics.requestCount }}</div>
             <div>{{ t('status.successRate') }}: {{ metrics.successRate?.toFixed(1) || 0 }}%</div>
             <div>{{ t('status.consecutiveFailures') }}: {{ metrics.consecutiveFailures }}</div>
-            <div v-if="metrics.lastSuccessAt">{{ t('status.lastSuccess') }}: {{ formatTime(metrics.lastSuccessAt) }}</div>
-            <div v-if="metrics.lastFailureAt">{{ t('status.lastFailure') }}: {{ formatTime(metrics.lastFailureAt) }}</div>
+            <div v-if="metrics.lastSuccessAt">
+              {{ t('status.lastSuccess') }}: {{ formatTime(metrics.lastSuccessAt) }}
+            </div>
+            <div v-if="metrics.lastFailureAt">
+              {{ t('status.lastFailure') }}: {{ formatTime(metrics.lastFailureAt) }}
+            </div>
           </div>
         </template>
         <div v-else class="text-caption text-medium-emphasis">{{ t('status.noMetrics') }}</div>
@@ -32,17 +36,19 @@ import type { ChannelStatus, ChannelMetrics } from '../services/api'
 // i18n
 const { t } = useI18n()
 
-const props = withDefaults(defineProps<{
-  status: ChannelStatus | 'healthy' | 'error' | 'unknown'
-  metrics?: ChannelMetrics
-  showLabel?: boolean
-  size?: 'small' | 'default' | 'large'
-}>(), {
-  showLabel: true,
-  size: 'default'
-})
+const props = withDefaults(
+  defineProps<{
+    status: ChannelStatus | 'healthy' | 'error' | 'unknown'
+    metrics?: ChannelMetrics
+    showLabel?: boolean
+    size?: 'small' | 'default' | 'large'
+  }>(),
+  {
+    showLabel: true,
+    size: 'default'
+  }
+)
 
-// 状态配置映射 - 使用计算属性以支持动态翻译
 const getStatusConfig = (statusKey: string) => {
   const configs: Record<string, { icon: string; color: string; labelKey: string; class: string }> = {
     active: {
@@ -85,7 +91,6 @@ const getStatusConfig = (statusKey: string) => {
   return configs[statusKey] || configs.unknown
 }
 
-// 计算属性
 const statusConfig = computed(() => {
   return getStatusConfig(props.status)
 })
@@ -97,15 +102,17 @@ const statusClass = computed(() => statusConfig.value.class)
 
 const iconSize = computed(() => {
   switch (props.size) {
-    case 'small': return 16
-    case 'large': return 24
-    default: return 20
+    case 'small':
+      return 16
+    case 'large':
+      return 24
+    default:
+      return 20
   }
 })
 
 const showMetrics = computed(() => !!props.metrics)
 
-// 格式化时间
 const formatTime = (dateStr: string): string => {
   const date = new Date(dateStr)
   const now = new Date()
@@ -125,8 +132,8 @@ const formatTime = (dateStr: string): string => {
 
 <style scoped>
 /* =====================================================
-   🎮 状态徽章 - 复古像素主题样式
-   Neo-Brutalism: 直角、实体边框、高对比度
+   Status styles - Retro Pixel theme
+   Neo-Brutalism: square corners, solid borders, high contrast
    ===================================================== */
 
 .status-badge {
@@ -161,7 +168,6 @@ const formatTime = (dateStr: string): string => {
   letter-spacing: 0.5px;
 }
 
-/* 状态样式 - 高对比度实心边框 */
 .status-active .badge-content {
   background: #bbf7d0;
   color: #166534;
@@ -263,7 +269,6 @@ const formatTime = (dateStr: string): string => {
   color: #9ca3af !important;
 }
 
-/* 手机端隐藏状态文字，改为像素点样式 */
 @media (max-width: 600px) {
   .status-label {
     display: none;
@@ -283,7 +288,6 @@ const formatTime = (dateStr: string): string => {
     position: relative;
   }
 
-  /* 活跃状态 - 绿色像素点 */
   .status-active .badge-content .v-icon {
     background: #10b981;
     border: 2px solid #065f46;
@@ -300,7 +304,6 @@ const formatTime = (dateStr: string): string => {
     animation: pixel-pulse 1s step-end infinite;
   }
 
-  /* 熔断状态 - 橙色像素点 */
   .status-suspended .badge-content .v-icon {
     background: #f59e0b;
     border: 2px solid #92400e;
@@ -317,7 +320,6 @@ const formatTime = (dateStr: string): string => {
     animation: pixel-pulse 0.75s step-end infinite;
   }
 
-  /* 禁用状态 - 灰色像素点 */
   .status-disabled .badge-content .v-icon,
   .status-unknown .badge-content .v-icon {
     background: #94a3b8;
@@ -325,7 +327,8 @@ const formatTime = (dateStr: string): string => {
   }
 
   @keyframes pixel-pulse {
-    0%, 100% {
+    0%,
+    100% {
       opacity: 1;
     }
     50% {
@@ -334,9 +337,9 @@ const formatTime = (dateStr: string): string => {
   }
 }
 
-/* 像素风格闪烁动画 */
 @keyframes pixel-blink {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 1;
   }
   50% {
@@ -349,9 +352,7 @@ const formatTime = (dateStr: string): string => {
 }
 </style>
 
-<!-- 非 scoped 样式 - 用于 teleport 到 body 的 tooltip -->
 <style>
-/* Status tooltip 样式 - 复古像素主题 */
 .status-tooltip {
   background: #f5f5f5 !important;
   color: #1a1a1a !important;

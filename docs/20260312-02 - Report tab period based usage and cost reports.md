@@ -14,6 +14,6 @@ Enhance the existing request log stats aggregation to include success/failure an
 - [x] Step 5: Add report charts for daily cost, model distribution, and token breakdown.
 - [x] Step 6: Add CSV export for each breakdown table.
 - [x] Step 7: Wire the Report tab into `frontend/src/App.vue`.
-- [x] Step 8: Add report i18n strings in `frontend/src/locales/en.ts` and `frontend/src/locales/zh-CN.ts`.
+- [x] Step 8: Add report i18n strings in `frontend/src/locales/en.ts` and `frontend/src/locales/en.ts`.
 
 ## Commits

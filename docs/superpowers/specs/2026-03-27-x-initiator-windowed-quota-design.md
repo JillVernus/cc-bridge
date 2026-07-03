@@ -252,7 +252,7 @@ Add localized strings for:
 Update both:
 
 - `frontend/src/locales/en.ts`
-- `frontend/src/locales/zh-CN.ts`
+- `frontend/src/locales/en.ts`
 
 ## Expected Touchpoints
 
@@ -270,7 +270,7 @@ Frontend:
 - `frontend/src/components/RequestLogTable.vue`
 - `frontend/src/components/ForwardProxyDiscoveryView.vue`
 - `frontend/src/locales/en.ts`
-- `frontend/src/locales/zh-CN.ts`
+- `frontend/src/locales/en.ts`
 
 ## Scope
 

@@ -10,7 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// GetGeminiUpstreams 获取 Gemini 渠道列表
 func GetGeminiUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		refreshConfigIfNewer(cfgManager)
@@ -61,7 +60,6 @@ func GetGeminiUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// AddGeminiUpstream 添加 Gemini 渠道
 func AddGeminiUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -171,7 +169,6 @@ func AddGeminiUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// UpdateGeminiUpstream 更新 Gemini 渠道
 func UpdateGeminiUpstream(cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		expectedRevision, ok := parseIfMatchExpectedRevision(c)
@@ -222,7 +219,6 @@ func UpdateGeminiUpstream(cfgManager *config.ConfigManager, channelScheduler *sc
 	}
 }
 
-// DeleteGeminiUpstream 删除 Gemini 渠道
 func DeleteGeminiUpstream(cfgManager *config.ConfigManager, channelRateLimiter *middleware.ChannelRateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		expectedRevision, ok := parseIfMatchExpectedRevision(c)
@@ -265,7 +261,6 @@ func DeleteGeminiUpstream(cfgManager *config.ConfigManager, channelRateLimiter *
 	}
 }
 
-// AddGeminiApiKey 添加 Gemini 渠道的 API 密钥
 func AddGeminiApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		indexStr := c.Param("id")
@@ -301,7 +296,6 @@ func AddGeminiApiKey(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// DeleteGeminiApiKeyByIndex 删除 Gemini 渠道的 API 密钥（按索引）
 func DeleteGeminiApiKeyByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		indexStr := c.Param("id")
@@ -344,7 +338,6 @@ func DeleteGeminiApiKeyByIndex(cfgManager *config.ConfigManager) gin.HandlerFunc
 	}
 }
 
-// SetGeminiChannelStatus 设置 Gemini 渠道状态
 func SetGeminiChannelStatus(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		indexStr := c.Param("id")
@@ -380,7 +373,6 @@ func SetGeminiChannelStatus(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
-// ReorderGeminiChannels 重新排序 Gemini 渠道
 func ReorderGeminiChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {

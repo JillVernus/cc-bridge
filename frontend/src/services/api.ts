@@ -1,13 +1,8 @@
-// API服务模块
-
-// 从环境变量读取配置
 const getApiBase = () => {
-  // 在生产环境中，API调用会直接请求当前域名
   if (import.meta.env.PROD) {
     return '/api'
   }
 
-  // 在开发环境中，支持从环境变量配置后端地址
   const backendUrl = import.meta.env.VITE_BACKEND_URL
   const apiBasePath = import.meta.env.VITE_API_BASE_PATH || '/api'
 
@@ -15,7 +10,6 @@ const getApiBase = () => {
     return `${backendUrl}${apiBasePath}`
   }
 
-  // fallback到默认配置
   return '/api'
 }
 
@@ -33,7 +27,6 @@ export class ApiError extends Error {
   }
 }
 
-// 打印当前API配置（仅开发环境）
 if (import.meta.env.DEV) {
   console.log('🔗 API Configuration:', {
     API_BASE,
@@ -43,11 +36,8 @@ if (import.meta.env.DEV) {
   })
 }
 
-// 渠道状态枚举
 export type ChannelStatus = 'active' | 'suspended' | 'disabled'
 
-// 渠道指标
-// 分时段统计
 export interface TimeWindowStats {
   requestCount: number
   successCount: number
@@ -76,7 +66,6 @@ export interface ChannelMetrics {
   latency: number // ms
   lastSuccessAt?: string
   lastFailureAt?: string
-  // 分时段统计 (15m, 1h, 6h, 24h)
   timeWindows?: {
     '15m': TimeWindowStats
     '1h': TimeWindowStats
@@ -245,17 +234,15 @@ export interface Channel {
   description?: string
   website?: string
   insecureSkipVerify?: boolean
-  responseHeaderTimeout?: number // 响应头超时（秒），默认30秒
+  responseHeaderTimeout?: number
   modelMapping?: Record<string, string>
   latency?: number
   status?: ChannelStatus | 'healthy' | 'error' | 'unknown'
   index: number
   pinned?: boolean
-  // 多渠道调度相关字段
-  priority?: number // 渠道优先级（数字越小优先级越高）
-  metrics?: ChannelMetrics // 实时指标
-  suspendReason?: string // 熔断原因
-  // 价格乘数配置：key 为模型名称（支持前缀匹配），"_default" 为默认乘数
+  priority?: number
+  metrics?: ChannelMetrics
+  suspendReason?: string
   priceMultipliers?: Record<string, TokenPriceMultipliers>
   // OAuth tokens for openai-oauth service type
   oauthTokens?: OAuthTokens
@@ -267,14 +254,13 @@ export interface Channel {
   responsesWebSocketEnabled?: boolean
   // Continue-thinking fold for Codex reasoning-truncation on native Responses-pool channels
   continueThinkingEnabled?: boolean
-  // 配额设置
-  quotaType?: 'requests' | 'credit' | '' // 配额类型：请求数 | 额度 | 无
-  quotaLimit?: number // 最大配额值
-  quotaResetAt?: string // 首次/下次重置时间 (ISO datetime)
-  quotaResetInterval?: number // 重置间隔值
-  quotaResetUnit?: 'hours' | 'days' | 'weeks' | 'months' // 重置间隔单位
-  quotaModels?: string[] // 配额计数模型过滤（子字符串匹配），空数组=全部模型
-  quotaResetMode?: 'fixed' | 'rolling' // 重置模式：固定周期 | 滚动周期，默认 fixed
+  quotaType?: 'requests' | 'credit' | ''
+  quotaLimit?: number
+  quotaResetAt?: string
+  quotaResetInterval?: number
+  quotaResetUnit?: 'hours' | 'days' | 'weeks' | 'months'
+  quotaModels?: string[]
+  quotaResetMode?: 'fixed' | 'rolling'
   // Per-channel rate limiting (upstream protection)
   rateLimitRpm?: number // Requests per minute (0 = disabled)
   queueEnabled?: boolean // Enable queue mode instead of reject
@@ -287,15 +273,14 @@ export interface Channel {
   compositeMappings?: CompositeMapping[] // Model-to-channel mappings for composite channels
 }
 
-// 渠道用量配额状态
 export interface ChannelUsageStatus {
-  quotaType: '' | 'requests' | 'credit' // 配额类型
-  limit: number // 最大配额值
-  used: number // 已使用量
-  remaining: number // 剩余量
-  remainingPercent: number // 剩余百分比 (0-100)
-  lastResetAt?: string // 上次重置时间 (ISO datetime)
-  nextResetAt?: string // 下次重置时间 (ISO datetime)
+  quotaType: '' | 'requests' | 'credit'
+  limit: number
+  used: number
+  remaining: number
+  remainingPercent: number
+  lastResetAt?: string
+  nextResetAt?: string
 }
 
 export interface ChannelsResponse {
@@ -399,17 +384,14 @@ class ApiService {
   private apiKey: string | null = null
   private channelConfigEtags: Partial<Record<ChannelPool, string>> = {}
 
-  // 设置API密钥
   setApiKey(key: string | null) {
     this.apiKey = key
   }
 
-  // 获取当前API密钥
   getApiKey(): string | null {
     return this.apiKey
   }
 
-  // 初始化密钥（从 sessionStorage，必要时从 localStorage 迁移并清理）
   initializeAuth() {
     const sessionKey = sessionStorage.getItem('proxyAccessKey')
     if (sessionKey) {
@@ -417,7 +399,6 @@ class ApiService {
       return sessionKey
     }
 
-    // 兼容：将旧的 localStorage key 迁移到 sessionStorage 并清理
     const legacyKey = localStorage.getItem('proxyAccessKey')
     if (legacyKey) {
       sessionStorage.setItem('proxyAccessKey', legacyKey)
@@ -429,7 +410,6 @@ class ApiService {
     return null
   }
 
-  // 清除认证信息
   clearAuth() {
     this.apiKey = null
     sessionStorage.removeItem('proxyAccessKey')
@@ -471,7 +451,6 @@ class ApiService {
       ...(options.headers as Record<string, string>)
     }
 
-    // 添加API密钥到请求头
     if (this.apiKey) {
       headers['x-api-key'] = this.apiKey
     }
@@ -484,12 +463,10 @@ class ApiService {
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: 'Unknown error' }))
 
-      // 如果是401错误，清除本地认证信息并提示用户重新登录
       if (response.status === 401) {
         this.clearAuth()
-        // 记录认证失败(前端日志)
-        console.warn('🔒 认证失败 - 时间:', new Date().toISOString())
-        throw new Error('认证失败，请重新输入访问密钥')
+        console.warn('🔒 authentication failed - time:', new Date().toISOString())
+        throw new Error('authentication failed, please enter the access key again')
       }
 
       throw new ApiError(error.error || error.message || 'Request failed', response.status, error)
@@ -626,8 +603,6 @@ class ApiService {
     })
   }
 
-  // ============== Responses 渠道管理 API ==============
-
   async getResponsesChannels(): Promise<ChannelsResponse> {
     return this.request('/responses/channels', {}, 'responses')
   }
@@ -749,9 +724,6 @@ class ApiService {
     })
   }
 
-  // ============== 多渠道调度 API ==============
-
-  // 重新排序渠道优先级
   async reorderChannels(order: number[]): Promise<void> {
     await this.request(
       '/channels/reorder',
@@ -764,7 +736,6 @@ class ApiService {
     )
   }
 
-  // 设置渠道状态
   async setChannelStatus(channelId: number, status: ChannelStatus): Promise<void> {
     await this.request(`/channels/${channelId}/status`, {
       method: 'PATCH',
@@ -772,19 +743,16 @@ class ApiService {
     })
   }
 
-  // 恢复熔断渠道（重置错误计数）
   async resumeChannel(channelId: number): Promise<void> {
     await this.request(`/channels/${channelId}/resume`, {
       method: 'POST'
     })
   }
 
-  // 获取渠道指标
   async getChannelMetrics(): Promise<ChannelMetrics[]> {
     return normalizeChannelMetricsResponse(await this.request('/channels/metrics'))
   }
 
-  // 获取调度器统计信息
   async getSchedulerStats(type?: 'messages' | 'responses' | 'gemini' | 'chat'): Promise<{
     multiChannelMode: boolean
     activeChannelCount: number
@@ -800,9 +768,6 @@ class ApiService {
     return this.request(`/channels/scheduler/stats${query}`)
   }
 
-  // ============== Responses 多渠道调度 API ==============
-
-  // 重新排序 Responses 渠道优先级
   async reorderResponsesChannels(order: number[]): Promise<void> {
     await this.request(
       '/responses/channels/reorder',
@@ -815,7 +780,6 @@ class ApiService {
     )
   }
 
-  // 设置 Responses 渠道状态
   async setResponsesChannelStatus(channelId: number, status: ChannelStatus): Promise<void> {
     await this.request(`/responses/channels/${channelId}/status`, {
       method: 'PATCH',
@@ -823,24 +787,20 @@ class ApiService {
     })
   }
 
-  // 恢复 Responses 熔断渠道
   async resumeResponsesChannel(channelId: number): Promise<void> {
     await this.request(`/responses/channels/${channelId}/resume`, {
       method: 'POST'
     })
   }
 
-  // 获取 Responses 渠道指标
   async getResponsesChannelMetrics(): Promise<ChannelMetrics[]> {
     return normalizeChannelMetricsResponse(await this.request('/responses/channels/metrics'))
   }
 
-  // 获取 Responses 渠道 OAuth 状态（仅适用于 openai-oauth 类型）
   async getResponsesChannelOAuthStatus(channelId: number): Promise<OAuthStatusResponse> {
     return this.request(`/responses/channels/${channelId}/oauth/status`)
   }
 
-  // 获取 Responses 渠道 OAuth 状态（使用稳定 channel ID，避免重排后的索引漂移）
   async getResponsesChannelOAuthStatusByStableId(channelId: string): Promise<OAuthStatusResponse> {
     return this.request(`/responses/channels/by-id/${encodeURIComponent(channelId)}/oauth/status`)
   }
@@ -869,9 +829,6 @@ class ApiService {
     })
   }
 
-  // ============== 促销期管理 API ==============
-
-  // 设置 Messages 渠道促销期
   async setChannelPromotion(channelId: number, durationSeconds: number): Promise<void> {
     await this.request(
       `/channels/${channelId}/promotion`,
@@ -884,7 +841,6 @@ class ApiService {
     )
   }
 
-  // 设置 Responses 渠道促销期
   async setResponsesChannelPromotion(channelId: number, durationSeconds: number): Promise<void> {
     await this.request(
       `/responses/channels/${channelId}/promotion`,
@@ -896,8 +852,6 @@ class ApiService {
       'responses'
     )
   }
-
-  // ============== Gemini 渠道管理 API ==============
 
   async getGeminiChannels(): Promise<ChannelsResponse> {
     return this.request('/gemini/channels', {}, 'gemini')
@@ -961,7 +915,6 @@ class ApiService {
     })
   }
 
-  // 重新排序 Gemini 渠道优先级
   async reorderGeminiChannels(order: number[]): Promise<void> {
     await this.request(
       '/gemini/channels/reorder',
@@ -974,7 +927,6 @@ class ApiService {
     )
   }
 
-  // 设置 Gemini 渠道状态
   async setGeminiChannelStatus(channelId: number, status: ChannelStatus): Promise<void> {
     await this.request(`/gemini/channels/${channelId}/status`, {
       method: 'PATCH',
@@ -982,12 +934,9 @@ class ApiService {
     })
   }
 
-  // 获取 Gemini 渠道指标
   async getGeminiChannelMetrics(): Promise<ChannelMetrics[]> {
     return normalizeChannelMetricsResponse(await this.request('/gemini/channels/metrics'))
   }
-
-  // ============== Chat (OpenAI Chat Completions) 渠道管理 API ==============
 
   async getChatChannels(): Promise<ChannelsResponse> {
     return this.request('/chat/channels', {}, 'chat')
@@ -1048,7 +997,6 @@ class ApiService {
     })
   }
 
-  // 重新排序 Chat 渠道优先级
   async reorderChatChannels(order: number[]): Promise<void> {
     await this.request(
       '/chat/channels/reorder',
@@ -1061,7 +1009,6 @@ class ApiService {
     )
   }
 
-  // 设置 Chat 渠道状态
   async setChatChannelStatus(channelId: number, status: ChannelStatus): Promise<void> {
     await this.request(`/chat/channels/${channelId}/status`, {
       method: 'PATCH',
@@ -1069,7 +1016,6 @@ class ApiService {
     })
   }
 
-  // 获取 Chat 渠道指标
   async getChatChannelMetrics(): Promise<ChannelMetrics[]> {
     return normalizeChannelMetricsResponse(await this.request('/chat/channels/metrics'))
   }
@@ -1080,8 +1026,6 @@ class ApiService {
       body: JSON.stringify({ strategy })
     })
   }
-
-  // ============== 请求日志 API ==============
 
   async getRequestLogs(filter?: RequestLogFilter): Promise<RequestLogListResponse> {
     const params = new URLSearchParams()
@@ -1115,7 +1059,6 @@ class ApiService {
     return this.request(`/logs/stats${query}`)
   }
 
-  // 获取活跃会话
   async getActiveSessions(threshold?: string): Promise<ActiveSession[]> {
     const params = new URLSearchParams()
     if (threshold) params.set('threshold', threshold)
@@ -1123,24 +1066,18 @@ class ApiService {
     return this.request(`/logs/sessions/active${query}`)
   }
 
-  // 清空所有日志
   async clearRequestLogs(): Promise<{ message: string }> {
     return this.request('/logs', { method: 'DELETE' })
   }
 
-  // 清理指定天数前的日志
   async cleanupRequestLogs(days: number): Promise<{ message: string; deletedCount: number; retentionDays: number }> {
     return this.request(`/logs/cleanup?days=${days}`, { method: 'POST' })
   }
 
-  // ============== 用户别名 API ==============
-
-  // 获取所有用户别名
   async getUserAliases(): Promise<Record<string, string>> {
     return this.request('/aliases')
   }
 
-  // 设置用户别名
   async setUserAlias(userId: string, alias: string): Promise<{ message: string }> {
     return this.request(`/aliases/${encodeURIComponent(userId)}`, {
       method: 'PUT',
@@ -1148,14 +1085,12 @@ class ApiService {
     })
   }
 
-  // 删除用户别名
   async deleteUserAlias(userId: string): Promise<{ message: string }> {
     return this.request(`/aliases/${encodeURIComponent(userId)}`, {
       method: 'DELETE'
     })
   }
 
-  // 批量导入别名（用于从 localStorage 迁移）
   async importUserAliases(aliases: Record<string, string>): Promise<{ message: string; imported: number }> {
     return this.request('/aliases/import', {
       method: 'POST',
@@ -1163,14 +1098,10 @@ class ApiService {
     })
   }
 
-  // ============== 定价配置 API ==============
-
-  // 获取定价配置
   async getPricing(): Promise<PricingConfig> {
     return this.request('/pricing')
   }
 
-  // 更新整个定价配置
   async updatePricing(config: PricingConfig): Promise<{ message: string; config: PricingConfig }> {
     return this.request('/pricing', {
       method: 'PUT',
@@ -1178,7 +1109,6 @@ class ApiService {
     })
   }
 
-  // 添加或更新单个模型的定价
   async setModelPricing(
     model: string,
     pricing: ModelPricing
@@ -1189,7 +1119,6 @@ class ApiService {
     })
   }
 
-  // 删除单个模型的定价
   async deleteModelPricing(model: string): Promise<{ message: string; model: string }> {
     return this.request(`/pricing/models`, {
       method: 'DELETE',
@@ -1197,21 +1126,16 @@ class ApiService {
     })
   }
 
-  // 重置定价配置为默认值
   async resetPricingToDefault(): Promise<{ message: string; config: PricingConfig }> {
     return this.request('/pricing/reset', {
       method: 'POST'
     })
   }
 
-  // ============== 模型别名配置 API ==============
-
-  // 获取模型别名配置
   async getModelAliases(): Promise<AliasesConfig> {
     return this.request('/model-aliases')
   }
 
-  // 更新模型别名配置
   async updateModelAliases(config: AliasesConfig): Promise<{ message: string; config: AliasesConfig }> {
     return this.request('/model-aliases', {
       method: 'PUT',
@@ -1219,21 +1143,16 @@ class ApiService {
     })
   }
 
-  // 重置模型别名配置为默认值
   async resetModelAliasesToDefault(): Promise<{ message: string; config: AliasesConfig }> {
     return this.request('/model-aliases/reset', {
       method: 'POST'
     })
   }
 
-  // ============== 速率限制配置 API ==============
-
-  // 获取速率限制配置
   async getRateLimitConfig(): Promise<RateLimitConfig> {
     return this.request('/ratelimit')
   }
 
-  // 更新速率限制配置
   async updateRateLimitConfig(config: RateLimitConfig): Promise<{ message: string; config: RateLimitConfig }> {
     return this.request('/ratelimit', {
       method: 'PUT',
@@ -1241,21 +1160,16 @@ class ApiService {
     })
   }
 
-  // 重置速率限制配置为默认值
   async resetRateLimitConfig(): Promise<{ message: string; config: RateLimitConfig }> {
     return this.request('/ratelimit/reset', {
       method: 'POST'
     })
   }
 
-  // ============== 调试日志配置 API ==============
-
-  // 获取调试日志配置
   async getDebugLogConfig(): Promise<DebugLogConfig> {
     return this.request('/config/debug-log')
   }
 
-  // 更新调试日志配置
   async updateDebugLogConfig(config: Partial<DebugLogConfig>): Promise<DebugLogConfig> {
     return this.request('/config/debug-log', {
       method: 'PUT',
@@ -1263,14 +1177,10 @@ class ApiService {
     })
   }
 
-  // ============== User-Agent 配置 API ==============
-
-  // 获取 User-Agent 配置
   async getUserAgentConfig(): Promise<UserAgentConfig> {
     return this.request('/config/user-agent')
   }
 
-  // 更新 User-Agent 配置
   async updateUserAgentConfig(config: Partial<UserAgentConfig>): Promise<UserAgentConfig> {
     return this.request('/config/user-agent', {
       method: 'PUT',
@@ -1293,34 +1203,26 @@ class ApiService {
     })
   }
 
-  // 获取请求的调试日志
   async getDebugLog(requestId: string): Promise<DebugLogEntry> {
     return this.request(`/logs/${encodeURIComponent(requestId)}/debug`)
   }
 
-  // 清除所有调试日志
   async purgeDebugLogs(): Promise<{ message: string; deleted: number }> {
     return this.request('/logs/debug', { method: 'DELETE' })
   }
 
-  // 清除所有调试日志请求头
   async purgeDebugLogHeaders(): Promise<{ message: string; headersCleared: number; deleted: number }> {
     return this.request('/logs/debug/headers', { method: 'DELETE' })
   }
 
-  // 获取调试日志统计
   async getDebugLogStats(): Promise<{ count: number }> {
     return this.request('/logs/debug/stats')
   }
 
-  // ============== 故障转移配置 API ==============
-
-  // 获取故障转移配置
   async getFailoverConfig(): Promise<FailoverConfig> {
     return this.request('/config/failover')
   }
 
-  // 更新故障转移配置
   async updateFailoverConfig(config: Partial<FailoverConfig>): Promise<FailoverConfig> {
     return this.request('/config/failover', {
       method: 'PUT',
@@ -1328,42 +1230,32 @@ class ApiService {
     })
   }
 
-  // 重置故障转移配置为默认值
   async resetFailoverConfig(): Promise<FailoverConfig> {
     return this.request('/config/failover/reset', { method: 'POST' })
   }
 
-  // ============== 备份/恢复 API ==============
-
-  // 创建备份
   async createBackup(): Promise<BackupCreateResponse> {
     return this.request('/config/backup', {
       method: 'POST'
     })
   }
 
-  // 获取备份列表
   async listBackups(): Promise<BackupListResponse> {
     return this.request('/config/backups')
   }
 
-  // 恢复备份
   async restoreBackup(filename: string): Promise<BackupRestoreResponse> {
     return this.request(`/config/restore/${encodeURIComponent(filename)}`, {
       method: 'POST'
     })
   }
 
-  // 删除备份
   async deleteBackup(filename: string): Promise<{ message: string; filename: string }> {
     return this.request(`/config/backups/${encodeURIComponent(filename)}`, {
       method: 'DELETE'
     })
   }
 
-  // ============== 系统信息 API ==============
-
-  // 获取版本信息（从 /api/health/details 端点，需要认证）
   async getVersion(): Promise<{ version: string; buildTime: string; gitCommit: string }> {
     try {
       const data = await this.request('/health/details')
@@ -1373,9 +1265,6 @@ class ApiService {
     }
   }
 
-  // ============== API Key 管理 API ==============
-
-  // 获取 API Key 列表
   async getAPIKeys(filter?: { status?: string; limit?: number; offset?: number }): Promise<APIKeyListResponse> {
     const params = new URLSearchParams()
     if (filter?.status) params.set('status', filter.status)
@@ -1385,7 +1274,6 @@ class ApiService {
     return this.request(`/keys${query}`)
   }
 
-  // 创建 API Key
   async createAPIKey(req: CreateAPIKeyRequest): Promise<CreateAPIKeyResponse> {
     return this.request('/keys', {
       method: 'POST',
@@ -1393,12 +1281,10 @@ class ApiService {
     })
   }
 
-  // 获取单个 API Key
   async getAPIKey(id: number): Promise<APIKey> {
     return this.request(`/keys/${id}`)
   }
 
-  // 更新 API Key
   async updateAPIKey(id: number, req: UpdateAPIKeyRequest): Promise<APIKey> {
     return this.request(`/keys/${id}`, {
       method: 'PUT',
@@ -1406,35 +1292,30 @@ class ApiService {
     })
   }
 
-  // 删除 API Key
   async deleteAPIKey(id: number): Promise<{ message: string }> {
     return this.request(`/keys/${id}`, {
       method: 'DELETE'
     })
   }
 
-  // 轮换 API Key
   async rotateAPIKey(id: number): Promise<CreateAPIKeyResponse> {
     return this.request(`/keys/${id}/rotate`, {
       method: 'POST'
     })
   }
 
-  // 启用 API Key
   async enableAPIKey(id: number): Promise<{ message: string }> {
     return this.request(`/keys/${id}/enable`, {
       method: 'POST'
     })
   }
 
-  // 禁用 API Key
   async disableAPIKey(id: number): Promise<{ message: string }> {
     return this.request(`/keys/${id}/disable`, {
       method: 'POST'
     })
   }
 
-  // 撤销 API Key
   async revokeAPIKey(id: number): Promise<{ message: string }> {
     return this.request(`/keys/${id}/revoke`, {
       method: 'POST'
@@ -1458,7 +1339,6 @@ class ApiService {
     return this.apiKey
   }
 
-  // 获取报表统计数据 (enhanced GetStats with endpoint filter)
   async getReportStats(from: string, to: string, endpoint?: string): Promise<RequestLogStats> {
     const params = new URLSearchParams()
     params.set('from', from)
@@ -1467,7 +1347,6 @@ class ApiService {
     return this.request(`/logs/stats?${params.toString()}`)
   }
 
-  // 获取每日聚合统计数据 (for report charts)
   async getReportDailyStats(from: string, to: string, endpoint?: string): Promise<DailyStatsResponse> {
     const params = new URLSearchParams()
     params.set('from', from)
@@ -1476,7 +1355,6 @@ class ApiService {
     return this.request(`/logs/stats/daily?${params.toString()}`)
   }
 
-  // 获取全局统计历史数据
   async getStatsHistory(
     duration: Duration = '1h',
     endpoint?: string,
@@ -1491,7 +1369,6 @@ class ApiService {
     return this.request(`/logs/stats/history?${params.toString()}`)
   }
 
-  // 获取按 provider/channel 维度聚合的统计历史数据（用于成本/价格图表）
   async getProviderStatsHistory(
     duration: Duration = '1h',
     endpoint?: string,
@@ -1506,7 +1383,6 @@ class ApiService {
     return this.request(`/logs/providers/stats/history?${params.toString()}`)
   }
 
-  // 获取渠道统计历史数据
   async getChannelStatsHistory(
     channelId: number,
     duration: Duration = '1h',
@@ -1518,53 +1394,42 @@ class ApiService {
     return this.request(`/logs/channels/${channelId}/stats/history?${params.toString()}`)
   }
 
-  // ============== 用量配额 API ==============
-
-  // 获取所有 Messages 渠道的用量配额状态
   async getAllChannelUsageQuotas(): Promise<Record<number, ChannelUsageStatus>> {
     return this.request('/channels/usage')
   }
 
-  // 获取单个 Messages 渠道的用量配额状态
   async getChannelUsageQuota(channelId: number): Promise<ChannelUsageStatus> {
     return this.request(`/channels/${channelId}/usage`)
   }
 
-  // 重置 Messages 渠道的用量配额
   async resetChannelUsageQuota(channelId: number): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
     return this.request(`/channels/${channelId}/usage/reset`, {
       method: 'POST'
     })
   }
 
-  // 获取所有 Responses 渠道的用量配额状态
   async getAllResponsesChannelUsageQuotas(): Promise<Record<number, ChannelUsageStatus>> {
     return this.request('/responses/channels/usage')
   }
 
-  // 获取单个 Responses 渠道的用量配额状态
   async getResponsesChannelUsageQuota(channelId: number): Promise<ChannelUsageStatus> {
     return this.request(`/responses/channels/${channelId}/usage`)
   }
 
-  // 重置 Responses 渠道的用量配额
   async resetResponsesChannelUsageQuota(channelId: number): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
     return this.request(`/responses/channels/${channelId}/usage/reset`, {
       method: 'POST'
     })
   }
 
-  // 获取所有 Gemini 渠道的用量配额状态
   async getAllGeminiChannelUsageQuotas(): Promise<Record<number, ChannelUsageStatus>> {
     return this.request('/gemini/channels/usage')
   }
 
-  // 获取单个 Gemini 渠道的用量配额状态
   async getGeminiChannelUsageQuota(channelId: number): Promise<ChannelUsageStatus> {
     return this.request(`/gemini/channels/${channelId}/usage`)
   }
 
-  // 重置 Gemini 渠道的用量配额
   async resetGeminiChannelUsageQuota(channelId: number): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
     return this.request(`/gemini/channels/${channelId}/usage/reset`, {
       method: 'POST'
@@ -1611,7 +1476,6 @@ class ApiService {
   }
 }
 
-// 请求日志类型
 export interface RequestLog {
   id: string
   status: 'pending' | 'completed' | 'error' | 'timeout'
@@ -1623,7 +1487,7 @@ export interface RequestLog {
   type: string
   providerName: string
   model: string
-  responseModel?: string // 响应中的模型名称（可能与请求不同）
+  responseModel?: string
   reasoningEffort?: string // Codex reasoning effort (low/medium/high/xhigh)
   serviceTier?: string // Effective Responses service tier after proxy rewrite
   serviceTierOverridden?: boolean // Whether the proxy rewrote service_tier (forced priority or disabled priority)
@@ -1635,13 +1499,11 @@ export interface RequestLog {
   cacheReadInputTokens: number
   totalTokens: number
   price: number
-  // 成本明细
   inputCost?: number
   outputCost?: number
   cacheCreationCost?: number
   cacheReadCost?: number
   pricedByTargetModel?: boolean // True when cost was calculated using the target (redirected) model's pricing
-  // 其他字段
   httpStatus: number
   stream: boolean
   transport?: string
@@ -1654,7 +1516,7 @@ export interface RequestLog {
   sessionId?: string
   apiKeyId?: number // API key ID for tracking
   error?: string
-  upstreamError?: string // 上游服务原始错误信息
+  upstreamError?: string
   failoverInfo?: string // Failover handling info (e.g., "429:QUOTA_EXHAUSTED > suspended > next channel")
   hasDebugData?: boolean // Whether debug data (headers/body) is available
   createdAt: string
@@ -1738,14 +1600,13 @@ export interface DailyStatsResponse {
   dataPoints: DailyStatsDataPoint[]
 }
 
-// 定价配置类型
 export interface ModelPricing {
-  inputPrice: number // 输入 token 价格 ($/1M tokens)
-  outputPrice: number // 输出 token 价格 ($/1M tokens)
-  cacheCreationPrice?: number | null // 缓存创建价格 ($/1M tokens)，null/undefined 表示使用默认值，0 表示免费
-  cacheReadPrice?: number | null // 缓存读取价格 ($/1M tokens)，null/undefined 表示使用默认值，0 表示免费
-  description?: string // 模型描述
-  exportToModels?: boolean // 是否导出到 /v1/models API，undefined 或 true 时导出
+  inputPrice: number
+  outputPrice: number
+  cacheCreationPrice?: number | null
+  cacheReadPrice?: number | null
+  description?: string
+  exportToModels?: boolean
 }
 
 export interface PricingConfig {
@@ -1753,7 +1614,6 @@ export interface PricingConfig {
   currency: string
 }
 
-// 模型别名配置类型
 export interface ModelAlias {
   value: string
   description?: string
@@ -1765,15 +1625,13 @@ export interface AliasesConfig {
   geminiModels: ModelAlias[]
 }
 
-// 渠道价格乘数配置（用于渠道级别的折扣）
 export interface TokenPriceMultipliers {
-  inputMultiplier?: number // 输入 token 价格乘数，默认 1.0
-  outputMultiplier?: number // 输出 token 价格乘数，默认 1.0
-  cacheCreationMultiplier?: number // 缓存创建价格乘数，默认 1.0
-  cacheReadMultiplier?: number // 缓存读取价格乘数，默认 1.0
+  inputMultiplier?: number
+  outputMultiplier?: number
+  cacheCreationMultiplier?: number
+  cacheReadMultiplier?: number
 }
 
-// 备份信息类型
 export interface BackupInfo {
   filename: string
   createdAt: string
@@ -1858,7 +1716,6 @@ export interface DebugLogEntry {
   createdAt: string
 }
 
-// 活跃会话类型
 export interface ActiveSession {
   sessionId: string
   type: string // claude, openai, codex, responses
@@ -1872,7 +1729,6 @@ export interface ActiveSession {
   cost: number
 }
 
-// API Key 类型
 export type APIKeyStatus = 'active' | 'disabled' | 'revoked'
 
 export interface APIKey {

@@ -33,18 +33,14 @@ import (
 var frontendFS embed.FS
 
 func main() {
-	// 初始化随机数生成器（用于 random 负载均衡策略）
 	rand.Seed(time.Now().UnixNano())
 
-	// 加载环境变量
 	if err := godotenv.Load(); err != nil {
-		log.Println("没有找到 .env 文件，使用环境变量或默认值")
+		log.Println("No .env file found; using environment variables or defaults")
 	}
 
-	// 设置版本信息到 handlers 包
 	handlers.SetVersionInfo(Version, BuildTime, GitCommit)
 
-	// 初始化配置管理器
 	envCfg := config.NewEnvConfig()
 
 	log.Printf(
@@ -57,20 +53,17 @@ func main() {
 		log.Printf("🛠️ Development environment is using PostgreSQL")
 	}
 
-	// 🔒 安全检查：禁止使用默认访问密钥（除非显式允许）
-	// 防止因 ENV 配置错误导致生产环境暴露
 	if envCfg.ProxyAccessKey == "your-proxy-access-key" {
 		if os.Getenv("ALLOW_INSECURE_DEFAULT_KEY") == "true" && envCfg.IsDevelopment() {
-			log.Println("⚠️ 警告: 使用默认 PROXY_ACCESS_KEY，仅限本地开发使用")
+			log.Println("⚠️ Warning: Using default PROXY_ACCESS_KEY; local development only")
 		} else {
-			log.Fatal("🚨 安全错误: 禁止使用默认 PROXY_ACCESS_KEY。请在 .env 文件中设置强密钥，或在开发环境设置 ALLOW_INSECURE_DEFAULT_KEY=true")
+			log.Fatal("🚨 Security error: Default PROXY_ACCESS_KEY is not allowed. Set a strong key in .env, or set ALLOW_INSECURE_DEFAULT_KEY=true for development")
 		}
 	}
 	if len(envCfg.ProxyAccessKey) < 16 {
-		log.Fatal("🚨 安全错误: PROXY_ACCESS_KEY 必须至少16个字符。当前长度:", len(envCfg.ProxyAccessKey))
+		log.Fatal("🚨 Security error: PROXY_ACCESS_KEY must be at least 16 characters. Current length:", len(envCfg.ProxyAccessKey))
 	}
 
-	// 初始化日志系统（必须在其他初始化之前）
 	logCfg := &logger.Config{
 		LogDir:     envCfg.LogDir,
 		LogFile:    envCfg.LogFile,
@@ -81,33 +74,30 @@ func main() {
 		Console:    envCfg.LogToConsole,
 	}
 	if err := logger.Setup(logCfg); err != nil {
-		log.Fatalf("初始化日志系统失败: %v", err)
+		log.Fatalf("failed to initialize logger: %v", err)
 	}
 
 	cfgManager, err := config.NewConfigManager(".config/config.json")
 	if err != nil {
-		log.Fatalf("初始化配置管理器失败: %v", err)
+		log.Fatalf("failed to initialize config manager: %v", err)
 	}
 
-	// 初始化会话管理器（Responses API 专用）
 	sessionManager := session.NewSessionManager(
-		24*time.Hour, // 24小时过期
-		100,          // 最多100条消息
-		100000,       // 最多100k tokens
+		24*time.Hour,
+		100,
+		100000,
 	)
-	log.Printf("✅ 会话管理器已初始化")
+	log.Printf("✅ session manager initialized")
 
-	// 初始化多渠道调度器（Messages 和 Responses 使用独立的指标管理器）
 	messagesMetricsManager := metrics.NewMetricsManager()
 	responsesMetricsManager := metrics.NewMetricsManager()
 	traceAffinityManager := session.NewTraceAffinityManager()
 	channelScheduler := scheduler.NewChannelScheduler(cfgManager, messagesMetricsManager, responsesMetricsManager, traceAffinityManager)
-	log.Printf("✅ 多渠道调度器已初始化 (失败率阈值: %.0f%%, 滑动窗口: %d)",
+	log.Printf("✅ multi-channel scheduler initialized (failure threshold: %.0f%%, sliding window: %d)",
 		messagesMetricsManager.GetFailureThreshold()*100, messagesMetricsManager.GetWindowSize())
 
-	// 初始化故障转移阈值跟踪器
 	failoverTracker := config.NewFailoverTracker()
-	log.Printf("✅ 故障转移阈值跟踪器已初始化")
+	log.Printf("✅ failover threshold tracker initialized")
 
 	// Initialize database storage if STORAGE_BACKEND=database
 	// This is done early so we can use unified database for request logs and API keys
@@ -116,21 +106,20 @@ func main() {
 		defer dbStorageMgr.Close()
 	}
 
-	// 初始化请求日志管理器
 	// When using unified database, get the manager from dbStorageMgr
 	var reqLogManager *requestlog.Manager
 	if dbStorageMgr != nil && dbStorageMgr.GetRequestLogManager() != nil {
 		reqLogManager = dbStorageMgr.GetRequestLogManager()
-		log.Printf("✅ 请求日志管理器已初始化 (using unified database)")
+		log.Printf("✅ request log manager initialized (using unified database)")
 	} else {
 		// Fallback to separate database
 		var err error
 		reqLogManager, err = requestlog.NewManager(".config/request_logs.db")
 		if err != nil {
-			log.Printf("⚠️ 请求日志管理器初始化失败: %v (日志功能将被禁用)", err)
+			log.Printf("⚠️ request log manager initialization failed: %v (logging will be disabled)", err)
 			reqLogManager = nil
 		} else {
-			log.Printf("✅ 请求日志管理器已初始化")
+			log.Printf("✅ request log manager initialized")
 		}
 	}
 
@@ -367,44 +356,36 @@ func main() {
 			seedRecentCallMetricsFromLogs(reqLogManager, channelScheduler, cfgManager, false)
 		}()
 
-		// 连接调度器与请求日志管理器（用于配额渠道暂停检查）
 		channelScheduler.SetSuspensionChecker(reqLogManager)
 
-		// 初始化配额持久化（使用请求日志数据库）
 		quotaAdapter := quota.NewRequestLogAdapter(reqLogManager)
 		quota.GetManager().SetPersister(quotaAdapter)
 
-		// 启动定期清理 stale pending 请求的 goroutine
 		go func() {
-			// 立即执行一次清理（处理服务重启前遗留的 pending 请求）
 			if updated, err := reqLogManager.CleanupStalePending(300); err != nil {
-				log.Printf("⚠️ 清理 stale pending 请求失败: %v", err)
+				log.Printf("⚠️ failed to clean stale pending requests: %v", err)
 			} else if updated > 0 {
-				log.Printf("✅ 启动时清理了 %d 个 stale pending 请求", updated)
+				log.Printf("✅ cleaned at startup %d stale pending requests", updated)
 			}
 
-			// 清理过期的渠道暂停记录
 			if cleared, err := reqLogManager.ClearExpiredSuspensions(); err != nil {
-				log.Printf("⚠️ 清理过期渠道暂停记录失败: %v", err)
+				log.Printf("⚠️ failed to clean expired channel pauses: %v", err)
 			} else if cleared > 0 {
-				log.Printf("✅ 启动时清理了 %d 个过期渠道暂停记录", cleared)
+				log.Printf("✅ cleaned at startup %d expired channel pause records", cleared)
 			}
 
-			// 每 60 秒检查一次
 			ticker := time.NewTicker(60 * time.Second)
 			defer ticker.Stop()
 			for range ticker.C {
 				if _, err := reqLogManager.CleanupStalePending(300); err != nil {
-					log.Printf("⚠️ 清理 stale pending 请求失败: %v", err)
+					log.Printf("⚠️ failed to clean stale pending requests: %v", err)
 				}
-				// 同时清理过期的渠道暂停记录
 				if _, err := reqLogManager.ClearExpiredSuspensions(); err != nil {
-					log.Printf("⚠️ 清理过期渠道暂停记录失败: %v", err)
+					log.Printf("⚠️ failed to clean expired channel pauses: %v", err)
 				}
 			}
 		}()
 
-		// 启动调试日志清理 goroutine（每小时执行一次）
 		reqLogManager.StartDebugLogCleanupTwoTier(
 			func() int {
 				cfg := cfgManager.GetDebugLogConfig()
@@ -417,13 +398,12 @@ func main() {
 		)
 	}
 
-	// 初始化用量配额管理器（用于渠道配额追踪）
 	usageQuotaManager, err := quota.NewUsageManager(".config", cfgManager)
 	if err != nil {
-		log.Printf("⚠️ 用量配额管理器初始化失败: %v (配额追踪将被禁用)", err)
+		log.Printf("⚠️ usage quota manager initialization failed: %v (quota tracking will be disabled)", err)
 		usageQuotaManager = nil
 	} else {
-		log.Printf("✅ 用量配额管理器已初始化")
+		log.Printf("✅ usage quota manager initialized")
 	}
 
 	// Enable database write-through for usage quota manager
@@ -431,24 +411,23 @@ func main() {
 		usageQuotaManager.SetDBStorage(dbStorageMgr.GetUsageStorage())
 		// Reload usage from database now that DB storage is connected
 		usageQuotaManager.ReloadFromDB()
-		log.Printf("✅ 用量配额管理器已连接数据库存储")
+		log.Printf("✅ usage quota manager connected to database storage")
 	}
 
-	// 初始化 API Key 管理器
 	// When using unified database, get the manager from dbStorageMgr
 	var apiKeyManager *apikey.Manager
 	if dbStorageMgr != nil && dbStorageMgr.GetAPIKeyManager() != nil {
 		apiKeyManager = dbStorageMgr.GetAPIKeyManager()
-		log.Printf("✅ API Key 管理器已初始化 (using unified database)")
+		log.Printf("✅ API key manager initialized (using unified database)")
 	} else if reqLogManager != nil {
 		// Fallback to using request log manager's database
 		var err error
 		apiKeyManager, err = apikey.NewManager(reqLogManager.GetDB())
 		if err != nil {
-			log.Printf("⚠️ API Key 管理器初始化失败: %v (API Key 功能将被禁用)", err)
+			log.Printf("⚠️ API key manager initialization failed: %v (API key features will be disabled)", err)
 			apiKeyManager = nil
 		} else {
-			log.Printf("✅ API Key 管理器已初始化")
+			log.Printf("✅ API key manager initialized")
 		}
 	}
 
@@ -473,20 +452,18 @@ func main() {
 		log.Printf("✅ Channel ID resolver configured for API key permission migration")
 	}
 
-	// 初始化定价管理器
 	_, err = pricing.InitManager(".config/pricing.json")
 	if err != nil {
-		log.Printf("⚠️ 定价管理器初始化失败: %v (将使用默认定价)", err)
+		log.Printf("⚠️ pricing manager initialization failed: %v (default pricing will be used)", err)
 	} else {
-		log.Printf("✅ 定价管理器已初始化")
+		log.Printf("✅ pricing manager initialized")
 	}
 
-	// 初始化模型别名管理器
 	_, err = aliases.InitManager(".config/model-aliases.json")
 	if err != nil {
-		log.Printf("⚠️ 模型别名管理器初始化失败: %v (将使用默认别名)", err)
+		log.Printf("⚠️ model alias manager initialization failed: %v (default aliases will be used)", err)
 	} else {
-		log.Printf("✅ 模型别名管理器已初始化")
+		log.Printf("✅ model alias manager initialized")
 	}
 
 	// Enable database write-through for pricing and aliases managers
@@ -499,15 +476,13 @@ func main() {
 		}
 	}
 
-	// 初始化速率限制配置管理器
 	rateLimitCfgManager, err := ratelimit.InitManager(".config/ratelimit.json")
 	if err != nil {
-		log.Printf("⚠️ 速率限制配置管理器初始化失败: %v (将使用默认配置)", err)
+		log.Printf("⚠️ rate limit config manager initialization failed: %v (default config will be used)", err)
 	} else {
-		log.Printf("✅ 速率限制配置管理器已初始化")
+		log.Printf("✅ rate limit config manager initialized")
 	}
 
-	// 初始化正向代理 (Forward Proxy)
 	var fpServer *forwardproxy.Server
 	if envCfg.ForwardProxyEnabled {
 		fpServer, err = forwardproxy.NewServer(forwardproxy.ServerConfig{
@@ -533,16 +508,14 @@ func main() {
 		}
 	}
 
-	// 设置 Gin 模式
 	if envCfg.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	// 初始化速率限制器（使用配置管理器的配置）
 	var apiRateLimiter, portalRateLimiter *middleware.RateLimiter
 	var authFailureLimiter *middleware.AuthFailureRateLimiter
 	channelRateLimiter := middleware.NewChannelRateLimiter()
-	log.Printf("✅ 渠道速率限制器已初始化")
+	log.Printf("✅ channel rate limiter initialized")
 
 	if rateLimitCfgManager != nil {
 		cfg := rateLimitCfgManager.GetConfig()
@@ -550,14 +523,13 @@ func main() {
 		portalRateLimiter = middleware.NewRateLimiterWithConfig(cfg.Portal)
 		authFailureLimiter = middleware.NewAuthFailureRateLimiterWithConfig(cfg.AuthFailure)
 
-		// 设置配置变更回调
 		rateLimitCfgManager.SetOnChangeCallback(func(newCfg ratelimit.RateLimitConfig) {
 			apiRateLimiter.UpdateConfig(newCfg.API)
 			portalRateLimiter.UpdateConfig(newCfg.Portal)
 			authFailureLimiter.UpdateConfig(newCfg.AuthFailure)
 		})
 
-		log.Printf("✅ 速率限制器已初始化 (API: %d rpm, Portal: %d rpm)",
+		log.Printf("✅ rate limiter initialized (API: %d rpm, Portal: %d rpm)",
 			cfg.API.RequestsPerMinute, cfg.Portal.RequestsPerMinute)
 	} else {
 		// Fallback to default config
@@ -565,55 +537,40 @@ func main() {
 		apiRateLimiter = middleware.NewRateLimiterWithConfig(defaultCfg.API)
 		portalRateLimiter = middleware.NewRateLimiterWithConfig(defaultCfg.Portal)
 		authFailureLimiter = middleware.NewAuthFailureRateLimiterWithConfig(defaultCfg.AuthFailure)
-		log.Printf("✅ 速率限制器已初始化 (使用默认配置)")
+		log.Printf("✅ rate limiter initialized (using default config)")
 	}
 
-	// 创建路由器（不使用 gin.Default() 以避免默认的 Logger 中间件产生大量日志）
 	r := gin.New()
-	r.Use(gin.Recovery()) // 只添加 Recovery 中间件，不添加 Logger
+	r.Use(gin.Recovery())
 
-	// 🔒 配置可信代理（防止 IP 欺骗攻击）
-	// 如果设置了 TRUSTED_PROXIES 环境变量，只信任指定的代理 IP
-	// 如果未设置，在生产环境默认不信任任何代理（使用直连 IP）
 	if len(envCfg.TrustedProxies) > 0 {
 		if err := r.SetTrustedProxies(envCfg.TrustedProxies); err != nil {
-			log.Printf("⚠️ 设置可信代理失败: %v", err)
+			log.Printf("⚠️ failed to set trusted proxies: %v", err)
 		} else {
-			log.Printf("✅ 已配置可信代理: %v", envCfg.TrustedProxies)
+			log.Printf("✅ trusted proxies configured: %v", envCfg.TrustedProxies)
 		}
 	} else if envCfg.IsProduction() {
-		// 生产环境默认不信任任何代理，使用直连 IP
 		if err := r.SetTrustedProxies(nil); err != nil {
-			log.Printf("⚠️ 禁用可信代理失败: %v", err)
+			log.Printf("⚠️ failed to disable trusted proxies: %v", err)
 		} else {
-			log.Printf("✅ 生产环境: 已禁用代理信任 (使用直连 IP)")
+			log.Printf("✅ production: proxy trust disabled (using direct IP)")
 		}
 	}
-	// 开发环境保持 Gin 默认行为（信任所有代理）
 
-	// 配置安全响应头（仅影响 Web UI）
 	r.Use(middleware.SecurityHeadersMiddleware())
 
-	// 配置 CORS
 	r.Use(middleware.CORSMiddleware(envCfg))
 
-	// 🔒 Portal 速率限制中间件（用于 /api/* 端点）
 	r.Use(middleware.PortalRateLimitMiddleware(portalRateLimiter))
 
-	// Web UI 访问控制中间件
 	r.Use(middleware.WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg, cfgManager, apiKeyManager, authFailureLimiter))
 
-	// 🔒 健康检查端点（最小化响应，无需认证）
-	// 只返回 {"status": "healthy"}，不暴露系统信息
 	r.GET(envCfg.HealthCheckPath, handlers.HealthCheck())
 
-	// 配置重载端点
 	r.POST("/admin/config/reload", handlers.ReloadConfig(cfgManager))
 
-	// 详细健康检查端点（需要认证，返回完整系统信息）
 	r.GET("/api/health/details", handlers.HealthCheckDetailed(envCfg, cfgManager))
 
-	// 开发信息端点
 	if envCfg.IsDevelopment() {
 		r.GET("/admin/dev/info", handlers.DevInfo(envCfg, cfgManager))
 	}
@@ -622,13 +579,11 @@ func main() {
 	// Only enable for backwards compatibility with legacy clients.
 	allowDeprecatedKeyPathEndpoints := os.Getenv("ALLOW_INSECURE_DEPRECATED_KEY_PATH_ENDPOINTS") == "true"
 	if allowDeprecatedKeyPathEndpoints {
-		log.Printf("⚠️ 已启用不安全的旧版 API Key 路径端点 (keys in URL path) - 建议仅用于临时兼容旧客户端")
+		log.Printf("⚠️ insecure legacy API key path endpoints are enabled (keys in URL path); use only for temporary compatibility")
 	}
 
-	// Web 管理界面 API 路由
 	apiGroup := r.Group("/api")
 	{
-		// 渠道管理 (兼容前端 /api/channels 路由)
 		apiGroup.GET("/channels", handlers.GetUpstreams(cfgManager))
 		apiGroup.GET("/messages/channels/current", handlers.GetCurrentMessagesChannel(cfgManager))
 		apiGroup.POST("/channels", handlers.AddUpstream(cfgManager))
@@ -644,7 +599,6 @@ func main() {
 		apiGroup.POST("/channels/:id/keys/index/:keyIndex/top", handlers.MoveApiKeyToTopByIndex(cfgManager))
 		apiGroup.POST("/channels/:id/keys/index/:keyIndex/bottom", handlers.MoveApiKeyToBottomByIndex(cfgManager))
 
-		// 多渠道调度 API
 		apiGroup.POST("/channels/reorder", handlers.ReorderChannels(cfgManager))
 		apiGroup.PATCH("/channels/:id/status", handlers.SetChannelStatus(cfgManager, channelScheduler))
 		apiGroup.POST("/channels/:id/resume", handlers.ResumeChannel(channelScheduler, false))
@@ -654,7 +608,6 @@ func main() {
 		apiGroup.GET("/channels/metrics", handlers.GetChannelMetrics(messagesMetricsManager, cfgManager))
 		apiGroup.GET("/channels/scheduler/stats", handlers.GetSchedulerStats(channelScheduler))
 
-		// Responses 渠道管理
 		apiGroup.GET("/responses/channels", handlers.GetResponsesUpstreams(cfgManager))
 		apiGroup.POST("/responses/channels", handlers.AddResponsesUpstream(cfgManager))
 		apiGroup.PUT("/responses/channels/:id", handlers.UpdateResponsesUpstream(cfgManager, channelScheduler))
@@ -670,7 +623,6 @@ func main() {
 		apiGroup.POST("/responses/channels/:id/keys/index/:keyIndex/bottom", handlers.MoveResponsesApiKeyToBottomByIndex(cfgManager))
 		apiGroup.PUT("/responses/loadbalance", handlers.UpdateResponsesLoadBalance(cfgManager))
 
-		// Responses 多渠道调度 API
 		apiGroup.POST("/responses/channels/reorder", handlers.ReorderResponsesChannels(cfgManager))
 		apiGroup.PATCH("/responses/channels/:id/status", handlers.SetResponsesChannelStatus(cfgManager, channelScheduler))
 		apiGroup.POST("/responses/channels/:id/resume", handlers.ResumeChannel(channelScheduler, true))
@@ -684,7 +636,6 @@ func main() {
 		apiGroup.POST("/responses/channels/:id/oauth/quota/reset-credit", handlers.ResetResponsesChannelOAuthQuota(cfgManager))
 		apiGroup.GET("/responses/channels/:id/models", handlers.FetchResponsesUpstreamModels(cfgManager))
 
-		// Gemini 渠道管理
 		apiGroup.GET("/gemini/channels", handlers.GetGeminiUpstreams(cfgManager))
 		apiGroup.POST("/gemini/channels", handlers.AddGeminiUpstream(cfgManager))
 		apiGroup.PUT("/gemini/channels/:id", handlers.UpdateGeminiUpstream(cfgManager, channelScheduler))
@@ -697,7 +648,6 @@ func main() {
 		apiGroup.GET("/gemini/channels/:id/models", handlers.FetchGeminiUpstreamModels(cfgManager))
 		apiGroup.PUT("/gemini/loadbalance", handlers.UpdateGeminiLoadBalance(cfgManager))
 
-		// Chat (OpenAI Chat Completions) 渠道管理
 		apiGroup.GET("/chat/channels", handlers.GetChatUpstreams(cfgManager))
 		apiGroup.POST("/chat/channels", handlers.AddChatUpstream(cfgManager))
 		apiGroup.PUT("/chat/channels/:id", handlers.UpdateChatUpstream(cfgManager, channelScheduler))
@@ -710,14 +660,11 @@ func main() {
 		apiGroup.GET("/chat/channels/:id/models", handlers.FetchChatUpstreamModels(cfgManager))
 		apiGroup.PUT("/chat/loadbalance", handlers.SetChatLoadBalance(cfgManager))
 
-		// 负载均衡
 		apiGroup.PUT("/loadbalance", handlers.UpdateLoadBalance(cfgManager))
 
-		// Ping测试
 		apiGroup.GET("/ping/:id", handlers.PingChannel(cfgManager))
 		apiGroup.GET("/ping", handlers.PingAllChannels(cfgManager))
 
-		// 请求日志 API
 		if reqLogManager != nil {
 			reqLogHandler := handlers.NewRequestLogHandler(reqLogManager)
 			apiGroup.GET("/logs", reqLogHandler.GetLogs)
@@ -733,20 +680,17 @@ func main() {
 			apiGroup.DELETE("/logs", reqLogHandler.ClearLogs)
 			apiGroup.POST("/logs/cleanup", reqLogHandler.CleanupLogs)
 
-			// 调试日志 API
 			apiGroup.GET("/logs/:id/debug", reqLogHandler.GetDebugLog)
 			apiGroup.DELETE("/logs/debug", reqLogHandler.PurgeDebugLogs)
 			apiGroup.DELETE("/logs/debug/headers", reqLogHandler.PurgeDebugLogHeaders)
 			apiGroup.GET("/logs/debug/stats", reqLogHandler.GetDebugLogStats)
 
-			// 用户别名 API
 			apiGroup.GET("/aliases", reqLogHandler.GetAliases)
 			apiGroup.PUT("/aliases/:userId", reqLogHandler.SetAlias)
 			apiGroup.DELETE("/aliases/:userId", reqLogHandler.DeleteAlias)
 			apiGroup.POST("/aliases/import", reqLogHandler.ImportAliases)
 		}
 
-		// API Key 管理 API (需要 admin 权限)
 		if apiKeyManager != nil {
 			apiKeyHandler := handlers.NewAPIKeyHandler(apiKeyManager)
 			apiGroup.GET("/keys", apiKeyHandler.ListKeys)
@@ -760,24 +704,19 @@ func main() {
 			apiGroup.POST("/keys/:id/revoke", apiKeyHandler.RevokeKey)
 		}
 
-		// 用量配额 API (渠道配额追踪)
 		if usageQuotaManager != nil {
 			usageQuotaHandler := handlers.NewUsageQuotaHandler(usageQuotaManager, reqLogManager)
-			// Messages 渠道配额
 			apiGroup.GET("/channels/usage", usageQuotaHandler.GetAllChannelUsageQuotas)
 			apiGroup.GET("/channels/:id/usage", usageQuotaHandler.GetChannelUsageQuota)
 			apiGroup.POST("/channels/:id/usage/reset", usageQuotaHandler.ResetChannelUsageQuota)
-			// Responses 渠道配额
 			apiGroup.GET("/responses/channels/usage", usageQuotaHandler.GetAllResponsesChannelUsageQuotas)
 			apiGroup.GET("/responses/channels/:id/usage", usageQuotaHandler.GetResponsesChannelUsageQuota)
 			apiGroup.POST("/responses/channels/:id/usage/reset", usageQuotaHandler.ResetResponsesChannelUsageQuota)
-			// Gemini 渠道配额
 			apiGroup.GET("/gemini/channels/usage", usageQuotaHandler.GetAllGeminiChannelUsageQuotas)
 			apiGroup.GET("/gemini/channels/:id/usage", usageQuotaHandler.GetGeminiChannelUsageQuota)
 			apiGroup.POST("/gemini/channels/:id/usage/reset", usageQuotaHandler.ResetGeminiChannelUsageQuota)
 		}
 
-		// 定价配置 API
 		apiGroup.GET("/pricing", handlers.GetPricing())
 		apiGroup.PUT("/pricing", handlers.UpdatePricing())
 		apiGroup.PUT("/pricing/models", handlers.AddModelPricing())
@@ -787,44 +726,35 @@ func main() {
 		apiGroup.DELETE("/pricing/models/:model", handlers.DeleteModelPricingLegacy())
 		apiGroup.POST("/pricing/reset", handlers.ResetPricingToDefault())
 
-		// 模型别名配置 API
 		apiGroup.GET("/model-aliases", handlers.GetAliases())
 		apiGroup.PUT("/model-aliases", handlers.UpdateAliases())
 		apiGroup.POST("/model-aliases/reset", handlers.ResetAliasesToDefault())
 
-		// 速率限制配置 API
 		apiGroup.GET("/ratelimit", handlers.GetRateLimitConfig())
 		apiGroup.PUT("/ratelimit", handlers.UpdateRateLimitConfig())
 		apiGroup.POST("/ratelimit/reset", handlers.ResetRateLimitConfig())
 
-		// 调试日志配置 API
 		apiGroup.GET("/config/debug-log", handlers.GetDebugLogConfig(cfgManager))
 		apiGroup.PUT("/config/debug-log", handlers.UpdateDebugLogConfig(cfgManager))
 
-		// Responses WebSocket 传输配置 API
 		apiGroup.GET("/config/responses-websocket", handlers.GetResponsesWebSocketConfig(cfgManager))
 		apiGroup.PUT("/config/responses-websocket", handlers.UpdateResponsesWebSocketConfig(cfgManager))
 
-		// User-Agent 配置 API
 		apiGroup.GET("/config/user-agent", handlers.GetUserAgentConfig(cfgManager))
 		apiGroup.PUT("/config/user-agent", handlers.UpdateUserAgentConfig(cfgManager))
 
-		// 出站请求头策略 API
 		apiGroup.GET("/config/outbound-header-policy", handlers.GetOutboundHeaderPolicy(cfgManager))
 		apiGroup.PUT("/config/outbound-header-policy", handlers.UpdateOutboundHeaderPolicy(cfgManager))
 
-		// 故障转移配置 API
 		apiGroup.GET("/config/failover", handlers.GetFailoverConfig(cfgManager))
 		apiGroup.PUT("/config/failover", handlers.UpdateFailoverConfig(cfgManager))
 		apiGroup.POST("/config/failover/reset", handlers.ResetFailoverConfig(cfgManager))
 
-		// 备份/恢复 API
 		apiGroup.POST("/config/backup", handlers.CreateBackup(cfgManager))
 		apiGroup.GET("/config/backups", handlers.ListBackups())
 		apiGroup.POST("/config/restore/:filename", handlers.RestoreBackup(cfgManager))
 		apiGroup.DELETE("/config/backups/:filename", handlers.DeleteBackup())
 
-		// Forward Proxy 配置 API
 		apiGroup.GET("/forward-proxy/config", handlers.GetForwardProxyConfig(fpServer))
 		apiGroup.PUT("/forward-proxy/config", handlers.UpdateForwardProxyConfig(fpServer))
 		apiGroup.GET("/forward-proxy/ca-cert", handlers.DownloadForwardProxyCACert(fpServer))
@@ -832,9 +762,7 @@ func main() {
 		apiGroup.DELETE("/forward-proxy/discovery", handlers.ClearForwardProxyDiscovery(fpServer))
 	}
 
-	// 代理端点 - 统一入口（带 API 速率限制）
 	v1Group := r.Group("/v1")
-	// 先认证再限流：支持按 API Key 应用自定义 RPM
 	v1Group.Use(middleware.ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager))
 	v1Group.Use(middleware.APIRateLimitMiddleware(apiRateLimiter))
 	{
@@ -868,11 +796,9 @@ func main() {
 		v1betaGroup.POST("/models/*action", handlers.GeminiHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
 	}
 
-	// 静态文件服务 (嵌入的前端)
 	if envCfg.EnableWebUI {
 		handlers.ServeFrontend(r, frontendFS)
 	} else {
-		// 纯 API 模式
 		r.GET("/", func(c *gin.Context) {
 			c.JSON(200, gin.H{
 				"name":    "CC-Bridge",
@@ -883,38 +809,36 @@ func main() {
 					"proxy":  "/v1/messages",
 					"config": "/admin/config/reload",
 				},
-				"message": "Web界面已禁用，此服务器运行在纯API模式下",
+				"message": "Web UI is disabled; this server is running in API-only mode",
 			})
 		})
 	}
 
-	// 启动服务器
 	addr := fmt.Sprintf(":%d", envCfg.Port)
-	fmt.Printf("\n🚀 CC-Bridge 服务器已启动\n")
-	fmt.Printf("📌 版本: %s\n", Version)
+	fmt.Printf("\n🚀 CC-Bridge server started\n")
+	fmt.Printf("📌 Version: %s\n", Version)
 	if BuildTime != "unknown" {
-		fmt.Printf("🕐 构建时间: %s\n", BuildTime)
+		fmt.Printf("🕐 Build time: %s\n", BuildTime)
 	}
 	if GitCommit != "unknown" {
-		fmt.Printf("🔖 Git提交: %s\n", GitCommit)
+		fmt.Printf("🔖 Git commit: %s\n", GitCommit)
 	}
-	fmt.Printf("🌐 管理界面: http://localhost:%d\n", envCfg.Port)
-	fmt.Printf("📍 API 地址: http://localhost:%d/v1\n", envCfg.Port)
+	fmt.Printf("🌐 Management UI: http://localhost:%d\n", envCfg.Port)
+	fmt.Printf("📍 API URL: http://localhost:%d/v1\n", envCfg.Port)
 	fmt.Printf("📋 Claude Messages: POST /v1/messages\n")
 	fmt.Printf("📋 Codex Responses: POST /v1/responses\n")
-	fmt.Printf("💚 健康检查: GET %s\n", envCfg.HealthCheckPath)
-	fmt.Printf("📊 环境: %s\n", envCfg.Env)
+	fmt.Printf("💚 Health check: GET %s\n", envCfg.HealthCheckPath)
+	fmt.Printf("📊 Environment: %s\n", envCfg.Env)
 	if fpServer != nil {
 		fmt.Printf("🔀 Forward Proxy: http://localhost:%d (MITM intercept enabled)\n", envCfg.ForwardProxyPort)
 	}
-	// 检查是否使用默认密码，给予提示
 	if envCfg.ProxyAccessKey == "your-proxy-access-key" {
-		fmt.Printf("🔑 访问密钥: your-proxy-access-key (默认值，建议通过 .env 文件修改)\n")
+		fmt.Printf("🔑 Access key: your-proxy-access-key (default value; change it via .env)\n")
 	}
 	fmt.Printf("\n")
 
 	if err := r.Run(addr); err != nil {
-		log.Fatalf("服务器启动失败: %v", err)
+		log.Fatalf("server startup failed: %v", err)
 	}
 }
 
@@ -943,7 +867,7 @@ func seedRecentCallMetricsFromLogs(reqLogManager *requestlog.Manager, channelSch
 
 	recentCalls, err := reqLogManager.GetRecentChannelCalls(20)
 	if err != nil {
-		log.Printf("⚠️ 恢复最近 API 调用槽位失败: %v", err)
+		log.Printf("⚠️ failed to restore recent API call slots: %v", err)
 		return
 	}
 	if len(recentCalls) == 0 {
@@ -1084,10 +1008,10 @@ func seedRecentCallMetricsFromLogs(reqLogManager *requestlog.Manager, channelSch
 	chatSeeded := seedMetrics(channelScheduler.GetChatMetricsManager(), chatUpstreams, chatSeed)
 
 	if messagesSeeded > 0 || responsesSeeded > 0 || geminiSeeded > 0 || chatSeeded > 0 {
-		log.Printf("✅ 已恢复最近 API 调用槽位 (messages: %d, responses: %d, gemini: %d, chat: %d)",
+		log.Printf("✅ restored recent API call slots (messages: %d, responses: %d, gemini: %d, chat: %d)",
 			messagesSeeded, responsesSeeded, geminiSeeded, chatSeeded)
 		if uidRemapped > 0 || nameRemapped > 0 {
-			log.Printf("🔁 最近 API 调用槽位重映射完成 (by channelUid: %d, by channelName: %d)", uidRemapped, nameRemapped)
+			log.Printf("🔁 recent API call slot remapping complete (by channelUid: %d, by channelName: %d)", uidRemapped, nameRemapped)
 		}
 	}
 }

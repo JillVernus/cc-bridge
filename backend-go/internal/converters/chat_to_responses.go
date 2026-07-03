@@ -11,7 +11,6 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// chatToResponsesState 流式转换状态
 type chatToResponsesState struct {
 	Seq          int
 	ResponseID   string
@@ -34,8 +33,7 @@ type chatToResponsesState struct {
 	InputTokens  int64
 	OutputTokens int64
 	UsageSeen    bool
-	// 首次消息标记
-	FirstChunk bool
+	FirstChunk   bool
 }
 
 var chatDataTag = []byte("data:")
@@ -44,13 +42,6 @@ func emitResponsesEvent(event string, payload string) string {
 	return fmt.Sprintf("event: %s\ndata: %s\n\n", event, payload)
 }
 
-// ConvertOpenAIChatToResponses 将 OpenAI Chat Completions SSE 转换为 Responses SSE 事件
-// ctx: 上下文
-// modelName: 模型名称
-// originalRequestRawJSON: 原始的 Responses API 请求 JSON（用于回显字段）
-// requestRawJSON: 转换后的 Chat Completions 请求 JSON
-// rawJSON: OpenAI Chat Completions SSE 行
-// param: 状态指针（在多次调用间保持状态）
 func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, param *any) []string {
 	if *param == nil {
 		*param = &chatToResponsesState{
@@ -62,15 +53,12 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 	}
 	st := (*param).(*chatToResponsesState)
 
-	// 期望 `data: {..}` 格式
 	if !bytes.HasPrefix(rawJSON, chatDataTag) {
 		return []string{}
 	}
 	rawJSON = bytes.TrimSpace(rawJSON[5:])
 
-	// 检查 [DONE] 标记
 	if string(rawJSON) == "[DONE]" {
-		// 生成完成事件
 		return st.generateCompletedEvents(originalRequestRawJSON)
 	}
 
@@ -79,10 +67,8 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 
 	nextSeq := func() int { st.Seq++; return st.Seq }
 
-	// 处理首次 chunk - 初始化并生成 response.created 和 response.in_progress
 	if st.FirstChunk {
 		st.FirstChunk = false
-		// 从 chunk 中提取 id
 		if id := root.Get("id"); id.Exists() {
 			st.ResponseID = id.String()
 		} else {
@@ -90,7 +76,6 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 		}
 		st.CreatedAt = time.Now().Unix()
 
-		// 重置状态
 		st.TextBuf.Reset()
 		st.ReasoningBuf.Reset()
 		st.ReasoningActive = false
@@ -108,14 +93,12 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 		st.OutputTokens = 0
 		st.UsageSeen = false
 
-		// 发送 response.created
 		created := `{"type":"response.created","sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":"in_progress","background":false,"error":null,"instructions":""}}`
 		created, _ = sjson.Set(created, "sequence_number", nextSeq())
 		created, _ = sjson.Set(created, "response.id", st.ResponseID)
 		created, _ = sjson.Set(created, "response.created_at", st.CreatedAt)
 		out = append(out, emitResponsesEvent("response.created", created))
 
-		// 发送 response.in_progress
 		inprog := `{"type":"response.in_progress","sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":"in_progress"}}`
 		inprog, _ = sjson.Set(inprog, "sequence_number", nextSeq())
 		inprog, _ = sjson.Set(inprog, "response.id", st.ResponseID)
@@ -123,7 +106,6 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 		out = append(out, emitResponsesEvent("response.in_progress", inprog))
 	}
 
-	// 解析 choices
 	choices := root.Get("choices")
 	if !choices.Exists() || !choices.IsArray() {
 		return out
@@ -137,11 +119,9 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 
 		finishReason := choice.Get("finish_reason").String()
 
-		// 处理 reasoning_content（OpenAI o1 模型的 reasoning）
 		if reasoning := delta.Get("reasoning_content"); reasoning.Exists() && reasoning.String() != "" {
 			reasoningText := reasoning.String()
 
-			// 开始 reasoning block
 			if !st.ReasoningActive {
 				st.ReasoningActive = true
 				st.ReasoningIndex = 0
@@ -164,7 +144,6 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 				st.ReasoningPartAdded = true
 			}
 
-			// 发送 reasoning delta
 			st.ReasoningBuf.WriteString(reasoningText)
 			msg := `{"type":"response.reasoning_summary_text.delta","sequence_number":0,"item_id":"","output_index":0,"summary_index":0,"text":""}`
 			msg, _ = sjson.Set(msg, "sequence_number", nextSeq())
@@ -174,19 +153,15 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 			out = append(out, emitResponsesEvent("response.reasoning_summary_text.delta", msg))
 		}
 
-		// 处理 content（文本内容）
 		if content := delta.Get("content"); content.Exists() && content.String() != "" {
 			contentText := content.String()
 
-			// 如果 reasoning 还在活跃状态，先关闭它
 			if st.ReasoningActive {
 				out = append(out, st.closeReasoningBlock(nextSeq)...)
 			}
 
-			// 开始 text block
 			if !st.InTextBlock {
 				st.InTextBlock = true
-				// 计算 output_index：如果有 reasoning 则为 1，否则为 0
 				outputIndex := 0
 				if st.ReasoningPartAdded {
 					outputIndex = 1
@@ -208,7 +183,6 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 				out = append(out, emitResponsesEvent("response.content_part.added", part))
 			}
 
-			// 发送 text delta
 			st.TextBuf.WriteString(contentText)
 			outputIndex := 0
 			if st.ReasoningPartAdded {
@@ -222,35 +196,28 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 			out = append(out, emitResponsesEvent("response.output_text.delta", msg))
 		}
 
-		// 处理 tool_calls
 		if toolCalls := delta.Get("tool_calls"); toolCalls.Exists() && toolCalls.IsArray() {
 			for _, tc := range toolCalls.Array() {
 				idx := int(tc.Get("index").Int())
 
-				// 如果 reasoning 还在活跃状态，先关闭它
 				if st.ReasoningActive {
 					out = append(out, st.closeReasoningBlock(nextSeq)...)
 				}
 
-				// 如果 text block 还在活跃状态，先关闭它
 				if st.InTextBlock {
 					out = append(out, st.closeTextBlock(nextSeq)...)
 				}
 
-				// 初始化 tool call 状态
 				if st.FuncArgsBuf[idx] == nil {
 					st.FuncArgsBuf[idx] = &strings.Builder{}
 				}
 
-				// 处理 tool call ID
 				if tcID := tc.Get("id"); tcID.Exists() && tcID.String() != "" {
 					st.FuncCallIDs[idx] = tcID.String()
 					st.CurrentFCID = tcID.String()
 
-					// 开始新的 function_call item
 					st.InFuncBlock = true
 
-					// 计算 output_index
 					outputIndex := idx
 					if st.ReasoningPartAdded {
 						outputIndex += 1
@@ -267,18 +234,14 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 					out = append(out, emitResponsesEvent("response.output_item.added", item))
 				}
 
-				// 处理 function
 				if function := tc.Get("function"); function.Exists() {
-					// 处理函数名
 					if name := function.Get("name"); name.Exists() && name.String() != "" {
 						st.FuncNames[idx] = name.String()
 					}
 
-					// 处理参数
 					if args := function.Get("arguments"); args.Exists() && args.String() != "" {
 						st.FuncArgsBuf[idx].WriteString(args.String())
 
-						// 计算 output_index
 						outputIndex := idx
 						if st.ReasoningPartAdded {
 							outputIndex += 1
@@ -298,9 +261,7 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 			}
 		}
 
-		// 处理 finish_reason
 		if finishReason != "" && finishReason != "null" {
-			// 关闭所有打开的 blocks
 			if st.ReasoningActive {
 				out = append(out, st.closeReasoningBlock(nextSeq)...)
 			}
@@ -313,7 +274,6 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 		}
 	}
 
-	// 处理 usage（如果存在）
 	if usage := root.Get("usage"); usage.Exists() {
 		if v := usage.Get("prompt_tokens"); v.Exists() {
 			st.InputTokens = v.Int()
@@ -328,7 +288,6 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 	return out
 }
 
-// closeReasoningBlock 关闭 reasoning block
 func (st *chatToResponsesState) closeReasoningBlock(nextSeq func() int) []string {
 	if !st.ReasoningActive {
 		return nil
@@ -365,7 +324,6 @@ func (st *chatToResponsesState) closeReasoningBlock(nextSeq func() int) []string
 	return out
 }
 
-// closeTextBlock 关闭 text block
 func (st *chatToResponsesState) closeTextBlock(nextSeq func() int) []string {
 	if !st.InTextBlock {
 		return nil
@@ -405,7 +363,6 @@ func (st *chatToResponsesState) closeTextBlock(nextSeq func() int) []string {
 	return out
 }
 
-// closeFuncBlocks 关闭所有 function call blocks
 func (st *chatToResponsesState) closeFuncBlocks(nextSeq func() int) []string {
 	if !st.InFuncBlock || len(st.FuncArgsBuf) == 0 {
 		return nil
@@ -413,12 +370,10 @@ func (st *chatToResponsesState) closeFuncBlocks(nextSeq func() int) []string {
 
 	var out []string
 
-	// 收集并排序索引
 	idxs := make([]int, 0, len(st.FuncArgsBuf))
 	for idx := range st.FuncArgsBuf {
 		idxs = append(idxs, idx)
 	}
-	// 简单排序
 	for i := 0; i < len(idxs); i++ {
 		for j := i + 1; j < len(idxs); j++ {
 			if idxs[j] < idxs[i] {
@@ -435,7 +390,6 @@ func (st *chatToResponsesState) closeFuncBlocks(nextSeq func() int) []string {
 		callID := st.FuncCallIDs[idx]
 		name := st.FuncNames[idx]
 
-		// 计算 output_index
 		outputIndex := idx
 		if st.ReasoningPartAdded {
 			outputIndex += 1
@@ -467,12 +421,10 @@ func (st *chatToResponsesState) closeFuncBlocks(nextSeq func() int) []string {
 	return out
 }
 
-// generateCompletedEvents 生成完成事件
 func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON []byte) []string {
 	var out []string
 	nextSeq := func() int { st.Seq++; return st.Seq }
 
-	// 先关闭所有打开的 blocks
 	if st.ReasoningActive {
 		out = append(out, st.closeReasoningBlock(nextSeq)...)
 	}
@@ -483,13 +435,11 @@ func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON [
 		out = append(out, st.closeFuncBlocks(nextSeq)...)
 	}
 
-	// 构建 response.completed
 	completed := `{"type":"response.completed","sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":"completed","background":false,"error":null}}`
 	completed, _ = sjson.Set(completed, "sequence_number", nextSeq())
 	completed, _ = sjson.Set(completed, "response.id", st.ResponseID)
 	completed, _ = sjson.Set(completed, "response.created_at", st.CreatedAt)
 
-	// 注入原始请求字段
 	if originalRequestRawJSON != nil {
 		req := gjson.ParseBytes(originalRequestRawJSON)
 		if v := req.Get("instructions"); v.Exists() {
@@ -527,10 +477,8 @@ func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON [
 		}
 	}
 
-	// 构建 output 数组
 	var outputs []interface{}
 
-	// reasoning item（如果有）
 	if st.ReasoningBuf.Len() > 0 || st.ReasoningPartAdded {
 		r := map[string]interface{}{
 			"id":     st.ReasoningItemID,
@@ -544,7 +492,6 @@ func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON [
 		outputs = append(outputs, r)
 	}
 
-	// message item（如果有文本）
 	if st.TextBuf.Len() > 0 || st.CurrentMsgID != "" {
 		m := map[string]interface{}{
 			"id":     st.CurrentMsgID,
@@ -600,7 +547,6 @@ func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON [
 		completed, _ = sjson.Set(completed, "response.output", outputs)
 	}
 
-	// 添加 usage
 	reasoningTokens := int64(0)
 	if st.ReasoningBuf.Len() > 0 {
 		reasoningTokens = int64(st.ReasoningBuf.Len() / 4)
@@ -623,14 +569,11 @@ func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON [
 	return out
 }
 
-// ConvertOpenAIChatToResponsesNonStream 将 OpenAI Chat Completions 响应转换为 Responses 格式（非流式）
 func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, _ *any) string {
 	root := gjson.ParseBytes(rawJSON)
 
-	// 基础响应模板
 	out := `{"id":"","object":"response","created_at":0,"status":"completed","background":false,"error":null,"incomplete_details":null,"output":[],"usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0},"output_tokens":0,"output_tokens_details":{},"total_tokens":0}}`
 
-	// 提取基本字段
 	responseID := root.Get("id").String()
 	if responseID == "" {
 		responseID = fmt.Sprintf("resp_%d", time.Now().UnixNano())
@@ -643,7 +586,6 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 	out, _ = sjson.Set(out, "id", responseID)
 	out, _ = sjson.Set(out, "created_at", createdAt)
 
-	// 注入原始请求字段
 	if originalRequestRawJSON != nil {
 		req := gjson.ParseBytes(originalRequestRawJSON)
 		if v := req.Get("instructions"); v.Exists() {
@@ -681,7 +623,6 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 		}
 	}
 
-	// 解析 choices
 	choices := root.Get("choices")
 	if !choices.Exists() || !choices.IsArray() || len(choices.Array()) == 0 {
 		return out
@@ -698,17 +639,14 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 			continue
 		}
 
-		// 处理 reasoning_content
 		if reasoning := message.Get("reasoning_content"); reasoning.Exists() && reasoning.String() != "" {
 			reasoningBuf.WriteString(reasoning.String())
 		}
 
-		// 处理 content
 		if content := message.Get("content"); content.Exists() && content.String() != "" {
 			textBuf.WriteString(content.String())
 		}
 
-		// 处理 tool_calls
 		if toolCalls := message.Get("tool_calls"); toolCalls.Exists() && toolCalls.IsArray() {
 			for _, tc := range toolCalls.Array() {
 				callID := tc.Get("id").String()
@@ -731,10 +669,8 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 		}
 	}
 
-	// 构建 output 数组
 	outputIndex := 0
 
-	// reasoning item（如果有）
 	if reasoningBuf.Len() > 0 {
 		reasoningItemID := fmt.Sprintf("rs_%s_0", responseID)
 		r := map[string]interface{}{
@@ -746,13 +682,11 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 				"text": reasoningBuf.String(),
 			}},
 		}
-		// 在开头插入
 		outputs = append([]interface{}{r}, outputs...)
 		outputIndex = 1
 		currentMsgID = fmt.Sprintf("msg_%s_%d", responseID, outputIndex)
 	}
 
-	// message item（如果有文本）
 	if textBuf.Len() > 0 {
 		m := map[string]interface{}{
 			"id":     currentMsgID,
@@ -766,16 +700,13 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 			}},
 			"role": "assistant",
 		}
-		// 在 reasoning 之后，tool_calls 之前插入
 		if outputIndex > 0 {
-			// 有 reasoning，插入到位置 1
 			newOutputs := make([]interface{}, 0, len(outputs)+1)
 			newOutputs = append(newOutputs, outputs[0]) // reasoning
 			newOutputs = append(newOutputs, m)          // message
 			newOutputs = append(newOutputs, outputs[1:]...)
 			outputs = newOutputs
 		} else {
-			// 没有 reasoning，插入到开头
 			outputs = append([]interface{}{m}, outputs...)
 		}
 	}
@@ -784,7 +715,6 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 		out, _ = sjson.Set(out, "output", outputs)
 	}
 
-	// 处理 usage
 	if usage := root.Get("usage"); usage.Exists() {
 		inputTokens := usage.Get("prompt_tokens").Int()
 		outputTokens := usage.Get("completion_tokens").Int()
@@ -794,7 +724,6 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 		out, _ = sjson.Set(out, "usage.output_tokens", outputTokens)
 		out, _ = sjson.Set(out, "usage.total_tokens", totalTokens)
 
-		// reasoning tokens 估算
 		if reasoningBuf.Len() > 0 {
 			reasoningTokens := int64(reasoningBuf.Len() / 4)
 			if reasoningTokens > 0 {

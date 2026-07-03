@@ -13,12 +13,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RequestLogHandler 请求日志处理器
 type RequestLogHandler struct {
 	manager *requestlog.Manager
 }
 
-// NewRequestLogHandler 创建请求日志处理器
 func NewRequestLogHandler(manager *requestlog.Manager) *RequestLogHandler {
 	return &RequestLogHandler{manager: manager}
 }
@@ -399,11 +397,9 @@ func trimToMax(value string, max int) string {
 	return value[:max]
 }
 
-// GetLogs 获取请求日志列表
 func (h *RequestLogHandler) GetLogs(c *gin.Context) {
 	filter := &requestlog.RequestLogFilter{}
 
-	// 解析查询参数
 	if provider := c.Query("provider"); provider != "" {
 		filter.Provider = provider
 	}
@@ -457,7 +453,6 @@ func (h *RequestLogHandler) GetLogs(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// GetStats 获取统计信息
 func (h *RequestLogHandler) GetStats(c *gin.Context) {
 	filter := &requestlog.RequestLogFilter{}
 
@@ -490,7 +485,6 @@ func (h *RequestLogHandler) GetStats(c *gin.Context) {
 	c.JSON(http.StatusOK, stats)
 }
 
-// ClearLogs 清空所有日志
 func (h *RequestLogHandler) ClearLogs(c *gin.Context) {
 	if err := h.manager.ClearAll(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -499,7 +493,6 @@ func (h *RequestLogHandler) ClearLogs(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "All logs cleared"})
 }
 
-// GetLogByID 获取单条日志
 func (h *RequestLogHandler) GetLogByID(c *gin.Context) {
 	id := c.Param("id")
 	if id == "" {
@@ -520,7 +513,6 @@ func (h *RequestLogHandler) GetLogByID(c *gin.Context) {
 	c.JSON(http.StatusOK, record)
 }
 
-// GetActiveSessions 获取活跃会话列表
 func (h *RequestLogHandler) GetActiveSessions(c *gin.Context) {
 	// Parse threshold parameter (default 30m)
 	threshold := 30 * time.Minute
@@ -544,7 +536,6 @@ func (h *RequestLogHandler) GetActiveSessions(c *gin.Context) {
 	c.JSON(http.StatusOK, sessions)
 }
 
-// CleanupLogs 清理指定天数之前的日志
 func (h *RequestLogHandler) CleanupLogs(c *gin.Context) {
 	daysStr := c.Query("days")
 	if daysStr == "" {
@@ -580,7 +571,6 @@ func (h *RequestLogHandler) CleanupLogs(c *gin.Context) {
 
 // ========== User Alias Handlers ==========
 
-// GetAliases 获取所有用户别名
 func (h *RequestLogHandler) GetAliases(c *gin.Context) {
 	aliases, err := h.manager.GetAllAliases()
 	if err != nil {
@@ -591,7 +581,6 @@ func (h *RequestLogHandler) GetAliases(c *gin.Context) {
 	c.JSON(http.StatusOK, aliases)
 }
 
-// SetAlias 设置用户别名
 func (h *RequestLogHandler) SetAlias(c *gin.Context) {
 	userID := c.Param("userId")
 	if userID == "" {
@@ -624,7 +613,6 @@ func (h *RequestLogHandler) SetAlias(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Alias set successfully"})
 }
 
-// DeleteAlias 删除用户别名
 func (h *RequestLogHandler) DeleteAlias(c *gin.Context) {
 	userID := c.Param("userId")
 	if userID == "" {
@@ -644,7 +632,6 @@ func (h *RequestLogHandler) DeleteAlias(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Alias deleted successfully"})
 }
 
-// ImportAliases 批量导入别名（用于从 localStorage 迁移）
 func (h *RequestLogHandler) ImportAliases(c *gin.Context) {
 	var aliases map[string]string
 	if err := c.ShouldBindJSON(&aliases); err != nil {
@@ -697,7 +684,6 @@ func (h *RequestLogHandler) GetDailyStats(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// GetStatsHistory 获取统计历史数据（用于图表）
 // GET /api/logs/stats/history?duration=1h&endpoint=/v1/messages
 func (h *RequestLogHandler) GetStatsHistory(c *gin.Context) {
 	duration := c.DefaultQuery("duration", "1h")
@@ -747,7 +733,6 @@ func (h *RequestLogHandler) GetStatsHistory(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// GetProviderStatsHistory 获取按 provider/channel 维度聚合的统计历史数据（用于图表）
 // GET /api/logs/providers/stats/history?duration=1h&endpoint=/v1/messages
 func (h *RequestLogHandler) GetProviderStatsHistory(c *gin.Context) {
 	duration := c.DefaultQuery("duration", "1h")
@@ -797,7 +782,6 @@ func (h *RequestLogHandler) GetProviderStatsHistory(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// GetChannelStatsHistory 获取渠道统计历史数据
 // GET /api/logs/channels/:id/stats/history?duration=1h&endpoint=/v1/messages
 func (h *RequestLogHandler) GetChannelStatsHistory(c *gin.Context) {
 	idStr := c.Param("id")
@@ -826,7 +810,6 @@ func (h *RequestLogHandler) GetChannelStatsHistory(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// GetDebugLog 获取请求的调试日志
 func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
 	requestID := c.Param("id")
 	if requestID == "" {
@@ -848,7 +831,6 @@ func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
 	c.JSON(http.StatusOK, entry)
 }
 
-// PurgeDebugLogs 清除所有调试日志
 func (h *RequestLogHandler) PurgeDebugLogs(c *gin.Context) {
 	deleted, err := h.manager.PurgeAllDebugLogs()
 	if err != nil {
@@ -877,7 +859,6 @@ func (h *RequestLogHandler) PurgeDebugLogHeaders(c *gin.Context) {
 	})
 }
 
-// GetDebugLogStats 获取调试日志统计信息
 func (h *RequestLogHandler) GetDebugLogStats(c *gin.Context) {
 	count, err := h.manager.GetDebugLogCount()
 	if err != nil {
@@ -890,7 +871,6 @@ func (h *RequestLogHandler) GetDebugLogStats(c *gin.Context) {
 	})
 }
 
-// StreamLogs 提供 SSE 实时日志流
 // GET /api/logs/stream
 func (h *RequestLogHandler) StreamLogs(c *gin.Context) {
 	broadcaster := h.manager.GetBroadcaster()

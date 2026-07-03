@@ -582,7 +582,7 @@ const formatBytes = (bytes: number): string => {
 const formatDateTime = (dateStr: string | undefined): string => {
   if (!dateStr) return '-'
   const d = new Date(dateStr)
-  return d.toLocaleString('zh-CN', {
+  return d.toLocaleString('en', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

@@ -1,6 +1,5 @@
 <template>
   <v-card elevation="2" rounded="lg" class="channel-orchestration">
-    <!-- 调度器统计信息 -->
     <v-card-title class="d-flex align-center justify-space-between py-3 px-0">
       <div class="d-flex align-center">
         <v-icon class="mr-2" color="primary">mdi-swap-vertical-bold</v-icon>
@@ -19,7 +18,6 @@
 
     <v-divider />
 
-    <!-- 故障转移序列 (active + suspended) -->
     <div class="pt-3 pb-2">
       <div class="d-flex align-center justify-space-between mb-2">
         <div class="text-subtitle-2 text-medium-emphasis d-flex align-center">
@@ -33,7 +31,6 @@
         </div>
       </div>
 
-      <!-- 拖拽列表 -->
       <draggable
         v-model="activeChannels"
         :item-key="getChannelItemKey"
@@ -48,23 +45,18 @@
               class="channel-row"
               :class="{ 'is-suspended': element.status === 'suspended', 'has-quota-column': true }"
             >
-              <!-- 拖拽手柄 -->
               <div class="drag-handle">
                 <v-icon size="small" color="grey">mdi-drag-vertical</v-icon>
               </div>
 
-              <!-- 优先级序号 -->
               <div class="priority-number">
                 <span class="text-caption font-weight-bold">{{ index + 1 }}</span>
               </div>
 
-              <!-- 状态指示器 -->
               <ChannelStatusBadge :status="element.status || 'active'" :metrics="getChannelMetrics(element)" />
 
-              <!-- 渠道名称和描述 -->
               <div class="channel-name">
                 <span class="font-weight-medium">{{ element.name }}</span>
-                <!-- 官网链接按钮 -->
                 <v-btn
                   :href="getWebsiteUrl(element)"
                   target="_blank"
@@ -92,7 +84,6 @@
                 }}</span>
               </div>
 
-              <!-- 指标显示 -->
               <div class="channel-metrics">
                 <div class="recent-calls-display">
                   <div class="recent-calls-blocks">
@@ -444,7 +435,6 @@
                 <span v-else class="text-caption text-medium-emphasis">--</span>
               </div>
 
-              <!-- API密钥数量 -->
               <div class="channel-keys">
                 <v-chip size="x-small" variant="outlined" class="keys-chip" @click="$emit('edit', element)">
                   <v-icon start size="x-small">mdi-key</v-icon>
@@ -452,9 +442,7 @@
                 </v-chip>
               </div>
 
-              <!-- 操作按钮 -->
               <div class="channel-actions">
-                <!-- 图表展开按钮 -->
                 <v-btn
                   icon
                   size="small"
@@ -469,9 +457,7 @@
                   }}</v-icon>
                 </v-btn>
 
-                <!-- 内联操作按钮（宽屏显示） -->
                 <div class="inline-actions">
-                  <!-- 编辑 -->
                   <v-btn
                     icon
                     size="small"
@@ -483,7 +469,6 @@
                     <v-icon size="18">mdi-pencil</v-icon>
                   </v-btn>
 
-                  <!-- 暂停/恢复 -->
                   <v-btn
                     v-if="element.status === 'suspended'"
                     icon
@@ -507,7 +492,6 @@
                     <v-icon size="18">mdi-pause-circle</v-icon>
                   </v-btn>
 
-                  <!-- 移至备用池 -->
                   <v-btn
                     icon
                     size="small"
@@ -520,7 +504,6 @@
                   </v-btn>
                 </div>
 
-                <!-- 更多操作菜单（宽屏：只有抢优先级和删除；窄屏：所有操作） -->
                 <v-menu>
                   <template #activator="{ props }">
                     <v-btn icon size="small" variant="text" v-bind="props">
@@ -528,7 +511,6 @@
                     </v-btn>
                   </template>
                   <v-list density="compact">
-                    <!-- 窄屏时显示的额外选项 -->
                     <v-list-item class="menu-item-narrow" @click="$emit('edit', element)">
                       <template #prepend>
                         <v-icon size="small">mdi-pencil</v-icon>
@@ -572,7 +554,6 @@
                       <v-list-item-title>{{ t('orchestration.moveToPool') }}</v-list-item-title>
                     </v-list-item>
                     <v-divider class="menu-item-narrow" />
-                    <!-- 始终显示的选项 -->
                     <v-list-item @click="setPromotion(element)">
                       <template #prepend>
                         <v-icon size="small" color="info">mdi-rocket-launch</v-icon>
@@ -595,7 +576,6 @@
                 </v-menu>
               </div>
             </div>
-            <!-- 渠道统计图表 - 展开时显示 -->
             <ChannelStatsChart
               v-if="expandedChartChannelId === element.index"
               :channel-id="element.index"
@@ -606,7 +586,6 @@
         </template>
       </draggable>
 
-      <!-- 空状态 -->
       <div v-if="activeChannels.length === 0" class="text-center py-6 text-medium-emphasis">
         <v-icon size="48" color="grey-lighten-1">mdi-playlist-remove</v-icon>
         <div class="mt-2">{{ t('orchestration.noActiveChannels') }}</div>
@@ -616,7 +595,6 @@
 
     <v-divider class="my-2" />
 
-    <!-- 组合渠道池 (disabled composite channels) -->
     <div v-if="disabledCompositeChannels.length > 0" class="pt-2 pb-3">
       <div class="inactive-pool-header">
         <div class="text-subtitle-2 text-medium-emphasis d-flex align-center">
@@ -635,7 +613,6 @@
           :key="getChannelItemKey(channel)"
           class="inactive-channel-row composite-channel-row"
         >
-          <!-- 渠道信息 -->
           <div class="channel-info">
             <div class="channel-info-main">
               <span class="font-weight-medium">{{ channel.name }}</span>
@@ -645,7 +622,6 @@
             </div>
           </div>
 
-          <!-- 操作按钮 -->
           <div class="channel-actions">
             <v-btn size="small" color="success" variant="tonal" @click="enableChannel(channel.index)">
               <v-icon start size="18">mdi-play-circle</v-icon>
@@ -685,7 +661,6 @@
       </div>
     </div>
 
-    <!-- 备用资源池 (disabled only) -->
     <div class="pt-2 pb-3">
       <div class="inactive-pool-header">
         <div class="text-subtitle-2 text-medium-emphasis d-flex align-center">
@@ -698,7 +673,6 @@
 
       <div v-if="inactiveChannels.length > 0" class="inactive-pool">
         <div v-for="channel in inactiveChannels" :key="getChannelItemKey(channel)" class="inactive-channel-row">
-          <!-- 渠道信息 -->
           <div class="channel-info">
             <div class="channel-info-main">
               <span class="font-weight-medium">{{ channel.name }}</span>
@@ -708,7 +682,6 @@
             </div>
           </div>
 
-          <!-- API密钥数量 -->
           <div class="channel-keys">
             <v-chip size="x-small" variant="outlined" color="grey" class="keys-chip" @click="$emit('edit', channel)">
               <v-icon start size="x-small">mdi-key</v-icon>
@@ -716,7 +689,6 @@
             </v-chip>
           </div>
 
-          <!-- 操作按钮 -->
           <div class="channel-actions">
             <v-btn size="small" color="success" variant="tonal" @click="enableChannel(channel.index)">
               <v-icon start size="18">mdi-play-circle</v-icon>
@@ -835,7 +807,6 @@ const emit = defineEmits<{
   (e: 'success', message: string): void
 }>()
 
-// 状态
 const metrics = ref<ChannelMetrics[]>([])
 const schedulerStats = ref<{
   multiChannelMode: boolean
@@ -849,7 +820,7 @@ const isLoadingMetrics = ref(false)
 const showGreyPlaceholder = ref(true)
 const metricsRefreshQueued = ref(false)
 const isSavingOrder = ref(false)
-const expandedChartChannelId = ref<number | null>(null) // 展开图表的渠道ID
+const expandedChartChannelId = ref<number | null>(null)
 
 // OAuth status dialog state
 const showOAuthStatusDialog = ref(false)
@@ -1289,7 +1260,6 @@ const openOAuthStatus = (channel: Channel) => {
   showOAuthStatusDialog.value = true
 }
 
-// 切换渠道图表展开状态
 const toggleChannelChart = (channelId: number) => {
   if (expandedChartChannelId.value === channelId) {
     expandedChartChannelId.value = null
@@ -1298,34 +1268,25 @@ const toggleChannelChart = (channelId: number) => {
   }
 }
 
-// 活跃渠道（可拖拽排序）- 包含 active 和 suspended 状态
 const activeChannels = ref<Channel[]>([])
 
-// 计算属性：禁用的组合渠道 - 单独分组（按名称排序）
 const disabledCompositeChannels = computed(() => {
   return props.channels
     .filter(ch => ch.status === 'disabled' && ch.serviceType === 'composite')
     .sort((a, b) => a.name.localeCompare(b.name) || a.index - b.index)
 })
 
-// 计算属性：非活跃渠道 - 仅 disabled 状态，排除组合渠道（按名称排序）
 const inactiveChannels = computed(() => {
   return props.channels
     .filter(ch => ch.status === 'disabled' && ch.serviceType !== 'composite')
     .sort((a, b) => a.name.localeCompare(b.name) || a.index - b.index)
 })
 
-// 计算属性：是否为多渠道模式
-// 多渠道模式判断逻辑：
-// 1. 只有一个启用的渠道 → 单渠道模式
-// 2. 有一个 active + 几个 suspended → 单渠道模式
-// 3. 有多个 active 渠道 → 多渠道模式
 const isMultiChannelMode = computed(() => {
   const activeCount = props.channels.filter(ch => ch.status === 'active' || ch.status === undefined).length
   return activeCount > 1
 })
 
-// 初始化活跃渠道列表 - active + suspended 都参与故障转移序列
 const initActiveChannels = () => {
   const active = props.channels
     .filter(ch => ch.status !== 'disabled')
@@ -1333,10 +1294,8 @@ const initActiveChannels = () => {
   activeChannels.value = [...active]
 }
 
-// 监听 channels 变化
 watch(() => props.channels, initActiveChannels, { immediate: true, deep: true })
 
-// 获取渠道指标
 const getChannelMetrics = (channel: Channel): ChannelMetrics | undefined => {
   if (channel.id && channel.id.trim().length > 0) {
     const byStableID = metrics.value.find(m => m.channelId === channel.id)
@@ -1431,7 +1390,6 @@ const getRecentCallTooltipLines = (call: RecentCallSlot, isCompositeChannel: boo
   return lines
 }
 
-// 获取配额条颜色 (based on used percent)
 const getQuotaBarColor = (usedPercent: number): string => {
   const remaining = 100 - usedPercent
   if (remaining >= 50) return 'rgb(var(--v-theme-success))'
@@ -1439,7 +1397,6 @@ const getQuotaBarColor = (usedPercent: number): string => {
   return 'rgb(var(--v-theme-error))'
 }
 
-// 获取官网 URL（优先使用 website，否则从 baseUrl 提取域名）
 const getWebsiteUrl = (channel: Channel): string => {
   if (channel.website) return channel.website
   try {
@@ -1450,7 +1407,6 @@ const getWebsiteUrl = (channel: Channel): string => {
   }
 }
 
-// 刷新指标
 const refreshMetrics = async () => {
   if (isLoadingMetrics.value) {
     metricsRefreshQueued.value = true
@@ -1487,13 +1443,10 @@ const refreshMetrics = async () => {
   }
 }
 
-// 拖拽变更事件 - 自动保存顺序
 const onDragChange = () => {
-  // 拖拽后自动保存顺序到后端
   saveOrder()
 }
 
-// 保存顺序
 const saveOrder = async () => {
   isSavingOrder.value = true
   try {
@@ -1507,19 +1460,16 @@ const saveOrder = async () => {
     } else {
       await api.reorderGeminiChannels(order)
     }
-    // 不调用 emit('refresh')，避免触发父组件刷新导致列表闪烁
   } catch (error) {
     console.error('Failed to save order:', error)
     const errorMessage = error instanceof Error ? error.message : t('common.unknown')
     emit('error', t('orchestration.saveOrderFailed', { error: errorMessage }))
-    // 保存失败时重新初始化列表，恢复原始顺序
     initActiveChannels()
   } finally {
     isSavingOrder.value = false
   }
 }
 
-// 设置渠道状态
 const setChannelStatus = async (channelId: number, status: ChannelStatus) => {
   try {
     if (props.channelType === 'messages') {
@@ -1539,12 +1489,10 @@ const setChannelStatus = async (channelId: number, status: ChannelStatus) => {
   }
 }
 
-// 启用渠道（从备用池移到活跃序列）
 const enableChannel = async (channelId: number) => {
   await setChannelStatus(channelId, 'active')
 }
 
-// 恢复渠道（重置指标并设为 active）
 const resumeChannel = async (channelId: number) => {
   try {
     if (props.channelType === 'messages') {
@@ -1559,7 +1507,6 @@ const resumeChannel = async (channelId: number) => {
   }
 }
 
-// 设置渠道促销期（抢优先级）- Gemini/Chat不支持促销期
 const setPromotion = async (channel: Channel) => {
   if (props.channelType === 'gemini' || props.channelType === 'chat') {
     // Gemini/Chat doesn't support promotion period
@@ -1567,14 +1514,13 @@ const setPromotion = async (channel: Channel) => {
     return
   }
   try {
-    const PROMOTION_DURATION = 300 // 5分钟
+    const PROMOTION_DURATION = 300
     if (props.channelType === 'messages') {
       await api.setChannelPromotion(channel.index, PROMOTION_DURATION)
     } else {
       await api.setResponsesChannelPromotion(channel.index, PROMOTION_DURATION)
     }
     emit('refresh')
-    // 通知用户
     emit('success', t('channel.prioritySet', { name: channel.name }))
   } catch (error) {
     console.error('Failed to set promotion:', error)
@@ -1583,13 +1529,9 @@ const setPromotion = async (channel: Channel) => {
   }
 }
 
-// 判断渠道是否可以删除
-// 规则：故障转移序列中至少要保留一个 active 状态的渠道
 const canDeleteChannel = (channel: Channel): boolean => {
-  // 统计当前 active 状态的渠道数量
   const activeCount = activeChannels.value.filter(ch => ch.status === 'active' || ch.status === undefined).length
 
-  // 如果要删除的是 active 渠道，且只剩一个 active，则不允许删除
   const isActive = channel.status === 'active' || channel.status === undefined
   if (isActive && activeCount <= 1) {
     return false
@@ -1598,7 +1540,6 @@ const canDeleteChannel = (channel: Channel): boolean => {
   return true
 }
 
-// 处理删除渠道
 const handleDeleteChannel = (channel: Channel) => {
   if (!canDeleteChannel(channel)) {
     emit('error', t('orchestration.cannotDelete'))
@@ -1607,7 +1548,6 @@ const handleDeleteChannel = (channel: Channel) => {
   emit('delete', channel.index)
 }
 
-// 组件挂载时加载指标
 onMounted(() => {
   refreshMetrics()
   fetchOAuthQuotas()
@@ -1679,7 +1619,6 @@ watch(channelQuotaCacheKey, () => {
   fetchUsageQuotas()
 })
 
-// 暴露方法给父组件
 defineExpose({
   refreshMetrics,
   fetchOAuthQuotas,
@@ -1689,8 +1628,8 @@ defineExpose({
 
 <style scoped>
 /* =====================================================
-   🎮 渠道编排 - 复古像素主题样式
-   Neo-Brutalism: 直角、粗黑边框、硬阴影
+   Channel styles - Retro Pixel theme
+   Neo-Brutalism: square corners, thick black borders, hard shadows
    ===================================================== */
 
 .channel-orchestration {
@@ -1752,7 +1691,6 @@ defineExpose({
   border-color: rgba(255, 255, 255, 0.7);
 }
 
-/* suspended 状态的视觉区分 */
 .channel-row.is-suspended {
   background: rgba(var(--v-theme-warning), 0.1);
   border-color: rgb(var(--v-theme-warning));
@@ -2007,7 +1945,6 @@ defineExpose({
   justify-content: flex-end;
 }
 
-/* 图表展开按钮样式 */
 .chart-toggle-btn {
   transition: all 0.2s ease;
 }
@@ -2016,14 +1953,12 @@ defineExpose({
   background-color: rgba(var(--v-theme-primary), 0.15) !important;
 }
 
-/* 内联操作按钮容器 */
 .inline-actions {
   display: flex;
   align-items: center;
   gap: 2px;
 }
 
-/* 内联操作按钮 hover 效果增强 */
 .inline-actions :deep(.v-btn:hover) {
   background-color: rgba(var(--v-theme-on-surface), 0.15) !important;
 }
@@ -2048,12 +1983,10 @@ defineExpose({
   background-color: rgba(var(--v-theme-error), 0.2) !important;
 }
 
-/* 窄屏时隐藏的菜单项（默认隐藏） */
 .menu-item-narrow {
   display: none !important;
 }
 
-/* 备用资源池样式 */
 .inactive-pool-header {
   display: flex;
   align-items: center;
@@ -2075,7 +2008,6 @@ defineExpose({
   border-color: rgba(255, 255, 255, 0.5);
 }
 
-/* 组合渠道池样式 - 紫色主题 */
 .composite-pool {
   border-color: rgba(156, 39, 176, 0.5);
 }
@@ -2168,7 +2100,6 @@ defineExpose({
   gap: 4px;
 }
 
-/* 响应式调整 */
 @media (max-width: 1280px) {
   .channel-row {
     grid-template-columns: 36px 36px 110px minmax(160px, 1fr) 128px 90px 140px;
@@ -2206,7 +2137,6 @@ defineExpose({
     display: none;
   }
 
-  /* 窄屏时隐藏内联按钮，显示菜单中的选项 */
   .inline-actions {
     display: none;
   }

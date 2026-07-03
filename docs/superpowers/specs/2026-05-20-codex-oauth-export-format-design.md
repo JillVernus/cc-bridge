@@ -95,7 +95,7 @@ Update `parseOAuthJson()`:
 - After successful parse of the wrapper, set a separate `oauthInfoMessage` (or extend `parsedOAuthInfo`) noting "no refresh token — channel will stop working at `expires_at`".
 - The existing required-field check should treat `refresh_token` as optional for the wrapper path.
 
-### i18n: `frontend/src/locales/en.ts` and `zh-CN.ts`
+### i18n: `frontend/src/locales/en.ts` and `en.ts`
 
 Add:
 - `oauthExportNoEligibleAccount` — error when wrapper has no matching account.

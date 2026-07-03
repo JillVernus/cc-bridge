@@ -14,19 +14,19 @@ func TestTruncateJSONIntelligently(t *testing.T) {
 		expectTruncate bool
 	}{
 		{
-			name:           "短字符串不截断",
+			name:           "short string is not truncated",
 			input:          "Hello",
 			maxTextLength:  10,
 			expectTruncate: false,
 		},
 		{
-			name:           "长字符串截断",
+			name:           "long string truncation",
 			input:          strings.Repeat("a", 600),
 			maxTextLength:  500,
 			expectTruncate: true,
 		},
 		{
-			name: "嵌套对象中的长字符串",
+			name: "long string in nested object",
 			input: map[string]interface{}{
 				"short": "test",
 				"long":  strings.Repeat("b", 600),
@@ -40,7 +40,6 @@ func TestTruncateJSONIntelligently(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := TruncateJSONIntelligently(tt.input, tt.maxTextLength)
 
-			// 转换为JSON检查
 			jsonBytes, err := json.Marshal(result)
 			if err != nil {
 				t.Fatalf("Marshal failed: %v", err)
@@ -63,7 +62,7 @@ func TestSimplifyToolsArray(t *testing.T) {
 		expected string
 	}{
 		{
-			name: "Claude格式工具",
+			name: "Claude-format tools",
 			input: map[string]interface{}{
 				"tools": []interface{}{
 					map[string]interface{}{
@@ -79,7 +78,7 @@ func TestSimplifyToolsArray(t *testing.T) {
 			expected: `["get_weather","search"]`,
 		},
 		{
-			name: "OpenAI格式工具",
+			name: "OpenAI-format tools",
 			input: map[string]interface{}{
 				"tools": []interface{}{
 					map[string]interface{}{
@@ -94,7 +93,7 @@ func TestSimplifyToolsArray(t *testing.T) {
 			expected: `["calculator"]`,
 		},
 		{
-			name: "非工具字段不受影响",
+			name: "non-tool fields are unaffected",
 			input: map[string]interface{}{
 				"model":    "claude-3",
 				"messages": []interface{}{"hello"},
@@ -107,7 +106,6 @@ func TestSimplifyToolsArray(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := SimplifyToolsArray(tt.input)
 
-			// 提取tools字段检查
 			if resultMap, ok := result.(map[string]interface{}); ok {
 				if tools, exists := resultMap["tools"]; exists {
 					toolsJSON, _ := json.Marshal(tools)
@@ -141,24 +139,21 @@ func TestFormatJSONForLog(t *testing.T) {
 		"messages": []interface{}{
 			map[string]interface{}{
 				"role":    "user",
-				"content": strings.Repeat("Hello ", 200), // 长内容
+				"content": strings.Repeat("Hello ", 200),
 			},
 		},
 	}
 
 	result := FormatJSONForLog(input, 100)
 
-	// 检查tools被简化
 	if !strings.Contains(result, `"get_weather"`) {
 		t.Error("Tools should be simplified to names")
 	}
 
-	// 检查长文本被截断
 	if !strings.Contains(result, "...") {
 		t.Error("Long content should be truncated")
 	}
 
-	// 检查JSON格式化
 	if !strings.Contains(result, "\n") {
 		t.Error("Output should be formatted with newlines")
 	}
@@ -171,27 +166,27 @@ func TestMaskAPIKey(t *testing.T) {
 		expected string
 	}{
 		{
-			name:     "空字符串",
+			name:     "empty string",
 			input:    "",
 			expected: "",
 		},
 		{
-			name:     "短密钥(5字符)",
+			name:     "short key (5 characters)",
 			input:    "abc12",
-			expected: "***", // 长度<=5时返回***
+			expected: "***",
 		},
 		{
-			name:     "短密钥(6字符)",
+			name:     "short key (6 characters)",
 			input:    "abc123",
 			expected: "abc***23",
 		},
 		{
-			name:     "长密钥",
+			name:     "long key",
 			input:    "sk-1234567890abcdef",
 			expected: "sk-12345***bcdef",
 		},
 		{
-			name:     "超短密钥",
+			name:     "very short key",
 			input:    "key",
 			expected: "***",
 		},

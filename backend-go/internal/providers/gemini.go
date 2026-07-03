@@ -15,17 +15,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// GeminiProvider Gemini 提供商
 type GeminiProvider struct{}
 
-// ConvertToProviderRequest 转换为 Gemini 请求
 func (p *GeminiProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	// 读取和解析原始请求体
 	originalBodyBytes, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read request body: %w", err)
 	}
-	// 恢复请求体，以便gin context可以被其他地方再次读取（尽管这里我们已经完全处理了）
 	c.Request.Body = io.NopCloser(bytes.NewReader(originalBodyBytes))
 
 	var claudeReq types.ClaudeRequest
@@ -33,9 +29,7 @@ func (p *GeminiProvider) ConvertToProviderRequest(c *gin.Context, upstream *conf
 		return nil, originalBodyBytes, fmt.Errorf("failed to parse Claude request body: %w", err)
 	}
 
-	// --- 复用旧的转换逻辑 ---
 	geminiReq := p.convertToGeminiRequest(&claudeReq, upstream)
-	// --- 转换逻辑结束 ---
 
 	reqBodyBytes, err := json.Marshal(geminiReq)
 	if err != nil {
@@ -55,21 +49,17 @@ func (p *GeminiProvider) ConvertToProviderRequest(c *gin.Context, upstream *conf
 		return nil, originalBodyBytes, fmt.Errorf("failed to create Gemini request: %w", err)
 	}
 
-	// 使用统一的头部处理逻辑（透明代理）
-	// 保留客户端的大部分 headers，只移除/替换必要的认证和代理相关 headers
 	req.Header = utils.PrepareUpstreamHeaders(c, req.URL.Host)
 	utils.SetGeminiAuthenticationHeader(req.Header, apiKey)
 
 	return req, originalBodyBytes, nil
 }
 
-// convertToGeminiRequest 转换为 Gemini 请求体
 func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, upstream *config.UpstreamConfig) map[string]interface{} {
 	req := map[string]interface{}{
 		"contents": p.convertMessages(claudeReq.Messages),
 	}
 
-	// 添加系统指令
 	if claudeReq.System != nil {
 		systemText := extractSystemText(claudeReq.System)
 		if systemText != "" {
@@ -81,7 +71,6 @@ func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, 
 		}
 	}
 
-	// 生成配置
 	genConfig := map[string]interface{}{}
 
 	if claudeReq.MaxTokens > 0 {
@@ -96,7 +85,6 @@ func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, 
 		req["generationConfig"] = genConfig
 	}
 
-	// 工具
 	if len(claudeReq.Tools) > 0 {
 		req["tools"] = []map[string]interface{}{
 			{
@@ -108,7 +96,6 @@ func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, 
 	return req
 }
 
-// convertMessages 转换消息
 func (p *GeminiProvider) convertMessages(claudeMessages []types.ClaudeMessage) []map[string]interface{} {
 	messages := []map[string]interface{}{}
 
@@ -122,7 +109,6 @@ func (p *GeminiProvider) convertMessages(claudeMessages []types.ClaudeMessage) [
 	return messages
 }
 
-// convertMessage 转换单个消息
 func (p *GeminiProvider) convertMessage(msg types.ClaudeMessage) map[string]interface{} {
 	role := msg.Role
 	if role == "assistant" {
@@ -131,7 +117,6 @@ func (p *GeminiProvider) convertMessage(msg types.ClaudeMessage) map[string]inte
 
 	parts := []interface{}{}
 
-	// 处理字符串内容
 	if str, ok := msg.Content.(string); ok {
 		parts = append(parts, map[string]string{
 			"text": str,
@@ -142,7 +127,6 @@ func (p *GeminiProvider) convertMessage(msg types.ClaudeMessage) map[string]inte
 		}
 	}
 
-	// 处理内容数组
 	contents, ok := msg.Content.([]interface{})
 	if !ok {
 		return nil
@@ -205,7 +189,6 @@ func (p *GeminiProvider) convertMessage(msg types.ClaudeMessage) map[string]inte
 	}
 }
 
-// convertTools 转换工具
 func (p *GeminiProvider) convertTools(claudeTools []types.ClaudeTool) []map[string]interface{} {
 	tools := []map[string]interface{}{}
 
@@ -220,7 +203,6 @@ func (p *GeminiProvider) convertTools(claudeTools []types.ClaudeTool) []map[stri
 	return tools
 }
 
-// ConvertToClaudeResponse 转换为 Claude 响应
 func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error) {
 	var geminiResp map[string]interface{}
 	if err := json.Unmarshal(providerResp.Body, &geminiResp); err != nil {
@@ -254,14 +236,12 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		return claudeResp, nil
 	}
 
-	// 处理各个部分
 	for _, p := range parts {
 		part, ok := p.(map[string]interface{})
 		if !ok {
 			continue
 		}
 
-		// 文本内容
 		if text, ok := part["text"].(string); ok {
 			claudeResp.Content = append(claudeResp.Content, types.ClaudeContent{
 				Type: "text",
@@ -269,7 +249,6 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 			})
 		}
 
-		// 函数调用
 		if fc, ok := part["functionCall"].(map[string]interface{}); ok {
 			name, _ := fc["name"].(string)
 			args := fc["args"]
@@ -283,10 +262,8 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		}
 	}
 
-	// 设置停止原因
 	finishReason, _ := candidate["finishReason"].(string)
 	if strings.Contains(strings.ToLower(finishReason), "stop") {
-		// 检查是否有工具调用
 		hasToolCall := false
 		for _, c := range claudeResp.Content {
 			if c.Type == "tool_use" {
@@ -304,7 +281,6 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		claudeResp.StopReason = "max_tokens"
 	}
 
-	// 使用统计
 	if usageMetadata, ok := geminiResp["usageMetadata"].(map[string]interface{}); ok {
 		usage := &types.Usage{}
 		if promptTokens, ok := usageMetadata["promptTokenCount"].(float64); ok {
@@ -319,7 +295,6 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 	return claudeResp, nil
 }
 
-// HandleStreamResponse 处理流式响应
 func (p *GeminiProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string, <-chan error, error) {
 	eventChan := make(chan string, 100)
 	errChan := make(chan error, 1)
@@ -336,7 +311,6 @@ func (p *GeminiProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 		scanner.Buffer(buf, maxCapacity)
 		toolUseBlockIndex := 0
 
-		// 文本块状态跟踪
 		textBlockStarted := false
 		textBlockIndex := 0
 
@@ -385,9 +359,7 @@ func (p *GeminiProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 					continue
 				}
 
-				// 处理文本
 				if text, ok := part["text"].(string); ok {
-					// 如果是第一个文本块,发送 content_block_start
 					if !textBlockStarted {
 						startEvent := map[string]interface{}{
 							"type":  "content_block_start",
@@ -402,7 +374,6 @@ func (p *GeminiProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 						textBlockStarted = true
 					}
 
-					// 发送 content_block_delta
 					deltaEvent := map[string]interface{}{
 						"type":  "content_block_delta",
 						"index": textBlockIndex,
@@ -415,9 +386,7 @@ func (p *GeminiProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 					eventChan <- fmt.Sprintf("event: content_block_delta\ndata: %s\n\n", deltaJSON)
 				}
 
-				// 处理函数调用
 				if fc, ok := part["functionCall"].(map[string]interface{}); ok {
-					// 如果有文本块正在进行,先关闭它
 					if textBlockStarted {
 						stopEvent := map[string]interface{}{
 							"type":  "content_block_stop",
@@ -441,9 +410,7 @@ func (p *GeminiProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 				}
 			}
 
-			// 处理结束原因
 			if finishReason, ok := candidate["finishReason"].(string); ok {
-				// 如果有未关闭的文本块,先关闭它
 				if textBlockStarted {
 					stopEvent := map[string]interface{}{
 						"type":  "content_block_stop",
@@ -467,7 +434,6 @@ func (p *GeminiProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 			}
 		}
 
-		// 确保流结束时关闭任何未关闭的文本块
 		if textBlockStarted {
 			stopEvent := map[string]interface{}{
 				"type":  "content_block_stop",

@@ -195,7 +195,7 @@ Frontend copy requirements:
 
 - update the channel-setting label so it no longer implies one-way
   “priority-only” override semantics
-- update the hint/help text in both English and Chinese to explain both
+- update the hint/help text in both English and non-English to explain both
   `force_priority` and `force_default`
 - the new option text must clearly state that only explicit `priority` is
   downgraded

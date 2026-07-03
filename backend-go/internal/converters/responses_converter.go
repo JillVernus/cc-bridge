@@ -11,12 +11,9 @@ import (
 
 // ============== Responses → Claude Messages ==============
 
-// ResponsesToClaudeMessages 将 Responses 格式转换为 Claude Messages 格式
-// instructions 参数会被转换为 Claude API 的 system 参数（不在 messages 中）
 func ResponsesToClaudeMessages(sess *session.Session, newInput interface{}, instructions string) ([]types.ClaudeMessage, string, error) {
 	messages := []types.ClaudeMessage{}
 
-	// 1. 处理历史消息
 	for _, item := range sess.Messages {
 		msg, err := responsesItemToClaudeMessage(item)
 		if err != nil {
@@ -27,7 +24,6 @@ func ResponsesToClaudeMessages(sess *session.Session, newInput interface{}, inst
 		}
 	}
 
-	// 2. 处理新输入
 	newItems, err := parseResponsesInput(newInput)
 	if err != nil {
 		return nil, "", err
@@ -46,19 +42,17 @@ func ResponsesToClaudeMessages(sess *session.Session, newInput interface{}, inst
 	return messages, instructions, nil
 }
 
-// responsesItemToClaudeMessage 单个 ResponsesItem 转换为 Claude Message
 func responsesItemToClaudeMessage(item types.ResponsesItem) (*types.ClaudeMessage, error) {
 	switch item.Type {
 	case "message":
-		// 新格式：嵌套结构（type=message, role=user/assistant, content=[]ContentBlock）
 		role := item.Role
 		if role == "" {
-			role = "user" // 默认为 user
+			role = "user"
 		}
 
 		contentText := extractTextFromContent(item.Content)
 		if contentText == "" {
-			return nil, nil // 空内容，跳过
+			return nil, nil
 		}
 
 		return &types.ClaudeMessage{
@@ -72,13 +66,11 @@ func responsesItemToClaudeMessage(item types.ResponsesItem) (*types.ClaudeMessag
 		}, nil
 
 	case "text":
-		// 旧格式：简单 string（向后兼容）
 		contentStr := extractTextFromContent(item.Content)
 		if contentStr == "" {
 			return nil, fmt.Errorf("content for type \"text\" cannot be empty")
 		}
 
-		// 使用 item.Role（如果存在），否则默认为 user
 		role := "user"
 		if item.Role != "" {
 			role = item.Role
@@ -95,11 +87,9 @@ func responsesItemToClaudeMessage(item types.ResponsesItem) (*types.ClaudeMessag
 		}, nil
 
 	case "tool_call":
-		// 工具调用（暂时简化处理）
 		return nil, nil
 
 	case "tool_result":
-		// 工具结果（暂时简化处理）
 		return nil, nil
 
 	default:
@@ -109,13 +99,10 @@ func responsesItemToClaudeMessage(item types.ResponsesItem) (*types.ClaudeMessag
 
 // ============== Claude Response → Responses ==============
 
-// ClaudeResponseToResponses 将 Claude 响应转换为 Responses 格式
 func ClaudeResponseToResponses(claudeResp map[string]interface{}, sessionID string) (*types.ResponsesResponse, error) {
-	// 提取字段
 	model, _ := claudeResp["model"].(string)
 	content, _ := claudeResp["content"].([]interface{})
 
-	// 转换 output
 	output := []types.ResponsesItem{}
 	for _, c := range content {
 		contentBlock, ok := c.(map[string]interface{})
@@ -133,7 +120,6 @@ func ClaudeResponseToResponses(claudeResp map[string]interface{}, sessionID stri
 		}
 	}
 
-	// 提取 usage
 	usageMap, _ := claudeResp["usage"].(map[string]interface{})
 	usage := types.ResponsesUsage{}
 	if usageMap != nil {
@@ -142,7 +128,6 @@ func ClaudeResponseToResponses(claudeResp map[string]interface{}, sessionID stri
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 
-	// 生成 response ID
 	responseID := generateResponseID()
 
 	return &types.ResponsesResponse{
@@ -150,18 +135,16 @@ func ClaudeResponseToResponses(claudeResp map[string]interface{}, sessionID stri
 		Model:      model,
 		Output:     output,
 		Status:     "completed",
-		PreviousID: "", // 将在外部设置
+		PreviousID: "",
 		Usage:      usage,
 	}, nil
 }
 
 // ============== Responses → OpenAI Chat ==============
 
-// ResponsesToOpenAIChatMessages 将 Responses 格式转换为 OpenAI Chat 格式
 func ResponsesToOpenAIChatMessages(sess *session.Session, newInput interface{}, instructions string) ([]map[string]interface{}, error) {
 	messages := []map[string]interface{}{}
 
-	// 1. 处理 instructions（如果存在）
 	if instructions != "" {
 		messages = append(messages, map[string]interface{}{
 			"role":    "system",
@@ -169,7 +152,6 @@ func ResponsesToOpenAIChatMessages(sess *session.Session, newInput interface{}, 
 		})
 	}
 
-	// 2. 处理历史消息
 	for _, item := range sess.Messages {
 		msg := responsesItemToOpenAIMessage(item)
 		if msg != nil {
@@ -177,7 +159,6 @@ func ResponsesToOpenAIChatMessages(sess *session.Session, newInput interface{}, 
 		}
 	}
 
-	// 3. 处理新输入
 	newItems, err := parseResponsesInput(newInput)
 	if err != nil {
 		return nil, err
@@ -193,11 +174,9 @@ func ResponsesToOpenAIChatMessages(sess *session.Session, newInput interface{}, 
 	return messages, nil
 }
 
-// responsesItemToOpenAIMessage 单个 ResponsesItem 转换为 OpenAI Message
 func responsesItemToOpenAIMessage(item types.ResponsesItem) map[string]interface{} {
 	switch item.Type {
 	case "message":
-		// 新格式：嵌套结构
 		role := item.Role
 		if role == "" {
 			role = "user"
@@ -214,7 +193,6 @@ func responsesItemToOpenAIMessage(item types.ResponsesItem) map[string]interface
 		}
 
 	case "text":
-		// 旧格式：简单 string
 		contentStr := extractTextFromContent(item.Content)
 		if contentStr == "" {
 			return nil
@@ -236,13 +214,10 @@ func responsesItemToOpenAIMessage(item types.ResponsesItem) map[string]interface
 
 // ============== OpenAI Chat Response → Responses ==============
 
-// OpenAIChatResponseToResponses 将 OpenAI Chat 响应转换为 Responses 格式
 func OpenAIChatResponseToResponses(openaiResp map[string]interface{}, sessionID string) (*types.ResponsesResponse, error) {
-	// 提取字段
 	model, _ := openaiResp["model"].(string)
 	choices, _ := openaiResp["choices"].([]interface{})
 
-	// 提取第一个 choice 的 message
 	output := []types.ResponsesItem{}
 	if len(choices) > 0 {
 		choice, ok := choices[0].(map[string]interface{})
@@ -256,7 +231,6 @@ func OpenAIChatResponseToResponses(openaiResp map[string]interface{}, sessionID 
 		}
 	}
 
-	// 提取 usage
 	usageMap, _ := openaiResp["usage"].(map[string]interface{})
 	usage := types.ResponsesUsage{}
 	if usageMap != nil {
@@ -269,7 +243,6 @@ func OpenAIChatResponseToResponses(openaiResp map[string]interface{}, sessionID 
 		usage.TotalTokens = int(totalTokens)
 	}
 
-	// 生成 response ID
 	responseID := generateResponseID()
 
 	return &types.ResponsesResponse{
@@ -282,20 +255,11 @@ func OpenAIChatResponseToResponses(openaiResp map[string]interface{}, sessionID 
 	}, nil
 }
 
-// ============== 工具函数 ==============
-
-// extractTextFromContent 从 content 中提取文本内容
-// 支持三种格式：
-// 1. string - 直接返回
-// 2. []ContentBlock - 提取 input_text/output_text 类型的 text 字段
-// 3. []interface{} - 动态解析为 ContentBlock
 func extractTextFromContent(content interface{}) string {
-	// 1. 如果是 string，直接返回
 	if str, ok := content.(string); ok {
 		return str
 	}
 
-	// 2. 如果是 []ContentBlock（已解析类型）
 	if blocks, ok := content.([]types.ContentBlock); ok {
 		texts := []string{}
 		for _, block := range blocks {
@@ -306,7 +270,6 @@ func extractTextFromContent(content interface{}) string {
 		return strings.Join(texts, "\n")
 	}
 
-	// 3. 如果是 []interface{}（未解析类型）
 	if arr, ok := content.([]interface{}); ok {
 		texts := []string{}
 		for _, c := range arr {
@@ -325,11 +288,9 @@ func extractTextFromContent(content interface{}) string {
 	return ""
 }
 
-// parseResponsesInput 解析 input 字段（可能是 string 或 []ResponsesItem）
 func parseResponsesInput(input interface{}) ([]types.ResponsesItem, error) {
 	switch v := input.(type) {
 	case string:
-		// 简单文本输入
 		return []types.ResponsesItem{
 			{
 				Type:    "text",
@@ -338,7 +299,6 @@ func parseResponsesInput(input interface{}) ([]types.ResponsesItem, error) {
 		}, nil
 
 	case []interface{}:
-		// 数组输入
 		items := []types.ResponsesItem{}
 		for _, item := range v {
 			itemMap, ok := item.(map[string]interface{})
@@ -357,7 +317,6 @@ func parseResponsesInput(input interface{}) ([]types.ResponsesItem, error) {
 		return items, nil
 
 	case []types.ResponsesItem:
-		// 已经是正确类型
 		return v, nil
 
 	default:
@@ -365,21 +324,17 @@ func parseResponsesInput(input interface{}) ([]types.ResponsesItem, error) {
 	}
 }
 
-// generateResponseID 生成响应ID
 func generateResponseID() string {
 	return fmt.Sprintf("resp_%d", getCurrentTimestamp())
 }
 
-// getCurrentTimestamp 获取当前时间戳（毫秒）
 func getCurrentTimestamp() int64 {
-	return 0 // 占位符，实际应使用 time.Now().UnixNano() / 1e6
+	return 0
 }
 
-// ExtractTextFromResponses 从 Responses 消息中提取纯文本（用于 OpenAI Completions）
 func ExtractTextFromResponses(sess *session.Session, newInput interface{}) (string, error) {
 	texts := []string{}
 
-	// 历史消息
 	for _, item := range sess.Messages {
 		if item.Type == "text" {
 			if text, ok := item.Content.(string); ok {
@@ -388,7 +343,6 @@ func ExtractTextFromResponses(sess *session.Session, newInput interface{}) (stri
 		}
 	}
 
-	// 新输入
 	newItems, err := parseResponsesInput(newInput)
 	if err != nil {
 		return "", err
@@ -405,7 +359,6 @@ func ExtractTextFromResponses(sess *session.Session, newInput interface{}) (stri
 	return strings.Join(texts, "\n"), nil
 }
 
-// OpenAICompletionsResponseToResponses OpenAI Completions 响应转 Responses
 func OpenAICompletionsResponseToResponses(completionsResp map[string]interface{}, sessionID string) (*types.ResponsesResponse, error) {
 	model, _ := completionsResp["model"].(string)
 	choices, _ := completionsResp["choices"].([]interface{})
@@ -446,7 +399,6 @@ func OpenAICompletionsResponseToResponses(completionsResp map[string]interface{}
 	}, nil
 }
 
-// JSONToMap 将 JSON 字节转为 map
 func JSONToMap(data []byte) (map[string]interface{}, error) {
 	var result map[string]interface{}
 	err := json.Unmarshal(data, &result)

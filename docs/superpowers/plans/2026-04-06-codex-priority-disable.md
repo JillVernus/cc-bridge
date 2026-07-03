@@ -202,7 +202,7 @@ survives direct fetch, recent list fetch, and SSE created/updated payloads.
 **Files:**
 - Modify: `frontend/src/components/AddChannelModal.vue`
 - Modify: `frontend/src/locales/en.ts`
-- Modify: `frontend/src/locales/zh-CN.ts`
+- Modify: `frontend/src/locales/en.ts`
 - Modify: `frontend/src/services/api.ts`
 
 - [ ] **Step 1: Add the third select option**
@@ -237,7 +237,7 @@ both create and update requests.
 **Files:**
 - Modify: `frontend/src/components/RequestLogTable.vue`
 - Modify: `frontend/src/locales/en.ts`
-- Modify: `frontend/src/locales/zh-CN.ts`
+- Modify: `frontend/src/locales/en.ts`
 
 - [ ] **Step 1: Locate every override-specific label/tooltip branch**
 
@@ -266,7 +266,7 @@ communicate disablement rather than acceleration.
 - [ ] **Step 4: Add localized text for both outcomes**
 
 Add or update locale strings so forced-fast and priority-disabled outcomes are
-both clearly expressed in English and Chinese.
+both clearly expressed in English and non-English.
 
 ### Task 7: Verify End-To-End Behavior
 

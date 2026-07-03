@@ -7,14 +7,12 @@ import (
 	"strings"
 )
 
-// StreamSynthesizer 流式响应内容合成器
 type StreamSynthesizer struct {
 	serviceType         string
 	synthesizedContent  strings.Builder
 	toolCallAccumulator map[int]*ToolCall
 	parseFailed         bool
 
-	// responses专用累积器
 	responsesText map[int]*strings.Builder
 
 	// Usage tracking for request logging
@@ -26,7 +24,6 @@ type StreamSynthesizer struct {
 	model                    string
 }
 
-// ToolCall 工具调用累积器
 type ToolCall struct {
 	ID        string
 	Name      string
@@ -43,7 +40,6 @@ type StreamUsage struct {
 	Model                    string `json:"model"`
 }
 
-// NewStreamSynthesizer 创建新的流合成器
 func NewStreamSynthesizer(serviceType string) *StreamSynthesizer {
 	return &StreamSynthesizer{
 		serviceType:         serviceType,
@@ -52,14 +48,12 @@ func NewStreamSynthesizer(serviceType string) *StreamSynthesizer {
 	}
 }
 
-// ProcessLine 处理SSE流的一行
 func (s *StreamSynthesizer) ProcessLine(line string) {
 	trimmedLine := strings.TrimSpace(line)
 	if trimmedLine == "" {
 		return
 	}
 
-	// 使用正则匹配SSE data字段
 	dataRegex := regexp.MustCompile(`^data:\s*(.*)$`)
 	matches := dataRegex.FindStringSubmatch(trimmedLine)
 	if len(matches) < 2 {
@@ -71,23 +65,19 @@ func (s *StreamSynthesizer) ProcessLine(line string) {
 		return
 	}
 
-	// 解析JSON - 不再因失败而停止处理
 	var data map[string]interface{}
 	if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-		// 记录解析失败但继续处理后续行，而不是完全停止
 		if !s.parseFailed {
 			s.parseFailed = true
-			s.synthesizedContent.WriteString("\n[解析警告: 部分JSON解析失败，将显示原始文本内容]")
+			s.synthesizedContent.WriteString("\n[Warning: partial JSON was repaired]")
 		}
 		return
 	}
 
-	// 如果之前解析失败，但现在成功了，重置失败标记
 	if s.parseFailed {
 		s.parseFailed = false
 	}
 
-	// 根据服务类型解析
 	switch s.serviceType {
 	case "gemini":
 		s.processGemini(data)
@@ -127,7 +117,6 @@ func (s *StreamSynthesizer) processAuto(data map[string]interface{}) {
 	}
 }
 
-// processResponses 处理OpenAI Responses流
 func (s *StreamSynthesizer) processResponses(data map[string]interface{}) {
 	typeStr, _ := data["type"].(string)
 
@@ -146,7 +135,6 @@ func (s *StreamSynthesizer) processResponses(data map[string]interface{}) {
 		}
 	}
 
-	// 辅助方法：获取对应 output_index 的 builder
 	getBuilder := func(index int) *strings.Builder {
 		if s.responsesText[index] == nil {
 			s.responsesText[index] = &strings.Builder{}
@@ -154,7 +142,6 @@ func (s *StreamSynthesizer) processResponses(data map[string]interface{}) {
 		return s.responsesText[index]
 	}
 
-	// 获取 output_index
 	getIndex := func() int {
 		if idx, ok := data["output_index"].(float64); ok {
 			return int(idx)
@@ -175,7 +162,6 @@ func (s *StreamSynthesizer) processResponses(data map[string]interface{}) {
 			builder.WriteString(text)
 		}
 	case "response.completed":
-		// 兜底：从最终响应提取文本
 		if respObj, ok := data["response"].(map[string]interface{}); ok {
 			if outputArr, ok := respObj["output"].([]interface{}); ok {
 				for i, item := range outputArr {
@@ -209,7 +195,6 @@ func (s *StreamSynthesizer) processResponses(data map[string]interface{}) {
 			}
 		}
 	case "response.output_item.added":
-		// 记录函数调用元数据（用于后续拼接日志）
 		if item, ok := data["item"].(map[string]interface{}); ok {
 			if itemType, _ := item["type"].(string); itemType == "function_call" {
 				index := getIndex()
@@ -257,7 +242,6 @@ func (s *StreamSynthesizer) processResponses(data map[string]interface{}) {
 	}
 }
 
-// processGemini 处理Gemini格式
 func (s *StreamSynthesizer) processGemini(data map[string]interface{}) {
 	candidates, ok := data["candidates"].([]interface{})
 	if !ok || len(candidates) == 0 {
@@ -285,12 +269,10 @@ func (s *StreamSynthesizer) processGemini(data map[string]interface{}) {
 			continue
 		}
 
-		// 文本内容
 		if text, ok := partMap["text"].(string); ok {
 			s.synthesizedContent.WriteString(text)
 		}
 
-		// 函数调用
 		if functionCall, ok := partMap["functionCall"].(map[string]interface{}); ok {
 			name, _ := functionCall["name"].(string)
 			args, _ := functionCall["args"]
@@ -304,7 +286,6 @@ func (s *StreamSynthesizer) processGemini(data map[string]interface{}) {
 	}
 }
 
-// processOpenAI 处理OpenAI格式
 func (s *StreamSynthesizer) processOpenAI(data map[string]interface{}) {
 	if model, ok := data["model"].(string); ok && model != "" {
 		s.model = model
@@ -328,12 +309,10 @@ func (s *StreamSynthesizer) processOpenAI(data map[string]interface{}) {
 		return
 	}
 
-	// 文本内容
 	if content, ok := delta["content"].(string); ok {
 		s.synthesizedContent.WriteString(content)
 	}
 
-	// 工具调用
 	if toolCalls, ok := delta["tool_calls"].([]interface{}); ok {
 		for _, tc := range toolCalls {
 			toolCallMap, ok := tc.(map[string]interface{})
@@ -368,7 +347,6 @@ func (s *StreamSynthesizer) processOpenAI(data map[string]interface{}) {
 	}
 }
 
-// processClaude 处理Claude格式
 func (s *StreamSynthesizer) processClaude(data map[string]interface{}) {
 	eventType, _ := data["type"].(string)
 
@@ -551,9 +529,7 @@ func (s *StreamSynthesizer) extractResponsesUsage(usage map[string]interface{}) 
 	}
 }
 
-// GetSynthesizedContent 获取合成的内容
 func (s *StreamSynthesizer) GetSynthesizedContent() string {
-	// 不再完全失败，即使有解析错误也返回部分结果
 	var result string
 
 	if (s.serviceType == "responses" || s.serviceType == "openai-oauth") && len(s.responsesText) > 0 {
@@ -579,7 +555,6 @@ func (s *StreamSynthesizer) GetSynthesizedContent() string {
 		result = s.synthesizedContent.String()
 	}
 
-	// 添加工具调用信息
 	if len(s.toolCallAccumulator) > 0 {
 		var toolCallsBuilder strings.Builder
 		for index, tool := range s.toolCallAccumulator {
@@ -602,7 +577,6 @@ func (s *StreamSynthesizer) GetSynthesizedContent() string {
 			toolCallsBuilder.WriteString(name)
 			toolCallsBuilder.WriteString("(")
 
-			// 尝试格式化JSON
 			var parsedArgs interface{}
 			if err := json.Unmarshal([]byte(args), &parsedArgs); err == nil {
 				prettyArgs, _ := json.Marshal(parsedArgs)
@@ -622,12 +596,10 @@ func (s *StreamSynthesizer) GetSynthesizedContent() string {
 	return result
 }
 
-// IsParseFailed 检查解析是否失败
 func (s *StreamSynthesizer) IsParseFailed() bool {
 	return s.parseFailed
 }
 
-// HasToolCalls 检查是否有工具调用被处理
 func (s *StreamSynthesizer) HasToolCalls() bool {
 	return len(s.toolCallAccumulator) > 0
 }

@@ -5,40 +5,20 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// ConvertResponsesToOpenAIChatRequest 将 OpenAI Responses 请求格式转换为 OpenAI Chat Completions 格式
-// 转换内容包括:
-// 1. model 和 stream 配置
 // 2. instructions → system message
-// 3. input 数组 → messages 数组
-// 4. tools 定义转换
-// 5. function_call 和 function_call_output 处理
-// 6. 生成参数映射 (max_tokens, reasoning 等)
-//
-// 参数:
-//   - modelName: 要使用的模型名称
-//   - inputRawJSON: Responses 格式的原始 JSON 请求
-//   - stream: 是否为流式请求
-//
-// 返回:
-//   - []byte: Chat Completions 格式的请求 JSON
 func ConvertResponsesToOpenAIChatRequest(modelName string, inputRawJSON []byte, stream bool) []byte {
-	// 基础 Chat Completions 模板
 	out := `{"model":"","messages":[],"stream":false}`
 
 	root := gjson.ParseBytes(inputRawJSON)
 
-	// 设置 model
 	out, _ = sjson.Set(out, "model", modelName)
 
-	// 设置 stream
 	out, _ = sjson.Set(out, "stream", stream)
 
-	// 如果是流式请求，添加 stream_options 以获取 usage 信息
 	if stream {
 		out, _ = sjson.Set(out, "stream_options.include_usage", true)
 	}
 
-	// 映射生成参数
 	if maxTokens := root.Get("max_output_tokens"); maxTokens.Exists() {
 		out, _ = sjson.Set(out, "max_tokens", maxTokens.Int())
 	}
@@ -59,31 +39,26 @@ func ConvertResponsesToOpenAIChatRequest(modelName string, inputRawJSON []byte, 
 		out, _ = sjson.Set(out, "user", user.String())
 	}
 
-	// 转换 instructions → system message
 	if instructions := root.Get("instructions"); instructions.Exists() && instructions.String() != "" {
 		systemMessage := `{"role":"system","content":""}`
 		systemMessage, _ = sjson.Set(systemMessage, "content", instructions.String())
 		out, _ = sjson.SetRaw(out, "messages.-1", systemMessage)
 	}
 
-	// 转换 input 数组 → messages
 	if input := root.Get("input"); input.Exists() {
 		if input.IsArray() {
 			out = convertInputArrayToMessages(input, out)
 		} else if input.Type == gjson.String {
-			// 简单字符串输入
 			msg := `{"role":"user","content":""}`
 			msg, _ = sjson.Set(msg, "content", input.String())
 			out, _ = sjson.SetRaw(out, "messages.-1", msg)
 		}
 	}
 
-	// 转换 tools
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		out = convertToolsToOpenAIFormat(tools, out)
 	}
 
-	// 转换 reasoning.effort → reasoning_effort
 	if reasoningEffort := root.Get("reasoning.effort"); reasoningEffort.Exists() {
 		effort := reasoningEffort.String()
 		switch effort {
@@ -106,7 +81,6 @@ func ConvertResponsesToOpenAIChatRequest(modelName string, inputRawJSON []byte, 
 		}
 	}
 
-	// 转换 tool_choice
 	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
 		out, _ = sjson.Set(out, "tool_choice", toolChoice.String())
 	}
@@ -114,12 +88,10 @@ func ConvertResponsesToOpenAIChatRequest(modelName string, inputRawJSON []byte, 
 	return []byte(out)
 }
 
-// convertInputArrayToMessages 将 input 数组转换为 messages 数组
 func convertInputArrayToMessages(input gjson.Result, out string) string {
 	input.ForEach(func(_, item gjson.Result) bool {
 		itemType := item.Get("type").String()
 
-		// 如果没有 type 但有 role，则视为 message
 		if itemType == "" && item.Get("role").String() != "" {
 			itemType = "message"
 		}
@@ -141,7 +113,6 @@ func convertInputArrayToMessages(input gjson.Result, out string) string {
 	return out
 }
 
-// convertMessageItem 转换 message 类型的 item
 func convertMessageItem(item gjson.Result, out string) string {
 	role := item.Get("role").String()
 	if role == "" {
@@ -154,7 +125,6 @@ func convertMessageItem(item gjson.Result, out string) string {
 	content := item.Get("content")
 	if content.Exists() {
 		if content.IsArray() {
-			// content 是数组，需要提取文本
 			var messageContent string
 			var toolCalls []interface{}
 
@@ -184,7 +154,6 @@ func convertMessageItem(item gjson.Result, out string) string {
 				message, _ = sjson.Set(message, "tool_calls", toolCalls)
 			}
 		} else if content.Type == gjson.String {
-			// content 是字符串
 			message, _ = sjson.Set(message, "content", content.String())
 		}
 	}
@@ -193,7 +162,6 @@ func convertMessageItem(item gjson.Result, out string) string {
 	return out
 }
 
-// convertFunctionCallItem 转换 function_call 类型的 item
 func convertFunctionCallItem(item gjson.Result, out string) string {
 	// function_call → assistant message with tool_calls
 	assistantMessage := `{"role":"assistant","tool_calls":[]}`
@@ -218,7 +186,6 @@ func convertFunctionCallItem(item gjson.Result, out string) string {
 	return out
 }
 
-// convertFunctionCallOutputItem 转换 function_call_output 类型的 item
 func convertFunctionCallOutputItem(item gjson.Result, out string) string {
 	// function_call_output → tool message
 	toolMessage := `{"role":"tool","tool_call_id":"","content":""}`
@@ -235,7 +202,6 @@ func convertFunctionCallOutputItem(item gjson.Result, out string) string {
 	return out
 }
 
-// convertToolsToOpenAIFormat 将 Responses tools 转换为 OpenAI Chat Completions tools 格式
 func convertToolsToOpenAIFormat(tools gjson.Result, out string) string {
 	var chatCompletionsTools []interface{}
 

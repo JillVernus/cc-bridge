@@ -215,7 +215,6 @@ vite.config.ts.timestamp-*
 *.tsbuildinfo
 **/.config/
 
-# 测试和脚本文件
 test-*.sh
 test-*.js
 test-*.ts

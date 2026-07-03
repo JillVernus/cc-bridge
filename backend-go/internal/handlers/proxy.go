@@ -25,16 +25,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// ProxyHandler 代理处理器
-// 支持多渠道调度：当配置多个渠道时自动启用
 func ProxyHandler(envCfg *config.EnvConfig, cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler, reqLogManager *requestlog.Manager) gin.HandlerFunc {
 	return ProxyHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, nil, nil, nil, nil)
 }
 
-// ProxyHandlerWithAPIKey 代理处理器（支持 API Key 验证）
 func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler, reqLogManager *requestlog.Manager, apiKeyManager *apikey.Manager, usageManager *quota.UsageManager, failoverTracker *config.FailoverTracker, channelRateLimiter *middleware.ChannelRateLimiter) gin.HandlerFunc {
 	return gin.HandlerFunc(func(c *gin.Context) {
-		// 先进行认证（如果上游中间件尚未完成认证）
 		if _, exists := c.Get(middleware.ContextKeyAPIKeyID); !exists {
 			middleware.ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager)(c)
 			if c.IsAborted() {
@@ -57,7 +53,6 @@ func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigM
 
 		startTime := time.Now()
 
-		// 读取原始请求体
 		maxBodyMB := envCfg.MaxRequestBodyMB
 		if maxBodyMB <= 0 {
 			maxBodyMB = 20
@@ -77,13 +72,11 @@ func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigM
 			c.JSON(400, gin.H{"error": "Failed to read request body"})
 			return
 		}
-		// 恢复请求体供后续使用
 		c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
 		// Store request data for debug logging
 		StoreDebugRequestData(c, bodyBytes)
 
-		// claudeReq 变量用于判断是否流式请求和提取 user_id
 		var claudeReq types.ClaudeRequest
 		if len(bodyBytes) > 0 {
 			claudeReq = parseClaudeRequestForRouting(bodyBytes)
@@ -102,14 +95,12 @@ func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigM
 			}
 		}
 
-		// 提取 user_id 用于 Trace 亲和性
 		compoundUserID := extractUserID(bodyBytes)
 		userID, sessionID := parseClaudeCodeUserID(compoundUserID)
 		if sessionID == "" {
 			sessionID = utils.GetSessionIDHeader(c.Request.Header)
 		}
 
-		// 提取 API Key ID 用于请求日志 (nil 表示未设置)
 		var apiKeyID *int64
 		if id, exists := c.Get(middleware.ContextKeyAPIKeyID); exists {
 			if idVal, ok := id.(int64); ok {
@@ -117,7 +108,6 @@ func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigM
 			}
 		}
 
-		// 创建 pending 请求日志记录
 		var requestLogID string
 		if reqLogManager != nil {
 			pendingLog := &requestlog.RequestLog{
@@ -131,13 +121,12 @@ func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigM
 				APIKeyID:    apiKeyID,
 			}
 			if err := reqLogManager.Add(pendingLog); err != nil {
-				log.Printf("⚠️ 创建 pending 请求日志失败: %v", err)
+				log.Printf("⚠️ failed to create pending request log: %v", err)
 			} else {
 				requestLogID = pendingLog.ID
 			}
 		}
 
-		// 检查是否为多渠道模式
 		isMultiChannel := channelScheduler.IsMultiChannelMode(false)
 
 		// Get allowed channels from API key permissions
@@ -151,10 +140,8 @@ func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigM
 		}
 
 		if isMultiChannel {
-			// 多渠道模式：使用调度器
 			handleMultiChannelProxy(c, envCfg, cfgManager, channelScheduler, bodyBytes, claudeReq, userID, sessionID, apiKeyID, startTime, reqLogManager, requestLogID, usageManager, allowedChannelsMsg, allowedChannelsResp, failoverTracker, channelRateLimiter)
 		} else {
-			// 单渠道模式：使用现有逻辑
 			handleSingleChannelProxy(c, envCfg, cfgManager, channelScheduler, bodyBytes, claudeReq, startTime, reqLogManager, requestLogID, usageManager, allowedChannelsMsg, allowedChannelsResp, failoverTracker, userID, sessionID, apiKeyID, channelRateLimiter)
 		}
 	})
@@ -192,7 +179,6 @@ func parseClaudeRequestForRouting(bodyBytes []byte) types.ClaudeRequest {
 	return req
 }
 
-// extractUserID 从请求体中提取 user_id
 func extractUserID(bodyBytes []byte) string {
 	var req struct {
 		Metadata struct {
@@ -205,10 +191,8 @@ func extractUserID(bodyBytes []byte) string {
 	return ""
 }
 
-// parseClaudeCodeUserID 解析 Claude Code 的复合 user_id 格式
-// 支持两种格式:
-//   - Legacy: user_<hash>_account__session_<session_uuid>
-//   - JSON:   {"device_id":"...","account_uuid":"...","session_id":"..."}
+// - Legacy: user_<hash>_account__session_<session_uuid>
+// - JSON:   {"device_id":"...","account_uuid":"...","session_id":"..."}
 func parseClaudeCodeUserID(compoundUserID string) (userID string, sessionID string) {
 	compoundUserID = strings.TrimSpace(compoundUserID)
 	if compoundUserID == "" {
@@ -230,11 +214,9 @@ func parseClaudeCodeUserID(compoundUserID string) (userID string, sessionID stri
 		}
 	}
 
-	// Legacy: 查找分隔符 "_account__session_"
 	const delimiter = "_account__session_"
 	idx := strings.Index(compoundUserID, delimiter)
 	if idx == -1 {
-		// 没有找到分隔符，整个字符串作为 userID
 		return compoundUserID, ""
 	}
 
@@ -903,7 +885,6 @@ func tryChannelWithAllKeys(
 	for attempt := 0; attempt < maxRetries || retryWaitPending; {
 		retryWaitPending = false // Clear at start of each iteration
 
-		// 恢复请求体
 		c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
 		var apiKey string
@@ -923,10 +904,9 @@ func tryChannelWithAllKeys(
 		}
 
 		if envCfg.ShouldLog("info") {
-			log.Printf("🔑 使用API密钥: %s (尝试 %d/%d)", maskAPIKey(apiKey), attempt+1, maxRetries)
+			log.Printf("🔑 using API key: %s (text %d/%d)", maskAPIKey(apiKey), attempt+1, maxRetries)
 		}
 
-		// 转换请求
 		providerReq, _, err := provider.ConvertToProviderRequest(c, upstream, apiKey)
 		if err != nil {
 			failedKeys[apiKey] = true
@@ -935,7 +915,6 @@ func tryChannelWithAllKeys(
 		applyMessagesUserAgentPolicy(c, cfgManager, upstream, providerReq)
 		ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
-		// 发送请求
 		resp, err := sendRequest(providerReq, upstream, envCfg, claudeReq.Stream)
 		if err != nil {
 			if c.Request.Context().Err() != nil {
@@ -959,7 +938,7 @@ func tryChannelWithAllKeys(
 			}
 			failedKeys[apiKey] = true
 			cfgManager.MarkKeyAsFailed(apiKey)
-			log.Printf("⚠️ API密钥失败: %v", err)
+			log.Printf("⚠️ API key failed: %v", err)
 			continue
 		}
 
@@ -1011,7 +990,6 @@ func tryChannelWithAllKeys(
 			resp.Body = io.NopCloser(bytes.NewReader(bufferedBody))
 		}
 
-		// 检查响应状态
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			respBodyBytes, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
@@ -1026,7 +1004,7 @@ func tryChannelWithAllKeys(
 				switch decision.Action {
 				case config.ActionRetrySameKey:
 					// Wait and retry with same key (tracker handles attempt counting)
-					log.Printf("⏳ 429 %s: 等待 %v 后重试同一密钥 (max: %d)", decision.Reason, decision.Wait, decision.MaxAttempts)
+					log.Printf("⏳ 429 %s: waiting %v then retrying the same key (max: %d)", decision.Reason, decision.Wait, decision.MaxAttempts)
 
 					failoverInfo := requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionRetryWait, fmt.Sprintf("%.0fs", decision.Wait.Seconds()))
 
@@ -1120,7 +1098,7 @@ func tryChannelWithAllKeys(
 					if decision.MarkKeyFailed {
 						cfgManager.MarkKeyAsFailed(apiKey)
 					}
-					log.Printf("⚠️ 429 %s: 立即切换到下一个密钥", decision.Reason)
+					log.Printf("⚠️ 429 %s: switching to the next key immediately", decision.Reason)
 
 					lastFailoverError = &struct {
 						Status       int
@@ -1155,7 +1133,7 @@ func tryChannelWithAllKeys(
 							log.Printf("⚠️ Failed to suspend channel [%d] (%s): %v", upstream.Index, channelType, err)
 						}
 					}
-					log.Printf("⏸️ 429 %s: 渠道暂停，切换到下一个渠道", decision.Reason)
+					log.Printf("⏸️ 429 %s: channel suspended, trying next channel", decision.Reason)
 
 					// Return false to trigger channel failover (outer loop will try next channel)
 					return false, &struct {
@@ -1210,7 +1188,7 @@ func tryChannelWithAllKeys(
 				switch decision.Action {
 				case config.ActionRetrySameKey:
 					// Wait and retry with same key
-					log.Printf("⏳ %d %s: 等待 %v 后重试同一密钥 (max: %d)", resp.StatusCode, decision.Reason, decision.Wait, decision.MaxAttempts)
+					log.Printf("⏳ %d %s: waiting %v then retrying the same key (max: %d)", resp.StatusCode, decision.Reason, decision.Wait, decision.MaxAttempts)
 
 					failoverInfo := requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionRetryWait, fmt.Sprintf("%.0fs", decision.Wait.Seconds()))
 
@@ -1304,7 +1282,7 @@ func tryChannelWithAllKeys(
 					if decision.MarkKeyFailed {
 						cfgManager.MarkKeyAsFailed(apiKey)
 					}
-					log.Printf("⚠️ %d %s: 切换到下一个密钥", resp.StatusCode, decision.Reason)
+					log.Printf("⚠️ %d %s: switching to the next key", resp.StatusCode, decision.Reason)
 
 					// Determine the reason for failover
 					failoverReason := requestlog.FailoverActionFailover
@@ -1344,7 +1322,7 @@ func tryChannelWithAllKeys(
 							log.Printf("⚠️ Failed to suspend channel [%d] (%s): %v", upstream.Index, channelType, err)
 						}
 					}
-					log.Printf("⏸️ %d %s: 渠道暂停，切换到下一个渠道", resp.StatusCode, decision.Reason)
+					log.Printf("⏸️ %d %s: channel suspended, trying next channel", resp.StatusCode, decision.Reason)
 
 					return false, &struct {
 						Status       int
@@ -1422,7 +1400,6 @@ func tryChannelWithAllKeys(
 			}
 		}
 
-		// 处理成功响应 - reset error counters on success
 		if failoverTracker != nil {
 			failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
 		}
@@ -1524,7 +1501,7 @@ func tryMessagesChannelWithOAuth(
 
 	if updatedTokens != nil {
 		if err := cfgManager.UpdateResponsesOAuthTokensByName(upstream.Name, updatedTokens); err != nil {
-			log.Printf("⚠️ [OAuth] 保存刷新后的 token 失败: %v", err)
+			log.Printf("⚠️ [OAuth] failed to save refreshed token: %v", err)
 		}
 	}
 
@@ -1552,11 +1529,11 @@ func tryMessagesChannelWithOAuth(
 		respBodyBytes = utils.DecompressGzipIfNeeded(resp, respBodyBytes)
 
 		if resp.StatusCode == 401 {
-			log.Printf("🔄 [OAuth] 401 错误，尝试强制刷新 token...")
+			log.Printf("🔄 [OAuth] 401 error; trying forced token refresh...")
 			newTokens, refreshErr := refreshOAuthTokensForMessagesBridge(upstream.OAuthTokens.RefreshToken, 2)
 			if refreshErr == nil {
 				if saveErr := cfgManager.UpdateResponsesOAuthTokensByName(upstream.Name, newTokens); saveErr != nil {
-					log.Printf("⚠️ [OAuth] 保存刷新后的 token 失败: %v", saveErr)
+					log.Printf("⚠️ [OAuth] failed to save refreshed token: %v", saveErr)
 				}
 			}
 		}
@@ -1586,7 +1563,6 @@ func tryMessagesChannelWithOAuth(
 	return true, nil
 }
 
-// handleSingleChannelProxy 处理单渠道代理请求（现有逻辑）
 func handleSingleChannelProxy(
 	c *gin.Context,
 	envCfg *config.EnvConfig,
@@ -1636,7 +1612,6 @@ func handleSingleChannelProxy(
 		_ = reqLogManager.Update(requestLogID, record)
 	}
 
-	// 获取当前上游配置
 	upstream, err := cfgManager.GetCurrentUpstream()
 	if err != nil {
 		finalizePendingWithError(503, "No channels configured. Please add a channel in the admin UI.", nil, nil, "")
@@ -1828,7 +1803,6 @@ func handleSingleChannelProxy(
 		return
 	}
 
-	// 获取提供商
 	provider := providers.GetProvider(upstream.ServiceType)
 	if provider == nil {
 		channelIndex := logChannelIndex
@@ -1837,7 +1811,6 @@ func handleSingleChannelProxy(
 		return
 	}
 
-	// 实现 failover 重试逻辑
 	maxRetries := len(upstream.APIKeys)
 	failedKeys := make(map[string]bool)
 	var lastError error
@@ -1857,7 +1830,6 @@ func handleSingleChannelProxy(
 	for attempt := 0; attempt < maxRetries || retryWaitPending; {
 		retryWaitPending = false // Clear at start of each iteration
 
-		// 恢复请求体
 		c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
 		var apiKey string
@@ -1878,11 +1850,10 @@ func handleSingleChannelProxy(
 		}
 
 		if envCfg.ShouldLog("info") {
-			log.Printf("🎯 使用上游: %s - %s (尝试 %d/%d)", upstream.Name, upstream.BaseURL, attempt+1, maxRetries)
-			log.Printf("🔑 使用API密钥: %s", maskAPIKey(apiKey))
+			log.Printf("🎯 using upstream: %s - %s (text %d/%d)", upstream.Name, upstream.BaseURL, attempt+1, maxRetries)
+			log.Printf("🔑 using API key: %s", maskAPIKey(apiKey))
 		}
 
-		// 转换请求
 		providerReq, originalBodyBytes, err := provider.ConvertToProviderRequest(c, upstream, apiKey)
 		if err != nil {
 			lastError = err
@@ -1896,9 +1867,8 @@ func handleSingleChannelProxy(
 		applyMessagesUserAgentPolicy(c, cfgManager, upstream, providerReq)
 		ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
-		// 请求日志记录
 		if envCfg.EnableRequestLogs {
-			log.Printf("📥 收到请求: %s %s", c.Request.Method, c.Request.URL.Path)
+			log.Printf("📥 received request: %s %s", c.Request.Method, c.Request.URL.Path)
 			if envCfg.IsDevelopment() {
 				logBody := lastOriginalBodyBytes
 				if len(logBody) == 0 && c.Request.Body != nil {
@@ -1907,7 +1877,7 @@ func handleSingleChannelProxy(
 					logBody = bodyFromContext
 				}
 				formattedBody := utils.FormatJSONBytesForLog(logBody, 500)
-				log.Printf("📄 原始请求体:\n%s", formattedBody)
+				log.Printf("📄 raw request body:\n%s", formattedBody)
 
 				sanitizedHeaders := make(map[string]string)
 				for key, values := range c.Request.Header {
@@ -1917,11 +1887,10 @@ func handleSingleChannelProxy(
 				}
 				maskedHeaders := utils.MaskSensitiveHeaders(sanitizedHeaders)
 				headersJSON, _ := json.MarshalIndent(maskedHeaders, "", "  ")
-				log.Printf("📥 原始请求头:\n%s", string(headersJSON))
+				log.Printf("📥 raw request headers:\n%s", string(headersJSON))
 			}
 		}
 
-		// 发送请求
 		resp, err := sendRequest(providerReq, upstream, envCfg, claudeReq.Stream)
 		if err != nil {
 			if c.Request.Context().Err() != nil {
@@ -1932,7 +1901,7 @@ func handleSingleChannelProxy(
 			lastError = err
 			failedKeys[apiKey] = true
 			cfgManager.MarkKeyAsFailed(apiKey)
-			log.Printf("⚠️ API密钥失败: %v", err)
+			log.Printf("⚠️ API key failed: %v", err)
 			continue
 		}
 
@@ -1983,7 +1952,6 @@ func handleSingleChannelProxy(
 			resp.Body = io.NopCloser(bytes.NewReader(bufferedBody))
 		}
 
-		// 检查响应状态
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			respBodyBytes, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
@@ -1998,7 +1966,7 @@ func handleSingleChannelProxy(
 				switch decision.Action {
 				case config.ActionRetrySameKey:
 					// Wait and retry with same key (tracker handles attempt counting)
-					log.Printf("⏳ 429 %s: 等待 %v 后重试同一密钥 (max: %d)", decision.Reason, decision.Wait, decision.MaxAttempts)
+					log.Printf("⏳ 429 %s: waiting %v then retrying the same key (max: %d)", decision.Reason, decision.Wait, decision.MaxAttempts)
 
 					failoverInfo := requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionRetryWait, fmt.Sprintf("%.0fs", decision.Wait.Seconds()))
 
@@ -2068,10 +2036,10 @@ func handleSingleChannelProxy(
 					if decision.MarkKeyFailed {
 						cfgManager.MarkKeyAsFailed(apiKey)
 					}
-					log.Printf("⚠️ 429 %s: 立即切换到下一个密钥", decision.Reason)
+					log.Printf("⚠️ 429 %s: switching to the next key immediately", decision.Reason)
 					if envCfg.EnableResponseLogs && envCfg.IsDevelopment() {
 						formattedBody := utils.FormatJSONBytesForLog(respBodyBytes, 500)
-						log.Printf("📦 失败原因:\n%s", formattedBody)
+						log.Printf("📦 failure reason:\n%s", formattedBody)
 					}
 
 					lastFailoverError = &struct {
@@ -2101,7 +2069,7 @@ func handleSingleChannelProxy(
 							log.Printf("⚠️ Failed to suspend channel [%d] (messages): %v", upstream.Index, err)
 						}
 					}
-					log.Printf("⏸️ 429 %s: 渠道暂停 (单渠道模式，无可用后备)", decision.Reason)
+					log.Printf("⏸️ 429 %s: channel suspended in single-channel mode, returning error", decision.Reason)
 
 					// Update request log and return error to client
 					if reqLogManager != nil && currentRequestLogID != "" {
@@ -2165,7 +2133,7 @@ func handleSingleChannelProxy(
 				switch decision.Action {
 				case config.ActionRetrySameKey:
 					// Wait and retry with same key
-					log.Printf("⏳ %d %s: 等待 %v 后重试同一密钥 (max: %d)", resp.StatusCode, decision.Reason, decision.Wait, decision.MaxAttempts)
+					log.Printf("⏳ %d %s: waiting %v then retrying the same key (max: %d)", resp.StatusCode, decision.Reason, decision.Wait, decision.MaxAttempts)
 
 					failoverInfo := requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionRetryWait, fmt.Sprintf("%.0fs", decision.Wait.Seconds()))
 
@@ -2246,13 +2214,13 @@ func handleSingleChannelProxy(
 					if decision.MarkKeyFailed {
 						cfgManager.MarkKeyAsFailed(apiKey)
 					}
-					log.Printf("⚠️ %d %s: 切换到下一个密钥", resp.StatusCode, decision.Reason)
+					log.Printf("⚠️ %d %s: switching to the next key", resp.StatusCode, decision.Reason)
 
 					if envCfg.EnableResponseLogs && envCfg.IsDevelopment() {
 						formattedBody := utils.FormatJSONBytesForLog(respBodyBytes, 500)
-						log.Printf("📦 失败原因:\n%s", formattedBody)
+						log.Printf("📦 failure reason:\n%s", formattedBody)
 					} else if envCfg.EnableResponseLogs {
-						log.Printf("失败原因: %s", string(respBodyBytes))
+						log.Printf("failure reason: %s", string(respBodyBytes))
 					}
 
 					lastFailoverError = &struct {
@@ -2288,7 +2256,7 @@ func handleSingleChannelProxy(
 							log.Printf("⚠️ Failed to suspend channel [%d] (%s): %v", upstream.Index, channelType, err)
 						}
 					}
-					log.Printf("⏸️ %d %s: 渠道暂停", resp.StatusCode, decision.Reason)
+					log.Printf("⏸️ %d %s: channel suspended", resp.StatusCode, decision.Reason)
 
 					// For single-channel, return error since there's no other channel to try
 					if reqLogManager != nil && currentRequestLogID != "" {
@@ -2316,10 +2284,10 @@ func handleSingleChannelProxy(
 				default:
 					// ActionNone - return error to client
 					if envCfg.EnableResponseLogs {
-						log.Printf("⚠️ 上游返回错误: %d", resp.StatusCode)
+						log.Printf("⚠️ upstream returned error: %d", resp.StatusCode)
 						if envCfg.IsDevelopment() {
 							formattedBody := utils.FormatJSONBytesForLog(respBodyBytes, 500)
-							log.Printf("📦 错误响应体:\n%s", formattedBody)
+							log.Printf("📦 Upstream response body:\n%s", formattedBody)
 
 							respHeaders := make(map[string]string)
 							for key, values := range resp.Header {
@@ -2328,7 +2296,7 @@ func handleSingleChannelProxy(
 								}
 							}
 							respHeadersJSON, _ := json.MarshalIndent(respHeaders, "", "  ")
-							log.Printf("📋 错误响应头:\n%s", string(respHeadersJSON))
+							log.Printf("📋 Upstream response headers:\n%s", string(respHeadersJSON))
 						}
 					}
 					if reqLogManager != nil && currentRequestLogID != "" {
@@ -2356,10 +2324,10 @@ func handleSingleChannelProxy(
 			} else {
 				// No failover tracker - return error to client
 				if envCfg.EnableResponseLogs {
-					log.Printf("⚠️ 上游返回错误: %d", resp.StatusCode)
+					log.Printf("⚠️ upstream returned error: %d", resp.StatusCode)
 					if envCfg.IsDevelopment() {
 						formattedBody := utils.FormatJSONBytesForLog(respBodyBytes, 500)
-						log.Printf("📦 错误响应体:\n%s", formattedBody)
+						log.Printf("📦 Upstream response body:\n%s", formattedBody)
 					}
 				}
 				if reqLogManager != nil && currentRequestLogID != "" {
@@ -2386,14 +2354,13 @@ func handleSingleChannelProxy(
 			}
 		}
 
-		// 处理成功响应 - reset error counters on success
 		if failoverTracker != nil {
 			failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
 		}
 		if len(deprioritizeCandidates) > 0 {
 			for key := range deprioritizeCandidates {
 				if err := cfgManager.DeprioritizeAPIKey(key); err != nil {
-					log.Printf("⚠️ 密钥降级失败: %v", err)
+					log.Printf("⚠️ key downgrade failed: %v", err)
 				}
 			}
 		}
@@ -2412,7 +2379,6 @@ func handleSingleChannelProxy(
 	// All keys failed
 	log.Printf("💥 All API keys failed")
 
-	// 更新请求日志为错误状态
 	if reqLogManager != nil && currentRequestLogID != "" {
 		httpStatus := 500
 		errMsg := "all API keys are unavailable"
@@ -2472,35 +2438,29 @@ func handleSingleChannelProxy(
 	}
 }
 
-// sendRequest 发送HTTP请求
 func sendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *config.EnvConfig, isStream bool) (*http.Response, error) {
-	// 使用全局客户端管理器
 	clientManager := httpclient.GetManager()
 
 	var client *http.Client
 	if isStream {
-		// 流式请求：使用无超时的客户端，但有响应头超时
 		client = clientManager.GetStreamClient(upstream.InsecureSkipVerify, upstream.GetResponseHeaderTimeout())
 	} else {
-		// 普通请求：使用有超时的客户端，同时应用渠道的响应头超时设置
 		timeout := time.Duration(envCfg.RequestTimeout) * time.Millisecond
 		client = clientManager.GetStandardClient(timeout, upstream.InsecureSkipVerify, upstream.GetResponseHeaderTimeout())
 	}
 
 	if upstream.InsecureSkipVerify && envCfg.EnableRequestLogs {
-		log.Printf("⚠️ 正在跳过对 %s 的TLS证书验证", req.URL.String())
+		log.Printf("⚠️ skipping TLS certificate verification for %s ", req.URL.String())
 	}
 
-	// Claude 流式请求必须显式声明 SSE 接受类型，避免部分网关返回非标准分段。
 	if isStream && upstream.ServiceType == "claude" {
 		req.Header.Set("Accept", "text/event-stream")
 	}
 
 	if envCfg.EnableRequestLogs {
-		log.Printf("🌐 实际请求URL: %s", req.URL.String())
-		log.Printf("📤 请求方法: %s", req.Method)
+		log.Printf("🌐 actual request URL: %s", req.URL.String())
+		log.Printf("📤 request method: %s", req.Method)
 		if envCfg.IsDevelopment() {
-			// 对请求头做敏感信息脱敏
 			reqHeaders := make(map[string]string)
 			for key, values := range req.Header {
 				if len(values) > 0 {
@@ -2509,18 +2469,15 @@ func sendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 			}
 			maskedReqHeaders := utils.MaskSensitiveHeaders(reqHeaders)
 			reqHeadersJSON, _ := json.MarshalIndent(maskedReqHeaders, "", "  ")
-			log.Printf("📋 实际请求头:\n%s", string(reqHeadersJSON))
+			log.Printf("📋 actual request headers:\n%s", string(reqHeadersJSON))
 
 			if req.Body != nil {
-				// 读取请求体用于日志
 				bodyBytes, err := io.ReadAll(req.Body)
 				if err == nil {
-					// 恢复请求体
 					req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
-					// 使用智能截断和简化函数（与TS版本对齐）
 					formattedBody := utils.FormatJSONBytesForLog(bodyBytes, 500)
-					log.Printf("📦 实际请求体:\n%s", formattedBody)
+					log.Printf("📦 actual request body:\n%s", formattedBody)
 				}
 			}
 		}
@@ -2551,11 +2508,10 @@ func trackMessagesUsage(usageManager *quota.UsageManager, upstream *config.Upstr
 	}
 
 	if err := usageManager.IncrementUsage(upstream.Index, amount); err != nil {
-		log.Printf("⚠️ 配额使用量追踪失败 (Messages, channelIndex=%d): %v", upstream.Index, err)
+		log.Printf("⚠️ quota usage tracking failed (Messages, channelIndex=%d): %v", upstream.Index, err)
 	}
 }
 
-// handleNormalResponse 处理非流式响应
 func handleNormalResponse(
 	c *gin.Context,
 	resp *http.Response,
@@ -2584,9 +2540,8 @@ func handleNormalResponse(
 	durationMs := completeTime.Sub(startTime).Milliseconds()
 
 	if envCfg.EnableResponseLogs {
-		log.Printf("⏱️ 响应完成: %dms, 状态: %d", durationMs, resp.StatusCode)
+		log.Printf("⏱️ response completed: %dms, status: %d", durationMs, resp.StatusCode)
 		if envCfg.IsDevelopment() {
-			// 响应头(不需要脱敏)
 			respHeaders := make(map[string]string)
 			for key, values := range resp.Header {
 				if len(values) > 0 {
@@ -2594,11 +2549,10 @@ func handleNormalResponse(
 				}
 			}
 			respHeadersJSON, _ := json.MarshalIndent(respHeaders, "", "  ")
-			log.Printf("📋 响应头:\n%s", string(respHeadersJSON))
+			log.Printf("📋 response headers:\n%s", string(respHeadersJSON))
 
-			// 使用智能截断（与TS版本对齐）
 			formattedBody := utils.FormatJSONBytesForLog(bodyBytes, 500)
-			log.Printf("📦 响应体:\n%s", formattedBody)
+			log.Printf("📦 response body:\n%s", formattedBody)
 		}
 	}
 
@@ -2615,36 +2569,30 @@ func handleNormalResponse(
 		return
 	}
 
-	// 监听响应关闭事件(客户端断开连接)
 	closeNotify := c.Writer.CloseNotify()
 	go func() {
 		select {
 		case <-closeNotify:
-			// 检查响应是否已完成
 			if !c.Writer.Written() {
 				if envCfg.EnableResponseLogs {
 					responseTime := time.Since(startTime).Milliseconds()
-					log.Printf("⏱️ 响应中断: %dms, 状态: %d", responseTime, resp.StatusCode)
+					log.Printf("⏱️ response interrupted: %dms, status: %d", responseTime, resp.StatusCode)
 				}
 			}
 		case <-time.After(10 * time.Second):
-			// 超时退出goroutine,避免泄漏
 			return
 		}
 	}()
 
-	// 转发上游响应头到客户端（透明代理）
 	utils.ForwardResponseHeaders(resp.Header, c.Writer)
 
 	c.JSON(200, claudeResp)
 
-	// 响应完成后记录
 	if envCfg.EnableResponseLogs {
 		responseTime := time.Since(startTime).Milliseconds()
-		log.Printf("⏱️ 响应发送完成: %dms, 状态: %d", responseTime, resp.StatusCode)
+		log.Printf("⏱️ response send completed: %dms, status: %d", responseTime, resp.StatusCode)
 	}
 
-	// 更新请求日志（所有上游都更新；usage/成本仅在可提取时填充）
 	if reqLogManager != nil && requestLogID != "" {
 		var usage *types.Usage
 		var responseModel string
@@ -2653,7 +2601,6 @@ func handleNormalResponse(
 			usage = claudeResp.Usage
 		}
 
-		// 从响应中提取实际使用的模型名（若有）
 		var respMap map[string]interface{}
 		if err := json.Unmarshal(bodyBytes, &respMap); err == nil {
 			if m, ok := respMap["model"].(string); ok {
@@ -2661,7 +2608,6 @@ func handleNormalResponse(
 			}
 		}
 
-		// 用于定价计算的模型名（优先响应模型，若无定价配置则回退到请求模型）
 		pricingModel := responseModel
 		if pricingModel == "" {
 			pricingModel = requestModel
@@ -2718,7 +2664,7 @@ func handleNormalResponse(
 		record.PricedByTargetModel = pricingModel == responseModel && responseModel != "" && responseModel != requestModel
 
 		if err := reqLogManager.Update(requestLogID, record); err != nil {
-			log.Printf("⚠️ 请求日志更新失败: %v", err)
+			log.Printf("⚠️ failed to update request log: %v", err)
 		}
 
 		// Save debug log if enabled
@@ -2731,7 +2677,6 @@ func handleNormalResponse(
 	}
 }
 
-// handleStreamResponse 处理流式响应
 func handleStreamResponse(
 	c *gin.Context,
 	resp *http.Response,
@@ -2803,7 +2748,7 @@ func handleStreamResponse(
 				UpstreamError: string(bodyBytes),
 			}
 			if err := reqLogManager.Update(requestLogID, record); err != nil {
-				log.Printf("⚠️ 请求日志更新失败: %v", err)
+				log.Printf("⚠️ failed to update request log: %v", err)
 			}
 
 			// Save debug log
@@ -2845,7 +2790,7 @@ func handleStreamResponse(
 	w := c.Writer
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		log.Printf("⚠️ ResponseWriter不支持Flush接口")
+		log.Printf("⚠️ ResponseWriter does not support Flush")
 		return
 	}
 
@@ -2857,10 +2802,8 @@ func handleStreamResponse(
 			return
 		}
 
-		// 先转发上游响应头（透明代理）
 		utils.ForwardResponseHeaders(resp.Header, c.Writer)
 
-		// 设置 SSE 响应头（可能覆盖上游的 Content-Type）
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Connection", "keep-alive")
@@ -2876,16 +2819,15 @@ func handleStreamResponse(
 		if !clientGone {
 			_, err := w.Write([]byte(event))
 			if err != nil {
-				clientGone = true // 标记客户端已断开，停止后续写入
+				clientGone = true
 				errMsg := err.Error()
 				if strings.Contains(errMsg, "broken pipe") || strings.Contains(errMsg, "connection reset") {
 					if envCfg.ShouldLog("info") {
-						log.Printf("ℹ️ 客户端中断连接 (正常行为)，继续接收上游数据...")
+						log.Printf("ℹ️ client disconnected (normal behavior), continuing to receive upstream data...")
 					}
 				} else {
-					log.Printf("⚠️ 流式传输写入错误: %v", err)
+					log.Printf("⚠️ stream write error: %v", err)
 				}
-				// 注意：这里不再return，而是继续循环以耗尽eventChan
 			} else {
 				flusher.Flush()
 			}
@@ -2902,26 +2844,23 @@ func handleStreamResponse(
 		durationMs := completeTime.Sub(startTime).Milliseconds()
 
 		if envCfg.EnableResponseLogs {
-			log.Printf("⏱️ 流式响应完成: %dms", durationMs)
+			log.Printf("⏱️ Response completed: %dms", durationMs)
 
-			// 打印完整的响应内容
 			if envCfg.IsDevelopment() {
 				if synthesizer != nil {
 					synthesizedContent := synthesizer.GetSynthesizedContent()
 					parseFailed := synthesizer.IsParseFailed()
 					if synthesizedContent != "" && !parseFailed {
-						log.Printf("🛰️  上游流式响应合成内容:\n%s", strings.TrimSpace(synthesizedContent))
+						log.Printf("🛰️  upstream stream synthesized content:\n%s", strings.TrimSpace(synthesizedContent))
 					} else if logBuffer.Len() > 0 {
-						log.Printf("🛰️  上游流式响应原始内容:\n%s", logBuffer.String())
+						log.Printf("🛰️  upstream stream raw content:\n%s", logBuffer.String())
 					}
 				} else if logBuffer.Len() > 0 {
-					// synthesizer为nil时，直接打印原始内容
-					log.Printf("🛰️  上游流式响应原始内容:\n%s", logBuffer.String())
+					log.Printf("🛰️  upstream stream raw content:\n%s", logBuffer.String())
 				}
 			}
 		}
 
-		// 更新请求日志（所有上游都更新；usage/成本仅在可提取时填充）
 		if reqLogManager != nil && requestLogID != "" {
 			var usage *utils.StreamUsage
 			responseModel := ""
@@ -2992,7 +2931,7 @@ func handleStreamResponse(
 			record.PricedByTargetModel = pricingModel == responseModel && responseModel != "" && responseModel != requestModel
 
 			if err := reqLogManager.Update(requestLogID, record); err != nil {
-				log.Printf("⚠️ 请求日志更新失败: %v", err)
+				log.Printf("⚠️ failed to update request log: %v", err)
 			}
 
 			// Save debug log if enabled (use logBuffer for stream response body)
@@ -3004,17 +2943,15 @@ func handleStreamResponse(
 	}
 
 	finalizeStreamError := func(streamErr error) {
-		// 真的有错误发生
-		log.Printf("💥 流式传输错误: %v", streamErr)
+		log.Printf("💥 stream transfer error: %v", streamErr)
 
-		// 打印已接收到的部分响应
 		if envCfg.EnableResponseLogs && envCfg.IsDevelopment() {
 			if synthesizer != nil {
 				synthesizedContent := synthesizer.GetSynthesizedContent()
 				if synthesizedContent != "" && !synthesizer.IsParseFailed() {
-					log.Printf("🛰️  上游流式响应合成内容 (部分):\n%s", strings.TrimSpace(synthesizedContent))
+					log.Printf("🛰️  upstream stream synthesized content (partial):\n%s", strings.TrimSpace(synthesizedContent))
 				} else if logBuffer.Len() > 0 {
-					log.Printf("🛰️  上游流式响应原始内容 (部分):\n%s", logBuffer.String())
+					log.Printf("🛰️  upstream stream raw content (partial):\n%s", logBuffer.String())
 				}
 			}
 		}
@@ -3066,7 +3003,6 @@ func handleStreamResponse(
 				continue
 			}
 
-			// 缓存事件用于最后的日志输出和 usage 提取
 			markFirstSSEPayloadInChunkIfPresent(event, &firstStreamPayloadTime)
 			if firstTokenDetector != nil && firstTokenTime == nil {
 				markFirstTokenIfDetected(firstTokenDetector.ObserveChunk(event), &firstTokenTime)
@@ -3104,12 +3040,10 @@ func handleStreamResponse(
 			}
 			pendingInitialEvents = pendingInitialEvents[:0]
 
-			// 实时转发给客户端（流式传输）
 			writeStreamEvent(event)
 
 		case streamErr, ok := <-errorStream:
 			if !ok {
-				// errChan 关闭，继续等待 eventChan 关闭，避免误判提前完成
 				errorStream = nil
 				continue
 			}
@@ -3164,22 +3098,17 @@ func claudeSSEErrorMessage(event string) (string, bool) {
 	return "", false
 }
 
-// shouldRetryWithNextKey 判断是否应该使用下一个密钥重试
-// 返回: (shouldFailover bool, isQuotaRelated bool)
 func shouldRetryWithNextKey(statusCode int, bodyBytes []byte) (bool, bool) {
-	// 401/403 通常是认证问题
 	if statusCode == 401 || statusCode == 403 {
 		return true, false
 	}
 
-	// 429 速率限制，切换下一个密钥
 	if statusCode == 429 {
 		return true, true
 	}
 
 	isQuotaRelated := false
 
-	// 检查错误消息
 	var errResp map[string]interface{}
 	if err := json.Unmarshal(bodyBytes, &errResp); err == nil {
 		if errObj, ok := errResp["error"].(map[string]interface{}); ok {
@@ -3190,17 +3119,16 @@ func shouldRetryWithNextKey(statusCode int, bodyBytes []byte) (bool, bool) {
 					strings.Contains(msgLower, "unauthorized") ||
 					strings.Contains(msgLower, "quota") ||
 					strings.Contains(msgLower, "rate limit") ||
-					strings.Contains(msg, "请求数限制") ||
+					strings.Contains(msg, "request limit") ||
 					strings.Contains(msgLower, "credit") ||
 					strings.Contains(msgLower, "balance") {
 
-					// 判断是否为额度/余额相关
-					if strings.Contains(msgLower, "积分不足") ||
+					if strings.Contains(msgLower, "insufficient credits") ||
 						strings.Contains(msgLower, "insufficient") ||
 						strings.Contains(msgLower, "credit") ||
 						strings.Contains(msgLower, "balance") ||
 						strings.Contains(msgLower, "quota") ||
-						strings.Contains(msg, "请求数限制") {
+						strings.Contains(msg, "request limit") {
 						isQuotaRelated = true
 					}
 					return true, isQuotaRelated
@@ -3214,7 +3142,6 @@ func shouldRetryWithNextKey(statusCode int, bodyBytes []byte) (bool, bool) {
 					strings.Contains(errTypeLower, "over_quota") ||
 					strings.Contains(errTypeLower, "billing") {
 
-					// 判断是否为额度/余额相关
 					if strings.Contains(errTypeLower, "over_quota") ||
 						strings.Contains(errTypeLower, "billing") ||
 						strings.Contains(errTypeLower, "insufficient") {
@@ -3226,7 +3153,6 @@ func shouldRetryWithNextKey(statusCode int, bodyBytes []byte) (bool, bool) {
 		}
 	}
 
-	// 500+ 错误也可以尝试 failover
 	if statusCode >= 500 {
 		return true, false
 	}
@@ -3234,7 +3160,6 @@ func shouldRetryWithNextKey(statusCode int, bodyBytes []byte) (bool, bool) {
 	return false, false
 }
 
-// maskAPIKey 掩码API密钥（与 TS 版本保持一致）
 func maskAPIKey(key string) string {
 	if key == "" {
 		return ""
@@ -3242,13 +3167,11 @@ func maskAPIKey(key string) string {
 
 	length := len(key)
 	if length <= 10 {
-		// 短密钥：保留前3位和后2位
 		if length <= 5 {
 			return "***"
 		}
 		return key[:3] + "***" + key[length-2:]
 	}
 
-	// 长密钥：保留前8位和后5位
 	return key[:8] + "***" + key[length-5:]
 }

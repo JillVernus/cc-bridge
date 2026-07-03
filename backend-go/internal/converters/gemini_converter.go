@@ -8,25 +8,18 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/types"
 )
 
-// ============== Gemini API 转换器 ==============
-
-// GeminiConverter 实现 Responses → Gemini API 转换
 type GeminiConverter struct{}
 
-// ToProviderRequest 将 Responses 请求转换为 Gemini 格式
 func (c *GeminiConverter) ToProviderRequest(sess *session.Session, req *types.ResponsesRequest) (interface{}, error) {
-	// 转换 messages
 	contents, systemInstruction, err := ResponsesToGeminiContents(sess, req.Input, req.Instructions)
 	if err != nil {
 		return nil, err
 	}
 
-	// 构建 Gemini 请求
 	geminiReq := map[string]interface{}{
 		"contents": contents,
 	}
 
-	// Gemini 使用独立的 systemInstruction 参数
 	if systemInstruction != "" {
 		geminiReq["systemInstruction"] = map[string]interface{}{
 			"parts": []map[string]string{
@@ -35,7 +28,6 @@ func (c *GeminiConverter) ToProviderRequest(sess *session.Session, req *types.Re
 		}
 	}
 
-	// 生成配置
 	genConfig := map[string]interface{}{}
 
 	if req.MaxTokens > 0 {
@@ -58,23 +50,19 @@ func (c *GeminiConverter) ToProviderRequest(sess *session.Session, req *types.Re
 	return geminiReq, nil
 }
 
-// FromProviderResponse 将 Gemini 响应转换为 Responses 格式
 func (c *GeminiConverter) FromProviderResponse(resp map[string]interface{}, sessionID string) (*types.ResponsesResponse, error) {
 	return GeminiResponseToResponses(resp, sessionID)
 }
 
-// GetProviderName 获取上游服务名称
 func (c *GeminiConverter) GetProviderName() string {
 	return "Gemini API"
 }
 
 // ============== Responses → Gemini Contents ==============
 
-// ResponsesToGeminiContents 将 Responses 格式转换为 Gemini contents 格式
 func ResponsesToGeminiContents(sess *session.Session, newInput interface{}, instructions string) ([]map[string]interface{}, string, error) {
 	contents := []map[string]interface{}{}
 
-	// 1. 处理历史消息
 	for _, item := range sess.Messages {
 		content := responsesItemToGeminiContent(item)
 		if content != nil {
@@ -82,7 +70,6 @@ func ResponsesToGeminiContents(sess *session.Session, newInput interface{}, inst
 		}
 	}
 
-	// 2. 处理新输入
 	newItems, err := parseResponsesInput(newInput)
 	if err != nil {
 		return nil, "", err
@@ -98,7 +85,6 @@ func ResponsesToGeminiContents(sess *session.Session, newInput interface{}, inst
 	return contents, instructions, nil
 }
 
-// responsesItemToGeminiContent 单个 ResponsesItem 转换为 Gemini content
 func responsesItemToGeminiContent(item types.ResponsesItem) map[string]interface{} {
 	switch item.Type {
 	case "message":
@@ -150,12 +136,9 @@ func responsesItemToGeminiContent(item types.ResponsesItem) map[string]interface
 
 // ============== Gemini Response → Responses ==============
 
-// GeminiResponseToResponses 将 Gemini 响应转换为 Responses 格式
 func GeminiResponseToResponses(geminiResp map[string]interface{}, sessionID string) (*types.ResponsesResponse, error) {
-	// 提取 model（Gemini 响应中可能没有 model 字段）
 	model, _ := geminiResp["model"].(string)
 
-	// 提取 candidates
 	candidates, _ := geminiResp["candidates"].([]interface{})
 
 	output := []types.ResponsesItem{}
@@ -171,7 +154,6 @@ func GeminiResponseToResponses(geminiResp map[string]interface{}, sessionID stri
 					continue
 				}
 
-				// 文本内容
 				if text, ok := part["text"].(string); ok {
 					output = append(output, types.ResponsesItem{
 						Type:    "text",
@@ -179,7 +161,6 @@ func GeminiResponseToResponses(geminiResp map[string]interface{}, sessionID stri
 					})
 				}
 
-				// 函数调用
 				if fc, ok := part["functionCall"].(map[string]interface{}); ok {
 					name, _ := fc["name"].(string)
 					args := fc["args"]
@@ -196,7 +177,6 @@ func GeminiResponseToResponses(geminiResp map[string]interface{}, sessionID stri
 		}
 	}
 
-	// 提取 usage
 	usage := types.ResponsesUsage{}
 	if usageMetadata, ok := geminiResp["usageMetadata"].(map[string]interface{}); ok {
 		if promptTokens, ok := usageMetadata["promptTokenCount"].(float64); ok {
@@ -208,7 +188,6 @@ func GeminiResponseToResponses(geminiResp map[string]interface{}, sessionID stri
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 
-	// 确定状态
 	status := "completed"
 	if len(candidates) > 0 {
 		candidate, _ := candidates[0].(map[string]interface{})

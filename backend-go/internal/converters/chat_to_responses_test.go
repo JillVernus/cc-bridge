@@ -18,7 +18,7 @@ func TestConvertResponsesToOpenAIChatRequest(t *testing.T) {
 		validate func(t *testing.T, result []byte)
 	}{
 		{
-			name: "基本文本输入",
+			name: "basic text input",
 			input: `{
 				"model": "gpt-4",
 				"input": "Hello, world!",
@@ -47,7 +47,7 @@ func TestConvertResponsesToOpenAIChatRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "带 tools 的请求",
+			name: "request with tools",
 			input: `{
 				"model": "gpt-4",
 				"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "What's the weather?"}]}],
@@ -76,7 +76,7 @@ func TestConvertResponsesToOpenAIChatRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "function_call 和 function_call_output",
+			name: "function_call text function_call_output",
 			input: `{
 				"model": "gpt-4",
 				"input": [
@@ -93,21 +93,19 @@ func TestConvertResponsesToOpenAIChatRequest(t *testing.T) {
 				if len(messages) != 3 {
 					t.Errorf("should have 3 messages, got %d", len(messages))
 				}
-				// 第二条消息应该是 assistant with tool_calls
 				if messages[1].Get("role").String() != "assistant" {
 					t.Error("second message should be assistant")
 				}
 				if !messages[1].Get("tool_calls").Exists() {
 					t.Error("assistant message should have tool_calls")
 				}
-				// 第三条消息应该是 tool
 				if messages[2].Get("role").String() != "tool" {
 					t.Error("third message should be tool")
 				}
 			},
 		},
 		{
-			name: "reasoning effort 转换",
+			name: "reasoning effort conversion",
 			input: `{
 				"model": "o1-mini",
 				"input": "Think about this",
@@ -135,7 +133,6 @@ func TestConvertResponsesToOpenAIChatRequest(t *testing.T) {
 func TestConvertOpenAIChatToResponses_Stream(t *testing.T) {
 	ctx := context.Background()
 
-	// 模拟 OpenAI Chat Completions SSE 流
 	sseLines := []string{
 		`data: {"id":"chatcmpl-123","object":"chat.completion.chunk","created":1234567890,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}`,
 		`data: {"id":"chatcmpl-123","object":"chat.completion.chunk","created":1234567890,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}`,
@@ -154,12 +151,10 @@ func TestConvertOpenAIChatToResponses_Stream(t *testing.T) {
 		allEvents = append(allEvents, events...)
 	}
 
-	// 验证事件序列
 	if len(allEvents) == 0 {
 		t.Fatal("should produce events")
 	}
 
-	// 检查是否有 response.created 事件
 	hasCreated := false
 	hasInProgress := false
 	hasCompleted := false
@@ -197,7 +192,6 @@ func TestConvertOpenAIChatToResponses_Stream(t *testing.T) {
 func TestConvertOpenAIChatToResponses_ToolCall(t *testing.T) {
 	ctx := context.Background()
 
-	// 模拟带 tool_call 的 SSE 流
 	sseLines := []string{
 		`data: {"id":"chatcmpl-456","object":"chat.completion.chunk","created":1234567890,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"get_weather","arguments":""}}]},"finish_reason":null}]}`,
 		`data: {"id":"chatcmpl-456","object":"chat.completion.chunk","created":1234567890,"model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"loc"}}]},"finish_reason":null}]}`,
@@ -216,7 +210,6 @@ func TestConvertOpenAIChatToResponses_ToolCall(t *testing.T) {
 		allEvents = append(allEvents, events...)
 	}
 
-	// 验证是否有 function_call 相关事件
 	hasFuncAdded := false
 	hasFuncDelta := false
 	hasFuncDone := false
@@ -247,7 +240,6 @@ func TestConvertOpenAIChatToResponses_ToolCall(t *testing.T) {
 func TestConvertOpenAIChatToResponsesNonStream(t *testing.T) {
 	ctx := context.Background()
 
-	// 模拟 OpenAI Chat Completions 非流式响应
 	chatResponse := `{
 		"id": "chatcmpl-789",
 		"object": "chat.completion",
@@ -272,13 +264,11 @@ func TestConvertOpenAIChatToResponsesNonStream(t *testing.T) {
 
 	result := ConvertOpenAIChatToResponsesNonStream(ctx, "gpt-4o", originalReq, nil, []byte(chatResponse), nil)
 
-	// 解析结果
 	var resp map[string]interface{}
 	if err := json.Unmarshal([]byte(result), &resp); err != nil {
 		t.Fatalf("failed to parse result: %v", err)
 	}
 
-	// 验证基本字段
 	if resp["object"] != "response" {
 		t.Errorf("object should be response, got %v", resp["object"])
 	}
@@ -286,7 +276,6 @@ func TestConvertOpenAIChatToResponsesNonStream(t *testing.T) {
 		t.Errorf("status should be completed, got %v", resp["status"])
 	}
 
-	// 验证 output
 	output, ok := resp["output"].([]interface{})
 	if !ok || len(output) == 0 {
 		t.Fatal("output should have items")
@@ -297,7 +286,6 @@ func TestConvertOpenAIChatToResponsesNonStream(t *testing.T) {
 		t.Errorf("first output item should be message, got %v", msgItem["type"])
 	}
 
-	// 验证 usage
 	usage, ok := resp["usage"].(map[string]interface{})
 	if !ok {
 		t.Fatal("usage should exist")
@@ -313,7 +301,6 @@ func TestConvertOpenAIChatToResponsesNonStream(t *testing.T) {
 func TestConvertOpenAIChatToResponsesNonStream_ToolCalls(t *testing.T) {
 	ctx := context.Background()
 
-	// 模拟带 tool_calls 的响应
 	chatResponse := `{
 		"id": "chatcmpl-tool",
 		"object": "chat.completion",
@@ -354,7 +341,6 @@ func TestConvertOpenAIChatToResponsesNonStream_ToolCalls(t *testing.T) {
 		t.Fatal("output should have items")
 	}
 
-	// 查找 function_call item
 	var funcItem map[string]interface{}
 	for _, item := range output {
 		itemMap := item.(map[string]interface{})

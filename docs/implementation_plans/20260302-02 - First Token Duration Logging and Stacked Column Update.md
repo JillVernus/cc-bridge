@@ -125,7 +125,7 @@ Display rules:
 i18n updates:
 
 - `frontend/src/locales/en.ts`
-- `frontend/src/locales/zh-CN.ts`
+- `frontend/src/locales/en.ts`
 
 ### Phase 4: Tests, Validation, Changelog
 

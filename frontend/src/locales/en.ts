@@ -672,12 +672,6 @@ export default {
     useGlobal: 'Global'
   },
 
-  // Language
-  language: {
-    en: 'English',
-    zhCN: '简体中文'
-  },
-
   // Charts
   chart: {
     duration: {
@@ -1256,9 +1250,9 @@ export default {
     xInitiatorOverrideToolbarQuotaRemaining: 'Quota {remaining}/{total} - {seconds}s',
     xInitiatorOverrideToolbarCostRemaining: 'Cost {used}/{total} - {seconds}s',
     xInitiatorOverrideTooltipDomainQuota: '{remaining}/{total} overrides remaining',
-    xInitiatorOverrideTooltipDomainQuotaTime: '{remaining}/{total} · {seconds}s',
+    xInitiatorOverrideTooltipDomainQuotaTime: '{remaining}/{total} - {seconds}s',
     xInitiatorOverrideTooltipDomainCost: 'Cost {used}/{total}',
-    xInitiatorOverrideTooltipDomainCostTime: '{used}/{total} · {seconds}s',
+    xInitiatorOverrideTooltipDomainCostTime: '{used}/{total} - {seconds}s',
     xInitiatorOverrideTooltipDomainTime: '{seconds}s remaining',
     caCertSection: 'CA Certificate',
     caCertDescription:

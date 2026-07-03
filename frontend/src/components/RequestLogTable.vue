@@ -1,8 +1,6 @@
 <template>
   <div class="request-log-container">
-    <!-- 统计面板和日期筛选 -->
     <div class="top-panels-container mb-4" ref="topPanelsContainer">
-      <!-- 统一的统计表格 -->
       <div class="panel-wrapper" :style="{ width: mainSummaryPanelWidth + '%' }">
         <v-card class="summary-card" density="compact">
           <!-- Group by selector header -->
@@ -455,7 +453,6 @@
       <!-- Spacer when collapsed -->
       <div v-else class="panel-splitter-spacer"></div>
 
-      <!-- 日期筛选 -->
       <div
         class="panel-wrapper date-filter-panel"
         :class="{ collapsed: isDateFilterCollapsed }"
@@ -503,7 +500,6 @@
       </div>
     </div>
 
-    <!-- 设置对话框 -->
     <v-dialog v-model="showSettings" max-width="500">
       <v-card class="settings-card modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4">
@@ -685,7 +681,6 @@
       </v-card>
     </v-dialog>
 
-    <!-- 确认对话框 -->
     <v-dialog v-model="showConfirmClear" max-width="400">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4 text-error">
@@ -710,7 +705,6 @@
       </v-card>
     </v-dialog>
 
-    <!-- 确认清理对话框 -->
     <v-dialog v-model="showConfirmCleanup" max-width="400">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4 text-warning">
@@ -737,7 +731,6 @@
       </v-card>
     </v-dialog>
 
-    <!-- 清理结果对话框 -->
     <v-dialog v-model="showCleanupResult" max-width="400">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4 text-success">
@@ -756,7 +749,6 @@
       </v-card>
     </v-dialog>
 
-    <!-- 用户别名对话框 -->
     <v-dialog v-model="showAliasDialog" max-width="450">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4">
@@ -813,7 +805,6 @@
       </v-card>
     </v-dialog>
 
-    <!-- 操作栏 -->
     <div class="action-bar mb-4">
       <!-- Live indicator (clickable to toggle SSE) -->
       <v-tooltip
@@ -951,7 +942,6 @@
       </v-btn>
     </div>
 
-    <!-- 日志表格 -->
     <v-card class="log-table-card">
       <!-- Mobile Card View -->
       <div v-if="isMobile" class="mobile-log-list">
@@ -1449,7 +1439,7 @@
               <span v-if="isPriorityServiceTier(item)" class="ml-1">{{ t('requestLog.fastMode') }}</span>
               <v-icon v-if="item.serviceTierOverridden" size="14" class="ml-2" color="info">mdi-auto-fix</v-icon>
               <span v-if="item.serviceTierOverridden" class="ml-1">{{ getServiceTierOverrideLabel(item) }}</span>
-              <span v-if="getXInitiatorIndicator(item)" class="ml-2">· {{ getXInitiatorTooltip(item) }}</span>
+              <span v-if="getXInitiatorIndicator(item)" class="ml-2">- {{ getXInitiatorTooltip(item) }}</span>
             </div>
           </v-tooltip>
           <v-tooltip v-else-if="hasServiceTierIndicator(item)" location="top">
@@ -1469,9 +1459,9 @@
               </span>
             </template>
             <span v-if="isPriorityServiceTier(item)">{{ t('requestLog.fastMode') }}</span>
-            <span v-if="isPriorityServiceTier(item) && item.serviceTierOverridden"> · </span>
+            <span v-if="isPriorityServiceTier(item) && item.serviceTierOverridden"> - </span>
             <span v-if="item.serviceTierOverridden">{{ getServiceTierOverrideLabel(item) }}</span>
-            <span v-if="getXInitiatorIndicator(item) && hasServiceTierIndicator(item)"> · </span>
+            <span v-if="getXInitiatorIndicator(item) && hasServiceTierIndicator(item)"> - </span>
             <span v-if="getXInitiatorIndicator(item)">{{ getXInitiatorTooltip(item) }}</span>
           </v-tooltip>
           <v-tooltip v-else-if="getXInitiatorIndicator(item)" location="top">
@@ -3855,7 +3845,7 @@ const nextPage = () => {
 
 const formatTime = (time: string) => {
   const d = new Date(time)
-  return d.toLocaleString('zh-CN', {
+  return d.toLocaleString('en', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit'
@@ -5731,11 +5721,11 @@ const silentRefresh = async () => {
 }
 
 .cost-breakdown-row.cache-create-row .cost-value {
-  color: #e0f7fa; /* 青色调 */
+  color:
 }
 
 .cost-breakdown-row.cache-hit-row .cost-value {
-  color: #fff9c4; /* 黄色调 */
+  color:
 }
 
 .cost-breakdown-total {

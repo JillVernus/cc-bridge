@@ -278,7 +278,7 @@ const availableCompositeTargets = computed<CompositeTargetOption[]>(() => {
         poolLabel: 'messages',
         channelId,
         name: ch.name,
-        displayName: `${ch.name} · messages`,
+        displayName: `${ch.name} - messages`,
         status: ch.status || 'active',
         serviceType: ch.serviceType,
         index: ch.index
@@ -295,7 +295,7 @@ const availableCompositeTargets = computed<CompositeTargetOption[]>(() => {
         poolLabel: 'responses',
         channelId,
         name: ch.name,
-        displayName: `${ch.name} · responses`,
+        displayName: `${ch.name} - responses`,
         status: ch.status || 'active',
         serviceType: ch.serviceType,
         index: ch.index

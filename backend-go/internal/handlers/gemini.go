@@ -147,7 +147,7 @@ func GeminiHandlerWithAPIKey(
 				APIKeyID:    apiKeyID,
 			}
 			if err := reqLogManager.Add(pendingLog); err != nil {
-				log.Printf("⚠️ 创建 pending 请求日志失败: %v", err)
+				log.Printf("⚠️ failed to create pending request log: %v", err)
 			} else {
 				requestLogID = pendingLog.ID
 			}
@@ -203,7 +203,7 @@ func trackGeminiUsage(usageManager *quota.UsageManager, upstream *config.Upstrea
 	}
 
 	if err := usageManager.IncrementGeminiUsage(upstream.Index, amount); err != nil {
-		log.Printf("⚠️ 配额使用量追踪失败 (Gemini, channelIndex=%d): %v", upstream.Index, err)
+		log.Printf("⚠️ quota usage tracking failed (Gemini, channelIndex=%d): %v", upstream.Index, err)
 	}
 }
 
@@ -782,7 +782,7 @@ func tryGeminiChannel(
 		}
 
 		if envCfg.ShouldLog("info") {
-			log.Printf("🔑 [Gemini] 使用API密钥: %s (尝试 %d/%d)", maskAPIKey(apiKey), attempt, maxRetries)
+			log.Printf("🔑 [Gemini] using API key: %s (text %d/%d)", maskAPIKey(apiKey), attempt, maxRetries)
 		}
 
 		providerReq, _, err := provider.ConvertToProviderRequest(c, upstream, apiKey)
@@ -814,7 +814,7 @@ func tryGeminiChannel(
 			}
 			failedKeys[apiKey] = true
 			cfgManager.MarkKeyAsFailed(apiKey)
-			log.Printf("⚠️ [Gemini] API密钥失败: %v", err)
+			log.Printf("⚠️ [Gemini] API key failed: %v", err)
 			continue
 		}
 
@@ -832,7 +832,7 @@ func tryGeminiChannel(
 				switch decision.Action {
 				case config.ActionRetrySameKey:
 					// Wait and retry with same key (tracker handles attempt counting)
-					log.Printf("⏳ [Gemini] 429 %s: 等待 %v 后重试同一密钥 (max: %d)", decision.Reason, decision.Wait, decision.MaxAttempts)
+					log.Printf("⏳ [Gemini] 429 %s: waiting %v then retrying the same key (max: %d)", decision.Reason, decision.Wait, decision.MaxAttempts)
 
 					failoverInfo := requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionRetryWait, fmt.Sprintf("%.0fs", decision.Wait.Seconds()))
 
@@ -923,7 +923,7 @@ func tryGeminiChannel(
 					if decision.MarkKeyFailed {
 						cfgManager.MarkKeyAsFailed(apiKey)
 					}
-					log.Printf("⚠️ [Gemini] 429 %s: 立即切换到下一个密钥", decision.Reason)
+					log.Printf("⚠️ [Gemini] 429 %s: switching to the next key immediately", decision.Reason)
 
 					lastFailoverError = &struct {
 						Status       int
@@ -956,7 +956,7 @@ func tryGeminiChannel(
 							log.Printf("⚠️ Failed to suspend channel [%d] (gemini): %v", upstream.Index, err)
 						}
 					}
-					log.Printf("⏸️ [Gemini] 429 %s: 渠道暂停，切换到下一个渠道", decision.Reason)
+					log.Printf("⏸️ [Gemini] 429 %s: channel suspended, trying next channel", decision.Reason)
 
 					// Return false to trigger channel failover (multi-channel) or final error (single-channel)
 					return false, &struct {
@@ -1010,7 +1010,7 @@ func tryGeminiChannel(
 				switch decision.Action {
 				case config.ActionRetrySameKey:
 					// Wait and retry with same key
-					log.Printf("⏳ [Gemini] %d %s: 等待 %v 后重试同一密钥 (max: %d)", resp.StatusCode, decision.Reason, decision.Wait, decision.MaxAttempts)
+					log.Printf("⏳ [Gemini] %d %s: waiting %v then retrying the same key (max: %d)", resp.StatusCode, decision.Reason, decision.Wait, decision.MaxAttempts)
 
 					failoverInfo := requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionRetryWait, fmt.Sprintf("%.0fs", decision.Wait.Seconds()))
 
@@ -1102,7 +1102,7 @@ func tryGeminiChannel(
 					if decision.MarkKeyFailed {
 						cfgManager.MarkKeyAsFailed(apiKey)
 					}
-					log.Printf("⚠️ [Gemini] %d %s: 切换到下一个密钥", resp.StatusCode, decision.Reason)
+					log.Printf("⚠️ [Gemini] %d %s: switching to the next key", resp.StatusCode, decision.Reason)
 
 					// Determine the reason for failover
 					failoverReason := requestlog.FailoverActionFailover
@@ -1143,7 +1143,7 @@ func tryGeminiChannel(
 							log.Printf("⚠️ [Gemini] Failed to suspend channel [%d] (%s): %v", upstream.Index, channelType, err)
 						}
 					}
-					log.Printf("⏸️ [Gemini] %d %s: 渠道暂停，切换到下一个渠道", resp.StatusCode, decision.Reason)
+					log.Printf("⏸️ [Gemini] %d %s: channel suspended, trying next channel", resp.StatusCode, decision.Reason)
 
 					// Return false to trigger channel failover (outer loop will try next channel)
 					return false, &struct {
@@ -1255,11 +1255,11 @@ func sendGeminiRequest(req *http.Request, upstream *config.UpstreamConfig, envCf
 	}
 
 	if upstream.InsecureSkipVerify && envCfg.EnableRequestLogs {
-		log.Printf("⚠️ 正在跳过对 %s 的TLS证书验证", req.URL.String())
+		log.Printf("⚠️ skipping TLS certificate verification for %s ", req.URL.String())
 	}
 
 	if envCfg.EnableRequestLogs {
-		log.Printf("🌐 [Gemini] 实际请求URL: %s", req.URL.String())
+		log.Printf("🌐 [Gemini] actual request URL: %s", req.URL.String())
 	}
 
 	return client.Do(requestWithUpstreamRequestSentAt(req, time.Now()))
@@ -1298,7 +1298,7 @@ func handleGeminiSuccess(
 		// Streaming response - passthrough upstream bytes directly
 		if envCfg.EnableResponseLogs {
 			responseTime := time.Since(startTime).Milliseconds()
-			log.Printf("⏱️ Gemini 流式响应开始: %dms, 状态: %d", responseTime, resp.StatusCode)
+			log.Printf("⏱️ Gemini text: %dms, status: %d", responseTime, resp.StatusCode)
 		}
 
 		// Forward upstream response headers
@@ -1349,14 +1349,14 @@ func handleGeminiSuccess(
 				}
 				if _, err := fw.Write(chunk); err != nil {
 					streamCopyErr = err
-					log.Printf("⚠️ Gemini 流式响应传输错误: %v", err)
+					log.Printf("⚠️ Gemini stream response transfer error: %v", err)
 					break
 				}
 			}
 			if readErr != nil {
 				if readErr != io.EOF {
 					streamCopyErr = readErr
-					log.Printf("⚠️ Gemini 流式响应读取错误: %v", readErr)
+					log.Printf("⚠️ Gemini stream response read error: %v", readErr)
 				}
 				break
 			}
@@ -1372,7 +1372,7 @@ func handleGeminiSuccess(
 		durationMs := completeTime.Sub(startTime).Milliseconds()
 
 		if envCfg.EnableResponseLogs {
-			log.Printf("✅ Gemini 流式响应完成: %dms", durationMs)
+			log.Printf("✅ Gemini response completed: %dms", durationMs)
 		}
 
 		// Update request log
@@ -1451,7 +1451,7 @@ func handleGeminiSuccess(
 			record.PricedByTargetModel = pricingModel == record.ResponseModel && record.ResponseModel != "" && record.ResponseModel != model
 
 			if err := reqLogManager.Update(requestLogID, record); err != nil {
-				log.Printf("⚠️ 请求日志更新失败: %v", err)
+				log.Printf("⚠️ failed to update request log: %v", err)
 			}
 
 			if recordStatus == requestlog.StatusCompleted {
@@ -1514,7 +1514,7 @@ func handleGeminiSuccess(
 	durationMs := completeTime.Sub(startTime).Milliseconds()
 
 	if envCfg.EnableResponseLogs {
-		log.Printf("⏱️ Gemini 响应完成: %dms, 状态: %d", durationMs, resp.StatusCode)
+		log.Printf("⏱️ Gemini response completed: %dms, status: %d", durationMs, resp.StatusCode)
 	}
 
 	// Extract usage from response
@@ -1583,7 +1583,7 @@ func handleGeminiSuccess(
 		record.PricedByTargetModel = pricingModel == record.ResponseModel && record.ResponseModel != "" && record.ResponseModel != model
 
 		if err := reqLogManager.Update(requestLogID, record); err != nil {
-			log.Printf("⚠️ 请求日志更新失败: %v", err)
+			log.Printf("⚠️ failed to update request log: %v", err)
 		}
 
 		trackGeminiUsage(usageManager, upstream, model, record.Price)
