@@ -549,7 +549,7 @@
               {{ t('requestLog.columnStacking') }}
             </div>
             <div class="stacking-options">
-              <div v-for="config in stackPairConfigs" :key="config.primary" class="stacking-row">
+              <div v-for="config in visibleStackPairConfigs" :key="config.primary" class="stacking-row">
                 <span class="text-body-2 stacking-label">{{ getStackPairLabel(config.primary) }}</span>
                 <v-btn-toggle
                   v-model="stackModes[config.primary]"
@@ -3392,6 +3392,7 @@ const stackPairConfigs: StackPairConfig[] = [
   { primary: 'providerName', secondary: 'model' },
   { primary: 'clientId', secondary: 'sessionId' }
 ]
+const visibleStackPairConfigs = computed(() => stackPairConfigs.filter(config => isColumnAvailable(config.primary)))
 
 // Get label for a stacking pair (computed at render time for i18n reactivity)
 const getStackPairLabel = (primary: string): string => {
@@ -3417,6 +3418,7 @@ const stackModes = ref<Record<string, StackMode>>({ ...defaultStackModes })
 const isStacked = (primaryKey: string): boolean => {
   const config = stackPairConfigs.find(p => p.primary === primaryKey)
   if (!config) return false
+  if (!isColumnAvailable(config.primary)) return false
   // Check if secondary column is visible in settings
   if (!columnVisibility.value[config.secondary]) return false
   const mode = stackModes.value[primaryKey]
@@ -3487,6 +3489,11 @@ const getLegacyProviderName = (item: RequestLog): string => {
 }
 
 // Returns true if a secondary column should be hidden from headers
+const isColumnAvailable = (key: string): boolean => {
+  if (!columnVisibility.value[key]) return false
+  return canManageLogAdminSettings.value || key !== 'providerName'
+}
+
 const isSecondaryHidden = (key: string): boolean => {
   const config = stackPairConfigs.find(p => p.secondary === key)
   if (!config) return false
