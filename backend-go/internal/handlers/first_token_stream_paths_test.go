@@ -610,6 +610,132 @@ func TestHandleResponsesSuccess_CompletesAfterResponsesTerminalEventWithoutEOF(t
 	}
 }
 
+func TestTryResponsesChannelWithAllKeys_ContinueThinkingFoldsSSE(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	var upstreamCalls int32
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		call := atomic.AddInt32(&upstreamCalls, 1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+
+		var body string
+		if call == 1 {
+			body = strings.Join([]string{
+				`event: response.created`,
+				`data: {"type":"response.created","response":{"id":"resp_1","model":"gpt-5","status":"in_progress"}}`,
+				``,
+				`event: response.output_item.added`,
+				`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","content":[]}}`,
+				``,
+				`event: response.output_item.done`,
+				`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"rs_1","type":"reasoning","content":[],"encrypted_content":"enc-round-1"}}`,
+				``,
+				`event: response.output_item.added`,
+				`data: {"type":"response.output_item.added","output_index":1,"item":{"id":"msg_1","type":"message","role":"assistant","content":[]}}`,
+				``,
+				`event: response.content_part.added`,
+				`data: {"type":"response.content_part.added","output_index":1,"content_index":0,"item_id":"msg_1","part":{"type":"output_text","text":""}}`,
+				``,
+				`event: response.output_text.delta`,
+				`data: {"type":"response.output_text.delta","output_index":1,"content_index":0,"item_id":"msg_1","delta":"BAD_TRUNCATED_ANSWER"}`,
+				``,
+				`event: response.output_text.done`,
+				`data: {"type":"response.output_text.done","output_index":1,"content_index":0,"item_id":"msg_1","text":"BAD_TRUNCATED_ANSWER"}`,
+				``,
+				`event: response.output_item.done`,
+				`data: {"type":"response.output_item.done","output_index":1,"item":{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"BAD_TRUNCATED_ANSWER"}]}}`,
+				``,
+				`event: response.completed`,
+				`data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"BAD_TRUNCATED_ANSWER"}]}],"usage":{"input_tokens":100,"output_tokens":516,"total_tokens":616,"output_tokens_details":{"reasoning_tokens":516}}}}`,
+				``,
+			}, "\n")
+		} else {
+			body = strings.Join([]string{
+				`event: response.output_item.added`,
+				`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_2","type":"message","role":"assistant","content":[]}}`,
+				``,
+				`event: response.content_part.added`,
+				`data: {"type":"response.content_part.added","output_index":0,"content_index":0,"item_id":"msg_2","part":{"type":"output_text","text":""}}`,
+				``,
+				`event: response.output_text.delta`,
+				`data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_2","delta":"GOOD_FINAL_ANSWER"}`,
+				``,
+				`event: response.output_text.done`,
+				`data: {"type":"response.output_text.done","output_index":0,"content_index":0,"item_id":"msg_2","text":"GOOD_FINAL_ANSWER"}`,
+				``,
+				`event: response.output_item.done`,
+				`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"msg_2","type":"message","role":"assistant","content":[{"type":"output_text","text":"GOOD_FINAL_ANSWER"}]}}`,
+				``,
+				`event: response.completed`,
+				`data: {"type":"response.completed","response":{"id":"resp_2","model":"gpt-5","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"GOOD_FINAL_ANSWER"}]}],"usage":{"input_tokens":110,"output_tokens":20,"total_tokens":130,"output_tokens_details":{"reasoning_tokens":0}}}}`,
+				``,
+			}, "\n")
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(upstreamServer.Close)
+
+	cfgManager := newTestConfigManager(t)
+	reqLogManager := newTestRequestLogManager(t)
+
+	startTime := time.Now().Add(-150 * time.Millisecond)
+	requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/responses", "responses", "gpt-5", true, 4, "responses-4")
+	requestBody := []byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"high"},"input":[]}`)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(requestBody))
+
+	upstream := &config.UpstreamConfig{
+		Index:                   4,
+		Name:                    "responses-4",
+		ServiceType:             "responses",
+		BaseURL:                 upstreamServer.URL,
+		APIKeys:                 []string{"sk-test"},
+		ContinueThinkingEnabled: true,
+	}
+	envCfg := &config.EnvConfig{LogLevel: "error"}
+
+	success, failoverErr, _ := tryResponsesChannelWithAllKeys(
+		c,
+		envCfg,
+		cfgManager,
+		nil,
+		upstream,
+		requestBody,
+		types.ResponsesRequest{Model: "gpt-5", Stream: true},
+		&startTime,
+		reqLogManager,
+		requestLogID,
+		nil,
+		nil,
+		"",
+		"",
+		nil,
+		4,
+		"responses-4",
+		false,
+	)
+
+	if !success || failoverErr != nil {
+		t.Fatalf("expected successful folded response, success=%v failoverErr=%v", success, failoverErr)
+	}
+	if got := atomic.LoadInt32(&upstreamCalls); got != 2 {
+		t.Fatalf("expected continuation round to be opened, got %d upstream calls", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "GOOD_FINAL_ANSWER") {
+		t.Fatalf("expected folded final answer in downstream body, got %s", body)
+	}
+	if strings.Contains(body, "BAD_TRUNCATED_ANSWER") {
+		t.Fatalf("expected truncated round answer to be held back, got %s", body)
+	}
+	if !strings.Contains(body, "proxy_rounds") {
+		t.Fatalf("expected continue-thinking proxy metadata in downstream body, got %s", body)
+	}
+}
+
 func TestHandleResponsesSuccess_FirstTokenDurationUsesUpstreamDispatchTime(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

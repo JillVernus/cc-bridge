@@ -1332,7 +1332,16 @@ func tryResponsesChannelWithAllKeys(
 			failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
 		}
 
-		handleResponsesSuccess(c, resp, provider, upstream, envCfg, cfgManager, sessionManager, currentStartTime, &responsesReq, effectiveBodyBytes, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, nil)
+		ctOpener := maybeContinueThinkingOpener(upstream, &ctRequestContext{
+			c:            c,
+			cfgManager:   cfgManager,
+			upstream:     upstream,
+			envCfg:       envCfg,
+			responsesReq: responsesReq,
+			provider:     provider,
+			apiKey:       apiKey,
+		})
+		handleResponsesSuccess(c, resp, provider, upstream, envCfg, cfgManager, sessionManager, currentStartTime, &responsesReq, effectiveBodyBytes, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, ctOpener)
 		return true, nil, currentRequestLogID
 	}
 
