@@ -38,6 +38,18 @@ if (import.meta.env.DEV) {
 
 export type ChannelStatus = 'active' | 'suspended' | 'disabled'
 
+export interface CurrentUser {
+  id: string
+  username: string
+  role: 'admin' | 'user'
+  status: 'active' | 'disabled'
+}
+
+interface AuthResponse {
+  user: CurrentUser
+  csrfToken: string
+}
+
 export interface TimeWindowStats {
   requestCount: number
   successCount: number
@@ -382,6 +394,8 @@ const normalizeChannelMetricsResponse = (payload: unknown): ChannelMetrics[] => 
 
 class ApiService {
   private apiKey: string | null = null
+  private csrfToken: string | null = null
+  private currentUser: CurrentUser | null = null
   private channelConfigEtags: Partial<Record<ChannelPool, string>> = {}
 
   setApiKey(key: string | null) {
@@ -392,28 +406,24 @@ class ApiService {
     return this.apiKey
   }
 
-  initializeAuth() {
-    const sessionKey = sessionStorage.getItem('proxyAccessKey')
-    if (sessionKey) {
-      this.setApiKey(sessionKey)
-      return sessionKey
-    }
-
-    const legacyKey = localStorage.getItem('proxyAccessKey')
-    if (legacyKey) {
-      sessionStorage.setItem('proxyAccessKey', legacyKey)
-      localStorage.removeItem('proxyAccessKey')
-      this.setApiKey(legacyKey)
-      return legacyKey
-    }
-
-    return null
+  private clearPortalAuth() {
+    this.csrfToken = null
+    this.currentUser = null
   }
 
   clearAuth() {
+    this.clearPortalAuth()
     this.apiKey = null
-    sessionStorage.removeItem('proxyAccessKey')
-    localStorage.removeItem('proxyAccessKey')
+  }
+
+  getCurrentUser(): CurrentUser | null {
+    return this.currentUser
+  }
+
+  private storeAuthResponse(data: AuthResponse): CurrentUser {
+    this.currentUser = data.user
+    this.csrfToken = data.csrfToken || null
+    return data.user
   }
 
   getChannelMutationOptions(pool: ChannelPool): ChannelMutationOptions | undefined {
@@ -445,6 +455,11 @@ class ApiService {
     return options ?? this.getChannelMutationOptions(pool)
   }
 
+  private isMutatingRequest(method?: string) {
+    const normalized = (method || 'GET').toUpperCase()
+    return normalized !== 'GET' && normalized !== 'HEAD' && normalized !== 'OPTIONS'
+  }
+
   private async request(url: string, options: RequestInit = {}, channelPool?: ChannelPool): Promise<any> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -455,18 +470,22 @@ class ApiService {
       headers['x-api-key'] = this.apiKey
     }
 
+    if (this.csrfToken && this.isMutatingRequest(options.method) && !headers['X-CSRF-Token']) {
+      headers['X-CSRF-Token'] = this.csrfToken
+    }
+
     const response = await fetch(`${API_BASE}${url}`, {
       ...options,
-      headers
+      headers,
+      credentials: 'include'
     })
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: 'Unknown error' }))
 
       if (response.status === 401) {
-        this.clearAuth()
-        console.warn('🔒 authentication failed - time:', new Date().toISOString())
-        throw new Error('authentication failed, please enter the access key again')
+        this.clearPortalAuth()
+        throw new ApiError(error.error || error.message || 'authentication failed', response.status, error)
       }
 
       throw new ApiError(error.error || error.message || 'Request failed', response.status, error)
@@ -478,6 +497,35 @@ class ApiService {
     }
 
     return response.json()
+  }
+
+  async login(username: string, password: string): Promise<CurrentUser> {
+    const data = await this.request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password })
+    })
+    return this.storeAuthResponse(data)
+  }
+
+  async logout(): Promise<void> {
+    try {
+      await this.request('/auth/logout', { method: 'POST' })
+    } finally {
+      this.clearPortalAuth()
+    }
+  }
+
+  async getMe(): Promise<CurrentUser> {
+    const data = await this.request('/auth/me')
+    return this.storeAuthResponse(data)
+  }
+
+  async changePassword(oldPassword: string, newPassword: string): Promise<void> {
+    await this.request('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ oldPassword, newPassword })
+    })
+    this.clearPortalAuth()
   }
 
   async getChannels(): Promise<ChannelsResponse> {
@@ -1325,18 +1373,17 @@ class ApiService {
   // ============== Stats History API (for Charts) ==============
 
   // Get the URL for SSE log stream (used by useLogStream composable)
-  getLogStreamURL(): string {
-    const baseUrl = API_BASE.replace(/^\/api$/, '')
+  getLogStreamURL(scope?: 'admin' | 'all'): string {
     const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:'
     const host = import.meta.env.PROD
       ? window.location.host
       : import.meta.env.VITE_BACKEND_URL?.replace(/^https?:\/\//, '') || window.location.host
-    return `${protocol}//${host}${API_BASE}/logs/stream`
-  }
-
-  // Get the API key for SSE connections
-  getApiKeyForSSE(): string | null {
-    return this.apiKey
+    const url = new URL(`${protocol}//${host}${API_BASE}/logs/stream`)
+    const streamScope = scope || (this.currentUser?.role === 'admin' ? 'admin' : undefined)
+    if (streamScope) {
+      url.searchParams.set('scope', streamScope)
+    }
+    return url.toString()
   }
 
   async getReportStats(from: string, to: string, endpoint?: string): Promise<RequestLogStats> {
@@ -1458,7 +1505,7 @@ class ApiService {
     if (this.apiKey) {
       headers['x-api-key'] = this.apiKey
     }
-    const response = await fetch(`${baseUrl}/forward-proxy/ca-cert`, { headers })
+    const response = await fetch(`${baseUrl}/forward-proxy/ca-cert`, { headers, credentials: 'include' })
     if (!response.ok) {
       throw new Error(`Failed to download CA certificate: ${response.statusText}`)
     }

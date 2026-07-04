@@ -1741,15 +1741,7 @@ const normalizeContentFilterStatusCode = (statusCode: number | undefined): numbe
 const form = reactive({
   name: '',
   serviceType: '' as
-    | 'openai'
-    | 'openai_chat'
-    | 'openaiold'
-    | 'gemini'
-    | 'claude'
-    | 'responses'
-    | 'openai-oauth'
-    | 'composite'
-    | '',
+    'openai' | 'openai_chat' | 'openaiold' | 'gemini' | 'claude' | 'responses' | 'openai-oauth' | 'composite' | '',
   baseUrl: '',
   website: '',
   insecureSkipVerify: false,
@@ -1897,8 +1889,7 @@ const parseOAuthJson = () => {
           email = payload.email
         }
       }
-    } catch {
-    }
+    } catch {}
 
     form.oauthTokens = {
       access_token: tokens.access_token,
@@ -2591,8 +2582,7 @@ const loadChannelData = (channel: Channel) => {
           email = payload.email
         }
       }
-    } catch {
-    }
+    } catch {}
     parsedOAuthInfo.value = {
       email,
       accountId: channel.oauthTokens.account_id.substring(0, 12) + '...'
@@ -3004,17 +2994,14 @@ watch(
       activeTab.value = 'config'
       // Increment key to force CompositeChannelEditor re-creation
       compositeEditorReopenCount.value++
-      // Refresh model aliases config (only if authenticated)
-      if (api.getApiKey()) {
-        api
-          .getModelAliases()
-          .then(config => {
-            aliasesConfig.value = config
-          })
-          .catch(err => {
-            console.warn('Failed to load model aliases config:', err)
-          })
-      }
+      api
+        .getModelAliases()
+        .then(config => {
+          aliasesConfig.value = config
+        })
+        .catch(err => {
+          console.warn('Failed to load model aliases config:', err)
+        })
       if (props.channel) {
         isQuickMode.value = false
         loadChannelData(props.channel)

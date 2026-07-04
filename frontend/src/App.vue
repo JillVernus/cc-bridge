@@ -8,60 +8,15 @@
     >
       <v-card class="pa-6 text-center" max-width="400" rounded="lg">
         <v-progress-circular indeterminate :size="64" :width="6" color="primary" class="mb-4" />
-        <div class="text-h6 mb-2">{{ t('app.verifyingAccess') }}</div>
-        <div class="text-body-2 text-medium-emphasis">{{ t('app.authenticatingWithSavedKey') }}</div>
+        <div class="text-h6 mb-2">{{ t('app.verifyingSession') }}</div>
+        <div class="text-body-2 text-medium-emphasis">{{ t('app.checkingPortalSession') }}</div>
       </v-card>
     </v-overlay>
 
-    <v-dialog v-model="showAuthDialog" persistent max-width="500">
-      <v-card class="pa-4">
-        <v-card-title class="text-h5 text-center mb-4"> 🔐 {{ t('app.title') }} </v-card-title>
-
-        <v-card-text>
-          <v-alert v-if="authError" type="error" variant="tonal" class="mb-4">
-            {{ authError }}
-          </v-alert>
-
-          <v-form @submit.prevent="handleAuthSubmit">
-            <v-text-field
-              v-model="authKeyInput"
-              :label="t('auth.accessKey')"
-              type="password"
-              variant="outlined"
-              prepend-inner-icon="mdi-key"
-              :rules="[v => !!v || t('auth.enterAccessKey')]"
-              required
-              autofocus
-              @keyup.enter="handleAuthSubmit"
-            />
-
-            <v-btn type="submit" color="primary" block size="large" class="mt-4" :loading="authLoading">
-              {{ t('auth.accessManagement') }}
-            </v-btn>
-          </v-form>
-
-          <v-divider class="my-4" />
-
-          <v-alert type="info" variant="tonal" density="compact" class="mb-0">
-            <div class="text-body-2">
-              <p class="mb-2">
-                <strong>🔒 {{ t('auth.securityTips') }}</strong>
-              </p>
-              <ul class="ml-4 mb-0">
-                <li>{{ t('auth.tip1') }}</li>
-                <li>{{ t('auth.tip2') }}</li>
-                <li>{{ t('auth.tip3') }}</li>
-                <li>{{ t('auth.tip4') }}</li>
-                <li>{{ t('auth.tip5', { count: MAX_AUTH_ATTEMPTS }) }}</li>
-              </ul>
-            </div>
-          </v-alert>
-        </v-card-text>
-      </v-card>
-    </v-dialog>
+    <LoginDialog :model-value="showLoginDialog" :loading="authLoading" :error="authError" @submit="handleLogin" />
 
     <v-app-bar elevation="0" :height="$vuetify.display.mobile ? 56 : 72" class="app-header">
-      <template #prepend>
+      <template v-if="isAdmin" #prepend>
         <v-menu>
           <template #activator="{ props }">
             <div class="app-logo" v-bind="props" style="cursor: pointer" :title="t('common.settings')">
@@ -129,35 +84,75 @@
 
       <div class="header-title">
         <v-btn-toggle v-model="activeTab" mandatory class="nav-toggle">
-          <v-btn value="logs" class="nav-btn" :size="$vuetify.display.mobile ? 'small' : 'default'">
+          <v-btn
+            v-if="canAccessTab('logs')"
+            value="logs"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-format-list-bulleted</v-icon>
             <span>Logs</span>
           </v-btn>
-          <v-btn value="responses" class="nav-btn" :size="$vuetify.display.mobile ? 'small' : 'default'">
+          <v-btn
+            v-if="canAccessTab('responses')"
+            value="responses"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20" icon="custom:codex" />
             <span>Codex</span>
           </v-btn>
-          <v-btn value="messages" class="nav-btn" :size="$vuetify.display.mobile ? 'small' : 'default'">
+          <v-btn
+            v-if="canAccessTab('messages')"
+            value="messages"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20" icon="custom:claude" />
             <span>Claude</span>
           </v-btn>
-          <v-btn value="gemini" class="nav-btn" :size="$vuetify.display.mobile ? 'small' : 'default'">
+          <v-btn
+            v-if="canAccessTab('gemini')"
+            value="gemini"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20" icon="custom:gemini" />
             <span>Gemini</span>
           </v-btn>
-          <v-btn value="chat" class="nav-btn" :size="$vuetify.display.mobile ? 'small' : 'default'">
+          <v-btn
+            v-if="canAccessTab('chat')"
+            value="chat"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20" icon="custom:openai" />
             <span>Chat</span>
           </v-btn>
-          <v-btn value="apikeys" class="nav-btn" :size="$vuetify.display.mobile ? 'small' : 'default'">
+          <v-btn
+            v-if="canAccessTab('apikeys')"
+            value="apikeys"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-key-variant</v-icon>
             <span>{{ t('apiKeys.tabTitle') }}</span>
           </v-btn>
-          <v-btn value="report" class="nav-btn" :size="$vuetify.display.mobile ? 'small' : 'default'">
+          <v-btn
+            v-if="canAccessTab('report')"
+            value="report"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-chart-box-outline</v-icon>
             <span>{{ t('report.tabTitle') }}</span>
           </v-btn>
-          <v-btn value="forward-proxy-discovery" class="nav-btn" :size="$vuetify.display.mobile ? 'small' : 'default'">
+          <v-btn
+            v-if="canAccessTab('forward-proxy-discovery')"
+            value="forward-proxy-discovery"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-radar</v-icon>
             <span>{{ t('forwardProxy.discoveryTabTitle') }}</span>
           </v-btn>
@@ -252,12 +247,13 @@
           </div>
 
           <RequestLogTable
+            :current-user-role="currentUser?.role"
             @date-range-change="onLogsDateRangeChange"
             @polling-enabled-change="logsPollingEnabled = $event"
           />
         </template>
 
-        <APIKeyManagement v-if="activeTab === 'apikeys'" />
+        <APIKeyManagement v-if="activeTab === 'apikeys'" :current-user-role="currentUser?.role" />
 
         <ReportView v-if="activeTab === 'report'" />
 
@@ -653,12 +649,14 @@ import {
   type ChannelIdentity,
   type ChannelMutationResponse,
   type ChannelPool,
-  type ChannelsResponse
+  type ChannelsResponse,
+  type CurrentUser
 } from './services/api'
 import AddChannelModal from './components/AddChannelModal.vue'
 import ChannelOrchestration from './components/ChannelOrchestration.vue'
 import RequestLogTable from './components/RequestLogTable.vue'
 import APIKeyManagement from './components/APIKeyManagement.vue'
+import LoginDialog from './components/LoginDialog.vue'
 import PricingSettings from './components/PricingSettings.vue'
 import ModelAliasSettings from './components/ModelAliasSettings.vue'
 import RateLimitSettings from './components/RateLimitSettings.vue'
@@ -1251,53 +1249,40 @@ const setTheme = (themeName: ThemeOption) => {
 // Legacy support - keep for compatibility
 const darkModePreference = ref<'light' | 'dark' | 'auto'>('auto')
 
-const isAuthenticated = ref(false)
+type NavTab = 'messages' | 'responses' | 'gemini' | 'chat' | 'logs' | 'apikeys' | 'report' | 'forward-proxy-discovery'
+
+const adminTabs: NavTab[] = [
+  'logs',
+  'responses',
+  'messages',
+  'gemini',
+  'chat',
+  'apikeys',
+  'report',
+  'forward-proxy-discovery'
+]
+const userTabs: NavTab[] = ['logs', 'apikeys', 'report']
+
+const currentUser = ref<CurrentUser | null>(null)
+const isAuthenticated = computed(() => currentUser.value !== null)
+const isAdmin = computed(() => currentUser.value?.role === 'admin')
+const availableTabs = computed(() => (currentUser.value?.role === 'admin' ? adminTabs : userTabs))
+const canAccessTab = (tab: NavTab) => availableTabs.value.includes(tab)
 const authError = ref('')
-const authKeyInput = ref('')
 const authLoading = ref(false)
 const isAutoAuthenticating = ref(true)
 const isInitialized = ref(false)
 
-const authAttempts = ref(0)
-const MAX_AUTH_ATTEMPTS = 5
-const authLockoutTime = ref<Date | null>(null)
-
-const showAuthDialog = computed({
-  get: () => {
-    return isInitialized.value && !isAuthenticated.value && !isAutoAuthenticating.value
-  },
-  set: () => {}
-})
-
-const initializeAuth = () => {
-  const key = api.initializeAuth()
-  return key
-}
+const showLoginDialog = computed(() => isInitialized.value && !isAuthenticated.value && !isAutoAuthenticating.value)
 
 const autoAuthenticate = async () => {
-  const savedKey = initializeAuth()
-  if (!savedKey) {
-    authError.value = t('auth.enterKeyToContinue')
-    isAutoAuthenticating.value = false
-    isInitialized.value = true
-    return false
-  }
-
   try {
-    await api.getChannels()
-
-    isAuthenticated.value = true
+    currentUser.value = await api.getMe()
     authError.value = ''
-
     return true
-  } catch (error: any) {
-    console.warn('Auto auth failed:', error.message)
-
-    api.clearAuth()
-
-    isAuthenticated.value = false
-    authError.value = t('auth.savedKeyInvalid')
-
+  } catch {
+    currentUser.value = null
+    authError.value = t('auth.enterCredentialsToContinue')
     return false
   } finally {
     isAutoAuthenticating.value = false
@@ -1305,77 +1290,58 @@ const autoAuthenticate = async () => {
   }
 }
 
-const setAuthKey = (key: string) => {
-  api.setApiKey(key)
-  sessionStorage.setItem('proxyAccessKey', key)
-  isAuthenticated.value = true
-  authError.value = ''
-  refreshChannels()
-}
-
-const handleAuthSubmit = async () => {
-  if (!authKeyInput.value.trim()) {
-    authError.value = t('auth.enterAccessKey')
-    return
-  }
-
-  if (authLockoutTime.value && new Date() < authLockoutTime.value) {
-    const remainingSeconds = Math.ceil((authLockoutTime.value.getTime() - Date.now()) / 1000)
-    authError.value = t('auth.waitAndRetry', { seconds: remainingSeconds })
-    return
-  }
-
+const handleLogin = async (credentials: { username: string; password: string }) => {
   authLoading.value = true
   authError.value = ''
 
   try {
-    setAuthKey(authKeyInput.value.trim())
-
-    await api.getChannels()
-
-    authAttempts.value = 0
-    authLockoutTime.value = null
-
-    await refreshChannels()
-
-    authKeyInput.value = ''
-
-    console.info('✅ Auth success - time:', new Date().toISOString())
-  } catch (error: any) {
-    authAttempts.value++
-
-    console.warn('🔒 Auth failed - attempts:', authAttempts.value, 'time:', new Date().toISOString())
-
-    if (authAttempts.value >= MAX_AUTH_ATTEMPTS) {
-      authLockoutTime.value = new Date(Date.now() + 5 * 60 * 1000)
-      authError.value = t('auth.tooManyAttempts')
-    } else {
-      authError.value = t('auth.authFailed', { remaining: MAX_AUTH_ATTEMPTS - authAttempts.value })
+    currentUser.value = await api.login(credentials.username, credentials.password)
+    if (!canAccessTab(activeTab.value)) {
+      activeTab.value = 'logs'
     }
-
-    isAuthenticated.value = false
+    if (isAdmin.value && isChannelTab()) {
+      await refreshChannels()
+    }
+    await loadVersion()
+  } catch {
+    currentUser.value = null
     resetAllChannelsData()
-    api.clearAuth()
+    authError.value = t('auth.invalidCredentials')
   } finally {
     authLoading.value = false
   }
 }
 
-const handleLogout = () => {
-  api.clearAuth()
-  isAuthenticated.value = false
-  authError.value = t('auth.enterKeyToContinue')
+const handleLogout = async () => {
+  try {
+    await api.logout()
+  } catch (error) {
+    console.warn('Logout failed:', error)
+  }
+  currentUser.value = null
+  authError.value = t('auth.enterCredentialsToContinue')
   resetAllChannelsData()
+  activeTab.value = 'logs'
   showToast(t('app.loggedOut'), 'info')
 }
 
 const handleAuthError = (error: any) => {
-  if (error.message && error.message.includes('authentication failed')) {
-    isAuthenticated.value = false
+  if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+    currentUser.value = null
     resetAllChannelsData()
-    authError.value = t('auth.savedKeyInvalid')
+    authError.value = t('auth.sessionExpired')
   } else {
     showToast(`${t('common.error')}: ${error instanceof Error ? error.message : t('common.unknown')}`, 'error')
+  }
+}
+
+const loadVersion = async () => {
+  if (!isAdmin.value) return
+  try {
+    const versionInfo = await api.getVersion()
+    appVersion.value = versionInfo.version
+  } catch (e) {
+    console.warn('Failed to fetch version:', e)
   }
 }
 
@@ -1496,27 +1462,14 @@ onMounted(async () => {
     setTheme('retro-dark')
   }
 
-  const savedKey = initializeAuth()
-
-  if (savedKey) {
-    isAutoAuthenticating.value = true
-    isInitialized.value = false
-  } else {
-    isAutoAuthenticating.value = false
-    isInitialized.value = true
-  }
-
   const authenticated = await autoAuthenticate()
 
   if (authenticated) {
-    await refreshChannels()
-    startAutoRefresh()
-    try {
-      const versionInfo = await api.getVersion()
-      appVersion.value = versionInfo.version
-    } catch (e) {
-      console.warn('Failed to fetch version:', e)
+    if (isAdmin.value && isChannelTab()) {
+      await refreshChannels()
     }
+    startAutoRefresh()
+    await loadVersion()
   }
 })
 
@@ -1580,7 +1533,11 @@ const stopAutoRefresh = () => {
 }
 
 watch(activeTab, async () => {
-  if (isAuthenticated.value) {
+  if (isAuthenticated.value && !canAccessTab(activeTab.value)) {
+    activeTab.value = 'logs'
+    return
+  }
+  if (isAuthenticated.value && isAdmin.value) {
     await autoRefreshChannels()
     await autoRefreshMetrics()
   }

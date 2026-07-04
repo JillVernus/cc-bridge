@@ -1771,7 +1771,8 @@ import {
   useLogStream,
   type LogCreatedPayload,
   type LogUpdatedPayload,
-  type ConnectionState
+  type ConnectionState,
+  type LogStreamScope
 } from '../composables/useLogStream'
 import {
   calculateRequestLogStreamingDurationMs,
@@ -1797,6 +1798,16 @@ const isMobile = computed(() => {
   if (typeof navigator === 'undefined') return false
   return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
 })
+
+const props = defineProps<{
+  currentUserRole?: 'admin' | 'user'
+}>()
+
+const currentLogStreamScope = (): LogStreamScope | undefined => (props.currentUserRole === 'admin' ? 'admin' : undefined)
+
+const connectLogStream = () => {
+  connectSSE(currentLogStreamScope())
+}
 
 const resizePointerTarget = ref<PointerCaptureTarget | null>(null)
 const resizePointerId = ref<number | null>(null)
@@ -2940,7 +2951,7 @@ const toggleSSEEnabled = () => {
     cancelPollingFallback()
     autoRefreshEnabled.value = false
     stopAutoRefresh()
-    connectSSE()
+    connectLogStream()
     schedulePollingFallback()
   } else {
     // Disable SSE, fall back to polling
@@ -3776,7 +3787,7 @@ const refreshLogs = async () => {
       to
     }
 
-    if (selectedChannelFilter.value) {
+    if (props.currentUserRole !== 'user' && selectedChannelFilter.value) {
       filter.channel = selectedChannelFilter.value
     }
 
@@ -4367,7 +4378,7 @@ onMounted(() => {
   refreshLogs()
   if (sseEnabled.value) {
     // Try SSE first, fall back to polling if it fails
-    connectSSE()
+    connectLogStream()
     // Start polling as backup only if SSE doesn't connect quickly.
     autoRefreshEnabled.value = false
     stopAutoRefresh()
@@ -4454,7 +4465,7 @@ const handleVisibilityChange = () => {
     cancelPollingFallback()
     if (ssePausedByVisibility) {
       ssePausedByVisibility = false
-      connectSSE()
+      connectLogStream()
     }
     if (sseConnectionState.value !== 'connected') {
       schedulePollingFallback()

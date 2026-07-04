@@ -10,13 +10,7 @@
 
     <!-- API Keys Table -->
     <v-card>
-      <v-data-table
-        :headers="headers"
-        :items="keys"
-        :loading="loading"
-        :items-per-page="20"
-        class="elevation-1"
-      >
+      <v-data-table :headers="headers" :items="keys" :loading="loading" :items-per-page="20" class="elevation-1">
         <!-- Key Prefix -->
         <template v-slot:item.keyPrefix="{ item }">
           <code class="key-prefix">{{ item.keyPrefix }}</code>
@@ -24,11 +18,7 @@
 
         <!-- Status -->
         <template v-slot:item.status="{ item }">
-          <v-chip
-            :color="getStatusColor(item.status)"
-            size="small"
-            variant="flat"
-          >
+          <v-chip :color="getStatusColor(item.status)" size="small" variant="flat">
             {{ t(`apiKeys.status.${item.status}`) }}
           </v-chip>
         </template>
@@ -65,13 +55,7 @@
           <div class="d-flex gap-1">
             <v-tooltip :text="t('apiKeys.edit')" location="top">
               <template v-slot:activator="{ props }">
-                <v-btn
-                  v-bind="props"
-                  icon="mdi-pencil"
-                  size="small"
-                  variant="text"
-                  @click="openEditDialog(item)"
-                />
+                <v-btn v-bind="props" icon="mdi-pencil" size="small" variant="text" @click="openEditDialog(item)" />
               </template>
             </v-tooltip>
 
@@ -174,12 +158,9 @@
               :rules="[v => !!v || t('apiKeys.nameRequired')]"
               required
             />
-            <v-textarea
-              v-model="form.description"
-              :label="t('apiKeys.description')"
-              rows="2"
-            />
+            <v-textarea v-model="form.description" :label="t('apiKeys.description')" rows="2" />
             <v-checkbox
+              v-if="isAdminUser"
               v-model="form.isAdmin"
               :label="t('apiKeys.isAdmin')"
               :hint="editingKey ? t('apiKeys.isAdminEditHint') : t('apiKeys.isAdminHint')"
@@ -187,6 +168,7 @@
               persistent-hint
             />
             <v-text-field
+              v-if="isAdminUser"
               v-model.number="form.rateLimitRpm"
               :label="t('apiKeys.rateLimitRpm')"
               :hint="t('apiKeys.rateLimitRpmHint')"
@@ -197,102 +179,104 @@
             />
 
             <!-- Permissions Section -->
-            <v-divider class="my-4" />
-            <div class="text-subtitle-1 mb-2">{{ t('apiKeys.permissions') }}</div>
-            <div class="text-caption text-grey mb-3">{{ t('apiKeys.permissionsHint') }}</div>
+            <template v-if="isAdminUser">
+              <v-divider class="my-4" />
+              <div class="text-subtitle-1 mb-2">{{ t('apiKeys.permissions') }}</div>
+              <div class="text-caption text-grey mb-3">{{ t('apiKeys.permissionsHint') }}</div>
 
-            <v-checkbox
-              v-model="allowMessagesCurrentChannel"
-              :label="t('apiKeys.endpointMessagesCurrentChannel')"
-              :hint="t('apiKeys.endpointMessagesCurrentChannelHint')"
-              persistent-hint
-              class="mt-1"
-            />
+              <v-checkbox
+                v-model="allowMessagesCurrentChannel"
+                :label="t('apiKeys.endpointMessagesCurrentChannel')"
+                :hint="t('apiKeys.endpointMessagesCurrentChannelHint')"
+                persistent-hint
+                class="mt-1"
+              />
 
-            <!-- Allowed Endpoints -->
-            <v-select
-              v-model="form.allowedEndpoints"
-              :label="t('apiKeys.allowedEndpoints')"
-              :hint="t('apiKeys.allowedEndpointsHint')"
-              :items="[
-                { title: t('apiKeys.endpointMessages'), value: 'messages' },
-                { title: t('apiKeys.endpointResponses'), value: 'responses' },
-                { title: t('apiKeys.endpointGemini'), value: 'gemini' },
-                { title: t('apiKeys.endpointChat'), value: 'chat' }
-              ]"
-              multiple
-              chips
-              closable-chips
-              clearable
-              persistent-hint
-              class="mt-2"
-            />
+              <!-- Allowed Endpoints -->
+              <v-select
+                v-model="form.allowedEndpoints"
+                :label="t('apiKeys.allowedEndpoints')"
+                :hint="t('apiKeys.allowedEndpointsHint')"
+                :items="[
+                  { title: t('apiKeys.endpointMessages'), value: 'messages' },
+                  { title: t('apiKeys.endpointResponses'), value: 'responses' },
+                  { title: t('apiKeys.endpointGemini'), value: 'gemini' },
+                  { title: t('apiKeys.endpointChat'), value: 'chat' }
+                ]"
+                multiple
+                chips
+                closable-chips
+                clearable
+                persistent-hint
+                class="mt-2"
+              />
 
-            <!-- Allowed Models -->
-            <v-textarea
-              v-model="form.allowedModelsText"
-              :label="t('apiKeys.allowedModels')"
-              :hint="t('apiKeys.allowedModelsHint')"
-              persistent-hint
-              rows="3"
-              class="mt-2"
-            />
+              <!-- Allowed Models -->
+              <v-textarea
+                v-model="form.allowedModelsText"
+                :label="t('apiKeys.allowedModels')"
+                :hint="t('apiKeys.allowedModelsHint')"
+                persistent-hint
+                rows="3"
+                class="mt-2"
+              />
 
-            <!-- Allowed Channels (Messages) -->
-            <v-select
-              v-model="form.allowedChannelsMsg"
-              :label="t('apiKeys.allowedChannelsMsg')"
-              :hint="t('apiKeys.allowedChannelsMsgHint')"
-              :items="messagesChannels.map(c => ({ title: `[${c.index}] ${c.name}`, value: c.id }))"
-              multiple
-              chips
-              closable-chips
-              clearable
-              persistent-hint
-              class="mt-2"
-            />
+              <!-- Allowed Channels (Messages) -->
+              <v-select
+                v-model="form.allowedChannelsMsg"
+                :label="t('apiKeys.allowedChannelsMsg')"
+                :hint="t('apiKeys.allowedChannelsMsgHint')"
+                :items="messagesChannels.map(c => ({ title: `[${c.index}] ${c.name}`, value: c.id }))"
+                multiple
+                chips
+                closable-chips
+                clearable
+                persistent-hint
+                class="mt-2"
+              />
 
-            <!-- Allowed Channels (Responses) -->
-            <v-select
-              v-model="form.allowedChannelsResp"
-              :label="t('apiKeys.allowedChannelsResp')"
-              :hint="t('apiKeys.allowedChannelsRespHint')"
-              :items="responsesChannels.map(c => ({ title: `[${c.index}] ${c.name}`, value: c.id }))"
-              multiple
-              chips
-              closable-chips
-              clearable
-              persistent-hint
-              class="mt-2"
-            />
+              <!-- Allowed Channels (Responses) -->
+              <v-select
+                v-model="form.allowedChannelsResp"
+                :label="t('apiKeys.allowedChannelsResp')"
+                :hint="t('apiKeys.allowedChannelsRespHint')"
+                :items="responsesChannels.map(c => ({ title: `[${c.index}] ${c.name}`, value: c.id }))"
+                multiple
+                chips
+                closable-chips
+                clearable
+                persistent-hint
+                class="mt-2"
+              />
 
-            <!-- Allowed Channels (Gemini) -->
-            <v-select
-              v-model="form.allowedChannelsGemini"
-              :label="t('apiKeys.allowedChannelsGemini')"
-              :hint="t('apiKeys.allowedChannelsGeminiHint')"
-              :items="geminiChannels.map(c => ({ title: `[${c.index}] ${c.name}`, value: c.id }))"
-              multiple
-              chips
-              closable-chips
-              clearable
-              persistent-hint
-              class="mt-2"
-            />
+              <!-- Allowed Channels (Gemini) -->
+              <v-select
+                v-model="form.allowedChannelsGemini"
+                :label="t('apiKeys.allowedChannelsGemini')"
+                :hint="t('apiKeys.allowedChannelsGeminiHint')"
+                :items="geminiChannels.map(c => ({ title: `[${c.index}] ${c.name}`, value: c.id }))"
+                multiple
+                chips
+                closable-chips
+                clearable
+                persistent-hint
+                class="mt-2"
+              />
 
-            <!-- Allowed Channels (Chat) -->
-            <v-select
-              v-model="form.allowedChannelsChat"
-              :label="t('apiKeys.allowedChannelsChat')"
-              :hint="t('apiKeys.allowedChannelsChatHint')"
-              :items="chatChannels.map(c => ({ title: `[${c.index}] ${c.name}`, value: c.id }))"
-              multiple
-              chips
-              closable-chips
-              clearable
-              persistent-hint
-              class="mt-2"
-            />
+              <!-- Allowed Channels (Chat) -->
+              <v-select
+                v-model="form.allowedChannelsChat"
+                :label="t('apiKeys.allowedChannelsChat')"
+                :hint="t('apiKeys.allowedChannelsChatHint')"
+                :items="chatChannels.map(c => ({ title: `[${c.index}] ${c.name}`, value: c.id }))"
+                multiple
+                chips
+                closable-chips
+                clearable
+                persistent-hint
+                class="mt-2"
+              />
+            </template>
           </v-form>
         </v-card-text>
       </v-card>
@@ -322,11 +306,7 @@
               hide-details
               class="flex-grow-1"
             />
-            <v-btn
-              icon="mdi-content-copy"
-              variant="tonal"
-              @click="copyKey"
-            />
+            <v-btn icon="mdi-content-copy" variant="tonal" @click="copyKey" />
           </div>
         </v-card-text>
       </v-card>
@@ -341,7 +321,15 @@
           <v-btn icon variant="text" size="small" @click="rotateDialogOpen = false" class="modal-action-btn">
             <v-icon>mdi-close</v-icon>
           </v-btn>
-          <v-btn icon variant="flat" size="small" color="primary" :loading="rotating" @click="rotateKey" class="modal-action-btn">
+          <v-btn
+            icon
+            variant="flat"
+            size="small"
+            color="primary"
+            :loading="rotating"
+            @click="rotateKey"
+            class="modal-action-btn"
+          >
             <v-icon>mdi-check</v-icon>
           </v-btn>
         </v-card-title>
@@ -363,7 +351,15 @@
           <v-btn icon variant="text" size="small" @click="revokeDialogOpen = false" class="modal-action-btn">
             <v-icon>mdi-close</v-icon>
           </v-btn>
-          <v-btn icon variant="flat" size="small" color="error" :loading="revoking" @click="revokeKey" class="modal-action-btn">
+          <v-btn
+            icon
+            variant="flat"
+            size="small"
+            color="error"
+            :loading="revoking"
+            @click="revokeKey"
+            class="modal-action-btn"
+          >
             <v-icon>mdi-check</v-icon>
           </v-btn>
         </v-card-title>
@@ -385,7 +381,15 @@
           <v-btn icon variant="text" size="small" @click="deleteDialogOpen = false" class="modal-action-btn">
             <v-icon>mdi-close</v-icon>
           </v-btn>
-          <v-btn icon variant="flat" size="small" color="error" :loading="deleting" @click="deleteKey" class="modal-action-btn">
+          <v-btn
+            icon
+            variant="flat"
+            size="small"
+            color="error"
+            :loading="deleting"
+            @click="deleteKey"
+            class="modal-action-btn"
+          >
             <v-icon>mdi-check</v-icon>
           </v-btn>
         </v-card-title>
@@ -408,6 +412,12 @@ import { useI18n } from 'vue-i18n'
 import { api, type APIKey, type CreateAPIKeyRequest, type Channel } from '../services/api'
 
 const { t } = useI18n()
+
+const props = defineProps<{
+  currentUserRole?: 'admin' | 'user'
+}>()
+
+const isAdminUser = computed(() => props.currentUserRole === 'admin')
 
 // State
 const keys = ref<APIKey[]>([])
@@ -439,7 +449,7 @@ const newKeyDialogMode = ref<'created' | 'rotated'>('created')
 
 // Form state with permissions
 interface FormState extends CreateAPIKeyRequest {
-  allowedModelsText: string  // For textarea input
+  allowedModelsText: string // For textarea input
 }
 
 const formRef = ref()
@@ -636,7 +646,6 @@ const rotateKey = async () => {
 
     if (currentAuthKey && keyMatchesPrefix(currentAuthKey, rotatedKey.keyPrefix)) {
       api.setApiKey(response.key)
-      sessionStorage.setItem('proxyAccessKey', response.key)
     }
 
     newKey.value = response.key
@@ -725,10 +734,14 @@ const closeNewKeyDialog = () => {
 
 const getStatusColor = (status: string) => {
   switch (status) {
-    case 'active': return 'success'
-    case 'disabled': return 'warning'
-    case 'revoked': return 'error'
-    default: return 'grey'
+    case 'active':
+      return 'success'
+    case 'disabled':
+      return 'warning'
+    case 'revoked':
+      return 'error'
+    default:
+      return 'grey'
   }
 }
 
@@ -750,7 +763,9 @@ const keyMatchesPrefix = (fullKey: string, displayPrefix: string) => {
 // Lifecycle
 onMounted(() => {
   loadKeys()
-  loadChannels()
+  if (isAdminUser.value) {
+    loadChannels()
+  }
 })
 </script>
 

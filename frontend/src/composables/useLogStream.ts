@@ -3,6 +3,7 @@ import api from '../services/api'
 
 // SSE Event types (matching backend events.go)
 export type SSEEventType = 'log:created' | 'log:updated' | 'log:debugdata' | 'log:stats' | 'heartbeat' | 'connected'
+export type LogStreamScope = 'admin' | 'all'
 
 export interface LogCreatedPayload {
   id: string
@@ -125,6 +126,7 @@ export interface UseLogStreamOptions {
   onConnectionChange?: (state: ConnectionState) => void
   maxRetries?: number
   autoConnect?: boolean
+  scope?: LogStreamScope
 }
 
 const MAX_BACKOFF_MS = 16000
@@ -138,7 +140,8 @@ export function useLogStream(options: UseLogStreamOptions = {}) {
     onStats,
     onConnectionChange,
     maxRetries = 5,
-    autoConnect = false
+    autoConnect = false,
+    scope
   } = options
 
   const connectionState: Ref<ConnectionState> = ref('disconnected')
@@ -147,29 +150,27 @@ export function useLogStream(options: UseLogStreamOptions = {}) {
 
   let eventSource: EventSource | null = null
   let reconnectTimeout: ReturnType<typeof setTimeout> | null = null
+  let currentScope: LogStreamScope | undefined = scope
 
   const setConnectionState = (state: ConnectionState) => {
     connectionState.value = state
     onConnectionChange?.(state)
   }
 
-  const connect = () => {
+  const connect = (nextScope?: LogStreamScope | null) => {
+    if (nextScope !== undefined) {
+      currentScope = nextScope ?? undefined
+    }
+
     if (eventSource) {
       eventSource.close()
     }
 
-    const apiKey = api.getApiKeyForSSE()
-    if (!apiKey) {
-      console.warn('🔒 SSE: No API key available, cannot connect')
-      setConnectionState('error')
-      return
-    }
-
-    const url = `${api.getLogStreamURL()}?key=${encodeURIComponent(apiKey)}`
+    const url = api.getLogStreamURL(currentScope)
     setConnectionState('connecting')
 
     try {
-      eventSource = new EventSource(url)
+      eventSource = new EventSource(url, { withCredentials: true })
 
       eventSource.onopen = () => {
         console.log('📡 SSE: Connected')
@@ -259,7 +260,7 @@ export function useLogStream(options: UseLogStreamOptions = {}) {
 
     reconnectTimeout = setTimeout(() => {
       retryCount.value++
-      connect()
+      connect(currentScope)
     }, backoff)
   }
 
@@ -283,7 +284,7 @@ export function useLogStream(options: UseLogStreamOptions = {}) {
 
   // Auto-connect if enabled
   if (autoConnect) {
-    connect()
+    connect(scope)
   }
 
   // Cleanup on unmount

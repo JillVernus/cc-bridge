@@ -50,7 +50,9 @@ export default {
   app: {
     title: 'CC-Bridge Management',
     verifyingAccess: 'Verifying Access',
+    verifyingSession: 'Verifying Session',
     authenticatingWithSavedKey: 'Authenticating with saved access key...',
+    checkingPortalSession: 'Checking your portal session...',
     pricingSettings: 'Pricing Settings',
     rateLimitSettings: 'Rate Limit Settings',
     debugLogSettings: 'Debug Log Settings',
@@ -63,6 +65,20 @@ export default {
 
   // Auth
   auth: {
+    loginTitle: 'Portal Login',
+    username: 'Username',
+    password: 'Password',
+    login: 'Login',
+    logout: 'Logout',
+    enterUsername: 'Please enter username',
+    enterPassword: 'Please enter password',
+    invalidCredentials: 'Invalid username or password',
+    enterCredentialsToContinue: 'Please sign in to continue',
+    sessionExpired: 'Your session expired. Please sign in again.',
+    roleAdmin: 'Admin',
+    roleUser: 'User',
+    scopeAdmin: 'Admin keys',
+    scopeAll: 'All logs',
     accessKey: 'Access Key (PROXY_ACCESS_KEY)',
     enterAccessKey: 'Please enter access key',
     accessManagement: 'Access Management',

@@ -1,14 +1,20 @@
 import { describe, expect, test } from 'bun:test'
 
 const appSourcePath = new URL('./App.vue', import.meta.url)
+const apiSourcePath = new URL('./services/api.ts', import.meta.url)
+const logStreamSourcePath = new URL('./composables/useLogStream.ts', import.meta.url)
 
 const readAppSource = async () => Bun.file(appSourcePath).text()
+const readApiSource = async () => Bun.file(apiSourcePath).text()
+const readLogStreamSource = async () => Bun.file(logStreamSourcePath).text()
 
-const extractNavButtonValues = (source: string) => {
+const extractButtonValues = (source: string, marker?: string) => {
   const toggleMatch = source.match(/<v-btn-toggle[\s\S]*?<\/v-btn-toggle>/)
   expect(toggleMatch).not.toBeNull()
 
-  return Array.from(toggleMatch![0].matchAll(/<v-btn\s+value="([^"]+)"/g), match => match[1])
+  const target = marker ? toggleMatch![0].slice(toggleMatch![0].indexOf(marker)) : toggleMatch![0]
+
+  return Array.from(target.matchAll(/<v-btn[\s\S]*?value="([^"]+)"/g), match => match[1])
 }
 
 const extractInitialActiveTab = (source: string) => {
@@ -22,7 +28,7 @@ describe('App navigation tabs', () => {
   test('shows Logs first, then Codex and Claude, while preserving the remaining tab order', async () => {
     const source = await readAppSource()
 
-    expect(extractNavButtonValues(source)).toEqual([
+    expect(extractButtonValues(source)).toEqual([
       'logs',
       'responses',
       'messages',
@@ -44,5 +50,59 @@ describe('App navigation tabs', () => {
     const source = await readAppSource()
 
     expect(source).toContain('<v-container v-if="isAuthenticated"')
+  })
+
+  test('renders the portal login dialog when /auth/me cannot load a current user', async () => {
+    const source = await readAppSource()
+
+    expect(source).toContain('<LoginDialog')
+    expect(source).toContain('api.getMe()')
+    expect(source).toContain('currentUser.value = null')
+    expect(source).toContain(':model-value="showLoginDialog"')
+  })
+
+  test('login submits credentials to /api/auth/login through the auth service', async () => {
+    const appSource = await readAppSource()
+    const apiSource = await readApiSource()
+
+    expect(appSource).toContain('@submit="handleLogin"')
+    expect(apiSource).toContain('async login(username: string, password: string)')
+    expect(apiSource).toContain("'/auth/login'")
+  })
+
+  test('admin users can access the full navigation', async () => {
+    const source = await readAppSource()
+
+    expect(source).toContain('const adminTabs: NavTab[] = [')
+    expect(source).toContain("currentUser.value?.role === 'admin'")
+    expect(extractButtonValues(source)).toEqual([
+      'logs',
+      'responses',
+      'messages',
+      'gemini',
+      'chat',
+      'apikeys',
+      'report',
+      'forward-proxy-discovery'
+    ])
+  })
+
+  test('regular users can access only Logs, API Keys, and Report', async () => {
+    const source = await readAppSource()
+
+    expect(source).toContain("const userTabs: NavTab[] = ['logs', 'apikeys', 'report']")
+    expect(source).toContain('availableTabs')
+  })
+
+  test('portal auth does not read or write raw proxy access keys in sessionStorage', async () => {
+    const appSource = await readAppSource()
+    const apiSource = await readApiSource()
+    const logStreamSource = await readLogStreamSource()
+    const combinedSource = `${appSource}\n${apiSource}\n${logStreamSource}`
+
+    expect(combinedSource).not.toContain("sessionStorage.getItem('proxyAccessKey')")
+    expect(combinedSource).not.toContain("sessionStorage.setItem('proxyAccessKey'")
+    expect(combinedSource).not.toContain("sessionStorage.removeItem('proxyAccessKey')")
+    expect(logStreamSource).not.toContain('?key=')
   })
 })
