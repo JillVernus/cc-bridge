@@ -22,6 +22,10 @@ services:
       - ENV=production
       - ENABLE_WEB_UI=true
       - PROXY_ACCESS_KEY=${PROXY_ACCESS_KEY:-your-super-strong-secret-key}
+      # Required on first startup when no web portal admin exists.
+      - CC_BRIDGE_ADMIN_USERNAME=${CC_BRIDGE_ADMIN_USERNAME:-admin}
+      - CC_BRIDGE_ADMIN_PASSWORD=${CC_BRIDGE_ADMIN_PASSWORD:-}
+      - CC_BRIDGE_ADMIN_RESET=${CC_BRIDGE_ADMIN_RESET:-false}
       - LOG_LEVEL=warn
       - LOAD_BALANCE_STRATEGY=failover
       - ENABLE_REQUEST_LOGS=false

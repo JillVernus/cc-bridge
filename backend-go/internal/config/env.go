@@ -38,6 +38,9 @@ type EnvConfig struct {
 	DatabaseURL          string // SQLite path or PostgreSQL connection string
 	ConfigPollInterval   int    // Config polling interval in seconds (for database backend)
 	SkipMigration        bool   // Skip data migration checks on startup (for faster restarts)
+	AdminUsername        string
+	AdminPassword        string
+	AdminReset           bool
 	// Forward proxy configuration
 	ForwardProxyEnabled          bool     // FORWARD_PROXY_ENABLED, default: true (set "false" to disable)
 	ForwardProxyPort             int      // FORWARD_PROXY_PORT, default: 3001
@@ -86,6 +89,9 @@ func NewEnvConfig() *EnvConfig {
 		DatabaseURL:          getEnv("DATABASE_URL", ""),                  // Connection string
 		ConfigPollInterval:   getEnvAsInt("CONFIG_POLL_INTERVAL", 5),      // seconds
 		SkipMigration:        getEnv("SKIP_MIGRATION", "false") == "true", // Skip migration checks
+		AdminUsername:        strings.TrimSpace(getEnv("CC_BRIDGE_ADMIN_USERNAME", "")),
+		AdminPassword:        getEnv("CC_BRIDGE_ADMIN_PASSWORD", ""),
+		AdminReset:           getEnv("CC_BRIDGE_ADMIN_RESET", "false") == "true",
 		// Forward proxy configuration
 		ForwardProxyEnabled:          getEnv("FORWARD_PROXY_ENABLED", "true") != "false",
 		ForwardProxyPort:             getEnvAsInt("FORWARD_PROXY_PORT", 3001),

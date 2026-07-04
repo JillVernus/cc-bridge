@@ -1,8 +1,10 @@
 package database
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -375,6 +377,13 @@ func TestRunMigrations_AddsRequestRemovedHeadersToExistingDebugLogsTable(t *test
 			model TEXT NOT NULL,
 			stream BOOLEAN NOT NULL
 		);
+
+		CREATE TABLE api_keys (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			key_hash TEXT NOT NULL UNIQUE,
+			name TEXT,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
 	`)
 	if err != nil {
 		t.Fatalf("Failed to set up legacy schema: %v", err)
@@ -450,6 +459,13 @@ func TestRunMigrations_AddsChannelStableIDToExistingChannelQuotaTable(t *testing
 			provider TEXT NOT NULL,
 			model TEXT NOT NULL,
 			stream BOOLEAN NOT NULL
+		);
+
+		CREATE TABLE api_keys (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			key_hash TEXT NOT NULL UNIQUE,
+			name TEXT,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
 	if err != nil {
@@ -546,6 +562,13 @@ func TestRunMigrations_AddsRequestLogMetadataColumnsToExistingRequestLogsTable(t
 			failover_info TEXT,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
+
+		CREATE TABLE api_keys (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			key_hash TEXT NOT NULL UNIQUE,
+			name TEXT,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
 	`)
 	if err != nil {
 		t.Fatalf("Failed to set up legacy request_logs schema: %v", err)
@@ -567,6 +590,137 @@ func TestRunMigrations_AddsRequestLogMetadataColumnsToExistingRequestLogsTable(t
 	}
 }
 
+func TestRunMigrations_AddsWebPortalAuthSchemaToExistingDatabase(t *testing.T) {
+	db := newTestSQLiteDB(t)
+	defer db.Close()
+
+	_, err := db.Exec(`
+		CREATE TABLE schema_migrations (
+			version INTEGER PRIMARY KEY,
+			name TEXT NOT NULL,
+			applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+		INSERT INTO schema_migrations (version, name) VALUES (22, 'channels_continue_thinking_enabled');
+
+		CREATE TABLE api_keys (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			key_hash TEXT NOT NULL UNIQUE,
+			name TEXT,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+
+		CREATE TABLE request_logs (
+			id TEXT PRIMARY KEY,
+			initial_time DATETIME NOT NULL,
+			provider TEXT NOT NULL,
+			model TEXT NOT NULL,
+			stream BOOLEAN NOT NULL
+		);
+	`)
+	if err != nil {
+		t.Fatalf("Failed to set up existing schema: %v", err)
+	}
+
+	if err := RunMigrations(db); err != nil {
+		t.Fatalf("RunMigrations failed: %v", err)
+	}
+
+	assertColumnExists(t, db.Raw(), "users", "username_normalized")
+	assertColumnExists(t, db.Raw(), "web_sessions", "token_hash")
+	assertColumnExists(t, db.Raw(), "api_keys", "owner_user_id")
+}
+
+func TestRunMigrations_RetriesPartiallyAppliedWebPortalAuthSchema(t *testing.T) {
+	db := newTestSQLiteDB(t)
+	defer db.Close()
+
+	_, err := db.Exec(`
+		CREATE TABLE schema_migrations (
+			version INTEGER PRIMARY KEY,
+			name TEXT NOT NULL,
+			applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+		INSERT INTO schema_migrations (version, name) VALUES (22, 'channels_continue_thinking_enabled');
+
+		CREATE TABLE users (
+			id TEXT PRIMARY KEY,
+			username TEXT NOT NULL UNIQUE,
+			username_normalized TEXT NOT NULL UNIQUE,
+			password_hash TEXT NOT NULL,
+			role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+			status TEXT NOT NULL DEFAULT 'active',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			last_login_at DATETIME
+		);
+
+		CREATE TABLE web_sessions (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL,
+			token_hash TEXT NOT NULL UNIQUE,
+			csrf_token_hash TEXT NOT NULL,
+			expires_at DATETIME NOT NULL,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			last_seen_at DATETIME,
+			FOREIGN KEY (user_id) REFERENCES users(id)
+		);
+
+		CREATE TABLE api_keys (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			key_hash TEXT NOT NULL UNIQUE,
+			owner_user_id TEXT,
+			name TEXT,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+
+		CREATE TABLE request_logs (
+			id TEXT PRIMARY KEY,
+			initial_time DATETIME NOT NULL,
+			provider TEXT NOT NULL,
+			model TEXT NOT NULL,
+			stream BOOLEAN NOT NULL
+		);
+	`)
+	if err != nil {
+		t.Fatalf("Failed to set up partially applied schema: %v", err)
+	}
+
+	if err := RunMigrations(db); err != nil {
+		t.Fatalf("RunMigrations failed: %v", err)
+	}
+
+	assertTableExists(t, db.Raw(), "users")
+	assertTableExists(t, db.Raw(), "web_sessions")
+	assertMigrationRecorded(t, db.Raw(), 23)
+	assertMigrationRecorded(t, db.Raw(), 24)
+	assertIndexExists(t, db.Raw(), "idx_api_keys_owner_user_id")
+	assertMigrationRecorded(t, db.Raw(), 25)
+}
+
+func TestConvertMigrationSQL_WebPortalAuthMigrationUsesPostgreSQLTypesAndPlaceholders(t *testing.T) {
+	migration := findMigration(t, 23)
+
+	converted := convertMigrationSQL(migration.Up, DialectPostgreSQL)
+
+	if strings.Contains(converted, "DATETIME") {
+		t.Fatalf("PostgreSQL migration should not contain SQLite DATETIME type:\n%s", converted)
+	}
+	if !strings.Contains(converted, "created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP") {
+		t.Fatalf("PostgreSQL migration should convert created_at to TIMESTAMP WITH TIME ZONE:\n%s", converted)
+	}
+	if !strings.Contains(converted, "expires_at TIMESTAMP WITH TIME ZONE NOT NULL") {
+		t.Fatalf("PostgreSQL migration should convert expires_at to TIMESTAMP WITH TIME ZONE:\n%s", converted)
+	}
+
+	recordQuery := "INSERT INTO schema_migrations (version, name) VALUES (?, ?)"
+	convertedRecordQuery := ConvertPlaceholders(recordQuery, DialectPostgreSQL)
+	expectedRecordQuery := "INSERT INTO schema_migrations (version, name) VALUES ($1, $2)"
+	if convertedRecordQuery != expectedRecordQuery {
+		t.Fatalf("PostgreSQL migration record query placeholder conversion failed.\nExpected: %s\nGot: %s",
+			expectedRecordQuery, convertedRecordQuery)
+	}
+}
+
 func TestConvertPlaceholders(t *testing.T) {
 	query := "SELECT * FROM users WHERE id = ? AND name = ? AND active = ?"
 
@@ -582,4 +736,97 @@ func TestConvertPlaceholders(t *testing.T) {
 	if pgResult != expected {
 		t.Errorf("PostgreSQL conversion failed.\nExpected: %s\nGot: %s", expected, pgResult)
 	}
+}
+
+func newTestSQLiteDB(t *testing.T) DB {
+	t.Helper()
+
+	tmpDir, err := os.MkdirTemp("", "ccbridge-db-test")
+	if err != nil {
+		t.Fatalf("Failed to create temp dir: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.RemoveAll(tmpDir)
+	})
+
+	dbPath := filepath.Join(tmpDir, "test.db")
+	db, err := New(Config{
+		Type: DialectSQLite,
+		URL:  dbPath,
+	})
+	if err != nil {
+		t.Fatalf("Failed to create database: %v", err)
+	}
+
+	return db
+}
+
+func assertTableExists(t *testing.T, db *sql.DB, table string) {
+	t.Helper()
+
+	var count int
+	err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&count)
+	if err != nil {
+		t.Fatalf("Failed to inspect table %s: %v", table, err)
+	}
+	if count != 1 {
+		t.Fatalf("Expected table %s to exist, got %d", table, count)
+	}
+}
+
+func assertColumnExists(t *testing.T, db *sql.DB, table, column string) {
+	t.Helper()
+
+	var count int
+	err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&count)
+	if err != nil {
+		t.Fatalf("Failed to inspect %s.%s: %v", table, column, err)
+	}
+	if count != 1 {
+		t.Fatalf("Expected column %s.%s to exist, got %d", table, column, count)
+	}
+}
+
+func assertMigrationRecorded(t *testing.T, db *sql.DB, version int) {
+	t.Helper()
+
+	var count int
+	err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, version).Scan(&count)
+	if err != nil {
+		t.Fatalf("Failed to inspect migration %d: %v", version, err)
+	}
+	if count != 1 {
+		t.Fatalf("Expected migration %d to be recorded, got %d", version, count)
+	}
+}
+
+func assertIndexExists(t *testing.T, db *sql.DB, index string) {
+	t.Helper()
+
+	var count int
+	err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, index).Scan(&count)
+	if err != nil {
+		t.Fatalf("Failed to inspect index %s: %v", index, err)
+	}
+	if count != 1 {
+		t.Fatalf("Expected index %s to exist, got %d", index, count)
+	}
+}
+
+func findMigration(t *testing.T, version int) Migration {
+	t.Helper()
+
+	migrations, err := loadMigrations()
+	if err != nil {
+		t.Fatalf("Failed to load migrations: %v", err)
+	}
+
+	for _, migration := range migrations {
+		if migration.Version == version {
+			return migration
+		}
+	}
+
+	t.Fatalf("Expected migration %d to exist", version)
+	return Migration{}
 }
