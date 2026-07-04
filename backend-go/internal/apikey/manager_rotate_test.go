@@ -34,6 +34,7 @@ func TestManagerRotateReplacesSecretOnSameRecordAndInvalidatesOldKey(t *testing.
 		Description:         "used by client",
 		IsAdmin:             true,
 		RateLimitRPM:        42,
+		OwnerUserID:         "admin-1",
 		AllowedEndpoints:    []string{"messages", "responses"},
 		AllowedChannelsMsg:  []string{"msg-primary"},
 		AllowedChannelsResp: []string{"resp-primary"},
@@ -63,6 +64,9 @@ func TestManagerRotateReplacesSecretOnSameRecordAndInvalidatesOldKey(t *testing.
 	}
 	if rotated.Name != created.Name || rotated.Description != created.Description || !rotated.IsAdmin || rotated.RateLimitRPM != created.RateLimitRPM {
 		t.Fatalf("expected metadata to be preserved, got %#v", rotated.APIKey)
+	}
+	if rotated.OwnerUserID != created.OwnerUserID {
+		t.Fatalf("expected owner to be preserved, got %q", rotated.OwnerUserID)
 	}
 
 	if validatedOld := manager.Validate(oldKey); validatedOld != nil {

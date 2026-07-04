@@ -13,16 +13,18 @@ const (
 
 // APIKey represents an API key record
 type APIKey struct {
-	ID           int64      `json:"id"`
-	Name         string     `json:"name"`
-	KeyPrefix    string     `json:"keyPrefix"`   // First 8 chars for display "sk-abc1..."
-	Description  string     `json:"description"` // Optional description
-	Status       string     `json:"status"`      // active, disabled, revoked
-	IsAdmin      bool       `json:"isAdmin"`
-	RateLimitRPM int        `json:"rateLimitRpm"` // Requests per minute (0 = use global)
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
-	LastUsedAt   *time.Time `json:"lastUsedAt,omitempty"`
+	ID            int64      `json:"id"`
+	Name          string     `json:"name"`
+	KeyPrefix     string     `json:"keyPrefix"`   // First 8 chars for display "sk-abc1..."
+	Description   string     `json:"description"` // Optional description
+	Status        string     `json:"status"`      // active, disabled, revoked
+	IsAdmin       bool       `json:"isAdmin"`
+	RateLimitRPM  int        `json:"rateLimitRpm"` // Requests per minute (0 = use global)
+	OwnerUserID   string     `json:"ownerUserId,omitempty"`
+	OwnerUsername string     `json:"ownerUsername,omitempty"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	LastUsedAt    *time.Time `json:"lastUsedAt,omitempty"`
 
 	// Permission fields (nil/empty = unrestricted)
 	AllowedEndpoints      []string `json:"allowedEndpoints,omitempty"`      // ["messages"], ["responses"], ["gemini"], ["chat"], ["messages_current_channel"], or any combination
@@ -39,6 +41,7 @@ type CreateAPIKeyRequest struct {
 	Description  string `json:"description"`
 	IsAdmin      bool   `json:"isAdmin"`
 	RateLimitRPM int    `json:"rateLimitRpm"`
+	OwnerUserID  string `json:"ownerUserId,omitempty"`
 
 	// Permission fields (nil/empty = unrestricted)
 	AllowedEndpoints      []string `json:"allowedEndpoints,omitempty"` // Supports "messages_current_channel" for GET /api/messages/channels/current
@@ -61,6 +64,8 @@ type UpdateAPIKeyRequest struct {
 	Name         *string `json:"name"`
 	Description  *string `json:"description"`
 	RateLimitRPM *int    `json:"rateLimitRpm"`
+	IsAdmin      *bool   `json:"isAdmin"`
+	OwnerUserID  *string `json:"ownerUserId,omitempty"`
 
 	// Permission fields (nil = no change, empty slice = clear/unrestrict)
 	AllowedEndpoints      *[]string `json:"allowedEndpoints,omitempty"`
@@ -80,9 +85,12 @@ type APIKeyListResponse struct {
 
 // APIKeyFilter represents filter options for querying API keys
 type APIKeyFilter struct {
-	Status string `json:"status,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
-	Offset int    `json:"offset,omitempty"`
+	Status       string `json:"status,omitempty"`
+	OwnerUserID  string `json:"ownerUserId,omitempty"`
+	ViewerUserID string `json:"viewerUserId,omitempty"`
+	ViewerRole   string `json:"viewerRole,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	Offset       int    `json:"offset,omitempty"`
 }
 
 // ValidatedKey represents a validated API key with its metadata
@@ -92,6 +100,7 @@ type ValidatedKey struct {
 	Name         string
 	IsAdmin      bool
 	RateLimitRPM int
+	OwnerUserID  string
 
 	// Permission fields
 	AllowedEndpoints      []string

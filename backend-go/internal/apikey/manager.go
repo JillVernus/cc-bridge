@@ -27,13 +27,17 @@ const (
 // Returns empty string if index is invalid or channel not found.
 type ChannelIDResolver func(endpointType string, index int) string
 
+// OwnerStatusResolver resolves a portal user owner for API key validation.
+type OwnerStatusResolver func(ownerUserID string) (active bool, role string, err error)
+
 // Manager manages API key storage and validation using SQLite
 type Manager struct {
-	db                *sql.DB
-	mu                sync.RWMutex
-	cache             map[string]*ValidatedKey // key_hash -> ValidatedKey
-	dialect           database.Dialect
-	channelIDResolver ChannelIDResolver // optional resolver for migrating int indices to string IDs
+	db                  *sql.DB
+	mu                  sync.RWMutex
+	cache               map[string]*ValidatedKey // key_hash -> ValidatedKey
+	dialect             database.Dialect
+	channelIDResolver   ChannelIDResolver   // optional resolver for migrating int indices to string IDs
+	ownerStatusResolver OwnerStatusResolver // optional resolver for enforcing owner status/role
 }
 
 // NewManager creates a new API key manager with SQLite storage
@@ -69,6 +73,7 @@ func (m *Manager) initSchema() error {
 		status TEXT NOT NULL DEFAULT 'active',
 		is_admin BOOLEAN NOT NULL DEFAULT 0,
 		rate_limit_rpm INTEGER NOT NULL DEFAULT 0,
+		owner_user_id TEXT,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		last_used_at DATETIME
@@ -108,7 +113,22 @@ func (m *Manager) initSchema() error {
 		}
 	}
 
+	_, err = m.db.Exec(`ALTER TABLE api_keys ADD COLUMN owner_user_id TEXT`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return fmt.Errorf("owner_user_id column migration failed: %w", err)
+	}
+	if _, err := m.db.Exec(`CREATE INDEX IF NOT EXISTS idx_api_keys_owner_user_id ON api_keys(owner_user_id)`); err != nil {
+		return fmt.Errorf("owner_user_id index migration failed: %w", err)
+	}
+
 	return nil
+}
+
+// SetOwnerStatusResolver configures optional owner status and role validation.
+func (m *Manager) SetOwnerStatusResolver(resolver OwnerStatusResolver) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ownerStatusResolver = resolver
 }
 
 // convertQuery converts ? placeholders to $1, $2, etc. for PostgreSQL
@@ -125,7 +145,7 @@ func (m *Manager) refreshCache() error {
 	defer m.mu.Unlock()
 
 	query := `
-		SELECT id, name, key_hash, is_admin, rate_limit_rpm,
+		SELECT id, name, key_hash, is_admin, rate_limit_rpm, owner_user_id,
 			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models
 		FROM api_keys
 		WHERE status = ?
@@ -142,10 +162,11 @@ func (m *Manager) refreshCache() error {
 		var name, keyHash string
 		var isAdmin bool
 		var rateLimitRPM int
+		var ownerUserID sql.NullString
 		var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels sql.NullString
 
 		if err := rows.Scan(&id, &name, &keyHash, &isAdmin, &rateLimitRPM,
-			&allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels); err != nil {
+			&ownerUserID, &allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels); err != nil {
 			return err
 		}
 		newCache[keyHash] = &ValidatedKey{
@@ -153,6 +174,7 @@ func (m *Manager) refreshCache() error {
 			Name:                  name,
 			IsAdmin:               isAdmin,
 			RateLimitRPM:          rateLimitRPM,
+			OwnerUserID:           nullStringValue(ownerUserID),
 			AllowedEndpoints:      unmarshalStringSlice(allowedEndpoints),
 			AllowedChannelsMsg:    m.unmarshalChannelIDs(allowedChannelsMsg, "messages"),
 			AllowedChannelsResp:   m.unmarshalChannelIDs(allowedChannelsResp, "responses"),
@@ -195,6 +217,11 @@ func getKeyPrefix(key string) string {
 
 // Create creates a new API key
 func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error) {
+	ownerUserID := strings.TrimSpace(req.OwnerUserID)
+	if err := m.validateOwnerForAdminKey(ownerUserID, req.IsAdmin); err != nil {
+		return nil, err
+	}
+
 	key, err := generateKey()
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate key: %w", err)
@@ -217,24 +244,24 @@ func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error
 	if m.dialect == database.DialectPostgreSQL {
 		// PostgreSQL doesn't support LastInsertId(), use RETURNING instead
 		query := `
-			INSERT INTO api_keys (name, key_hash, key_prefix, description, status, is_admin, rate_limit_rpm,
+			INSERT INTO api_keys (name, key_hash, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
 				allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
 				created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 			RETURNING id
 		`
-		err = m.db.QueryRow(query, req.Name, keyHash, keyPrefixStr, req.Description, StatusActive, req.IsAdmin, req.RateLimitRPM,
+		err = m.db.QueryRow(query, req.Name, keyHash, keyPrefixStr, req.Description, StatusActive, req.IsAdmin, req.RateLimitRPM, nullStringFromValue(ownerUserID),
 			allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, now, now).Scan(&id)
 		if err != nil {
 			return nil, fmt.Errorf("failed to insert API key: %w", err)
 		}
 	} else {
 		result, err := m.db.Exec(`
-			INSERT INTO api_keys (name, key_hash, key_prefix, description, status, is_admin, rate_limit_rpm,
+			INSERT INTO api_keys (name, key_hash, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
 				allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
 				created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, req.Name, keyHash, keyPrefixStr, req.Description, StatusActive, req.IsAdmin, req.RateLimitRPM,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, req.Name, keyHash, keyPrefixStr, req.Description, StatusActive, req.IsAdmin, req.RateLimitRPM, nullStringFromValue(ownerUserID),
 			allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, now, now)
 		if err != nil {
 			return nil, fmt.Errorf("failed to insert API key: %w", err)
@@ -253,6 +280,7 @@ func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error
 		Name:                  req.Name,
 		IsAdmin:               req.IsAdmin,
 		RateLimitRPM:          req.RateLimitRPM,
+		OwnerUserID:           ownerUserID,
 		AllowedEndpoints:      req.AllowedEndpoints,
 		AllowedChannelsMsg:    req.AllowedChannelsMsg,
 		AllowedChannelsResp:   req.AllowedChannelsResp,
@@ -271,6 +299,7 @@ func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error
 			Status:                StatusActive,
 			IsAdmin:               req.IsAdmin,
 			RateLimitRPM:          req.RateLimitRPM,
+			OwnerUserID:           ownerUserID,
 			AllowedEndpoints:      req.AllowedEndpoints,
 			AllowedChannelsMsg:    req.AllowedChannelsMsg,
 			AllowedChannelsResp:   req.AllowedChannelsResp,
@@ -290,15 +319,16 @@ func (m *Manager) GetByID(id int64) (*APIKey, error) {
 	var createdAt, updatedAt string
 	var lastUsedAt sql.NullString
 	var description sql.NullString
+	var ownerUserID sql.NullString
 	var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels sql.NullString
 
 	err := m.db.QueryRow(m.convertQuery(`
-		SELECT id, name, key_prefix, description, status, is_admin, rate_limit_rpm,
+		SELECT id, name, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
 			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
 			   created_at, updated_at, last_used_at
 		FROM api_keys
 		WHERE id = ?
-	`), id).Scan(&key.ID, &key.Name, &key.KeyPrefix, &description, &key.Status, &key.IsAdmin, &key.RateLimitRPM,
+	`), id).Scan(&key.ID, &key.Name, &key.KeyPrefix, &description, &key.Status, &key.IsAdmin, &key.RateLimitRPM, &ownerUserID,
 		&allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels,
 		&createdAt, &updatedAt, &lastUsedAt)
 
@@ -312,6 +342,7 @@ func (m *Manager) GetByID(id int64) (*APIKey, error) {
 	if description.Valid {
 		key.Description = description.String
 	}
+	key.OwnerUserID = nullStringValue(ownerUserID)
 	key.CreatedAt = parseTimeString(createdAt)
 	key.UpdatedAt = parseTimeString(updatedAt)
 	if lastUsedAt.Valid {
@@ -330,6 +361,18 @@ func (m *Manager) GetByID(id int64) (*APIKey, error) {
 	return &key, nil
 }
 
+// GetByIDForOwner retrieves an API key by ID only if it belongs to ownerUserID.
+func (m *Manager) GetByIDForOwner(id int64, ownerUserID string) (*APIKey, error) {
+	key, err := m.GetByID(id)
+	if err != nil || key == nil {
+		return key, err
+	}
+	if key.OwnerUserID != ownerUserID {
+		return nil, nil
+	}
+	return key, nil
+}
+
 // List retrieves all API keys with optional filtering
 func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 	if filter == nil {
@@ -341,6 +384,9 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 	if filter.Limit > 1000 {
 		filter.Limit = 1000
 	}
+	if filter.ViewerUserID != "" && filter.ViewerRole != "admin" {
+		filter.OwnerUserID = filter.ViewerUserID
+	}
 
 	var conditions []string
 	var args []interface{}
@@ -348,6 +394,10 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 	if filter.Status != "" {
 		conditions = append(conditions, "status = ?")
 		args = append(args, filter.Status)
+	}
+	if filter.OwnerUserID != "" {
+		conditions = append(conditions, "owner_user_id = ?")
+		args = append(args, filter.OwnerUserID)
 	}
 
 	whereClause := ""
@@ -364,7 +414,7 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 
 	// Get records
 	query := m.convertQuery(fmt.Sprintf(`
-		SELECT id, name, key_prefix, description, status, is_admin, rate_limit_rpm,
+		SELECT id, name, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
 			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
 			   created_at, updated_at, last_used_at
 		FROM api_keys
@@ -387,9 +437,10 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 		var createdAt, updatedAt string
 		var lastUsedAt sql.NullString
 		var description sql.NullString
+		var ownerUserID sql.NullString
 		var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels sql.NullString
 
-		err := rows.Scan(&key.ID, &key.Name, &key.KeyPrefix, &description, &key.Status, &key.IsAdmin, &key.RateLimitRPM,
+		err := rows.Scan(&key.ID, &key.Name, &key.KeyPrefix, &description, &key.Status, &key.IsAdmin, &key.RateLimitRPM, &ownerUserID,
 			&allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels,
 			&createdAt, &updatedAt, &lastUsedAt)
 		if err != nil {
@@ -399,6 +450,7 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 		if description.Valid {
 			key.Description = description.String
 		}
+		key.OwnerUserID = nullStringValue(ownerUserID)
 		key.CreatedAt = parseTimeString(createdAt)
 		key.UpdatedAt = parseTimeString(updatedAt)
 		if lastUsedAt.Valid {
@@ -424,8 +476,38 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 	}, nil
 }
 
+// CountActiveOrDisabledByOwner counts keys that still consume a user's key quota.
+func (m *Manager) CountActiveOrDisabledByOwner(ownerUserID string) (int, error) {
+	var count int
+	err := m.db.QueryRow(m.convertQuery(`
+		SELECT COUNT(*)
+		FROM api_keys
+		WHERE owner_user_id = ? AND status IN (?, ?)
+	`), ownerUserID, StatusActive, StatusDisabled).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count owner API keys: %w", err)
+	}
+	return count, nil
+}
+
 // Update updates an API key's name, description, rate limit, and permissions
 func (m *Manager) Update(id int64, req *UpdateAPIKeyRequest) (*APIKey, error) {
+	if req.OwnerUserID != nil {
+		return nil, fmt.Errorf("API key owner cannot be changed")
+	}
+	if req.IsAdmin != nil && *req.IsAdmin {
+		current, err := m.GetByID(id)
+		if err != nil {
+			return nil, err
+		}
+		if current == nil {
+			return nil, fmt.Errorf("API key not found")
+		}
+		if err := m.validateOwnerForAdminKey(current.OwnerUserID, true); err != nil {
+			return nil, err
+		}
+	}
+
 	// Build update query dynamically
 	var updates []string
 	var args []interface{}
@@ -442,6 +524,10 @@ func (m *Manager) Update(id int64, req *UpdateAPIKeyRequest) (*APIKey, error) {
 	if req.RateLimitRPM != nil {
 		updates = append(updates, "rate_limit_rpm = ?")
 		args = append(args, *req.RateLimitRPM)
+	}
+	if req.IsAdmin != nil {
+		updates = append(updates, "is_admin = ?")
+		args = append(args, *req.IsAdmin)
 	}
 
 	// Handle permission fields
@@ -496,41 +582,16 @@ func (m *Manager) Update(id int64, req *UpdateAPIKeyRequest) (*APIKey, error) {
 	}
 
 	// Update cache if name, rate limit, or permissions changed
-	if req.Name != nil || req.RateLimitRPM != nil || permissionsChanged {
+	if req.Name != nil || req.RateLimitRPM != nil || req.IsAdmin != nil || permissionsChanged {
 		m.refreshCache()
 	}
 
 	return m.GetByID(id)
 }
 
-// Delete permanently deletes an API key
+// Delete revokes an API key while retaining its row for auditability.
 func (m *Manager) Delete(id int64) error {
-	// Get the key hash first to remove from cache
-	var keyHash string
-	err := m.db.QueryRow(m.convertQuery("SELECT key_hash FROM api_keys WHERE id = ?"), id).Scan(&keyHash)
-	if err == sql.ErrNoRows {
-		return fmt.Errorf("API key not found")
-	}
-	if err != nil {
-		return fmt.Errorf("failed to get API key: %w", err)
-	}
-
-	result, err := m.db.Exec(m.convertQuery("DELETE FROM api_keys WHERE id = ?"), id)
-	if err != nil {
-		return fmt.Errorf("failed to delete API key: %w", err)
-	}
-
-	rowsAffected, _ := result.RowsAffected()
-	if rowsAffected == 0 {
-		return fmt.Errorf("API key not found")
-	}
-
-	// Remove from cache
-	m.mu.Lock()
-	delete(m.cache, keyHash)
-	m.mu.Unlock()
-
-	return nil
+	return m.SetStatus(id, StatusRevoked)
 }
 
 // Rotate replaces the secret for an existing API key while preserving its record and metadata.
@@ -593,6 +654,7 @@ func (m *Manager) Rotate(id int64) (*CreateAPIKeyResponse, error) {
 			Name:                  rotated.Name,
 			IsAdmin:               rotated.IsAdmin,
 			RateLimitRPM:          rotated.RateLimitRPM,
+			OwnerUserID:           rotated.OwnerUserID,
 			AllowedEndpoints:      rotated.AllowedEndpoints,
 			AllowedChannelsMsg:    rotated.AllowedChannelsMsg,
 			AllowedChannelsResp:   rotated.AllowedChannelsResp,
@@ -694,6 +756,9 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 	m.mu.RLock()
 	if vk, ok := m.cache[keyHash]; ok {
 		m.mu.RUnlock()
+		if !m.ownerAllowsValidation(vk.OwnerUserID) {
+			return nil
+		}
 		// Update last_used_at asynchronously
 		go m.updateLastUsed(vk.ID)
 		return vk
@@ -705,17 +770,22 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 	var name, status string
 	var isAdmin bool
 	var rateLimitRPM int
+	var ownerUserID sql.NullString
 	var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels sql.NullString
 
 	err := m.db.QueryRow(m.convertQuery(`
-		SELECT id, name, status, is_admin, rate_limit_rpm,
+		SELECT id, name, status, is_admin, rate_limit_rpm, owner_user_id,
 			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models
 		FROM api_keys
 		WHERE key_hash = ?
 	`), keyHash).Scan(&id, &name, &status, &isAdmin, &rateLimitRPM,
-		&allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels)
+		&ownerUserID, &allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels)
 
 	if err != nil || status != StatusActive {
+		return nil
+	}
+	ownerID := nullStringValue(ownerUserID)
+	if !m.ownerAllowsValidation(ownerID) {
 		return nil
 	}
 
@@ -724,6 +794,7 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 		Name:                  name,
 		IsAdmin:               isAdmin,
 		RateLimitRPM:          rateLimitRPM,
+		OwnerUserID:           ownerID,
 		AllowedEndpoints:      unmarshalStringSlice(allowedEndpoints),
 		AllowedChannelsMsg:    m.unmarshalChannelIDs(allowedChannelsMsg, "messages"),
 		AllowedChannelsResp:   m.unmarshalChannelIDs(allowedChannelsResp, "responses"),
@@ -802,6 +873,58 @@ func marshalJSONNullable(v interface{}) sql.NullString {
 		return sql.NullString{}
 	}
 	return sql.NullString{String: string(data), Valid: true}
+}
+
+func nullStringFromValue(value string) sql.NullString {
+	if strings.TrimSpace(value) == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: strings.TrimSpace(value), Valid: true}
+}
+
+func nullStringValue(value sql.NullString) string {
+	if !value.Valid {
+		return ""
+	}
+	return value.String
+}
+
+func (m *Manager) ownerAllowsValidation(ownerUserID string) bool {
+	if strings.TrimSpace(ownerUserID) == "" {
+		return true
+	}
+	m.mu.RLock()
+	resolver := m.ownerStatusResolver
+	m.mu.RUnlock()
+	if resolver == nil {
+		return true
+	}
+	active, _, err := resolver(ownerUserID)
+	return err == nil && active
+}
+
+func (m *Manager) validateOwnerForAdminKey(ownerUserID string, isAdmin bool) error {
+	if !isAdmin || strings.TrimSpace(ownerUserID) == "" {
+		return nil
+	}
+	m.mu.RLock()
+	resolver := m.ownerStatusResolver
+	m.mu.RUnlock()
+	if resolver == nil {
+		return nil
+	}
+
+	active, role, err := resolver(ownerUserID)
+	if err != nil {
+		return fmt.Errorf("failed to resolve API key owner: %w", err)
+	}
+	if !active {
+		return fmt.Errorf("API key owner is disabled")
+	}
+	if role != "admin" {
+		return fmt.Errorf("admin API keys may only be owned by admin users")
+	}
+	return nil
 }
 
 // unmarshalStringSlice unmarshals a JSON string slice from database
