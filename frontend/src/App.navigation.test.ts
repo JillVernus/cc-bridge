@@ -118,6 +118,15 @@ describe('App navigation tabs', () => {
     expect(canLoadForwardProxyConfig(undefined)).toBe(false)
   })
 
+  test('passes the current role into log views that need role-aware controls', async () => {
+    const source = await readAppSource()
+
+    const logsTab = source.slice(source.indexOf('<template v-if="activeTab === \'logs\'">'), source.indexOf('<CodexPage'))
+    expect(logsTab).toContain(':current-user-role="currentUser?.role"')
+    expect(logsTab).toContain('<GlobalStatsChart')
+    expect(logsTab).toContain('<RequestLogTable')
+  })
+
   test('portal auth does not read or write raw proxy access keys in sessionStorage', async () => {
     const appSource = await readAppSource()
     const apiSource = await readApiSource()

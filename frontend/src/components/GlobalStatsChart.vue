@@ -12,7 +12,14 @@
     <div class="chart-header d-flex align-center justify-space-between mb-3 flex-wrap ga-2">
       <div class="d-flex align-center ga-2 flex-wrap">
         <!-- Endpoint filter -->
-        <v-btn-toggle v-model="selectedEndpoint" mandatory density="compact" variant="outlined" divided :disabled="isLoading">
+        <v-btn-toggle
+          v-model="selectedEndpoint"
+          mandatory
+          density="compact"
+          variant="outlined"
+          divided
+          :disabled="isLoading"
+        >
           <v-btn value="all" size="x-small">{{ t('chart.endpoint.all') }}</v-btn>
           <v-btn value="messages" size="x-small">
             <v-icon start size="16" icon="custom:claude" />
@@ -68,7 +75,7 @@
           <v-icon size="small" class="mr-1">mdi-timer-outline</v-icon>
           {{ t('chart.view.latency') }}
         </v-btn>
-        <v-btn value="cost" size="x-small">
+        <v-btn v-if="canViewProviderCost" value="cost" size="x-small">
           <v-icon size="small" class="mr-1">mdi-currency-usd</v-icon>
           {{ t('chart.view.cost') }}
         </v-btn>
@@ -83,7 +90,14 @@
       </div>
       <div class="summary-card">
         <div class="summary-label">{{ t('chart.summary.successRate') }}</div>
-        <div class="summary-value" :class="{ 'text-success': summary.avgSuccessRate >= 95, 'text-warning': summary.avgSuccessRate >= 80 && summary.avgSuccessRate < 95, 'text-error': summary.avgSuccessRate < 80 }">
+        <div
+          class="summary-value"
+          :class="{
+            'text-success': summary.avgSuccessRate >= 95,
+            'text-warning': summary.avgSuccessRate >= 80 && summary.avgSuccessRate < 95,
+            'text-error': summary.avgSuccessRate < 80
+          }"
+        >
           {{ summary.avgSuccessRate.toFixed(1) }}%
         </div>
       </div>
@@ -97,14 +111,16 @@
           <div class="summary-value">{{ formatDurationMs(summary.p95DurationMs) }}</div>
         </div>
       </template>
-      <template v-else-if="selectedView === 'cost'">
+      <template v-else-if="selectedView === 'cost' && canViewProviderCost">
         <div class="summary-card">
           <div class="summary-label">{{ t('chart.summary.totalCost') }}</div>
           <div class="summary-value">{{ formatCurrency(summary.totalCost) }}</div>
         </div>
         <div class="summary-card">
           <div class="summary-label">{{ t('chart.summary.avgCostPerRequest') }}</div>
-          <div class="summary-value">{{ formatCurrency(summary.totalRequests > 0 ? summary.totalCost / summary.totalRequests : 0) }}</div>
+          <div class="summary-value">
+            {{ formatCurrency(summary.totalRequests > 0 ? summary.totalCost / summary.totalRequests : 0) }}
+          </div>
         </div>
       </template>
       <template v-else>
@@ -133,20 +149,18 @@
     </div>
 
     <!-- Empty state -->
-    <div v-else-if="!hasData" class="d-flex flex-column justify-center align-center text-medium-emphasis" :style="{ height: chartHeight + 'px' }">
+    <div
+      v-else-if="!hasData"
+      class="d-flex flex-column justify-center align-center text-medium-emphasis"
+      :style="{ height: chartHeight + 'px' }"
+    >
       <v-icon size="40" color="grey-lighten-1">mdi-chart-timeline-variant</v-icon>
       <div class="text-caption mt-2">{{ t('chart.noData') }}</div>
     </div>
 
     <!-- Chart -->
     <div v-else class="chart-area" @mouseenter="pauseAutoRefresh" @mouseleave="resumeAutoRefresh">
-      <apexchart
-        ref="chartRef"
-        type="area"
-        :height="chartHeight"
-        :options="chartOptions"
-        :series="renderSeries"
-      />
+      <apexchart ref="chartRef" type="area" :height="chartHeight" :options="chartOptions" :series="renderSeries" />
     </div>
   </div>
 </template>
@@ -174,7 +188,10 @@ const props = defineProps<{
   // When false, disables the internal time-based auto refresh timer.
   // Useful when the logs SSE stream is active (avoid redundant polling).
   autoRefresh?: boolean
+  currentUserRole?: 'admin' | 'user'
 }>()
+
+const canViewProviderCost = computed(() => props.currentUserRole === 'admin')
 
 // LocalStorage keys for preferences
 const getStorageKey = (key: string) => `globalStats:${key}`
@@ -185,9 +202,14 @@ const loadSavedPreferences = () => {
   const savedView = localStorage.getItem(getStorageKey('viewMode')) as ViewMode | null
   const savedDuration = localStorage.getItem(getStorageKey('duration')) as Duration | null
 
+  const view = savedView && ['traffic', 'tokens', 'latency', 'cost'].includes(savedView) ? savedView : 'traffic'
+
   return {
-    endpoint: savedEndpoint && ['all', 'messages', 'responses', 'gemini', 'chat'].includes(savedEndpoint) ? savedEndpoint : 'all',
-    view: savedView && ['traffic', 'tokens', 'latency', 'cost'].includes(savedView) ? savedView : 'traffic',
+    endpoint:
+      savedEndpoint && ['all', 'messages', 'responses', 'gemini', 'chat'].includes(savedEndpoint)
+        ? savedEndpoint
+        : 'all',
+    view: view !== 'cost' || canViewProviderCost.value ? view : 'traffic',
     duration: savedDuration && ['1h', '6h', '24h', 'today', 'period'].includes(savedDuration) ? savedDuration : '6h'
   }
 }
@@ -211,7 +233,7 @@ const durationTouched = ref(false)
 const selectedEndpoint = ref<EndpointFilter>(savedPrefs.endpoint)
 const selectedView = ref<ViewMode>(savedPrefs.view)
 const selectedDuration = ref<Duration>(
-  hasExternalRange.value ? 'period' : (savedPrefs.duration === 'period' ? '6h' : savedPrefs.duration)
+  hasExternalRange.value ? 'period' : savedPrefs.duration === 'period' ? '6h' : savedPrefs.duration
 )
 const isLoading = ref(false)
 const isRefreshing = ref(false)
@@ -268,13 +290,13 @@ const chartHeight = 260
 
 // Summary data
 const summary = computed(() => {
-  if (selectedView.value === 'cost') return providerHistoryData.value?.summary || null
+  if (selectedView.value === 'cost' && canViewProviderCost.value) return providerHistoryData.value?.summary || null
   return historyData.value?.summary || null
 })
 
 // Check if has data
 const hasData = computed(() => {
-  if (selectedView.value === 'cost') {
+  if (selectedView.value === 'cost' && canViewProviderCost.value) {
     if (!providerHistoryData.value?.providers?.length) return false
     return true
   }
@@ -285,10 +307,23 @@ const hasData = computed(() => {
 
 // Chart colors
 const chartColors = {
-  traffic: ['#3b82f6', '#10b981'],  // Blue for requests, Green for success
-  tokens: ['#8b5cf6', '#f97316', '#22c55e', '#eab308'],  // Purple input, Orange output, Green cache create, Yellow cache hit
-  latency: ['#06b6d4', '#ef4444'],  // Cyan p50, Red p95
-  cost: ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6', '#a855f7', '#64748b']
+  traffic: ['#3b82f6', '#10b981'], // Blue for requests, Green for success
+  tokens: ['#8b5cf6', '#f97316', '#22c55e', '#eab308'], // Purple input, Orange output, Green cache create, Yellow cache hit
+  latency: ['#06b6d4', '#ef4444'], // Cyan p50, Red p95
+  cost: [
+    '#3b82f6',
+    '#10b981',
+    '#f59e0b',
+    '#8b5cf6',
+    '#ef4444',
+    '#06b6d4',
+    '#ec4899',
+    '#84cc16',
+    '#f97316',
+    '#14b8a6',
+    '#a855f7',
+    '#64748b'
+  ]
 }
 
 // Format number for display
@@ -320,10 +355,15 @@ const chartOptions = computed(() => {
   const yaxis: Record<string, any> = {
     labels: {
       formatter: (val: number) =>
-        mode === 'traffic' ? Math.round(val).toString() :
-          mode === 'latency' ? (val <= 0 ? '0ms' : formatDurationMs(val)) :
-            mode === 'cost' ? formatCurrency(val) :
-              formatNumber(val),
+        mode === 'traffic'
+          ? Math.round(val).toString()
+          : mode === 'latency'
+            ? val <= 0
+              ? '0ms'
+              : formatDurationMs(val)
+            : mode === 'cost'
+              ? formatCurrency(val)
+              : formatNumber(val),
       style: { fontSize: '11px' }
     },
     min: 0
@@ -331,7 +371,7 @@ const chartOptions = computed(() => {
 
   // ApexCharts can throw "parser Error" when the y-range collapses (e.g. all-zero series).
   // Keep a tiny positive range for cost view to avoid NaN path calculations.
-  if (mode === 'cost') {
+  if (mode === 'cost' && canViewProviderCost.value) {
     yaxis.max = (max: number) => (max <= 0 ? 1 : max)
     yaxis.forceNiceScale = true
   }
@@ -416,7 +456,7 @@ const chartOptions = computed(() => {
 const chartSeries = computed(() => {
   const mode = selectedView.value
 
-  if (mode === 'cost') {
+  if (mode === 'cost' && canViewProviderCost.value) {
     const providers = providerHistoryData.value?.providers
     if (!providers) return []
     return providers.map(p => ({
@@ -438,6 +478,7 @@ const chartSeries = computed(() => {
     }))
   }
 
+  if (mode === 'cost') return []
   if (!historyData.value?.dataPoints) return []
   const dataPoints = historyData.value.dataPoints
 
@@ -522,13 +563,13 @@ const normalizeSeries = (series: any[]) =>
       ...s,
       data: Array.isArray(s.data)
         ? s.data
-          .map((p: any) => {
-            const x = toFiniteNumber(p?.x)
-            const y = toFiniteNumber(p?.y)
-            if (x === null || y === null) return null
-            return { x, y }
-          })
-          .filter(Boolean)
+            .map((p: any) => {
+              const x = toFiniteNumber(p?.x)
+              const y = toFiniteNumber(p?.y)
+              if (x === null || y === null) return null
+              return { x, y }
+            })
+            .filter(Boolean)
         : []
     }))
     .filter(s => Array.isArray(s.data) && s.data.length > 0)
@@ -587,7 +628,7 @@ const refreshData = async (isAutoRefresh = false) => {
               ? '/v1/chat/completions'
               : undefined
 
-    if (selectedView.value === 'cost') {
+    if (selectedView.value === 'cost' && canViewProviderCost.value) {
       const newData = await api.getProviderStatsHistory(selectedDuration.value, endpoint, props.from, props.to)
       providerHistoryData.value = newData
       await applySeriesToChart(chartSeries.value, false)
@@ -618,7 +659,7 @@ const refreshData = async (isAutoRefresh = false) => {
 }
 
 // Watchers
-watch(hasExternalRange, (hasRange) => {
+watch(hasExternalRange, hasRange => {
   if (hasRange) {
     if (!durationTouched.value && selectedDuration.value !== 'period') {
       selectedDuration.value = 'period'
@@ -628,24 +669,38 @@ watch(hasExternalRange, (hasRange) => {
   }
 })
 
-watch(() => [props.from, props.to], () => {
-  refreshData()
-})
+watch(
+  () => [props.from, props.to],
+  () => {
+    refreshData()
+  }
+)
 
-watch(selectedEndpoint, (newVal) => {
+watch(selectedEndpoint, newVal => {
   savePreference('endpoint', newVal)
   refreshData()
 })
 
-watch(selectedDuration, (newVal) => {
+watch(selectedDuration, newVal => {
   savePreference('duration', newVal)
   refreshData()
 })
 
 watch(selectedView, (newVal, oldVal) => {
+  if (!canViewProviderCost.value && newVal === 'cost') {
+    selectedView.value = 'traffic'
+    return
+  }
+
   savePreference('viewMode', newVal)
   if (newVal === 'cost' || oldVal === 'cost') {
     refreshData()
+  }
+})
+
+watch(canViewProviderCost, canView => {
+  if (!canView && selectedView.value === 'cost') {
+    selectedView.value = 'traffic'
   }
 })
 
@@ -665,13 +720,16 @@ onUnmounted(() => {
 })
 
 // Allow parent to toggle auto refresh dynamically (e.g. based on SSE state).
-watch(() => props.autoRefresh, (enabled) => {
-  if (enabled === false) {
-    stopAutoRefresh()
-    return
+watch(
+  () => props.autoRefresh,
+  enabled => {
+    if (enabled === false) {
+      stopAutoRefresh()
+      return
+    }
+    startAutoRefresh()
   }
-  startAutoRefresh()
-})
+)
 
 const handleVisibilityChange = () => {
   if (document.visibilityState === 'hidden') {

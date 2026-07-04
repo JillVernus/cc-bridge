@@ -221,6 +221,7 @@
               :from="logsDateRange?.from"
               :to="logsDateRange?.to"
               :auto-refresh="logsPollingEnabled"
+              :current-user-role="currentUser?.role"
             />
             <div class="chart-collapse-btn">
               <v-btn

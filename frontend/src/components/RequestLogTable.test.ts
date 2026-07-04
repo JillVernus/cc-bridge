@@ -78,6 +78,23 @@ describe('RequestLogTable log admin controls', () => {
   })
 })
 
+describe('RequestLogTable user log scope', () => {
+  test('defaults regular users away from channel summary and hides channel-only controls', async () => {
+    const source = await readRequestLogTableSource()
+
+    expect(source).toContain(
+      "const summaryGroupBy = ref<SummaryGroupBy>(canManageLogAdminSettings.value ? 'provider' : 'apiKey')"
+    )
+    expect(source).toContain("if (!canManageLogAdminSettings.value && summaryGroupBy.value === 'provider')")
+    expect(source).toContain('summaryGroupByOptions.value.some(option => option.value === summaryGroupBy.value)')
+    expect(source).toContain('<v-tooltip v-if="canManageLogAdminSettings" :text="t(\'requestLog.groupByProvider\')"')
+    expect(source).toContain(".filter(h => canManageLogAdminSettings.value || h.key !== 'providerName')")
+    expect(source).toContain("column.key === 'providerName' && canManageLogAdminSettings")
+    expect(source).toContain('filter.channel = selectedChannelFilter.value')
+    expect(source).toContain('if (!canManageLogAdminSettings.value) return')
+  })
+})
+
 describe('RequestLogTable summary Avg TPS', () => {
   test('renders Avg TPS as a sortable summary column', async () => {
     const source = await readRequestLogTableSource()

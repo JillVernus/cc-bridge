@@ -6,7 +6,7 @@
           <!-- Group by selector header -->
           <div class="summary-header d-flex align-center px-2 py-1">
             <v-btn-toggle v-model="summaryGroupBy" mandatory density="compact" class="group-by-toggle">
-              <v-tooltip :text="t('requestLog.groupByProvider')" location="top">
+              <v-tooltip v-if="canManageLogAdminSettings" :text="t('requestLog.groupByProvider')" location="top">
                 <template v-slot:activator="{ props }">
                   <v-btn v-bind="props" value="provider" size="x-small">
                     <v-icon size="18">mdi-cloud-outline</v-icon>
@@ -963,7 +963,7 @@
           v-for="item in logs"
           :key="item.id"
           role="article"
-          :aria-label="`Request log: ${item.status} status, ${getLogDisplayModel(item) || item.model} model, ${item.channelName} channel`"
+          :aria-label="getLogCardAriaLabel(item)"
           variant="outlined"
           class="mobile-log-card mb-3"
           :class="{
@@ -998,7 +998,7 @@
                 <v-icon size="16" class="mr-1">mdi-head-snowflake-outline</v-icon>
                 {{ getLogDisplayModel(item) || t('requestLog.unknown') }}
               </div>
-              <div class="text-caption text-grey">
+              <div v-if="canManageLogAdminSettings" class="text-caption text-grey">
                 <v-icon size="14" class="mr-1">mdi-cloud-outline</v-icon>
                 {{ item.channelName || t('requestLog.unknown') }}
               </div>
@@ -1100,7 +1100,7 @@
                   { 'channel-header-filter': column.key === 'providerName' }
                 ]"
               >
-                <template v-if="column.key === 'providerName'">
+                <template v-if="column.key === 'providerName' && canManageLogAdminSettings">
                   <span :class="getHeaderColorClass(column.key ?? '')">{{ column.title }}</span>
                   <v-tooltip :text="t('requestLog.filterByChannel')" location="top">
                     <template v-slot:activator="{ props: tooltipProps }">
@@ -1927,14 +1927,33 @@ const channelFilterOptions = computed(() => {
 
 // Summary table group by state
 type SummaryGroupBy = 'model' | 'provider' | 'client' | 'session' | 'apiKey'
-const summaryGroupBy = ref<SummaryGroupBy>('provider')
-const summaryGroupByOptions = computed(() => [
-  { label: t('requestLog.groupByModel'), value: 'model' },
-  { label: t('requestLog.groupByProvider'), value: 'provider' },
-  { label: t('requestLog.groupByClient'), value: 'client' },
-  { label: t('requestLog.groupBySession'), value: 'session' },
-  { label: t('requestLog.groupByApiKey'), value: 'apiKey' }
-])
+const summaryGroupBy = ref<SummaryGroupBy>(canManageLogAdminSettings.value ? 'provider' : 'apiKey')
+const summaryGroupByOptions = computed(() => {
+  const options: { label: string; value: SummaryGroupBy }[] = [
+    { label: t('requestLog.groupByModel'), value: 'model' },
+    { label: t('requestLog.groupByProvider'), value: 'provider' },
+    { label: t('requestLog.groupByClient'), value: 'client' },
+    { label: t('requestLog.groupBySession'), value: 'session' },
+    { label: t('requestLog.groupByApiKey'), value: 'apiKey' }
+  ]
+  return canManageLogAdminSettings.value ? options : options.filter(option => option.value !== 'provider')
+})
+
+watch([canManageLogAdminSettings, summaryGroupByOptions], () => {
+  if (!canManageLogAdminSettings.value && summaryGroupBy.value === 'provider') {
+    summaryGroupBy.value = 'apiKey'
+    selectedChannelFilter.value = null
+    return
+  }
+
+  if (!summaryGroupByOptions.value.some(option => option.value === summaryGroupBy.value)) {
+    summaryGroupBy.value = summaryGroupByOptions.value[0]?.value ?? 'apiKey'
+  }
+
+  if (!canManageLogAdminSettings.value) {
+    selectedChannelFilter.value = null
+  }
+})
 const summaryColumnLabels = computed(() => ({
   avgTps: t('requestLog.tps')
 }))
@@ -3641,6 +3660,7 @@ const allHeaders = [
 const headers = computed(() =>
   allHeaders
     .filter(h => columnVisibility.value[h.key])
+    .filter(h => canManageLogAdminSettings.value || h.key !== 'providerName')
     .filter(h => !isSecondaryHidden(h.key))
     .map(h => ({
       ...h,
@@ -3814,7 +3834,7 @@ const refreshLogs = async () => {
       to
     }
 
-    if (props.currentUserRole !== 'user' && selectedChannelFilter.value) {
+    if (canManageLogAdminSettings.value && selectedChannelFilter.value) {
       filter.channel = selectedChannelFilter.value
     }
 
@@ -3862,6 +3882,8 @@ watch(
 
 // Channel filter change handler
 const onChannelFilterChange = () => {
+  if (!canManageLogAdminSettings.value) return
+
   channelFilterMenuOpen.value = false
   offset.value = 0
   refreshLogs()
@@ -4270,6 +4292,12 @@ const getRowProps = ({ item }: { item: RequestLog }) => {
     class: animationClass ? `${animationClass} clickable-row` : 'clickable-row',
     onClick: () => openDebugModal(item)
   }
+}
+
+const getLogCardAriaLabel = (item: RequestLog) => {
+  const base = `Request log: ${item.status} status, ${getLogDisplayModel(item) || item.model} model`
+  if (!canManageLogAdminSettings.value) return base
+  return `${base}, ${item.channelName} channel`
 }
 
 const openDebugModal = (item: RequestLog) => {
