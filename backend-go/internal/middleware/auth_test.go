@@ -173,6 +173,41 @@ func setupWebSessionAuthRouter(t *testing.T) testWebSessionAuthRouter {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 
+	adminGroup := r.Group("/api")
+	adminGroup.Use(WebSessionMiddleware(authSvc), RequireAdminWebAuth(authSvc), RequireCSRF(authSvc))
+	for _, route := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/channels"},
+		{http.MethodGet, "/responses/channels"},
+		{http.MethodGet, "/gemini/channels"},
+		{http.MethodGet, "/chat/channels"},
+		{http.MethodGet, "/pricing"},
+		{http.MethodGet, "/model-aliases"},
+		{http.MethodGet, "/ratelimit"},
+		{http.MethodGet, "/health/details"},
+		{http.MethodGet, "/config/debug-log"},
+		{http.MethodDelete, "/logs/debug"},
+		{http.MethodGet, "/config/responses-websocket"},
+		{http.MethodGet, "/config/user-agent"},
+		{http.MethodGet, "/config/outbound-header-policy"},
+		{http.MethodGet, "/config/failover"},
+		{http.MethodPost, "/config/backup"},
+		{http.MethodGet, "/config/backups"},
+		{http.MethodPost, "/config/restore/snapshot.json"},
+		{http.MethodGet, "/forward-proxy/config"},
+		{http.MethodGet, "/forward-proxy/discovery"},
+		{http.MethodGet, "/aliases"},
+		{http.MethodGet, "/channels/usage"},
+		{http.MethodPost, "/logs/cleanup"},
+	} {
+		route := route
+		adminGroup.Handle(route.method, route.path, func(c *gin.Context) {
+			c.JSON(http.StatusOK, gin.H{"ok": true})
+		})
+	}
+
 	apiKeyOnly := WebAuthMiddlewareWithAPIKey(envCfg, nil, apiKeyManager)
 	r.POST("/api/logs/hooks/anthropic", apiKeyOnly, func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -403,6 +438,51 @@ func TestWebSessionMiddleware_RouteBoundaries(t *testing.T) {
 
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+	})
+
+	t.Run("route matrix protects admin-only portal families", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			method string
+			path   string
+		}{
+			{name: "channels", method: http.MethodGet, path: "/api/channels"},
+			{name: "responses channels", method: http.MethodGet, path: "/api/responses/channels"},
+			{name: "gemini channels", method: http.MethodGet, path: "/api/gemini/channels"},
+			{name: "chat channels", method: http.MethodGet, path: "/api/chat/channels"},
+			{name: "pricing", method: http.MethodGet, path: "/api/pricing"},
+			{name: "model aliases", method: http.MethodGet, path: "/api/model-aliases"},
+			{name: "rate limit config", method: http.MethodGet, path: "/api/ratelimit"},
+			{name: "health details", method: http.MethodGet, path: "/api/health/details"},
+			{name: "debug log config", method: http.MethodGet, path: "/api/config/debug-log"},
+			{name: "debug log maintenance", method: http.MethodDelete, path: "/api/logs/debug"},
+			{name: "responses websocket config", method: http.MethodGet, path: "/api/config/responses-websocket"},
+			{name: "user agent config", method: http.MethodGet, path: "/api/config/user-agent"},
+			{name: "outbound header config", method: http.MethodGet, path: "/api/config/outbound-header-policy"},
+			{name: "failover config", method: http.MethodGet, path: "/api/config/failover"},
+			{name: "backup create", method: http.MethodPost, path: "/api/config/backup"},
+			{name: "backup list", method: http.MethodGet, path: "/api/config/backups"},
+			{name: "backup restore", method: http.MethodPost, path: "/api/config/restore/snapshot.json"},
+			{name: "forward proxy config", method: http.MethodGet, path: "/api/forward-proxy/config"},
+			{name: "forward proxy discovery", method: http.MethodGet, path: "/api/forward-proxy/discovery"},
+			{name: "user aliases", method: http.MethodGet, path: "/api/aliases"},
+			{name: "usage quota", method: http.MethodGet, path: "/api/channels/usage"},
+			{name: "log maintenance", method: http.MethodPost, path: "/api/logs/cleanup"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				userResp := performRequest(fixture.router, tc.method, tc.path, nil, fixture.userSession)
+				if userResp.Code != http.StatusForbidden {
+					t.Fatalf("user status = %d, want %d", userResp.Code, http.StatusForbidden)
+				}
+
+				adminResp := performRequest(fixture.router, tc.method, tc.path, map[string]string{
+					"X-CSRF-Token": fixture.adminCSRFToken,
+				}, fixture.adminSession)
+				if adminResp.Code != http.StatusOK {
+					t.Fatalf("admin status = %d, want %d; body=%s", adminResp.Code, http.StatusOK, adminResp.Body.String())
+				}
+			})
 		}
 	})
 

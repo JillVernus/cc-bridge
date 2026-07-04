@@ -27,7 +27,7 @@ Copy the example environment file and set a strong access key:
 cp backend-go/.env.example backend-go/.env
 ```
 
-`PROXY_ACCESS_KEY` protects the admin UI and proxy endpoints. Do not use the default key outside local development.
+`PROXY_ACCESS_KEY` protects proxy endpoints and API-key-only integrations. The Web UI uses portal username/password auth, bootstrapped with `CC_BRIDGE_ADMIN_USERNAME` and `CC_BRIDGE_ADMIN_PASSWORD`.
 
 ## Frontend
 

@@ -17,11 +17,13 @@ docker run -d \
   --name cc-bridge \
   -p 3000:3000 \
   -e PROXY_ACCESS_KEY=your-secret-key \
+  -e CC_BRIDGE_ADMIN_USERNAME=admin \
+  -e CC_BRIDGE_ADMIN_PASSWORD=change-this-password \
   -v $(pwd)/.config:/app/.config \
   ghcr.io/jillvernus/cc-bridge:latest
 ```
 
-Then visit http://localhost:3000 and enter your key.
+Then visit http://localhost:3000 and sign in with the portal admin account.
 
 ## Features
 
@@ -30,13 +32,6 @@ Then visit http://localhost:3000 and enter your key.
 - **Quad API**: Claude Messages (`/v1/messages`) + Codex Responses (`/v1/responses`) + Gemini (`/v1/gemini`) + OpenAI Chat (`/v1/chat/completions`)
 - **Protocol Conversion**: Auto-convert between Claude/OpenAI/Gemini formats
 - **Multi-Provider**: OpenAI, Claude, Gemini, and compatible APIs
-- **Smart Scheduling**: Priority routing, health checks, auto circuit-breaker
-- **Load Balancing**: Round-robin, random, failover strategies
-- **Hot Reload**: Config changes apply without restart
-- **All-in-One**: Backend + Frontend in single container (replaces Nginx)
-- **Dual API**: Claude Messages API (`/v1/messages`) + Codex Responses API (`/v1/responses`)
-- **Protocol Conversion**: Auto-convert between Claude/OpenAI formats
-- **Multi-Provider**: OpenAI, Claude, and compatible APIs
 - **Smart Scheduling**: Priority routing, health checks, auto circuit-breaker
 - **Load Balancing**: Round-robin, random, failover strategies
 - **Hot Reload**: Config changes apply without restart
@@ -50,8 +45,11 @@ Then visit http://localhost:3000 and enter your key.
 
 ```
 User → Backend:3000 →
-     ├─ /               → Web UI (requires key)
-     ├─ /api/*          → Admin API (requires key)
+     ├─ /               → Web UI (requires portal login)
+     ├─ /api/auth/*     → Portal login/session APIs
+     ├─ /api/*          → Portal APIs (requires portal session, except integration endpoints)
+     ├─ /api/messages/channels/current → Current channel lookup (requires key)
+     ├─ /api/logs/hooks/anthropic → Anthropic log hook (requires key)
      ├─ /v1/messages    → Claude Messages API (requires key)
      ├─ /v1/responses   → Codex Responses API (requires key)
      ├─ /v1/gemini/*    → Gemini API (requires key)
@@ -76,7 +74,7 @@ docker pull ghcr.io/jillvernus/cc-bridge:v1.0.1
 ```bash
 git clone https://github.com/JillVernus/cc-bridge
 cd cc-bridge
-# Edit PROXY_ACCESS_KEY in docker-compose.yml
+# Edit PROXY_ACCESS_KEY and CC_BRIDGE_ADMIN_* in docker-compose.yml
 docker-compose up -d
 ```
 
@@ -85,7 +83,7 @@ docker-compose up -d
 ## Configuration
 
 ### Web UI (Recommended)
-Visit http://localhost:3000 → Enter key → Visual management
+Visit http://localhost:3000 and sign in with the portal admin username/password.
 
 ### Environment Variables
 See [ENVIRONMENT.md](ENVIRONMENT.md) for all options.
@@ -93,9 +91,22 @@ See [ENVIRONMENT.md](ENVIRONMENT.md) for all options.
 Key variables:
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `PROXY_ACCESS_KEY` | Access key for all endpoints | (required) |
+| `PROXY_ACCESS_KEY` | Access key for proxy and integration endpoints | (required) |
+| `CC_BRIDGE_ADMIN_USERNAME` | Initial web portal admin username | (required on first startup) |
+| `CC_BRIDGE_ADMIN_PASSWORD` | Initial web portal admin password | (required on first startup) |
+| `CC_BRIDGE_ADMIN_RESET` | Reset bootstrap admin password from env on startup | `false` |
 | `ENABLE_WEB_UI` | Enable Web UI | `true` |
 | `LOG_LEVEL` | Log level (debug/info/warn/error) | `info` |
+
+### Web Portal Authentication
+
+The Web UI uses username/password portal sessions. `PROXY_ACCESS_KEY` no longer logs into the portal; it remains valid for proxy traffic (`/v1`, `/v1beta`, `/v1alpha`) and API-key-only integration endpoints.
+
+On first startup, set both `CC_BRIDGE_ADMIN_USERNAME` and `CC_BRIDGE_ADMIN_PASSWORD` to create the bootstrap admin account. The quick-start and compose examples use `admin` as the username. Existing API keys and request logs are assigned to that admin during migration. Set `CC_BRIDGE_ADMIN_RESET=true` only when intentionally resetting the bootstrap admin password from `CC_BRIDGE_ADMIN_PASSWORD`.
+
+Admins can manage portal users and all API-key pools. Normal users can create and manage keys only in their own pool, and their Logs/Report views are scoped to requests made by those keys. Admins can switch Logs/Report between all requests and admin-owned keys; channel details remain visible to admins and hidden from normal users.
+
+SQLite and PostgreSQL deployments apply the web-auth schema migrations automatically at startup. For PostgreSQL production deployments, test migrations against a disposable copy before upgrading production data.
 
 ## API Usage
 
@@ -137,7 +148,8 @@ Use `previous_response_id` from the response to continue conversations.
 
 | Issue | Solution |
 |-------|----------|
-| Auth failed | Check `PROXY_ACCESS_KEY` is set correctly |
+| Portal login failed | Check the portal username/password and whether the user is active |
+| Proxy/API auth failed | Check `PROXY_ACCESS_KEY` or the cc-bridge API key used by the client |
 | Container won't start | Run `docker-compose logs cc-bridge` |
 | Frontend 404 | Ensure `ENABLE_WEB_UI=true`, rebuild if needed |
 | Port conflict | Check `lsof -i :3000` |

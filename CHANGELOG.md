@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- feat: add web portal user authentication and scoped API-key pools.
 - Removed non-English UI language support and kept the frontend English-only.
 - Removed non-English repository text from maintained first-party files.
 
