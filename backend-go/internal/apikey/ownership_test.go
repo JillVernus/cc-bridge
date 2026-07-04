@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/JillVernus/cc-bridge/internal/database"
 	_ "modernc.org/sqlite"
 )
 
@@ -184,6 +186,84 @@ func TestAPIKeyOwnershipCreateWithOwnerLimitRejectsConcurrentOverCap(t *testing.
 	}
 
 	count, err := manager.CountActiveOrDisabledByOwner("user-1")
+	if err != nil {
+		t.Fatalf("count keys: %v", err)
+	}
+	if count != 20 {
+		t.Fatalf("expected capped count 20, got %d", count)
+	}
+}
+
+func TestAPIKeyOwnershipCreateWithOwnerLimitCoordinatesAcrossManagers(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "owner-limit.db")
+	db1, err := database.New(database.Config{Type: database.DialectSQLite, URL: dbPath})
+	if err != nil {
+		t.Fatalf("open db1: %v", err)
+	}
+	t.Cleanup(func() { _ = db1.Close() })
+	if err := database.RunMigrations(db1); err != nil {
+		t.Fatalf("run migrations: %v", err)
+	}
+	manager1, err := NewManagerWithDB(db1)
+	if err != nil {
+		t.Fatalf("manager1: %v", err)
+	}
+
+	db2, err := database.New(database.Config{Type: database.DialectSQLite, URL: dbPath})
+	if err != nil {
+		t.Fatalf("open db2: %v", err)
+	}
+	t.Cleanup(func() { _ = db2.Close() })
+	manager2, err := NewManagerWithDB(db2)
+	if err != nil {
+		t.Fatalf("manager2: %v", err)
+	}
+
+	for i := 0; i < 19; i++ {
+		if _, err := manager1.CreateWithOwnerLimit(&CreateAPIKeyRequest{
+			Name:        fmt.Sprintf("key-%02d", i),
+			OwnerUserID: "user-1",
+		}, 20); err != nil {
+			t.Fatalf("seed key %d: %v", i, err)
+		}
+	}
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	for i, manager := range []*Manager{manager1, manager2} {
+		wg.Add(1)
+		go func(i int, manager *Manager) {
+			defer wg.Done()
+			<-start
+			_, err := manager.CreateWithOwnerLimit(&CreateAPIKeyRequest{
+				Name:        fmt.Sprintf("multi-manager-%d", i),
+				OwnerUserID: "user-1",
+			}, 20)
+			errs <- err
+		}(i, manager)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	successes := 0
+	limitErrors := 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, ErrOwnerKeyLimitExceeded):
+			limitErrors++
+		default:
+			t.Fatalf("unexpected create error: %v", err)
+		}
+	}
+	if successes != 1 || limitErrors != 1 {
+		t.Fatalf("expected one success and one limit error, got successes=%d limitErrors=%d", successes, limitErrors)
+	}
+
+	count, err := manager1.CountActiveOrDisabledByOwner("user-1")
 	if err != nil {
 		t.Fatalf("count keys: %v", err)
 	}

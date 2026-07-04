@@ -1,6 +1,7 @@
 package apikey
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -33,11 +34,15 @@ type ChannelIDResolver func(endpointType string, index int) string
 // OwnerStatusResolver resolves a portal user owner for API key validation.
 type OwnerStatusResolver func(ownerUserID string) (active bool, role string, err error)
 
+type apiKeyExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row
+}
+
 // Manager manages API key storage and validation using SQLite
 type Manager struct {
 	db                  *sql.DB
 	mu                  sync.RWMutex
-	createMu            sync.Mutex
 	cache               map[string]*ValidatedKey // key_hash -> ValidatedKey
 	dialect             database.Dialect
 	channelIDResolver   ChannelIDResolver   // optional resolver for migrating int indices to string IDs
@@ -230,14 +235,23 @@ func getKeyPrefix(key string) string {
 
 // Create creates a new API key
 func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error) {
+	result, keyHash, validatedKey, err := m.createRecord(context.Background(), m.db, req)
+	if err != nil {
+		return nil, err
+	}
+	m.cacheValidatedKey(keyHash, validatedKey)
+	return result, nil
+}
+
+func (m *Manager) createRecord(ctx context.Context, exec apiKeyExecutor, req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, string, *ValidatedKey, error) {
 	ownerUserID := strings.TrimSpace(req.OwnerUserID)
 	if err := m.validateOwnerForAdminKey(ownerUserID, req.IsAdmin); err != nil {
-		return nil, err
+		return nil, "", nil, err
 	}
 
 	key, err := generateKey()
 	if err != nil {
-		return nil, fmt.Errorf("failed to generate key: %w", err)
+		return nil, "", nil, fmt.Errorf("failed to generate key: %w", err)
 	}
 
 	keyHash := hashKey(key)
@@ -260,16 +274,16 @@ func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error
 			INSERT INTO api_keys (name, key_hash, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
 				allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
 				created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			RETURNING id
 		`
-		err = m.db.QueryRow(query, req.Name, keyHash, keyPrefixStr, req.Description, StatusActive, req.IsAdmin, req.RateLimitRPM, nullStringFromValue(ownerUserID),
+		err = exec.QueryRowContext(ctx, m.convertQuery(query), req.Name, keyHash, keyPrefixStr, req.Description, StatusActive, req.IsAdmin, req.RateLimitRPM, nullStringFromValue(ownerUserID),
 			allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, now, now).Scan(&id)
 		if err != nil {
-			return nil, fmt.Errorf("failed to insert API key: %w", err)
+			return nil, "", nil, fmt.Errorf("failed to insert API key: %w", err)
 		}
 	} else {
-		result, err := m.db.Exec(`
+		result, err := exec.ExecContext(ctx, `
 			INSERT INTO api_keys (name, key_hash, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
 				allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
 				created_at, updated_at)
@@ -277,18 +291,16 @@ func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error
 		`, req.Name, keyHash, keyPrefixStr, req.Description, StatusActive, req.IsAdmin, req.RateLimitRPM, nullStringFromValue(ownerUserID),
 			allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, now, now)
 		if err != nil {
-			return nil, fmt.Errorf("failed to insert API key: %w", err)
+			return nil, "", nil, fmt.Errorf("failed to insert API key: %w", err)
 		}
 
 		id, err = result.LastInsertId()
 		if err != nil {
-			return nil, fmt.Errorf("failed to get last insert ID: %w", err)
+			return nil, "", nil, fmt.Errorf("failed to get last insert ID: %w", err)
 		}
 	}
 
-	// Add to cache
-	m.mu.Lock()
-	m.cache[keyHash] = &ValidatedKey{
+	validatedKey := &ValidatedKey{
 		ID:                    id,
 		Name:                  req.Name,
 		IsAdmin:               req.IsAdmin,
@@ -301,7 +313,6 @@ func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error
 		AllowedChannelsChat:   req.AllowedChannelsChat,
 		AllowedModels:         req.AllowedModels,
 	}
-	m.mu.Unlock()
 
 	return &CreateAPIKeyResponse{
 		APIKey: APIKey{
@@ -323,12 +334,16 @@ func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error
 			UpdatedAt:             now,
 		},
 		Key: key,
-	}, nil
+	}, keyHash, validatedKey, nil
+}
+
+func (m *Manager) cacheValidatedKey(keyHash string, validatedKey *ValidatedKey) {
+	m.mu.Lock()
+	m.cache[keyHash] = validatedKey
+	m.mu.Unlock()
 }
 
 // CreateWithOwnerLimit atomically checks an owner's active/disabled key count and creates a key.
-// The process-local mutex is sufficient for cc-bridge's single service instance and keeps
-// SQLite/PostgreSQL behavior consistent without broad transaction plumbing in this manager.
 func (m *Manager) CreateWithOwnerLimit(req *CreateAPIKeyRequest, maxActiveOrDisabled int) (*CreateAPIKeyResponse, error) {
 	if maxActiveOrDisabled <= 0 {
 		return m.Create(req)
@@ -339,18 +354,80 @@ func (m *Manager) CreateWithOwnerLimit(req *CreateAPIKeyRequest, maxActiveOrDisa
 		return m.Create(req)
 	}
 
-	m.createMu.Lock()
-	defer m.createMu.Unlock()
+	ctx := context.Background()
+	if m.dialect == database.DialectPostgreSQL {
+		return m.createWithOwnerLimitPostgreSQL(ctx, req, ownerUserID, maxActiveOrDisabled)
+	}
+	return m.createWithOwnerLimitSQLite(ctx, req, ownerUserID, maxActiveOrDisabled)
+}
 
-	count, err := m.CountActiveOrDisabledByOwner(ownerUserID)
+func (m *Manager) createWithOwnerLimitPostgreSQL(ctx context.Context, req *CreateAPIKeyRequest, ownerUserID string, maxActiveOrDisabled int) (*CreateAPIKeyResponse, error) {
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin API key owner limit transaction: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, ownerUserID); err != nil {
+		return nil, fmt.Errorf("failed to lock API key owner quota: %w", err)
+	}
+
+	result, keyHash, validatedKey, err := m.createWithOwnerLimitInTransaction(ctx, tx, req, ownerUserID, maxActiveOrDisabled)
 	if err != nil {
 		return nil, err
 	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("failed to commit API key owner limit transaction: %w", err)
+	}
+	committed = true
+	m.cacheValidatedKey(keyHash, validatedKey)
+	return result, nil
+}
+
+func (m *Manager) createWithOwnerLimitSQLite(ctx context.Context, req *CreateAPIKeyRequest, ownerUserID string, maxActiveOrDisabled int) (*CreateAPIKeyResponse, error) {
+	conn, err := m.db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to acquire API key owner limit connection: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return nil, fmt.Errorf("failed to begin API key owner limit transaction: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+
+	result, keyHash, validatedKey, err := m.createWithOwnerLimitInTransaction(ctx, conn, req, ownerUserID, maxActiveOrDisabled)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return nil, fmt.Errorf("failed to commit API key owner limit transaction: %w", err)
+	}
+	committed = true
+	m.cacheValidatedKey(keyHash, validatedKey)
+	return result, nil
+}
+
+func (m *Manager) createWithOwnerLimitInTransaction(ctx context.Context, exec apiKeyExecutor, req *CreateAPIKeyRequest, ownerUserID string, maxActiveOrDisabled int) (*CreateAPIKeyResponse, string, *ValidatedKey, error) {
+	count, err := m.countActiveOrDisabledByOwner(ctx, exec, ownerUserID)
+	if err != nil {
+		return nil, "", nil, err
+	}
 	if count >= maxActiveOrDisabled {
-		return nil, ErrOwnerKeyLimitExceeded
+		return nil, "", nil, ErrOwnerKeyLimitExceeded
 	}
 
-	return m.Create(req)
+	return m.createRecord(ctx, exec, req)
 }
 
 // GetByID retrieves an API key by ID
@@ -518,8 +595,12 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 
 // CountActiveOrDisabledByOwner counts keys that still consume a user's key quota.
 func (m *Manager) CountActiveOrDisabledByOwner(ownerUserID string) (int, error) {
+	return m.countActiveOrDisabledByOwner(context.Background(), m.db, ownerUserID)
+}
+
+func (m *Manager) countActiveOrDisabledByOwner(ctx context.Context, exec apiKeyExecutor, ownerUserID string) (int, error) {
 	var count int
-	err := m.db.QueryRow(m.convertQuery(`
+	err := exec.QueryRowContext(ctx, m.convertQuery(`
 		SELECT COUNT(*)
 		FROM api_keys
 		WHERE owner_user_id = ? AND status IN (?, ?)
