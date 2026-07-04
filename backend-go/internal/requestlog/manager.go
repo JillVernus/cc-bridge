@@ -3015,9 +3015,13 @@ func (m *Manager) GetStatsHistoryRange(duration string, from, to time.Time, endp
 // GetProviderStatsHistory returns time-series statistics grouped by provider/channel name.
 // duration: time range to query (e.g., "1h", "6h", "24h", or "today")
 // endpoint: optional filter for endpoint ("/v1/messages" or "/v1/responses")
-func (m *Manager) GetProviderStatsHistory(duration string, endpoint string) (*ProviderStatsHistoryResponse, error) {
+func (m *Manager) GetProviderStatsHistory(duration string, endpoint string, filters ...*RequestLogFilter) (*ProviderStatsHistoryResponse, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	var filter *RequestLogFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
 
 	// Calculate time range and interval (same logic as GetStatsHistory)
 	now := time.Now()
@@ -3074,18 +3078,20 @@ func (m *Manager) GetProviderStatsHistory(duration string, endpoint string) (*Pr
 
 	// Baseline cost per provider before the selected time range (within today's period)
 	baselineCost := make(map[string]float64)
-	baselineQuery := `
+	baselineConditions := []string{"initial_time >= ?", "initial_time < ?", "status NOT IN (?, ?, ?)"}
+	baselineArgs := []interface{}{periodStart, since, StatusPending, StatusTimeout, StatusFailover}
+	if endpoint != "" {
+		baselineConditions = append(baselineConditions, "endpoint = ?")
+		baselineArgs = append(baselineArgs, endpoint)
+	}
+	baselineConditions, baselineArgs = appendAPIKeyScope(baselineConditions, baselineArgs, filter, "api_key_id")
+	baselineQuery := fmt.Sprintf(`
 		SELECT
 			COALESCE(provider_name, provider) as provider,
 			COALESCE(SUM(price), 0) as cost
 		FROM request_logs
-		WHERE initial_time >= ? AND initial_time < ? AND status NOT IN (?, ?, ?)
-	`
-	baselineArgs := []interface{}{periodStart, since, StatusPending, StatusTimeout, StatusFailover}
-	if endpoint != "" {
-		baselineQuery += ` AND endpoint = ?`
-		baselineArgs = append(baselineArgs, endpoint)
-	}
+		WHERE %s
+	`, strings.Join(baselineConditions, " AND "))
 	baselineQuery += ` GROUP BY COALESCE(provider_name, provider)`
 
 	baselineRows, err := m.db.Query(m.convertQuery(baselineQuery), baselineArgs...)
@@ -3103,7 +3109,14 @@ func (m *Manager) GetProviderStatsHistory(duration string, endpoint string) (*Pr
 	baselineRows.Close()
 
 	// Build query with optional endpoint filter
-	query := `
+	conditions := []string{"initial_time >= ?", "initial_time <= ?"}
+	args := []interface{}{since, now}
+	if endpoint != "" {
+		conditions = append(conditions, "endpoint = ?")
+		args = append(args, endpoint)
+	}
+	conditions, args = appendAPIKeyScope(conditions, args, filter, "api_key_id")
+	query := fmt.Sprintf(`
 			SELECT
 				initial_time,
 				status,
@@ -3115,14 +3128,8 @@ func (m *Manager) GetProviderStatsHistory(duration string, endpoint string) (*Pr
 				COALESCE(cache_read_input_tokens, 0) as cache_read,
 				COALESCE(price, 0) as price
 			FROM request_logs
-			WHERE initial_time >= ? AND initial_time <= ?
-		`
-	args := []interface{}{since, now}
-
-	if endpoint != "" {
-		query += ` AND endpoint = ?`
-		args = append(args, endpoint)
-	}
+			WHERE %s
+		`, strings.Join(conditions, " AND "))
 
 	query += ` ORDER BY initial_time ASC`
 
@@ -3312,9 +3319,13 @@ func (m *Manager) GetProviderStatsHistory(duration string, endpoint string) (*Pr
 // duration: window size to display (e.g., "1h", "6h", "24h", or "period" for the whole range)
 // from/to: RFC3339 timestamps defining the selected period (typically from the logs page)
 // endpoint: optional filter for endpoint ("/v1/messages" or "/v1/responses")
-func (m *Manager) GetProviderStatsHistoryRange(duration string, from, to time.Time, endpoint string) (*ProviderStatsHistoryResponse, error) {
+func (m *Manager) GetProviderStatsHistoryRange(duration string, from, to time.Time, endpoint string, filters ...*RequestLogFilter) (*ProviderStatsHistoryResponse, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	var filter *RequestLogFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
 
 	now := time.Now()
 	rangeStart := from
@@ -3371,18 +3382,20 @@ func (m *Manager) GetProviderStatsHistoryRange(duration string, from, to time.Ti
 	// Baseline cost per provider before the selected time range (within the selected period)
 	baselineCost := make(map[string]float64)
 	if windowStart.After(rangeStart) {
-		baselineQuery := `
+		baselineConditions := []string{"initial_time >= ?", "initial_time < ?", "status NOT IN (?, ?, ?)"}
+		baselineArgs := []interface{}{rangeStart, windowStart, StatusPending, StatusTimeout, StatusFailover}
+		if endpoint != "" {
+			baselineConditions = append(baselineConditions, "endpoint = ?")
+			baselineArgs = append(baselineArgs, endpoint)
+		}
+		baselineConditions, baselineArgs = appendAPIKeyScope(baselineConditions, baselineArgs, filter, "api_key_id")
+		baselineQuery := fmt.Sprintf(`
 			SELECT
 				COALESCE(provider_name, provider) as provider,
 				COALESCE(SUM(price), 0) as cost
 			FROM request_logs
-			WHERE initial_time >= ? AND initial_time < ? AND status NOT IN (?, ?, ?)
-		`
-		baselineArgs := []interface{}{rangeStart, windowStart, StatusPending, StatusTimeout, StatusFailover}
-		if endpoint != "" {
-			baselineQuery += ` AND endpoint = ?`
-			baselineArgs = append(baselineArgs, endpoint)
-		}
+			WHERE %s
+		`, strings.Join(baselineConditions, " AND "))
 		baselineQuery += ` GROUP BY COALESCE(provider_name, provider)`
 
 		baselineRows, err := m.db.Query(m.convertQuery(baselineQuery), baselineArgs...)
@@ -3400,7 +3413,14 @@ func (m *Manager) GetProviderStatsHistoryRange(duration string, from, to time.Ti
 		baselineRows.Close()
 	}
 
-	query := `
+	conditions := []string{"initial_time >= ?", "initial_time <= ?"}
+	args := []interface{}{windowStart, windowEnd}
+	if endpoint != "" {
+		conditions = append(conditions, "endpoint = ?")
+		args = append(args, endpoint)
+	}
+	conditions, args = appendAPIKeyScope(conditions, args, filter, "api_key_id")
+	query := fmt.Sprintf(`
 			SELECT
 				initial_time,
 				status,
@@ -3412,13 +3432,8 @@ func (m *Manager) GetProviderStatsHistoryRange(duration string, from, to time.Ti
 				COALESCE(cache_read_input_tokens, 0) as cache_read,
 				COALESCE(price, 0) as price
 			FROM request_logs
-			WHERE initial_time >= ? AND initial_time <= ?
-		`
-	args := []interface{}{windowStart, windowEnd}
-	if endpoint != "" {
-		query += ` AND endpoint = ?`
-		args = append(args, endpoint)
-	}
+			WHERE %s
+		`, strings.Join(conditions, " AND "))
 	query += ` ORDER BY initial_time ASC`
 
 	rows, err := m.db.Query(m.convertQuery(query), args...)
@@ -3600,9 +3615,13 @@ func (m *Manager) GetProviderStatsHistoryRange(duration string, from, to time.Ti
 }
 
 // GetChannelStatsHistory returns time-series statistics for a specific channel
-func (m *Manager) GetChannelStatsHistory(channelID int, duration string, endpoint string) (*ChannelStatsHistoryResponse, error) {
+func (m *Manager) GetChannelStatsHistory(channelID int, duration string, endpoint string, filters ...*RequestLogFilter) (*ChannelStatsHistoryResponse, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	var filter *RequestLogFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
 
 	// Calculate time range and interval (same logic as GetStatsHistory)
 	now := time.Now()
@@ -3641,8 +3660,15 @@ func (m *Manager) GetChannelStatsHistory(channelID int, duration string, endpoin
 		durationLabel = "1h"
 	}
 
-	// Build query with channel filter
-	query := `
+	conditions := []string{"initial_time >= ?", "channel_id = ?"}
+	args := []interface{}{since, channelID}
+	if endpoint != "" {
+		conditions = append(conditions, "endpoint = ?")
+		args = append(args, endpoint)
+	}
+	conditions, args = appendAPIKeyScope(conditions, args, filter, "api_key_id")
+
+	query := fmt.Sprintf(`
 		SELECT
 			initial_time,
 			status,
@@ -3654,14 +3680,8 @@ func (m *Manager) GetChannelStatsHistory(channelID int, duration string, endpoin
 			COALESCE(cache_read_input_tokens, 0) as cache_read,
 			COALESCE(price, 0) as price
 		FROM request_logs
-		WHERE initial_time >= ? AND channel_id = ?
-	`
-	args := []interface{}{since, channelID}
-
-	if endpoint != "" {
-		query += ` AND endpoint = ?`
-		args = append(args, endpoint)
-	}
+		WHERE %s
+	`, strings.Join(conditions, " AND "))
 
 	query += ` ORDER BY initial_time ASC`
 

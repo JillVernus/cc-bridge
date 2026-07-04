@@ -73,7 +73,7 @@ type RequestLog struct {
 	HTTPStatus               int        `json:"httpStatus"`
 	Stream                   bool       `json:"stream"`
 	Transport                string     `json:"transport,omitempty"` // http, sse, ws
-	ChannelID                int        `json:"channelId,omitempty"`
+	ChannelID                int        `json:"channelId"`
 	ChannelUID               string     `json:"channelUid,omitempty"`
 	ChannelName              string     `json:"channelName,omitempty"`
 	Endpoint                 string     `json:"endpoint"`            // /v1/messages or /v1/responses

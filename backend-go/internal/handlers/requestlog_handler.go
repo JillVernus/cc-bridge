@@ -526,6 +526,21 @@ func requestLogIsNormalUser(c *gin.Context) bool {
 	return requestLogCurrentRole(c) == webauth.RoleUser
 }
 
+func rejectNormalUserHiddenLogFilters(c *gin.Context) bool {
+	if !requestLogIsNormalUser(c) {
+		return false
+	}
+	if strings.TrimSpace(c.Query("provider")) != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "provider filter is not available"})
+		return true
+	}
+	if strings.TrimSpace(c.Query("channel")) != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "channel filter is not available"})
+		return true
+	}
+	return false
+}
+
 func (h *RequestLogHandler) requireLogAdmin(c *gin.Context) bool {
 	if requestLogCurrentRole(c) == webauth.RoleAdmin {
 		return true
@@ -540,19 +555,14 @@ func (h *RequestLogHandler) GetLogs(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if rejectNormalUserHiddenLogFilters(c) {
+		return
+	}
 
 	if provider := c.Query("provider"); provider != "" {
-		if requestLogIsNormalUser(c) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "provider filter is not available"})
-			return
-		}
 		filter.Provider = provider
 	}
 	if channel := strings.TrimSpace(c.Query("channel")); channel != "" {
-		if requestLogIsNormalUser(c) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "channel filter is not available"})
-			return
-		}
 		filter.Channel = channel
 	}
 	if model := c.Query("model"); model != "" {
@@ -609,6 +619,9 @@ func (h *RequestLogHandler) GetStats(c *gin.Context) {
 	filter := &requestlog.RequestLogFilter{}
 	scopeFilter, ok := h.resolveLogScope(c)
 	if !ok {
+		return
+	}
+	if rejectNormalUserHiddenLogFilters(c) {
 		return
 	}
 
@@ -682,6 +695,9 @@ func (h *RequestLogHandler) GetLogByID(c *gin.Context) {
 func (h *RequestLogHandler) GetActiveSessions(c *gin.Context) {
 	filter, ok := h.resolveLogScope(c)
 	if !ok {
+		return
+	}
+	if rejectNormalUserHiddenLogFilters(c) {
 		return
 	}
 	// Parse threshold parameter (default 30m)
@@ -833,6 +849,9 @@ func (h *RequestLogHandler) GetDailyStats(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if rejectNormalUserHiddenLogFilters(c) {
+		return
+	}
 	fromStr := c.Query("from")
 	toStr := c.Query("to")
 	if fromStr == "" || toStr == "" {
@@ -865,6 +884,9 @@ func (h *RequestLogHandler) GetDailyStats(c *gin.Context) {
 func (h *RequestLogHandler) GetStatsHistory(c *gin.Context) {
 	filter, ok := h.resolveLogScope(c)
 	if !ok {
+		return
+	}
+	if rejectNormalUserHiddenLogFilters(c) {
 		return
 	}
 	duration := c.DefaultQuery("duration", "1h")
@@ -920,6 +942,10 @@ func (h *RequestLogHandler) GetProviderStatsHistory(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
+	filter, ok := h.resolveLogScope(c)
+	if !ok {
+		return
+	}
 	duration := c.DefaultQuery("duration", "1h")
 	endpoint := c.Query("endpoint") // optional: "/v1/messages" or "/v1/responses"
 
@@ -949,7 +975,7 @@ func (h *RequestLogHandler) GetProviderStatsHistory(c *gin.Context) {
 			return
 		}
 
-		result, err := h.manager.GetProviderStatsHistoryRange(duration, from, to, endpoint)
+		result, err := h.manager.GetProviderStatsHistoryRange(duration, from, to, endpoint, filter)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -958,7 +984,7 @@ func (h *RequestLogHandler) GetProviderStatsHistory(c *gin.Context) {
 		return
 	}
 
-	result, err := h.manager.GetProviderStatsHistory(duration, endpoint)
+	result, err := h.manager.GetProviderStatsHistory(duration, endpoint, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -971,6 +997,10 @@ func (h *RequestLogHandler) GetProviderStatsHistory(c *gin.Context) {
 func (h *RequestLogHandler) GetChannelStatsHistory(c *gin.Context) {
 	if requestLogIsNormalUser(c) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
+	filter, ok := h.resolveLogScope(c)
+	if !ok {
 		return
 	}
 	idStr := c.Param("id")
@@ -990,7 +1020,7 @@ func (h *RequestLogHandler) GetChannelStatsHistory(c *gin.Context) {
 		return
 	}
 
-	result, err := h.manager.GetChannelStatsHistory(channelID, duration, endpoint)
+	result, err := h.manager.GetChannelStatsHistory(channelID, duration, endpoint, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

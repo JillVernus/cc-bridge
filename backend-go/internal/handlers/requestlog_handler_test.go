@@ -79,7 +79,7 @@ func addRequestLogHandlerTestLog(t *testing.T, mgr *requestlog.Manager, record *
 	if record.HTTPStatus == 0 {
 		record.HTTPStatus = http.StatusOK
 	}
-	if record.ChannelID == 0 {
+	if record.ChannelID == 0 && record.ChannelName == "" {
 		record.ChannelID = 1
 	}
 	if record.ChannelName == "" {
@@ -163,10 +163,13 @@ func TestRequestLogHandlerUserSeesOnlyOwnLogsWithChannelRedacted(t *testing.T) {
 	if request["id"] != "owned" {
 		t.Fatalf("expected owned log, got %#v", request)
 	}
-	for _, hidden := range []string{"channelId", "channelUid", "channelName"} {
+	for _, hidden := range []string{"channelUid", "channelName"} {
 		if _, exists := request[hidden]; exists {
 			t.Fatalf("expected %s to be hidden for user, got %#v", hidden, request)
 		}
+	}
+	if request["channelId"] != float64(0) {
+		t.Fatalf("expected channelId to be redacted to 0 for user, got %#v", request)
 	}
 	if request["providerName"] == "messages-primary" {
 		t.Fatalf("expected providerName to be neutralized for user, got %#v", request)
@@ -245,6 +248,37 @@ func TestRequestLogHandlerAdminAllSeesAllRowsWithChannelFields(t *testing.T) {
 	}
 }
 
+func TestRequestLogHandlerAdminSeesChannelIDZero(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, mgr := newRequestLogHandlerScopeTest(t)
+
+	adminKey := int64(303)
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
+		ID:          "channel-zero",
+		APIKeyID:    &adminKey,
+		ChannelID:   0,
+		ChannelName: "zero-channel",
+	})
+
+	rec := performRequestLogHandlerRequest(handler, webauth.CurrentUser{ID: "admin-1", Username: "admin", Role: webauth.RoleAdmin}, http.MethodGet, "/api/logs?scope=all", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	request := payload["requests"].([]any)[0].(map[string]any)
+	channelID, exists := request["channelId"]
+	if !exists {
+		t.Fatalf("expected admin response to include channelId 0, got %#v", request)
+	}
+	if channelID != float64(0) {
+		t.Fatalf("channelId = %#v, want 0", channelID)
+	}
+}
+
 func TestRequestLogHandlerAdminDefaultScopeSeesAdminOwnedAndBootstrapRows(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	handler, mgr := newRequestLogHandlerScopeTest(t)
@@ -279,12 +313,147 @@ func TestRequestLogHandlerUserHiddenFiltersReturnBadRequest(t *testing.T) {
 	handler, _ := newRequestLogHandlerScopeTest(t)
 	user := webauth.CurrentUser{ID: "user-1", Username: "user", Role: webauth.RoleUser}
 
-	for _, path := range []string{"/api/logs?channel=messages-primary", "/api/logs?provider=messages-primary"} {
+	for _, path := range []string{
+		"/api/logs?channel=messages-primary",
+		"/api/logs?provider=messages-primary",
+		"/api/logs/stats?channel=messages-primary",
+		"/api/logs/stats?provider=messages-primary",
+		"/api/logs/stats/daily?channel=messages-primary",
+		"/api/logs/stats/history?provider=messages-primary",
+		"/api/logs/sessions/active?channel=messages-primary",
+	} {
 		rec := performRequestLogHandlerRequest(handler, user, http.MethodGet, path, nil)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s, got %d body=%s", path, rec.Code, rec.Body.String())
 		}
 	}
+}
+
+func TestRequestLogHandlerAdminProviderHistoryUsesScopedModes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, mgr := newRequestLogHandlerScopeTest(t)
+
+	adminKey := int64(303)
+	userKey := int64(101)
+	now := time.Now().UTC()
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
+		ID:           "admin-provider",
+		InitialTime:  now.Add(-3 * time.Minute),
+		APIKeyID:     &adminKey,
+		ProviderName: "admin-provider",
+		Price:        1,
+	})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
+		ID:           "user-provider",
+		InitialTime:  now.Add(-2 * time.Minute),
+		APIKeyID:     &userKey,
+		ProviderName: "user-provider",
+		Price:        10,
+	})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
+		ID:           "bootstrap-provider",
+		InitialTime:  now.Add(-1 * time.Minute),
+		APIKeyID:     nil,
+		ProviderName: "bootstrap-provider",
+		Price:        2,
+	})
+
+	admin := webauth.CurrentUser{ID: "admin-1", Username: "admin", Role: webauth.RoleAdmin}
+	for _, path := range []string{"/api/logs/providers/stats/history?duration=today", "/api/logs/providers/stats/history?duration=today&scope=admin"} {
+		rec := performRequestLogHandlerRequest(handler, admin, http.MethodGet, path, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s, got %d body=%s", path, rec.Code, rec.Body.String())
+		}
+		providers := providerHistoryNames(t, rec)
+		if !providers["admin-provider"] || !providers["bootstrap-provider"] || providers["user-provider"] {
+			t.Fatalf("unexpected providers for %s: %#v", path, providers)
+		}
+	}
+
+	rec := performRequestLogHandlerRequest(handler, admin, http.MethodGet, "/api/logs/providers/stats/history?duration=today&scope=all", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for scope=all, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	providers := providerHistoryNames(t, rec)
+	if !providers["admin-provider"] || !providers["bootstrap-provider"] || !providers["user-provider"] {
+		t.Fatalf("expected all providers for scope=all, got %#v", providers)
+	}
+}
+
+func TestRequestLogHandlerAdminChannelHistoryUsesScopedModes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, mgr := newRequestLogHandlerScopeTest(t)
+
+	adminKey := int64(303)
+	userKey := int64(101)
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		id       string
+		apiKeyID *int64
+	}{
+		{id: "admin-channel-history", apiKeyID: &adminKey},
+		{id: "user-channel-history", apiKeyID: &userKey},
+		{id: "bootstrap-channel-history", apiKeyID: nil},
+	} {
+		addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
+			ID:          tc.id,
+			InitialTime: now.Add(-time.Duration(len(tc.id)) * time.Minute),
+			APIKeyID:    tc.apiKeyID,
+			ChannelID:   7,
+			ChannelName: "shared-channel",
+		})
+	}
+
+	admin := webauth.CurrentUser{ID: "admin-1", Username: "admin", Role: webauth.RoleAdmin}
+	for _, path := range []string{"/api/logs/channels/7/stats/history?duration=today", "/api/logs/channels/7/stats/history?duration=today&scope=admin"} {
+		rec := performRequestLogHandlerRequest(handler, admin, http.MethodGet, path, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s, got %d body=%s", path, rec.Code, rec.Body.String())
+		}
+		if total := channelHistoryTotalRequests(t, rec); total != 2 {
+			t.Fatalf("total requests for %s = %d, want 2", path, total)
+		}
+	}
+
+	rec := performRequestLogHandlerRequest(handler, admin, http.MethodGet, "/api/logs/channels/7/stats/history?duration=today&scope=all", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for scope=all, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if total := channelHistoryTotalRequests(t, rec); total != 3 {
+		t.Fatalf("total requests for scope=all = %d, want 3", total)
+	}
+}
+
+func providerHistoryNames(t *testing.T, rec *httptest.ResponseRecorder) map[string]bool {
+	t.Helper()
+
+	var payload struct {
+		Providers []struct {
+			Provider string `json:"provider"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode provider history: %v", err)
+	}
+	got := map[string]bool{}
+	for _, provider := range payload.Providers {
+		got[provider.Provider] = true
+	}
+	return got
+}
+
+func channelHistoryTotalRequests(t *testing.T, rec *httptest.ResponseRecorder) int64 {
+	t.Helper()
+
+	var payload struct {
+		Summary struct {
+			TotalRequests int64 `json:"totalRequests"`
+		} `json:"summary"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode channel history: %v", err)
+	}
+	return payload.Summary.TotalRequests
 }
 
 func TestRequestLogHandlerUserForbiddenEndpoints(t *testing.T) {
