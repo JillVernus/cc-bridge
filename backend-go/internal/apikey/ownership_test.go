@@ -190,3 +190,29 @@ func TestAPIKeyOwnershipDisabledOwnerValidationRecoversWhenReenabled(t *testing.
 		t.Fatal("expected re-enabled owner key to validate again")
 	}
 }
+
+func TestAPIKeyOwnershipSettingOwnerResolverRefreshesBackfilledOwners(t *testing.T) {
+	manager := newOwnershipTestManager(t)
+
+	created, err := manager.Create(&CreateAPIKeyRequest{Name: "legacy"})
+	if err != nil {
+		t.Fatalf("create legacy key: %v", err)
+	}
+	if manager.Validate(created.Key) == nil {
+		t.Fatal("expected legacy ownerless key to validate before backfill")
+	}
+
+	if _, err := manager.db.Exec(`UPDATE api_keys SET owner_user_id = ? WHERE id = ?`, "owner-1", created.ID); err != nil {
+		t.Fatalf("backfill owner: %v", err)
+	}
+	manager.SetOwnerStatusResolver(func(ownerUserID string) (bool, string, error) {
+		if ownerUserID != "owner-1" {
+			t.Fatalf("expected refreshed owner id owner-1, got %q", ownerUserID)
+		}
+		return false, "admin", nil
+	})
+
+	if manager.Validate(created.Key) != nil {
+		t.Fatal("expected cached key to use backfilled owner and fail disabled-owner validation")
+	}
+}

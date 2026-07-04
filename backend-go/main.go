@@ -135,6 +135,11 @@ func main() {
 	if err := webAuthService.BootstrapAdmin(context.Background(), envCfg, webAuthDB); err != nil {
 		log.Fatalf("failed to bootstrap web portal admin: %v", err)
 	}
+	if dbStorageMgr != nil && dbStorageMgr.GetAPIKeyManager() != nil {
+		if err := dbStorageMgr.GetAPIKeyManager().RefreshCache(); err != nil {
+			log.Printf("⚠️ failed to refresh API key cache after web portal owner bootstrap: %v", err)
+		}
+	}
 	log.Printf("✅ web portal auth service initialized")
 
 	// When using unified database, get the manager from dbStorageMgr
@@ -622,6 +627,7 @@ func main() {
 	webGroup.GET("/auth/me", authHandler.Me)
 	webGroup.POST("/auth/logout", middleware.RequireCSRF(webAuthService), authHandler.Logout)
 	webGroup.POST("/auth/change-password", middleware.RequireCSRF(webAuthService), authHandler.ChangePassword)
+	registerPortalAPIKeyRoutes(webGroup, apiKeyManager, webAuthService)
 
 	apiGroup := portalAPIGroup.Group("/")
 	apiGroup.Use(middleware.RequireAdminWebAuth(webAuthService))
@@ -739,19 +745,6 @@ func main() {
 			apiGroup.PUT("/aliases/:userId", reqLogHandler.SetAlias)
 			apiGroup.DELETE("/aliases/:userId", reqLogHandler.DeleteAlias)
 			apiGroup.POST("/aliases/import", reqLogHandler.ImportAliases)
-		}
-
-		if apiKeyManager != nil {
-			apiKeyHandler := handlers.NewAPIKeyHandler(apiKeyManager)
-			apiGroup.GET("/keys", apiKeyHandler.ListKeys)
-			apiGroup.POST("/keys", apiKeyHandler.CreateKey)
-			apiGroup.GET("/keys/:id", apiKeyHandler.GetKey)
-			apiGroup.PUT("/keys/:id", apiKeyHandler.UpdateKey)
-			apiGroup.DELETE("/keys/:id", apiKeyHandler.DeleteKey)
-			apiGroup.POST("/keys/:id/rotate", apiKeyHandler.RotateKey)
-			apiGroup.POST("/keys/:id/enable", apiKeyHandler.EnableKey)
-			apiGroup.POST("/keys/:id/disable", apiKeyHandler.DisableKey)
-			apiGroup.POST("/keys/:id/revoke", apiKeyHandler.RevokeKey)
 		}
 
 		if usageQuotaManager != nil {
@@ -898,6 +891,28 @@ func main() {
 	if err := r.Run(addr); err != nil {
 		log.Fatalf("server startup failed: %v", err)
 	}
+}
+
+func registerPortalAPIKeyRoutes(group *gin.RouterGroup, apiKeyManager *apikey.Manager, webAuthService *webauth.Service) {
+	if apiKeyManager == nil {
+		return
+	}
+
+	apiKeyHandler := handlers.NewAPIKeyHandlerWithOwnerResolver(apiKeyManager, func(ctx context.Context, userID string) (*webauth.User, error) {
+		return webAuthService.GetUserByID(ctx, userID)
+	})
+
+	keyGroup := group.Group("/keys")
+	keyGroup.Use(middleware.RequireCSRF(webAuthService))
+	keyGroup.GET("", apiKeyHandler.ListKeys)
+	keyGroup.POST("", apiKeyHandler.CreateKey)
+	keyGroup.GET("/:id", apiKeyHandler.GetKey)
+	keyGroup.PUT("/:id", apiKeyHandler.UpdateKey)
+	keyGroup.DELETE("/:id", apiKeyHandler.DeleteKey)
+	keyGroup.POST("/:id/rotate", apiKeyHandler.RotateKey)
+	keyGroup.POST("/:id/enable", apiKeyHandler.EnableKey)
+	keyGroup.POST("/:id/disable", apiKeyHandler.DisableKey)
+	keyGroup.POST("/:id/revoke", apiKeyHandler.RevokeKey)
 }
 
 // fpConfigAdapter adapts config.ConfigManager to forwardproxy.ConfigProvider.

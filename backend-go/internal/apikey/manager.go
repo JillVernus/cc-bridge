@@ -127,8 +127,17 @@ func (m *Manager) initSchema() error {
 // SetOwnerStatusResolver configures optional owner status and role validation.
 func (m *Manager) SetOwnerStatusResolver(resolver OwnerStatusResolver) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.ownerStatusResolver = resolver
+	m.mu.Unlock()
+
+	if err := m.refreshCache(); err != nil {
+		log.Printf("Warning: failed to refresh API key cache after setting owner resolver: %v", err)
+	}
+}
+
+// RefreshCache reloads active keys from storage into the validation cache.
+func (m *Manager) RefreshCache() error {
+	return m.refreshCache()
 }
 
 // convertQuery converts ? placeholders to $1, $2, etc. for PostgreSQL
