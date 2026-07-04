@@ -102,6 +102,98 @@ func (m *Manager) isPostgres() bool {
 	return m.dialect == database.DialectPostgreSQL
 }
 
+func appendAPIKeyScope(conditions []string, args []interface{}, filter *RequestLogFilter, column string) ([]string, []interface{}) {
+	if filter == nil {
+		return conditions, args
+	}
+
+	hasIDScope := filter.APIKeyIDs != nil
+	if !hasIDScope && !filter.IncludeMaster {
+		return conditions, args
+	}
+	if len(filter.APIKeyIDs) == 0 && !filter.IncludeMaster {
+		return append(conditions, "1 = 0"), args
+	}
+
+	var parts []string
+	if len(filter.APIKeyIDs) > 0 {
+		placeholders := make([]string, len(filter.APIKeyIDs))
+		for i, id := range filter.APIKeyIDs {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		parts = append(parts, fmt.Sprintf("%s IN (%s)", column, strings.Join(placeholders, ", ")))
+	}
+	if filter.IncludeMaster {
+		parts = append(parts, fmt.Sprintf("%s = 0", column), fmt.Sprintf("%s IS NULL", column))
+	}
+
+	return append(conditions, "("+strings.Join(parts, " OR ")+")"), args
+}
+
+func redactLogForScope(record *RequestLog, filter *RequestLogFilter) {
+	if record == nil || filter == nil || !filter.RedactChannel {
+		return
+	}
+	record.ChannelID = 0
+	record.ChannelUID = ""
+	record.ChannelName = ""
+	record.ProviderName = GenericProviderLabel(record.Type, record.Endpoint)
+}
+
+func GenericProviderLabel(serviceType, endpoint string) string {
+	switch strings.ToLower(strings.TrimSpace(endpoint)) {
+	case "/v1/messages":
+		return "Messages API"
+	case "/v1/responses":
+		return "Responses API"
+	case "/v1/gemini", "/v1beta/models", "/v1alpha/models":
+		return "Gemini API"
+	}
+
+	switch strings.ToLower(strings.TrimSpace(serviceType)) {
+	case "claude":
+		return "Claude API"
+	case "openai", "responses":
+		return "OpenAI-compatible API"
+	case "gemini":
+		return "Gemini API"
+	case "chat":
+		return "Chat API"
+	default:
+		return "API provider"
+	}
+}
+
+func mergeProviderStats(dst map[string]ProviderStats, key string, src ProviderStats) {
+	current := dst[key]
+	combinedCount := current.Count + src.Count
+	current.Success += src.Success
+	current.Failure += src.Failure
+	current.InputTokens += src.InputTokens
+	current.OutputTokens += src.OutputTokens
+	current.CacheCreationInputTokens += src.CacheCreationInputTokens
+	current.CacheReadInputTokens += src.CacheReadInputTokens
+	current.Cost += src.Cost
+	if combinedCount > 0 {
+		current.AvgLatencyMs = weightedAverage(current.AvgLatencyMs, current.Count, src.AvgLatencyMs, src.Count)
+	}
+	if current.AvgTPSSampleCount+src.AvgTPSSampleCount > 0 {
+		current.AvgTPS = weightedAverage(current.AvgTPS, current.AvgTPSSampleCount, src.AvgTPS, src.AvgTPSSampleCount)
+	}
+	current.AvgTPSSampleCount += src.AvgTPSSampleCount
+	current.Count = combinedCount
+	dst[key] = current
+}
+
+func weightedAverage(a float64, aCount int64, b float64, bCount int64) float64 {
+	total := aCount + bCount
+	if total == 0 {
+		return 0
+	}
+	return (a*float64(aCount) + b*float64(bCount)) / float64(total)
+}
+
 // initSchema creates the necessary tables and indexes
 func (m *Manager) initSchema() error {
 	// Create user_aliases table for storing user ID to alias mappings
@@ -1276,6 +1368,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 		conditions = append(conditions, "r.initial_time <= ?")
 		args = append(args, *filter.To)
 	}
+	conditions, args = appendAPIKeyScope(conditions, args, filter, "r.api_key_id")
 
 	whereClause := ""
 	if len(conditions) > 0 {
@@ -1451,6 +1544,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 		if failoverInfoStr.Valid {
 			r.FailoverInfo = failoverInfoStr.String
 		}
+		redactLogForScope(&r, filter)
 
 		records = append(records, r)
 	}
@@ -1644,6 +1738,7 @@ func (m *Manager) GetStats(filter *RequestLogFilter) (*RequestLogStats, error) {
 		conditions = append(conditions, "endpoint = ?")
 		args = append(args, filter.Endpoint)
 	}
+	conditions, args = appendAPIKeyScope(conditions, args, filter, "api_key_id")
 
 	whereClause := "WHERE " + strings.Join(conditions, " AND ")
 
@@ -1750,12 +1845,21 @@ func (m *Manager) GetStats(filter *RequestLogFilter) (*RequestLogStats, error) {
 			COALESCE(AVG(CASE WHEN output_tokens > 0 AND duration_ms > 0 THEN output_tokens * 1000.0 / duration_ms END), 0),
 			COALESCE(SUM(CASE WHEN output_tokens > 0 AND duration_ms > 0 THEN 1 ELSE 0 END), 0)`
 
-	// Get stats by provider (group by provider_name, the actual channel name)
-	providerQuery := m.convertQuery(fmt.Sprintf(`
-		SELECT COALESCE(provider_name, provider), %s
-		FROM request_logs %s
-		GROUP BY COALESCE(provider_name, provider)
-	`, groupSelectCols, whereClause))
+	var providerQuery string
+	if filter.RedactChannel {
+		providerQuery = m.convertQuery(fmt.Sprintf(`
+			SELECT provider, endpoint, %s
+			FROM request_logs %s
+			GROUP BY provider, endpoint
+		`, groupSelectCols, whereClause))
+	} else {
+		// Get stats by provider (group by provider_name, the actual channel name)
+		providerQuery = m.convertQuery(fmt.Sprintf(`
+			SELECT COALESCE(provider_name, provider), %s
+			FROM request_logs %s
+			GROUP BY COALESCE(provider_name, provider)
+		`, groupSelectCols, whereClause))
+	}
 
 	providerRows, err := m.db.Query(providerQuery, args...)
 	if err != nil {
@@ -1765,11 +1869,19 @@ func (m *Manager) GetStats(filter *RequestLogFilter) (*RequestLogStats, error) {
 
 	for providerRows.Next() {
 		var provider string
+		var endpoint string
 		var ps ProviderStats
-		if err := providerRows.Scan(&provider, &ps.Count, &ps.Success, &ps.Failure, &ps.InputTokens, &ps.OutputTokens, &ps.CacheCreationInputTokens, &ps.CacheReadInputTokens, &ps.Cost, &ps.AvgLatencyMs, &ps.AvgTPS, &ps.AvgTPSSampleCount); err != nil {
-			return nil, fmt.Errorf("failed to scan provider stats: %w", err)
+		if filter.RedactChannel {
+			if err := providerRows.Scan(&provider, &endpoint, &ps.Count, &ps.Success, &ps.Failure, &ps.InputTokens, &ps.OutputTokens, &ps.CacheCreationInputTokens, &ps.CacheReadInputTokens, &ps.Cost, &ps.AvgLatencyMs, &ps.AvgTPS, &ps.AvgTPSSampleCount); err != nil {
+				return nil, fmt.Errorf("failed to scan provider stats: %w", err)
+			}
+			mergeProviderStats(stats.ByProvider, GenericProviderLabel(provider, endpoint), ps)
+		} else {
+			if err := providerRows.Scan(&provider, &ps.Count, &ps.Success, &ps.Failure, &ps.InputTokens, &ps.OutputTokens, &ps.CacheCreationInputTokens, &ps.CacheReadInputTokens, &ps.Cost, &ps.AvgLatencyMs, &ps.AvgTPS, &ps.AvgTPSSampleCount); err != nil {
+				return nil, fmt.Errorf("failed to scan provider stats: %w", err)
+			}
+			stats.ByProvider[provider] = ps
 		}
-		stats.ByProvider[provider] = ps
 	}
 
 	// Get stats by model
@@ -1865,9 +1977,13 @@ func (m *Manager) GetStats(filter *RequestLogFilter) (*RequestLogStats, error) {
 
 // GetDailyStats returns daily aggregated data points for a date range.
 // from/to are RFC3339 timestamps. Optional endpoint filter.
-func (m *Manager) GetDailyStats(from, to time.Time, endpoint string) (*DailyStatsResponse, error) {
+func (m *Manager) GetDailyStats(from, to time.Time, endpoint string, filters ...*RequestLogFilter) (*DailyStatsResponse, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	var filter *RequestLogFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
 
 	now := time.Now()
 	if to.After(now) {
@@ -1877,7 +1993,19 @@ func (m *Manager) GetDailyStats(from, to time.Time, endpoint string) (*DailyStat
 		return &DailyStatsResponse{DataPoints: []DailyStatsDataPoint{}}, nil
 	}
 
-	query := `
+	conditions := []string{
+		"status NOT IN (?, ?, ?, ?)",
+		"initial_time >= ?",
+		"initial_time <= ?",
+	}
+	args := []interface{}{StatusPending, StatusTimeout, StatusFailover, StatusRetryWait, from, to}
+	if endpoint != "" {
+		conditions = append(conditions, "endpoint = ?")
+		args = append(args, endpoint)
+	}
+	conditions, args = appendAPIKeyScope(conditions, args, filter, "api_key_id")
+
+	query := fmt.Sprintf(`
 		SELECT
 			initial_time,
 			status,
@@ -1888,15 +2016,8 @@ func (m *Manager) GetDailyStats(from, to time.Time, endpoint string) (*DailyStat
 			COALESCE(price, 0),
 			COALESCE(duration_ms, 0)
 		FROM request_logs
-		WHERE status NOT IN (?, ?, ?, ?)
-		  AND initial_time >= ? AND initial_time <= ?
-	`
-	args := []interface{}{StatusPending, StatusTimeout, StatusFailover, StatusRetryWait, from, to}
-
-	if endpoint != "" {
-		query += ` AND endpoint = ?`
-		args = append(args, endpoint)
-	}
+		WHERE %s
+	`, strings.Join(conditions, " AND "))
 
 	query += ` ORDER BY initial_time ASC`
 
@@ -2003,6 +2124,22 @@ func (m *Manager) GetByID(id string) (*RequestLog, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
+	return m.getByIDLocked(id, nil)
+}
+
+func (m *Manager) GetByIDScoped(id string, filter *RequestLogFilter) (*RequestLog, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	return m.getByIDLocked(id, filter)
+}
+
+func (m *Manager) getByIDLocked(id string, filter *RequestLogFilter) (*RequestLog, error) {
+	conditions := []string{"r.id = ?"}
+	args := []interface{}{id}
+	conditions, args = appendAPIKeyScope(conditions, args, filter, "r.api_key_id")
+	whereClause := "WHERE " + strings.Join(conditions, " AND ")
+
 	query := `
 		SELECT r.id, r.initial_time, r.first_token_time, r.first_token_duration_ms, r.complete_time, r.duration_ms,
 			   r.provider, r.provider_name, r.model, r.response_model, r.reasoning_effort, r.service_tier, r.service_tier_overridden,
@@ -2016,7 +2153,6 @@ func (m *Manager) GetByID(id string) (*RequestLog, error) {
 			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
-		WHERE r.id = ?
 	`
 	legacyQuery := `
 		SELECT r.id, r.initial_time, r.first_token_time, r.first_token_duration_ms, r.complete_time, r.duration_ms,
@@ -2029,8 +2165,9 @@ func (m *Manager) GetByID(id string) (*RequestLog, error) {
 			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
-		WHERE r.id = ?
 	`
+	query += "\n\t\t" + whereClause
+	legacyQuery += "\n\t\t" + whereClause
 
 	var r RequestLog
 	var channelID, apiKeyID sql.NullInt64
@@ -2041,7 +2178,7 @@ func (m *Manager) GetByID(id string) (*RequestLog, error) {
 	var channelUID, channelName, endpoint, domain, clientID, sessionID, errorStr, upstreamErrorStr, failoverInfoStr sql.NullString
 	var hasDebugData int
 
-	err := m.db.QueryRow(m.convertQuery(query), id).Scan(
+	err := m.db.QueryRow(m.convertQuery(query), args...).Scan(
 		&r.ID, &r.InitialTime, &firstTokenTime, &r.FirstTokenDurationMs, &r.CompleteTime, &r.DurationMs,
 		&r.Type, &providerName, &r.Model, &responseModel, &reasoningEffort, &serviceTier, &serviceTierOverridden, &pricedByTargetModel, &originalXInitiator, &effectiveXInitiator,
 		&r.InputTokens, &r.OutputTokens,
@@ -2054,7 +2191,7 @@ func (m *Manager) GetByID(id string) (*RequestLog, error) {
 	if err != nil && isAnyMissingColumnErr(err) {
 		serviceTier = sql.NullString{}
 		serviceTierOverridden = sql.NullBool{}
-		err = m.db.QueryRow(m.convertQuery(legacyQuery), id).Scan(
+		err = m.db.QueryRow(m.convertQuery(legacyQuery), args...).Scan(
 			&r.ID, &r.InitialTime, &firstTokenTime, &r.FirstTokenDurationMs, &r.CompleteTime, &r.DurationMs,
 			&r.Type, &providerName, &r.Model, &responseModel, &reasoningEffort,
 			&r.InputTokens, &r.OutputTokens,
@@ -2138,6 +2275,7 @@ func (m *Manager) GetByID(id string) (*RequestLog, error) {
 	if failoverInfoStr.Valid {
 		r.FailoverInfo = failoverInfoStr.String
 	}
+	redactLogForScope(&r, filter)
 
 	return &r, nil
 }
@@ -2213,9 +2351,13 @@ func (m *Manager) CleanupStalePending(timeoutSeconds int) (int64, error) {
 }
 
 // GetActiveSessions returns sessions with recent activity (within threshold duration)
-func (m *Manager) GetActiveSessions(threshold time.Duration) ([]ActiveSession, error) {
+func (m *Manager) GetActiveSessions(threshold time.Duration, filters ...*RequestLogFilter) ([]ActiveSession, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	var filter *RequestLogFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
 
 	if threshold <= 0 {
 		threshold = 30 * time.Minute // Default 30 minutes
@@ -2223,13 +2365,24 @@ func (m *Manager) GetActiveSessions(threshold time.Duration) ([]ActiveSession, e
 
 	cutoff := time.Now().Add(-threshold)
 
-	// Query to get active sessions with aggregated stats
-	// Uses a subquery to get the provider (type) from the most recent COMPLETED request in each session
-	query := `
+	subConditions := []string{"r2.session_id = r1.session_id", "r2.status = 'completed'"}
+	var subArgs []interface{}
+	subConditions, subArgs = appendAPIKeyScope(subConditions, subArgs, filter, "r2.api_key_id")
+
+	outerConditions := []string{
+		"session_id != ''",
+		"session_id IS NOT NULL",
+		"TRIM(session_id) != ''",
+		"status NOT IN (?, ?, ?)",
+	}
+	outerArgs := []interface{}{StatusPending, StatusTimeout, StatusFailover}
+	outerConditions, outerArgs = appendAPIKeyScope(outerConditions, outerArgs, filter, "r1.api_key_id")
+
+	query := fmt.Sprintf(`
 		SELECT
 			session_id,
 			(SELECT provider FROM request_logs r2
-			 WHERE r2.session_id = r1.session_id AND r2.status = 'completed'
+			 WHERE %s
 			 ORDER BY initial_time DESC LIMIT 1) as type,
 			MIN(initial_time) as first_request_time,
 			MAX(initial_time) as last_request_time,
@@ -2240,16 +2393,15 @@ func (m *Manager) GetActiveSessions(threshold time.Duration) ([]ActiveSession, e
 			COALESCE(SUM(cache_read_input_tokens), 0) as cache_read_input_tokens,
 			COALESCE(SUM(price), 0) as cost
 		FROM request_logs r1
-		WHERE session_id != ''
-		  AND session_id IS NOT NULL
-		  AND TRIM(session_id) != ''
-		  AND status NOT IN (?, ?, ?)
+		WHERE %s
 		GROUP BY session_id
 		HAVING MAX(initial_time) > ?
 		ORDER BY last_request_time DESC
-	`
+	`, strings.Join(subConditions, " AND "), strings.Join(outerConditions, " AND "))
 
-	rows, err := m.db.Query(m.convertQuery(query), StatusPending, StatusTimeout, StatusFailover, cutoff)
+	args := append(subArgs, outerArgs...)
+	args = append(args, cutoff)
+	rows, err := m.db.Query(m.convertQuery(query), args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query active sessions: %w", err)
 	}
@@ -2494,9 +2646,13 @@ func intervalForStatsHistoryWindow(windowLen time.Duration) time.Duration {
 // GetStatsHistory returns time-series statistics for charts
 // duration: time range to query (e.g., "1h", "6h", "24h", or "today")
 // endpoint: optional filter for endpoint ("/v1/messages" or "/v1/responses")
-func (m *Manager) GetStatsHistory(duration string, endpoint string) (*StatsHistoryResponse, error) {
+func (m *Manager) GetStatsHistory(duration string, endpoint string, filters ...*RequestLogFilter) (*StatsHistoryResponse, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	var filter *RequestLogFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
 
 	// Calculate time range and interval
 	now := time.Now()
@@ -2541,8 +2697,15 @@ func (m *Manager) GetStatsHistory(duration string, endpoint string) (*StatsHisto
 		durationLabel = "1h"
 	}
 
-	// Build query with optional endpoint filter
-	query := `
+	conditions := []string{"initial_time >= ?"}
+	args := []interface{}{since}
+	if endpoint != "" {
+		conditions = append(conditions, "endpoint = ?")
+		args = append(args, endpoint)
+	}
+	conditions, args = appendAPIKeyScope(conditions, args, filter, "api_key_id")
+
+	query := fmt.Sprintf(`
 		SELECT
 			initial_time,
 			status,
@@ -2553,14 +2716,8 @@ func (m *Manager) GetStatsHistory(duration string, endpoint string) (*StatsHisto
 			COALESCE(cache_read_input_tokens, 0) as cache_read,
 			COALESCE(price, 0) as price
 		FROM request_logs
-		WHERE initial_time >= ?
-	`
-	args := []interface{}{since}
-
-	if endpoint != "" {
-		query += ` AND endpoint = ?`
-		args = append(args, endpoint)
-	}
+		WHERE %s
+	`, strings.Join(conditions, " AND "))
 
 	query += ` ORDER BY initial_time ASC`
 
@@ -2679,9 +2836,13 @@ func (m *Manager) GetStatsHistory(duration string, endpoint string) (*StatsHisto
 // duration: window size to display (e.g., "1h", "6h", "24h", or "period" for the whole range)
 // from/to: RFC3339 timestamps defining the selected period (typically from the logs page)
 // endpoint: optional filter for endpoint ("/v1/messages" or "/v1/responses")
-func (m *Manager) GetStatsHistoryRange(duration string, from, to time.Time, endpoint string) (*StatsHistoryResponse, error) {
+func (m *Manager) GetStatsHistoryRange(duration string, from, to time.Time, endpoint string, filters ...*RequestLogFilter) (*StatsHistoryResponse, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	var filter *RequestLogFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
 
 	now := time.Now()
 	rangeStart := from
@@ -2728,7 +2889,15 @@ func (m *Manager) GetStatsHistoryRange(duration string, from, to time.Time, endp
 
 	interval := intervalForStatsHistoryWindow(windowEnd.Sub(windowStart))
 
-	query := `
+	conditions := []string{"initial_time >= ?", "initial_time <= ?"}
+	args := []interface{}{windowStart, windowEnd}
+	if endpoint != "" {
+		conditions = append(conditions, "endpoint = ?")
+		args = append(args, endpoint)
+	}
+	conditions, args = appendAPIKeyScope(conditions, args, filter, "api_key_id")
+
+	query := fmt.Sprintf(`
 		SELECT
 			initial_time,
 			status,
@@ -2739,13 +2908,8 @@ func (m *Manager) GetStatsHistoryRange(duration string, from, to time.Time, endp
 			COALESCE(cache_read_input_tokens, 0) as cache_read,
 			COALESCE(price, 0) as price
 		FROM request_logs
-		WHERE initial_time >= ? AND initial_time <= ?
-	`
-	args := []interface{}{windowStart, windowEnd}
-	if endpoint != "" {
-		query += ` AND endpoint = ?`
-		args = append(args, endpoint)
-	}
+		WHERE %s
+	`, strings.Join(conditions, " AND "))
 	query += ` ORDER BY initial_time ASC`
 
 	rows, err := m.db.Query(m.convertQuery(query), args...)

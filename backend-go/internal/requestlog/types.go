@@ -73,9 +73,9 @@ type RequestLog struct {
 	HTTPStatus               int        `json:"httpStatus"`
 	Stream                   bool       `json:"stream"`
 	Transport                string     `json:"transport,omitempty"` // http, sse, ws
-	ChannelID                int        `json:"channelId"`
+	ChannelID                int        `json:"channelId,omitempty"`
 	ChannelUID               string     `json:"channelUid,omitempty"`
-	ChannelName              string     `json:"channelName"`
+	ChannelName              string     `json:"channelName,omitempty"`
 	Endpoint                 string     `json:"endpoint"`            // /v1/messages or /v1/responses
 	Domain                   string     `json:"domain,omitempty"`    // Request domain (forward-proxy intercepted host)
 	ClientID                 string     `json:"clientId,omitempty"`  // Client/machine identifier
@@ -110,6 +110,16 @@ type RequestLogFilter struct {
 	To         *time.Time `json:"to,omitempty"`
 	Limit      int        `json:"limit,omitempty"`
 	Offset     int        `json:"offset,omitempty"`
+
+	APIKeyIDs     []int64 `json:"-"`
+	IncludeMaster bool    `json:"-"`
+	RedactChannel bool    `json:"-"`
+}
+
+type AccessScope struct {
+	Role   string
+	UserID string
+	Mode   string // own, admin, all
 }
 
 // RequestLogStats represents aggregated statistics

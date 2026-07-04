@@ -1,24 +1,87 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/JillVernus/cc-bridge/internal/apikey"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/pricing"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
+	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
 
 type RequestLogHandler struct {
-	manager *requestlog.Manager
+	manager       *requestlog.Manager
+	scopeResolver requestLogScopeResolver
 }
 
 func NewRequestLogHandler(manager *requestlog.Manager) *RequestLogHandler {
 	return &RequestLogHandler{manager: manager}
+}
+
+type requestLogScopeResolver interface {
+	OwnedAPIKeyIDs(ctx context.Context, userID string) ([]int64, error)
+	AdminOwnedAPIKeyIDs(ctx context.Context) ([]int64, error)
+}
+
+type portalRequestLogScopeResolver struct {
+	apiKeyManager *apikey.Manager
+	authService   *webauth.Service
+}
+
+func NewRequestLogHandlerWithScopeResolver(manager *requestlog.Manager, resolver requestLogScopeResolver) *RequestLogHandler {
+	return &RequestLogHandler{manager: manager, scopeResolver: resolver}
+}
+
+func NewRequestLogHandlerWithPortalScope(manager *requestlog.Manager, apiKeyManager *apikey.Manager, authService *webauth.Service) *RequestLogHandler {
+	return NewRequestLogHandlerWithScopeResolver(manager, &portalRequestLogScopeResolver{
+		apiKeyManager: apiKeyManager,
+		authService:   authService,
+	})
+}
+
+func (r *portalRequestLogScopeResolver) OwnedAPIKeyIDs(ctx context.Context, userID string) ([]int64, error) {
+	_ = ctx
+	if r == nil || r.apiKeyManager == nil || strings.TrimSpace(userID) == "" {
+		return []int64{}, nil
+	}
+	result, err := r.apiKeyManager.List(&apikey.APIKeyFilter{OwnerUserID: userID, Limit: 1000})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(result.Keys))
+	for _, key := range result.Keys {
+		ids = append(ids, key.ID)
+	}
+	return ids, nil
+}
+
+func (r *portalRequestLogScopeResolver) AdminOwnedAPIKeyIDs(ctx context.Context) ([]int64, error) {
+	if r == nil || r.authService == nil || r.apiKeyManager == nil {
+		return []int64{}, nil
+	}
+	users, err := r.authService.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, user := range users {
+		if user.Role != webauth.RoleAdmin {
+			continue
+		}
+		userIDs, err := r.OwnedAPIKeyIDs(ctx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, userIDs...)
+	}
+	return ids, nil
 }
 
 const (
@@ -397,13 +460,99 @@ func trimToMax(value string, max int) string {
 	return value[:max]
 }
 
+func (h *RequestLogHandler) resolveLogScope(c *gin.Context) (*requestlog.RequestLogFilter, bool) {
+	role := c.GetString(middleware.ContextKeyWebUserRole)
+	userID := c.GetString(middleware.ContextKeyWebUserID)
+	if strings.TrimSpace(userID) == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "web session required"})
+		return nil, false
+	}
+
+	switch role {
+	case webauth.RoleUser:
+		ids, err := h.ownedAPIKeyIDs(c.Request.Context(), userID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return nil, false
+		}
+		if ids == nil {
+			ids = []int64{}
+		}
+		return &requestlog.RequestLogFilter{
+			APIKeyIDs:     ids,
+			RedactChannel: true,
+		}, true
+	case webauth.RoleAdmin:
+		if c.Query("scope") == "all" {
+			return &requestlog.RequestLogFilter{}, true
+		}
+		ids, err := h.adminOwnedAPIKeyIDs(c.Request.Context())
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return nil, false
+		}
+		if ids == nil {
+			ids = []int64{}
+		}
+		return &requestlog.RequestLogFilter{
+			APIKeyIDs:     ids,
+			IncludeMaster: true,
+		}, true
+	default:
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return nil, false
+	}
+}
+
+func (h *RequestLogHandler) ownedAPIKeyIDs(ctx context.Context, userID string) ([]int64, error) {
+	if h.scopeResolver == nil {
+		return []int64{}, nil
+	}
+	return h.scopeResolver.OwnedAPIKeyIDs(ctx, userID)
+}
+
+func (h *RequestLogHandler) adminOwnedAPIKeyIDs(ctx context.Context) ([]int64, error) {
+	if h.scopeResolver == nil {
+		return []int64{}, nil
+	}
+	return h.scopeResolver.AdminOwnedAPIKeyIDs(ctx)
+}
+
+func requestLogCurrentRole(c *gin.Context) string {
+	return c.GetString(middleware.ContextKeyWebUserRole)
+}
+
+func requestLogIsNormalUser(c *gin.Context) bool {
+	return requestLogCurrentRole(c) == webauth.RoleUser
+}
+
+func (h *RequestLogHandler) requireLogAdmin(c *gin.Context) bool {
+	if requestLogCurrentRole(c) == webauth.RoleAdmin {
+		return true
+	}
+	c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	return false
+}
+
 func (h *RequestLogHandler) GetLogs(c *gin.Context) {
 	filter := &requestlog.RequestLogFilter{}
+	scopeFilter, ok := h.resolveLogScope(c)
+	if !ok {
+		return
+	}
 
 	if provider := c.Query("provider"); provider != "" {
+		if requestLogIsNormalUser(c) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "provider filter is not available"})
+			return
+		}
 		filter.Provider = provider
 	}
 	if channel := strings.TrimSpace(c.Query("channel")); channel != "" {
+		if requestLogIsNormalUser(c) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "channel filter is not available"})
+			return
+		}
 		filter.Channel = channel
 	}
 	if model := c.Query("model"); model != "" {
@@ -443,6 +592,9 @@ func (h *RequestLogHandler) GetLogs(c *gin.Context) {
 			filter.To = &t
 		}
 	}
+	filter.APIKeyIDs = scopeFilter.APIKeyIDs
+	filter.IncludeMaster = scopeFilter.IncludeMaster
+	filter.RedactChannel = scopeFilter.RedactChannel
 
 	result, err := h.manager.GetRecent(filter)
 	if err != nil {
@@ -455,6 +607,10 @@ func (h *RequestLogHandler) GetLogs(c *gin.Context) {
 
 func (h *RequestLogHandler) GetStats(c *gin.Context) {
 	filter := &requestlog.RequestLogFilter{}
+	scopeFilter, ok := h.resolveLogScope(c)
+	if !ok {
+		return
+	}
 
 	if from := c.Query("from"); from != "" {
 		if t, err := time.Parse(time.RFC3339, from); err == nil {
@@ -475,6 +631,9 @@ func (h *RequestLogHandler) GetStats(c *gin.Context) {
 	if endpoint := c.Query("endpoint"); endpoint != "" {
 		filter.Endpoint = endpoint
 	}
+	filter.APIKeyIDs = scopeFilter.APIKeyIDs
+	filter.IncludeMaster = scopeFilter.IncludeMaster
+	filter.RedactChannel = scopeFilter.RedactChannel
 
 	stats, err := h.manager.GetStats(filter)
 	if err != nil {
@@ -486,6 +645,9 @@ func (h *RequestLogHandler) GetStats(c *gin.Context) {
 }
 
 func (h *RequestLogHandler) ClearLogs(c *gin.Context) {
+	if !h.requireLogAdmin(c) {
+		return
+	}
 	if err := h.manager.ClearAll(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -499,8 +661,12 @@ func (h *RequestLogHandler) GetLogByID(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "id is required"})
 		return
 	}
+	filter, ok := h.resolveLogScope(c)
+	if !ok {
+		return
+	}
 
-	record, err := h.manager.GetByID(id)
+	record, err := h.manager.GetByIDScoped(id, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -514,6 +680,10 @@ func (h *RequestLogHandler) GetLogByID(c *gin.Context) {
 }
 
 func (h *RequestLogHandler) GetActiveSessions(c *gin.Context) {
+	filter, ok := h.resolveLogScope(c)
+	if !ok {
+		return
+	}
 	// Parse threshold parameter (default 30m)
 	threshold := 30 * time.Minute
 	if thresholdStr := c.Query("threshold"); thresholdStr != "" {
@@ -522,7 +692,7 @@ func (h *RequestLogHandler) GetActiveSessions(c *gin.Context) {
 		}
 	}
 
-	sessions, err := h.manager.GetActiveSessions(threshold)
+	sessions, err := h.manager.GetActiveSessions(threshold, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -537,6 +707,9 @@ func (h *RequestLogHandler) GetActiveSessions(c *gin.Context) {
 }
 
 func (h *RequestLogHandler) CleanupLogs(c *gin.Context) {
+	if !h.requireLogAdmin(c) {
+		return
+	}
 	daysStr := c.Query("days")
 	if daysStr == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "days parameter is required"})
@@ -656,6 +829,10 @@ func (h *RequestLogHandler) ImportAliases(c *gin.Context) {
 // GetDailyStats returns daily aggregated data points for a date range.
 // GET /api/logs/stats/daily?from=...&to=...&endpoint=...
 func (h *RequestLogHandler) GetDailyStats(c *gin.Context) {
+	filter, ok := h.resolveLogScope(c)
+	if !ok {
+		return
+	}
 	fromStr := c.Query("from")
 	toStr := c.Query("to")
 	if fromStr == "" || toStr == "" {
@@ -675,7 +852,7 @@ func (h *RequestLogHandler) GetDailyStats(c *gin.Context) {
 
 	endpoint := c.Query("endpoint")
 
-	result, err := h.manager.GetDailyStats(from, to, endpoint)
+	result, err := h.manager.GetDailyStats(from, to, endpoint, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -686,6 +863,10 @@ func (h *RequestLogHandler) GetDailyStats(c *gin.Context) {
 
 // GET /api/logs/stats/history?duration=1h&endpoint=/v1/messages
 func (h *RequestLogHandler) GetStatsHistory(c *gin.Context) {
+	filter, ok := h.resolveLogScope(c)
+	if !ok {
+		return
+	}
 	duration := c.DefaultQuery("duration", "1h")
 	endpoint := c.Query("endpoint") // optional: "/v1/messages" or "/v1/responses"
 
@@ -715,7 +896,7 @@ func (h *RequestLogHandler) GetStatsHistory(c *gin.Context) {
 			return
 		}
 
-		result, err := h.manager.GetStatsHistoryRange(duration, from, to, endpoint)
+		result, err := h.manager.GetStatsHistoryRange(duration, from, to, endpoint, filter)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -724,7 +905,7 @@ func (h *RequestLogHandler) GetStatsHistory(c *gin.Context) {
 		return
 	}
 
-	result, err := h.manager.GetStatsHistory(duration, endpoint)
+	result, err := h.manager.GetStatsHistory(duration, endpoint, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -735,6 +916,10 @@ func (h *RequestLogHandler) GetStatsHistory(c *gin.Context) {
 
 // GET /api/logs/providers/stats/history?duration=1h&endpoint=/v1/messages
 func (h *RequestLogHandler) GetProviderStatsHistory(c *gin.Context) {
+	if requestLogIsNormalUser(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
 	duration := c.DefaultQuery("duration", "1h")
 	endpoint := c.Query("endpoint") // optional: "/v1/messages" or "/v1/responses"
 
@@ -784,6 +969,10 @@ func (h *RequestLogHandler) GetProviderStatsHistory(c *gin.Context) {
 
 // GET /api/logs/channels/:id/stats/history?duration=1h&endpoint=/v1/messages
 func (h *RequestLogHandler) GetChannelStatsHistory(c *gin.Context) {
+	if requestLogIsNormalUser(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
 	idStr := c.Param("id")
 	channelID, err := strconv.Atoi(idStr)
 	if err != nil {
@@ -811,6 +1000,9 @@ func (h *RequestLogHandler) GetChannelStatsHistory(c *gin.Context) {
 }
 
 func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
+	if !h.requireLogAdmin(c) {
+		return
+	}
 	requestID := c.Param("id")
 	if requestID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Request ID is required"})
@@ -832,6 +1024,9 @@ func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
 }
 
 func (h *RequestLogHandler) PurgeDebugLogs(c *gin.Context) {
+	if !h.requireLogAdmin(c) {
+		return
+	}
 	deleted, err := h.manager.PurgeAllDebugLogs()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -846,6 +1041,9 @@ func (h *RequestLogHandler) PurgeDebugLogs(c *gin.Context) {
 
 // PurgeDebugLogHeaders clears stored debug header data without deleting stored bodies.
 func (h *RequestLogHandler) PurgeDebugLogHeaders(c *gin.Context) {
+	if !h.requireLogAdmin(c) {
+		return
+	}
 	headersCleared, rowsDeleted, err := h.manager.PurgeAllDebugLogHeaders()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -860,6 +1058,9 @@ func (h *RequestLogHandler) PurgeDebugLogHeaders(c *gin.Context) {
 }
 
 func (h *RequestLogHandler) GetDebugLogStats(c *gin.Context) {
+	if !h.requireLogAdmin(c) {
+		return
+	}
 	count, err := h.manager.GetDebugLogCount()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

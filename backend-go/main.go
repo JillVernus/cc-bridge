@@ -629,6 +629,28 @@ func main() {
 	webGroup.POST("/auth/change-password", middleware.RequireCSRF(webAuthService), authHandler.ChangePassword)
 	registerPortalAPIKeyRoutes(webGroup, apiKeyManager, webAuthService)
 
+	var reqLogHandler *handlers.RequestLogHandler
+	if reqLogManager != nil {
+		reqLogHandler = handlers.NewRequestLogHandlerWithPortalScope(reqLogManager, apiKeyManager, webAuthService)
+		apiKeyIntegrationGroup.POST("/logs/hooks/anthropic", reqLogHandler.IngestAnthropicHookLog)
+
+		webGroup.GET("/logs", reqLogHandler.GetLogs)
+		webGroup.GET("/logs/stats", reqLogHandler.GetStats)
+		webGroup.GET("/logs/stats/daily", reqLogHandler.GetDailyStats)
+		webGroup.GET("/logs/stats/history", reqLogHandler.GetStatsHistory)
+		webGroup.GET("/logs/providers/stats/history", reqLogHandler.GetProviderStatsHistory)
+		webGroup.GET("/logs/channels/:id/stats/history", reqLogHandler.GetChannelStatsHistory)
+		webGroup.GET("/logs/sessions/active", reqLogHandler.GetActiveSessions)
+		webGroup.GET("/logs/debug/stats", reqLogHandler.GetDebugLogStats)
+		webGroup.GET("/logs/stream", middleware.RequireAdminWebAuth(webAuthService), reqLogHandler.StreamLogs) // SSE real-time updates
+		webGroup.GET("/logs/:id", reqLogHandler.GetLogByID)
+		webGroup.GET("/logs/:id/debug", reqLogHandler.GetDebugLog)
+		webGroup.DELETE("/logs", middleware.RequireCSRF(webAuthService), reqLogHandler.ClearLogs)
+		webGroup.POST("/logs/cleanup", middleware.RequireCSRF(webAuthService), reqLogHandler.CleanupLogs)
+		webGroup.DELETE("/logs/debug", middleware.RequireCSRF(webAuthService), reqLogHandler.PurgeDebugLogs)
+		webGroup.DELETE("/logs/debug/headers", middleware.RequireCSRF(webAuthService), reqLogHandler.PurgeDebugLogHeaders)
+	}
+
 	apiGroup := portalAPIGroup.Group("/")
 	apiGroup.Use(middleware.RequireAdminWebAuth(webAuthService))
 	apiGroup.Use(middleware.RequireCSRF(webAuthService))
@@ -722,25 +744,6 @@ func main() {
 		apiGroup.GET("/ping", handlers.PingAllChannels(cfgManager))
 
 		if reqLogManager != nil {
-			reqLogHandler := handlers.NewRequestLogHandler(reqLogManager)
-			apiKeyIntegrationGroup.POST("/logs/hooks/anthropic", reqLogHandler.IngestAnthropicHookLog)
-			apiGroup.GET("/logs", reqLogHandler.GetLogs)
-			apiGroup.GET("/logs/stream", reqLogHandler.StreamLogs) // SSE real-time updates
-			apiGroup.GET("/logs/stats", reqLogHandler.GetStats)
-			apiGroup.GET("/logs/stats/daily", reqLogHandler.GetDailyStats)
-			apiGroup.GET("/logs/stats/history", reqLogHandler.GetStatsHistory)
-			apiGroup.GET("/logs/providers/stats/history", reqLogHandler.GetProviderStatsHistory)
-			apiGroup.GET("/logs/channels/:id/stats/history", reqLogHandler.GetChannelStatsHistory)
-			apiGroup.GET("/logs/sessions/active", reqLogHandler.GetActiveSessions)
-			apiGroup.GET("/logs/:id", reqLogHandler.GetLogByID)
-			apiGroup.DELETE("/logs", reqLogHandler.ClearLogs)
-			apiGroup.POST("/logs/cleanup", reqLogHandler.CleanupLogs)
-
-			apiGroup.GET("/logs/:id/debug", reqLogHandler.GetDebugLog)
-			apiGroup.DELETE("/logs/debug", reqLogHandler.PurgeDebugLogs)
-			apiGroup.DELETE("/logs/debug/headers", reqLogHandler.PurgeDebugLogHeaders)
-			apiGroup.GET("/logs/debug/stats", reqLogHandler.GetDebugLogStats)
-
 			apiGroup.GET("/aliases", reqLogHandler.GetAliases)
 			apiGroup.PUT("/aliases/:userId", reqLogHandler.SetAlias)
 			apiGroup.DELETE("/aliases/:userId", reqLogHandler.DeleteAlias)

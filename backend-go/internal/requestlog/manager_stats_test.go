@@ -318,6 +318,130 @@ func TestGetStats_ExcludesRetryWaitAuditRows(t *testing.T) {
 	}
 }
 
+func TestGetStats_UsesAPIKeyScope(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "request_logs_stats_scope.db")
+	manager, err := NewManager(dbPath)
+	if err != nil {
+		t.Fatalf("failed to create manager: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = manager.Close()
+	})
+
+	keyOne := int64(1)
+	keyTwo := int64(2)
+	master := int64(0)
+	base := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		id       string
+		apiKeyID *int64
+		price    float64
+	}{
+		{id: "key-one", apiKeyID: &keyOne, price: 1},
+		{id: "key-two", apiKeyID: &keyTwo, price: 10},
+		{id: "master", apiKeyID: &master, price: 2},
+		{id: "unknown", apiKeyID: nil, price: 3},
+	} {
+		mustAddLog(t, manager, &RequestLog{
+			ID:           tc.id,
+			Status:       StatusCompleted,
+			InitialTime:  base.Add(time.Duration(len(tc.id)) * time.Second),
+			DurationMs:   1000,
+			Type:         "claude",
+			ProviderName: "messages-primary",
+			Model:        "claude-sonnet",
+			InputTokens:  10,
+			OutputTokens: 20,
+			Price:        tc.price,
+			HTTPStatus:   200,
+			ChannelID:    1,
+			ChannelName:  "messages-primary",
+			Endpoint:     "/v1/messages",
+			APIKeyID:     tc.apiKeyID,
+		})
+	}
+
+	stats, err := manager.GetStats(&RequestLogFilter{
+		APIKeyIDs:     []int64{keyOne},
+		IncludeMaster: true,
+	})
+	if err != nil {
+		t.Fatalf("GetStats failed: %v", err)
+	}
+
+	if stats.TotalRequests != 3 {
+		t.Fatalf("total requests = %d, want 3", stats.TotalRequests)
+	}
+	if stats.TotalCost != 6 {
+		t.Fatalf("total cost = %v, want 6", stats.TotalCost)
+	}
+	if _, ok := stats.ByAPIKey["2"]; ok {
+		t.Fatalf("did not expect key 2 stats in scoped result: %#v", stats.ByAPIKey)
+	}
+}
+
+func TestGetActiveSessions_UsesAPIKeyScope(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "request_logs_sessions_scope.db")
+	manager, err := NewManager(dbPath)
+	if err != nil {
+		t.Fatalf("failed to create manager: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = manager.Close()
+	})
+
+	keyOne := int64(1)
+	keyTwo := int64(2)
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		id       string
+		session  string
+		apiKeyID *int64
+	}{
+		{id: "session-one", session: "s-one", apiKeyID: &keyOne},
+		{id: "session-two", session: "s-two", apiKeyID: &keyTwo},
+		{id: "session-master", session: "s-master", apiKeyID: nil},
+	} {
+		mustAddLog(t, manager, &RequestLog{
+			ID:           tc.id,
+			Status:       StatusCompleted,
+			InitialTime:  now.Add(-time.Duration(len(tc.id)) * time.Minute),
+			DurationMs:   1000,
+			Type:         "claude",
+			ProviderName: "messages-primary",
+			Model:        "claude-sonnet",
+			InputTokens:  10,
+			OutputTokens: 20,
+			Price:        1,
+			HTTPStatus:   200,
+			ChannelID:    1,
+			ChannelName:  "messages-primary",
+			Endpoint:     "/v1/messages",
+			SessionID:    tc.session,
+			APIKeyID:     tc.apiKeyID,
+		})
+	}
+
+	sessions, err := manager.GetActiveSessions(30*time.Minute, &RequestLogFilter{
+		APIKeyIDs:     []int64{keyOne},
+		IncludeMaster: true,
+	})
+	if err != nil {
+		t.Fatalf("GetActiveSessions failed: %v", err)
+	}
+
+	got := map[string]bool{}
+	for _, s := range sessions {
+		got[s.SessionID] = true
+	}
+	if !got["s-one"] || !got["s-master"] {
+		t.Fatalf("expected scoped sessions s-one and s-master, got %#v", got)
+	}
+	if got["s-two"] {
+		t.Fatalf("did not expect s-two in scoped sessions: %#v", got)
+	}
+}
+
 func TestGetDailyStats_ExcludesRetryWaitAndRespectsEndpoint(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "request_logs_daily_stats.db")
 	manager, err := NewManager(dbPath)
