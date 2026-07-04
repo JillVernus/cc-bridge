@@ -130,17 +130,22 @@ func main() {
 		log.Printf("✅ default SQLite migrations applied")
 	}
 
-	webAuthStore := webauth.NewStore(webAuthDB)
-	webAuthService := webauth.NewService(webAuthStore)
-	if err := webAuthService.BootstrapAdmin(context.Background(), envCfg, webAuthDB); err != nil {
-		log.Fatalf("failed to bootstrap web portal admin: %v", err)
-	}
-	if dbStorageMgr != nil && dbStorageMgr.GetAPIKeyManager() != nil {
-		if err := dbStorageMgr.GetAPIKeyManager().RefreshCache(); err != nil {
-			log.Printf("⚠️ failed to refresh API key cache after web portal owner bootstrap: %v", err)
+	var webAuthService *webauth.Service
+	if envCfg.EnableWebUI {
+		webAuthStore := webauth.NewStore(webAuthDB)
+		webAuthService = webauth.NewService(webAuthStore)
+		if err := webAuthService.BootstrapAdmin(context.Background(), envCfg, webAuthDB); err != nil {
+			log.Fatalf("failed to bootstrap web portal admin: %v", err)
 		}
+		if dbStorageMgr != nil && dbStorageMgr.GetAPIKeyManager() != nil {
+			if err := dbStorageMgr.GetAPIKeyManager().RefreshCache(); err != nil {
+				log.Printf("⚠️ failed to refresh API key cache after web portal owner bootstrap: %v", err)
+			}
+		}
+		log.Printf("✅ web portal auth service initialized")
+	} else {
+		log.Printf("✅ web portal auth service disabled (API-only mode)")
 	}
-	log.Printf("✅ web portal auth service initialized")
 
 	// When using unified database, get the manager from dbStorageMgr
 	var reqLogManager *requestlog.Manager
@@ -592,6 +597,7 @@ func main() {
 	r.Use(middleware.SecurityHeadersMiddleware())
 
 	r.Use(middleware.CORSMiddleware(envCfg))
+	r.Use(middleware.BlockPortalRoutesWhenWebUIDisabled(envCfg))
 
 	r.Use(middleware.PortalRateLimitMiddleware(portalRateLimiter))
 
@@ -616,196 +622,205 @@ func main() {
 	apiKeyIntegrationGroup.Use(apiKeyOnlyAuth)
 	apiKeyIntegrationGroup.GET("/messages/channels/current", handlers.GetCurrentMessagesChannel(cfgManager))
 
-	portalAPIGroup := r.Group("/api")
-	authHandler := handlers.NewAuthHandler(webAuthService, envCfg)
-	userHandler := handlers.NewUserHandler(webAuthService)
-
-	portalAPIGroup.POST("/auth/login", authHandler.Login)
-
-	webGroup := portalAPIGroup.Group("/")
-	webGroup.Use(middleware.RequireWebAuth(webAuthService))
-	webGroup.GET("/auth/me", authHandler.Me)
-	webGroup.POST("/auth/logout", middleware.RequireCSRF(webAuthService), authHandler.Logout)
-	webGroup.POST("/auth/change-password", middleware.RequireCSRF(webAuthService), authHandler.ChangePassword)
-	registerPortalAPIKeyRoutes(webGroup, apiKeyManager, webAuthService)
-
 	var reqLogHandler *handlers.RequestLogHandler
 	if reqLogManager != nil {
-		reqLogHandler = handlers.NewRequestLogHandlerWithPortalScope(reqLogManager, apiKeyManager, webAuthService)
+		if envCfg.EnableWebUI {
+			reqLogHandler = handlers.NewRequestLogHandlerWithPortalScope(reqLogManager, apiKeyManager, webAuthService)
+		} else {
+			reqLogHandler = handlers.NewRequestLogHandler(reqLogManager)
+		}
 		apiKeyIntegrationGroup.POST("/logs/hooks/anthropic", reqLogHandler.IngestAnthropicHookLog)
-
-		webGroup.GET("/logs", reqLogHandler.GetLogs)
-		webGroup.GET("/logs/stats", reqLogHandler.GetStats)
-		webGroup.GET("/logs/stats/daily", reqLogHandler.GetDailyStats)
-		webGroup.GET("/logs/stats/history", reqLogHandler.GetStatsHistory)
-		webGroup.GET("/logs/providers/stats/history", reqLogHandler.GetProviderStatsHistory)
-		webGroup.GET("/logs/channels/:id/stats/history", reqLogHandler.GetChannelStatsHistory)
-		webGroup.GET("/logs/sessions/active", reqLogHandler.GetActiveSessions)
-		webGroup.GET("/logs/debug/stats", reqLogHandler.GetDebugLogStats)
-		webGroup.GET("/logs/stream", reqLogHandler.StreamLogs) // SSE real-time updates
-		webGroup.GET("/logs/:id", reqLogHandler.GetLogByID)
-		webGroup.GET("/logs/:id/debug", reqLogHandler.GetDebugLog)
-		webGroup.DELETE("/logs", middleware.RequireCSRF(webAuthService), reqLogHandler.ClearLogs)
-		webGroup.POST("/logs/cleanup", middleware.RequireCSRF(webAuthService), reqLogHandler.CleanupLogs)
-		webGroup.DELETE("/logs/debug", middleware.RequireCSRF(webAuthService), reqLogHandler.PurgeDebugLogs)
-		webGroup.DELETE("/logs/debug/headers", middleware.RequireCSRF(webAuthService), reqLogHandler.PurgeDebugLogHeaders)
 	}
 
-	apiGroup := portalAPIGroup.Group("/")
-	apiGroup.Use(middleware.RequireAdminWebAuth(webAuthService))
-	apiGroup.Use(middleware.RequireCSRF(webAuthService))
-	apiGroup.GET("/users", userHandler.ListUsers)
-	apiGroup.POST("/users", userHandler.CreateUser)
-	apiGroup.POST("/users/:id/disable", userHandler.DisableUser)
-	apiGroup.POST("/users/:id/enable", userHandler.EnableUser)
-	apiGroup.PUT("/users/:id/role", userHandler.SetRole)
-	apiGroup.POST("/users/:id/reset-password", userHandler.ResetPassword)
-	apiGroup.POST("/users/:id/revoke-sessions", userHandler.RevokeSessions)
-	{
-		apiGroup.GET("/health/details", handlers.HealthCheckDetailed(envCfg, cfgManager))
-		apiGroup.GET("/channels", handlers.GetUpstreams(cfgManager))
-		apiGroup.POST("/channels", handlers.AddUpstream(cfgManager))
-		apiGroup.PUT("/channels/:id", handlers.UpdateUpstream(cfgManager, channelScheduler))
-		apiGroup.DELETE("/channels/:id", handlers.DeleteUpstream(cfgManager, channelRateLimiter))
-		apiGroup.POST("/channels/:id/keys", handlers.AddApiKey(cfgManager))
-		if allowDeprecatedKeyPathEndpoints {
-			apiGroup.DELETE("/channels/:id/keys/:apiKey", handlers.DeleteApiKey(cfgManager))            // Deprecated: use index-based endpoint
-			apiGroup.POST("/channels/:id/keys/:apiKey/top", handlers.MoveApiKeyToTop(cfgManager))       // Deprecated: use index-based endpoint
-			apiGroup.POST("/channels/:id/keys/:apiKey/bottom", handlers.MoveApiKeyToBottom(cfgManager)) // Deprecated: use index-based endpoint
-		}
-		apiGroup.DELETE("/channels/:id/keys/index/:keyIndex", handlers.DeleteApiKeyByIndex(cfgManager)) // Secure: uses key index
-		apiGroup.POST("/channels/:id/keys/index/:keyIndex/top", handlers.MoveApiKeyToTopByIndex(cfgManager))
-		apiGroup.POST("/channels/:id/keys/index/:keyIndex/bottom", handlers.MoveApiKeyToBottomByIndex(cfgManager))
+	if envCfg.EnableWebUI {
+		portalAPIGroup := r.Group("/api")
+		authHandler := handlers.NewAuthHandler(webAuthService, envCfg)
+		authHandler.SetFailureLimiter(authFailureLimiter)
+		userHandler := handlers.NewUserHandler(webAuthService)
 
-		apiGroup.POST("/channels/reorder", handlers.ReorderChannels(cfgManager))
-		apiGroup.PATCH("/channels/:id/status", handlers.SetChannelStatus(cfgManager, channelScheduler))
-		apiGroup.POST("/channels/:id/resume", handlers.ResumeChannel(channelScheduler, false))
-		apiGroup.POST("/channels/:id/promotion", handlers.SetChannelPromotion(cfgManager))
-		apiGroup.GET("/channels/:id/test-mapping", handlers.TestCompositeMapping(cfgManager))
-		apiGroup.GET("/channels/:id/models", handlers.FetchUpstreamModels(cfgManager))
-		apiGroup.GET("/channels/metrics", handlers.GetChannelMetrics(messagesMetricsManager, cfgManager))
-		apiGroup.GET("/channels/scheduler/stats", handlers.GetSchedulerStats(channelScheduler))
+		portalAPIGroup.POST("/auth/login", authHandler.Login)
 
-		apiGroup.GET("/responses/channels", handlers.GetResponsesUpstreams(cfgManager))
-		apiGroup.POST("/responses/channels", handlers.AddResponsesUpstream(cfgManager))
-		apiGroup.PUT("/responses/channels/:id", handlers.UpdateResponsesUpstream(cfgManager, channelScheduler))
-		apiGroup.DELETE("/responses/channels/:id", handlers.DeleteResponsesUpstream(cfgManager, channelRateLimiter))
-		apiGroup.POST("/responses/channels/:id/keys", handlers.AddResponsesApiKey(cfgManager))
-		if allowDeprecatedKeyPathEndpoints {
-			apiGroup.DELETE("/responses/channels/:id/keys/:apiKey", handlers.DeleteResponsesApiKey(cfgManager))            // Deprecated: use index-based endpoint
-			apiGroup.POST("/responses/channels/:id/keys/:apiKey/top", handlers.MoveResponsesApiKeyToTop(cfgManager))       // Deprecated: use index-based endpoint
-			apiGroup.POST("/responses/channels/:id/keys/:apiKey/bottom", handlers.MoveResponsesApiKeyToBottom(cfgManager)) // Deprecated: use index-based endpoint
-		}
-		apiGroup.DELETE("/responses/channels/:id/keys/index/:keyIndex", handlers.DeleteResponsesApiKeyByIndex(cfgManager)) // Secure: uses key index
-		apiGroup.POST("/responses/channels/:id/keys/index/:keyIndex/top", handlers.MoveResponsesApiKeyToTopByIndex(cfgManager))
-		apiGroup.POST("/responses/channels/:id/keys/index/:keyIndex/bottom", handlers.MoveResponsesApiKeyToBottomByIndex(cfgManager))
-		apiGroup.PUT("/responses/loadbalance", handlers.UpdateResponsesLoadBalance(cfgManager))
-
-		apiGroup.POST("/responses/channels/reorder", handlers.ReorderResponsesChannels(cfgManager))
-		apiGroup.PATCH("/responses/channels/:id/status", handlers.SetResponsesChannelStatus(cfgManager, channelScheduler))
-		apiGroup.POST("/responses/channels/:id/resume", handlers.ResumeChannel(channelScheduler, true))
-		apiGroup.POST("/responses/channels/:id/promotion", handlers.SetResponsesChannelPromotion(cfgManager))
-		apiGroup.GET("/responses/channels/metrics", handlers.GetResponsesChannelMetrics(responsesMetricsManager, cfgManager))
-		apiGroup.GET("/responses/channels/by-id/:channelID/oauth/status", handlers.GetResponsesChannelOAuthStatusByChannelID(cfgManager))
-		apiGroup.POST("/responses/channels/by-id/:channelID/oauth/quota/refresh", handlers.RefreshResponsesChannelOAuthQuotaByChannelID(cfgManager))
-		apiGroup.POST("/responses/channels/by-id/:channelID/oauth/quota/reset-credit", handlers.ResetResponsesChannelOAuthQuotaByChannelID(cfgManager))
-		apiGroup.GET("/responses/channels/:id/oauth/status", handlers.GetResponsesChannelOAuthStatus(cfgManager))
-		apiGroup.POST("/responses/channels/:id/oauth/quota/refresh", handlers.RefreshResponsesChannelOAuthQuota(cfgManager))
-		apiGroup.POST("/responses/channels/:id/oauth/quota/reset-credit", handlers.ResetResponsesChannelOAuthQuota(cfgManager))
-		apiGroup.GET("/responses/channels/:id/models", handlers.FetchResponsesUpstreamModels(cfgManager))
-
-		apiGroup.GET("/gemini/channels", handlers.GetGeminiUpstreams(cfgManager))
-		apiGroup.POST("/gemini/channels", handlers.AddGeminiUpstream(cfgManager))
-		apiGroup.PUT("/gemini/channels/:id", handlers.UpdateGeminiUpstream(cfgManager, channelScheduler))
-		apiGroup.DELETE("/gemini/channels/:id", handlers.DeleteGeminiUpstream(cfgManager, channelRateLimiter))
-		apiGroup.POST("/gemini/channels/:id/keys", handlers.AddGeminiApiKey(cfgManager))
-		apiGroup.DELETE("/gemini/channels/:id/keys/index/:keyIndex", handlers.DeleteGeminiApiKeyByIndex(cfgManager))
-		apiGroup.POST("/gemini/channels/reorder", handlers.ReorderGeminiChannels(cfgManager))
-		apiGroup.PATCH("/gemini/channels/:id/status", handlers.SetGeminiChannelStatus(cfgManager))
-		apiGroup.GET("/gemini/channels/metrics", handlers.GetGeminiChannelMetrics(channelScheduler.GetGeminiMetricsManager(), cfgManager))
-		apiGroup.GET("/gemini/channels/:id/models", handlers.FetchGeminiUpstreamModels(cfgManager))
-		apiGroup.PUT("/gemini/loadbalance", handlers.UpdateGeminiLoadBalance(cfgManager))
-
-		apiGroup.GET("/chat/channels", handlers.GetChatUpstreams(cfgManager))
-		apiGroup.POST("/chat/channels", handlers.AddChatUpstream(cfgManager))
-		apiGroup.PUT("/chat/channels/:id", handlers.UpdateChatUpstream(cfgManager, channelScheduler))
-		apiGroup.DELETE("/chat/channels/:id", handlers.DeleteChatUpstream(cfgManager, channelRateLimiter))
-		apiGroup.POST("/chat/channels/:id/keys", handlers.AddChatApiKey(cfgManager))
-		apiGroup.DELETE("/chat/channels/:id/keys/index/:keyIndex", handlers.DeleteChatApiKeyByIndex(cfgManager))
-		apiGroup.POST("/chat/channels/reorder", handlers.ReorderChatChannels(cfgManager))
-		apiGroup.PATCH("/chat/channels/:id/status", handlers.SetChatChannelStatus(cfgManager))
-		apiGroup.GET("/chat/channels/metrics", handlers.GetChatChannelMetrics(cfgManager, channelScheduler))
-		apiGroup.GET("/chat/channels/:id/models", handlers.FetchChatUpstreamModels(cfgManager))
-		apiGroup.PUT("/chat/loadbalance", handlers.SetChatLoadBalance(cfgManager))
-
-		apiGroup.PUT("/loadbalance", handlers.UpdateLoadBalance(cfgManager))
-
-		apiGroup.GET("/ping/:id", handlers.PingChannel(cfgManager))
-		apiGroup.GET("/ping", handlers.PingAllChannels(cfgManager))
+		webGroup := portalAPIGroup.Group("/")
+		webGroup.Use(middleware.RequireWebAuth(webAuthService))
+		webGroup.GET("/auth/me", authHandler.Me)
+		webGroup.POST("/auth/logout", middleware.RequireCSRF(webAuthService), authHandler.Logout)
+		webGroup.POST("/auth/change-password", middleware.RequireCSRF(webAuthService), authHandler.ChangePassword)
+		registerPortalAPIKeyRoutes(webGroup, apiKeyManager, webAuthService)
 
 		if reqLogManager != nil {
-			apiGroup.GET("/aliases", reqLogHandler.GetAliases)
-			apiGroup.PUT("/aliases/:userId", reqLogHandler.SetAlias)
-			apiGroup.DELETE("/aliases/:userId", reqLogHandler.DeleteAlias)
-			apiGroup.POST("/aliases/import", reqLogHandler.ImportAliases)
+			webGroup.GET("/logs", reqLogHandler.GetLogs)
+			webGroup.GET("/logs/stats", reqLogHandler.GetStats)
+			webGroup.GET("/logs/stats/daily", reqLogHandler.GetDailyStats)
+			webGroup.GET("/logs/stats/history", reqLogHandler.GetStatsHistory)
+			webGroup.GET("/logs/providers/stats/history", reqLogHandler.GetProviderStatsHistory)
+			webGroup.GET("/logs/channels/:id/stats/history", reqLogHandler.GetChannelStatsHistory)
+			webGroup.GET("/logs/sessions/active", reqLogHandler.GetActiveSessions)
+			webGroup.GET("/logs/debug/stats", reqLogHandler.GetDebugLogStats)
+			webGroup.GET("/logs/stream", reqLogHandler.StreamLogs) // SSE real-time updates
+			webGroup.GET("/logs/:id", reqLogHandler.GetLogByID)
+			webGroup.GET("/logs/:id/debug", reqLogHandler.GetDebugLog)
+			webGroup.DELETE("/logs", middleware.RequireCSRF(webAuthService), reqLogHandler.ClearLogs)
+			webGroup.POST("/logs/cleanup", middleware.RequireCSRF(webAuthService), reqLogHandler.CleanupLogs)
+			webGroup.DELETE("/logs/debug", middleware.RequireCSRF(webAuthService), reqLogHandler.PurgeDebugLogs)
+			webGroup.DELETE("/logs/debug/headers", middleware.RequireCSRF(webAuthService), reqLogHandler.PurgeDebugLogHeaders)
 		}
 
-		if usageQuotaManager != nil {
-			usageQuotaHandler := handlers.NewUsageQuotaHandler(usageQuotaManager, reqLogManager)
-			apiGroup.GET("/channels/usage", usageQuotaHandler.GetAllChannelUsageQuotas)
-			apiGroup.GET("/channels/:id/usage", usageQuotaHandler.GetChannelUsageQuota)
-			apiGroup.POST("/channels/:id/usage/reset", usageQuotaHandler.ResetChannelUsageQuota)
-			apiGroup.GET("/responses/channels/usage", usageQuotaHandler.GetAllResponsesChannelUsageQuotas)
-			apiGroup.GET("/responses/channels/:id/usage", usageQuotaHandler.GetResponsesChannelUsageQuota)
-			apiGroup.POST("/responses/channels/:id/usage/reset", usageQuotaHandler.ResetResponsesChannelUsageQuota)
-			apiGroup.GET("/gemini/channels/usage", usageQuotaHandler.GetAllGeminiChannelUsageQuotas)
-			apiGroup.GET("/gemini/channels/:id/usage", usageQuotaHandler.GetGeminiChannelUsageQuota)
-			apiGroup.POST("/gemini/channels/:id/usage/reset", usageQuotaHandler.ResetGeminiChannelUsageQuota)
+		apiGroup := portalAPIGroup.Group("/")
+		apiGroup.Use(middleware.RequireAdminWebAuth(webAuthService))
+		apiGroup.Use(middleware.RequireCSRF(webAuthService))
+		apiGroup.GET("/users", userHandler.ListUsers)
+		apiGroup.POST("/users", userHandler.CreateUser)
+		apiGroup.POST("/users/:id/disable", userHandler.DisableUser)
+		apiGroup.POST("/users/:id/enable", userHandler.EnableUser)
+		apiGroup.PUT("/users/:id/role", userHandler.SetRole)
+		apiGroup.POST("/users/:id/reset-password", userHandler.ResetPassword)
+		apiGroup.POST("/users/:id/revoke-sessions", userHandler.RevokeSessions)
+		{
+			apiGroup.GET("/health/details", handlers.HealthCheckDetailed(envCfg, cfgManager))
+			apiGroup.GET("/channels", handlers.GetUpstreams(cfgManager))
+			apiGroup.POST("/channels", handlers.AddUpstream(cfgManager))
+			apiGroup.PUT("/channels/:id", handlers.UpdateUpstream(cfgManager, channelScheduler))
+			apiGroup.DELETE("/channels/:id", handlers.DeleteUpstream(cfgManager, channelRateLimiter))
+			apiGroup.POST("/channels/:id/keys", handlers.AddApiKey(cfgManager))
+			if allowDeprecatedKeyPathEndpoints {
+				apiGroup.DELETE("/channels/:id/keys/:apiKey", handlers.DeleteApiKey(cfgManager))            // Deprecated: use index-based endpoint
+				apiGroup.POST("/channels/:id/keys/:apiKey/top", handlers.MoveApiKeyToTop(cfgManager))       // Deprecated: use index-based endpoint
+				apiGroup.POST("/channels/:id/keys/:apiKey/bottom", handlers.MoveApiKeyToBottom(cfgManager)) // Deprecated: use index-based endpoint
+			}
+			apiGroup.DELETE("/channels/:id/keys/index/:keyIndex", handlers.DeleteApiKeyByIndex(cfgManager)) // Secure: uses key index
+			apiGroup.POST("/channels/:id/keys/index/:keyIndex/top", handlers.MoveApiKeyToTopByIndex(cfgManager))
+			apiGroup.POST("/channels/:id/keys/index/:keyIndex/bottom", handlers.MoveApiKeyToBottomByIndex(cfgManager))
+
+			apiGroup.POST("/channels/reorder", handlers.ReorderChannels(cfgManager))
+			apiGroup.PATCH("/channels/:id/status", handlers.SetChannelStatus(cfgManager, channelScheduler))
+			apiGroup.POST("/channels/:id/resume", handlers.ResumeChannel(channelScheduler, false))
+			apiGroup.POST("/channels/:id/promotion", handlers.SetChannelPromotion(cfgManager))
+			apiGroup.GET("/channels/:id/test-mapping", handlers.TestCompositeMapping(cfgManager))
+			apiGroup.GET("/channels/:id/models", handlers.FetchUpstreamModels(cfgManager))
+			apiGroup.GET("/channels/metrics", handlers.GetChannelMetrics(messagesMetricsManager, cfgManager))
+			apiGroup.GET("/channels/scheduler/stats", handlers.GetSchedulerStats(channelScheduler))
+
+			apiGroup.GET("/responses/channels", handlers.GetResponsesUpstreams(cfgManager))
+			apiGroup.POST("/responses/channels", handlers.AddResponsesUpstream(cfgManager))
+			apiGroup.PUT("/responses/channels/:id", handlers.UpdateResponsesUpstream(cfgManager, channelScheduler))
+			apiGroup.DELETE("/responses/channels/:id", handlers.DeleteResponsesUpstream(cfgManager, channelRateLimiter))
+			apiGroup.POST("/responses/channels/:id/keys", handlers.AddResponsesApiKey(cfgManager))
+			if allowDeprecatedKeyPathEndpoints {
+				apiGroup.DELETE("/responses/channels/:id/keys/:apiKey", handlers.DeleteResponsesApiKey(cfgManager))            // Deprecated: use index-based endpoint
+				apiGroup.POST("/responses/channels/:id/keys/:apiKey/top", handlers.MoveResponsesApiKeyToTop(cfgManager))       // Deprecated: use index-based endpoint
+				apiGroup.POST("/responses/channels/:id/keys/:apiKey/bottom", handlers.MoveResponsesApiKeyToBottom(cfgManager)) // Deprecated: use index-based endpoint
+			}
+			apiGroup.DELETE("/responses/channels/:id/keys/index/:keyIndex", handlers.DeleteResponsesApiKeyByIndex(cfgManager)) // Secure: uses key index
+			apiGroup.POST("/responses/channels/:id/keys/index/:keyIndex/top", handlers.MoveResponsesApiKeyToTopByIndex(cfgManager))
+			apiGroup.POST("/responses/channels/:id/keys/index/:keyIndex/bottom", handlers.MoveResponsesApiKeyToBottomByIndex(cfgManager))
+			apiGroup.PUT("/responses/loadbalance", handlers.UpdateResponsesLoadBalance(cfgManager))
+
+			apiGroup.POST("/responses/channels/reorder", handlers.ReorderResponsesChannels(cfgManager))
+			apiGroup.PATCH("/responses/channels/:id/status", handlers.SetResponsesChannelStatus(cfgManager, channelScheduler))
+			apiGroup.POST("/responses/channels/:id/resume", handlers.ResumeChannel(channelScheduler, true))
+			apiGroup.POST("/responses/channels/:id/promotion", handlers.SetResponsesChannelPromotion(cfgManager))
+			apiGroup.GET("/responses/channels/metrics", handlers.GetResponsesChannelMetrics(responsesMetricsManager, cfgManager))
+			apiGroup.GET("/responses/channels/by-id/:channelID/oauth/status", handlers.GetResponsesChannelOAuthStatusByChannelID(cfgManager))
+			apiGroup.POST("/responses/channels/by-id/:channelID/oauth/quota/refresh", handlers.RefreshResponsesChannelOAuthQuotaByChannelID(cfgManager))
+			apiGroup.POST("/responses/channels/by-id/:channelID/oauth/quota/reset-credit", handlers.ResetResponsesChannelOAuthQuotaByChannelID(cfgManager))
+			apiGroup.GET("/responses/channels/:id/oauth/status", handlers.GetResponsesChannelOAuthStatus(cfgManager))
+			apiGroup.POST("/responses/channels/:id/oauth/quota/refresh", handlers.RefreshResponsesChannelOAuthQuota(cfgManager))
+			apiGroup.POST("/responses/channels/:id/oauth/quota/reset-credit", handlers.ResetResponsesChannelOAuthQuota(cfgManager))
+			apiGroup.GET("/responses/channels/:id/models", handlers.FetchResponsesUpstreamModels(cfgManager))
+
+			apiGroup.GET("/gemini/channels", handlers.GetGeminiUpstreams(cfgManager))
+			apiGroup.POST("/gemini/channels", handlers.AddGeminiUpstream(cfgManager))
+			apiGroup.PUT("/gemini/channels/:id", handlers.UpdateGeminiUpstream(cfgManager, channelScheduler))
+			apiGroup.DELETE("/gemini/channels/:id", handlers.DeleteGeminiUpstream(cfgManager, channelRateLimiter))
+			apiGroup.POST("/gemini/channels/:id/keys", handlers.AddGeminiApiKey(cfgManager))
+			apiGroup.DELETE("/gemini/channels/:id/keys/index/:keyIndex", handlers.DeleteGeminiApiKeyByIndex(cfgManager))
+			apiGroup.POST("/gemini/channels/reorder", handlers.ReorderGeminiChannels(cfgManager))
+			apiGroup.PATCH("/gemini/channels/:id/status", handlers.SetGeminiChannelStatus(cfgManager))
+			apiGroup.GET("/gemini/channels/metrics", handlers.GetGeminiChannelMetrics(channelScheduler.GetGeminiMetricsManager(), cfgManager))
+			apiGroup.GET("/gemini/channels/:id/models", handlers.FetchGeminiUpstreamModels(cfgManager))
+			apiGroup.PUT("/gemini/loadbalance", handlers.UpdateGeminiLoadBalance(cfgManager))
+
+			apiGroup.GET("/chat/channels", handlers.GetChatUpstreams(cfgManager))
+			apiGroup.POST("/chat/channels", handlers.AddChatUpstream(cfgManager))
+			apiGroup.PUT("/chat/channels/:id", handlers.UpdateChatUpstream(cfgManager, channelScheduler))
+			apiGroup.DELETE("/chat/channels/:id", handlers.DeleteChatUpstream(cfgManager, channelRateLimiter))
+			apiGroup.POST("/chat/channels/:id/keys", handlers.AddChatApiKey(cfgManager))
+			apiGroup.DELETE("/chat/channels/:id/keys/index/:keyIndex", handlers.DeleteChatApiKeyByIndex(cfgManager))
+			apiGroup.POST("/chat/channels/reorder", handlers.ReorderChatChannels(cfgManager))
+			apiGroup.PATCH("/chat/channels/:id/status", handlers.SetChatChannelStatus(cfgManager))
+			apiGroup.GET("/chat/channels/metrics", handlers.GetChatChannelMetrics(cfgManager, channelScheduler))
+			apiGroup.GET("/chat/channels/:id/models", handlers.FetchChatUpstreamModels(cfgManager))
+			apiGroup.PUT("/chat/loadbalance", handlers.SetChatLoadBalance(cfgManager))
+
+			apiGroup.PUT("/loadbalance", handlers.UpdateLoadBalance(cfgManager))
+
+			apiGroup.GET("/ping/:id", handlers.PingChannel(cfgManager))
+			apiGroup.GET("/ping", handlers.PingAllChannels(cfgManager))
+
+			if reqLogManager != nil {
+				apiGroup.GET("/aliases", reqLogHandler.GetAliases)
+				apiGroup.PUT("/aliases/:userId", reqLogHandler.SetAlias)
+				apiGroup.DELETE("/aliases/:userId", reqLogHandler.DeleteAlias)
+				apiGroup.POST("/aliases/import", reqLogHandler.ImportAliases)
+			}
+
+			if usageQuotaManager != nil {
+				usageQuotaHandler := handlers.NewUsageQuotaHandler(usageQuotaManager, reqLogManager)
+				apiGroup.GET("/channels/usage", usageQuotaHandler.GetAllChannelUsageQuotas)
+				apiGroup.GET("/channels/:id/usage", usageQuotaHandler.GetChannelUsageQuota)
+				apiGroup.POST("/channels/:id/usage/reset", usageQuotaHandler.ResetChannelUsageQuota)
+				apiGroup.GET("/responses/channels/usage", usageQuotaHandler.GetAllResponsesChannelUsageQuotas)
+				apiGroup.GET("/responses/channels/:id/usage", usageQuotaHandler.GetResponsesChannelUsageQuota)
+				apiGroup.POST("/responses/channels/:id/usage/reset", usageQuotaHandler.ResetResponsesChannelUsageQuota)
+				apiGroup.GET("/gemini/channels/usage", usageQuotaHandler.GetAllGeminiChannelUsageQuotas)
+				apiGroup.GET("/gemini/channels/:id/usage", usageQuotaHandler.GetGeminiChannelUsageQuota)
+				apiGroup.POST("/gemini/channels/:id/usage/reset", usageQuotaHandler.ResetGeminiChannelUsageQuota)
+			}
+
+			apiGroup.GET("/pricing", handlers.GetPricing())
+			apiGroup.PUT("/pricing", handlers.UpdatePricing())
+			apiGroup.PUT("/pricing/models", handlers.AddModelPricing())
+			apiGroup.DELETE("/pricing/models", handlers.DeleteModelPricing())
+			// Legacy routes for backward compatibility (model name in URL path)
+			apiGroup.PUT("/pricing/models/:model", handlers.AddModelPricingLegacy())
+			apiGroup.DELETE("/pricing/models/:model", handlers.DeleteModelPricingLegacy())
+			apiGroup.POST("/pricing/reset", handlers.ResetPricingToDefault())
+
+			apiGroup.GET("/model-aliases", handlers.GetAliases())
+			apiGroup.PUT("/model-aliases", handlers.UpdateAliases())
+			apiGroup.POST("/model-aliases/reset", handlers.ResetAliasesToDefault())
+
+			apiGroup.GET("/ratelimit", handlers.GetRateLimitConfig())
+			apiGroup.PUT("/ratelimit", handlers.UpdateRateLimitConfig())
+			apiGroup.POST("/ratelimit/reset", handlers.ResetRateLimitConfig())
+
+			apiGroup.GET("/config/debug-log", handlers.GetDebugLogConfig(cfgManager))
+			apiGroup.PUT("/config/debug-log", handlers.UpdateDebugLogConfig(cfgManager))
+
+			apiGroup.GET("/config/responses-websocket", handlers.GetResponsesWebSocketConfig(cfgManager))
+			apiGroup.PUT("/config/responses-websocket", handlers.UpdateResponsesWebSocketConfig(cfgManager))
+
+			apiGroup.GET("/config/user-agent", handlers.GetUserAgentConfig(cfgManager))
+			apiGroup.PUT("/config/user-agent", handlers.UpdateUserAgentConfig(cfgManager))
+
+			apiGroup.GET("/config/outbound-header-policy", handlers.GetOutboundHeaderPolicy(cfgManager))
+			apiGroup.PUT("/config/outbound-header-policy", handlers.UpdateOutboundHeaderPolicy(cfgManager))
+
+			apiGroup.GET("/config/failover", handlers.GetFailoverConfig(cfgManager))
+			apiGroup.PUT("/config/failover", handlers.UpdateFailoverConfig(cfgManager))
+			apiGroup.POST("/config/failover/reset", handlers.ResetFailoverConfig(cfgManager))
+
+			apiGroup.POST("/config/backup", handlers.CreateBackup(cfgManager))
+			apiGroup.GET("/config/backups", handlers.ListBackups())
+			apiGroup.POST("/config/restore/:filename", handlers.RestoreBackup(cfgManager))
+			apiGroup.DELETE("/config/backups/:filename", handlers.DeleteBackup())
+
+			apiGroup.GET("/forward-proxy/config", handlers.GetForwardProxyConfig(fpServer))
+			apiGroup.PUT("/forward-proxy/config", handlers.UpdateForwardProxyConfig(fpServer))
+			apiGroup.GET("/forward-proxy/ca-cert", handlers.DownloadForwardProxyCACert(fpServer))
+			apiGroup.GET("/forward-proxy/discovery", handlers.GetForwardProxyDiscovery(fpServer))
+			apiGroup.DELETE("/forward-proxy/discovery", handlers.ClearForwardProxyDiscovery(fpServer))
 		}
-
-		apiGroup.GET("/pricing", handlers.GetPricing())
-		apiGroup.PUT("/pricing", handlers.UpdatePricing())
-		apiGroup.PUT("/pricing/models", handlers.AddModelPricing())
-		apiGroup.DELETE("/pricing/models", handlers.DeleteModelPricing())
-		// Legacy routes for backward compatibility (model name in URL path)
-		apiGroup.PUT("/pricing/models/:model", handlers.AddModelPricingLegacy())
-		apiGroup.DELETE("/pricing/models/:model", handlers.DeleteModelPricingLegacy())
-		apiGroup.POST("/pricing/reset", handlers.ResetPricingToDefault())
-
-		apiGroup.GET("/model-aliases", handlers.GetAliases())
-		apiGroup.PUT("/model-aliases", handlers.UpdateAliases())
-		apiGroup.POST("/model-aliases/reset", handlers.ResetAliasesToDefault())
-
-		apiGroup.GET("/ratelimit", handlers.GetRateLimitConfig())
-		apiGroup.PUT("/ratelimit", handlers.UpdateRateLimitConfig())
-		apiGroup.POST("/ratelimit/reset", handlers.ResetRateLimitConfig())
-
-		apiGroup.GET("/config/debug-log", handlers.GetDebugLogConfig(cfgManager))
-		apiGroup.PUT("/config/debug-log", handlers.UpdateDebugLogConfig(cfgManager))
-
-		apiGroup.GET("/config/responses-websocket", handlers.GetResponsesWebSocketConfig(cfgManager))
-		apiGroup.PUT("/config/responses-websocket", handlers.UpdateResponsesWebSocketConfig(cfgManager))
-
-		apiGroup.GET("/config/user-agent", handlers.GetUserAgentConfig(cfgManager))
-		apiGroup.PUT("/config/user-agent", handlers.UpdateUserAgentConfig(cfgManager))
-
-		apiGroup.GET("/config/outbound-header-policy", handlers.GetOutboundHeaderPolicy(cfgManager))
-		apiGroup.PUT("/config/outbound-header-policy", handlers.UpdateOutboundHeaderPolicy(cfgManager))
-
-		apiGroup.GET("/config/failover", handlers.GetFailoverConfig(cfgManager))
-		apiGroup.PUT("/config/failover", handlers.UpdateFailoverConfig(cfgManager))
-		apiGroup.POST("/config/failover/reset", handlers.ResetFailoverConfig(cfgManager))
-
-		apiGroup.POST("/config/backup", handlers.CreateBackup(cfgManager))
-		apiGroup.GET("/config/backups", handlers.ListBackups())
-		apiGroup.POST("/config/restore/:filename", handlers.RestoreBackup(cfgManager))
-		apiGroup.DELETE("/config/backups/:filename", handlers.DeleteBackup())
-
-		apiGroup.GET("/forward-proxy/config", handlers.GetForwardProxyConfig(fpServer))
-		apiGroup.PUT("/forward-proxy/config", handlers.UpdateForwardProxyConfig(fpServer))
-		apiGroup.GET("/forward-proxy/ca-cert", handlers.DownloadForwardProxyCACert(fpServer))
-		apiGroup.GET("/forward-proxy/discovery", handlers.GetForwardProxyDiscovery(fpServer))
-		apiGroup.DELETE("/forward-proxy/discovery", handlers.ClearForwardProxyDiscovery(fpServer))
 	}
 
 	v1Group := r.Group("/v1")

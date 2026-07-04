@@ -978,7 +978,7 @@
             'card-enter': newIds.has(item.id),
             'card-flash': updatedIds.has(item.id)
           }"
-          @click="openDebugModal(item)"
+          @click="canManageLogAdminSettings && openDebugModal(item)"
         >
           <!-- Header: Status, Model, Debug Icon -->
           <div class="mobile-card-header d-flex align-center justify-space-between pa-3 pb-2">
@@ -4346,9 +4346,12 @@ const playRowShift = (oldTops: Map<string, number>) => {
 
 const getRowProps = ({ item }: { item: RequestLog }) => {
   const animationClass = newIds.value.has(item.id) ? 'row-enter' : updatedIds.value.has(item.id) ? 'row-flash' : ''
+  const classes = [animationClass, canManageLogAdminSettings.value ? 'clickable-row' : ''].filter(Boolean).join(' ')
   return {
-    class: animationClass ? `${animationClass} clickable-row` : 'clickable-row',
-    onClick: () => openDebugModal(item)
+    class: classes,
+    onClick: () => {
+      if (canManageLogAdminSettings.value) openDebugModal(item)
+    }
   }
 }
 
@@ -4359,6 +4362,7 @@ const getLogCardAriaLabel = (item: RequestLog) => {
 }
 
 const openDebugModal = (item: RequestLog) => {
+  if (!canManageLogAdminSettings.value) return
   selectedRequestId.value = item.id
   selectedLogItem.value = item
   showDebugModal.value = true

@@ -57,6 +57,15 @@ func TestPasswordLoginSuccessAndFailure(t *testing.T) {
 	if newCSRFToken == "" || newCSRFToken == csrfToken {
 		t.Fatal("expected a new csrf token")
 	}
+	if _, session, err = service.AuthenticateSession(ctx, sessionToken); err != nil {
+		t.Fatalf("authenticate session after csrf issue: %v", err)
+	}
+	if !service.ValidateCSRFToken(session, csrfToken) {
+		t.Fatal("expected original csrf token to remain valid")
+	}
+	if !service.ValidateCSRFToken(session, newCSRFToken) {
+		t.Fatal("expected newly issued csrf token to be valid")
+	}
 
 	if _, _, _, err := service.Login(ctx, "admin", "wrong-password"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("expected invalid credentials, got %v", err)

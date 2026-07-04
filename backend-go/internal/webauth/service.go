@@ -16,6 +16,7 @@ import (
 
 const (
 	defaultSessionTTL = 7 * 24 * time.Hour
+	maxCSRFHashes     = 5
 	dummyPassword     = "cc-bridge-dummy-password"
 )
 
@@ -102,7 +103,7 @@ func (s *Service) IssueCSRFToken(ctx context.Context, sessionID string) (csrfTok
 	if err != nil {
 		return "", err
 	}
-	if err := s.store.UpdateSessionCSRFHash(ctx, sessionID, hashToken(csrfToken)); err != nil {
+	if err := s.store.AddSessionCSRFHash(ctx, sessionID, hashToken(csrfToken), maxCSRFHashes); err != nil {
 		if err == ErrNotFound {
 			return "", ErrInvalidSession
 		}
@@ -115,7 +116,14 @@ func (s *Service) ValidateCSRFToken(session *Session, token string) bool {
 	if session == nil || token == "" || session.CSRFTokenHash == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(session.CSRFTokenHash), []byte(hashToken(token))) == 1
+	got := hashToken(token)
+	for _, stored := range strings.Split(session.CSRFTokenHash, ",") {
+		stored = strings.TrimSpace(stored)
+		if stored != "" && subtle.ConstantTimeCompare([]byte(stored), []byte(got)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) Logout(ctx context.Context, sessionToken string) error {

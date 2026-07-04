@@ -14,6 +14,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/database"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
+	"github.com/JillVernus/cc-bridge/internal/ratelimit"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
@@ -219,7 +220,60 @@ func TestWebAuthLoginDisabledUserReturnsGenericUnauthorized(t *testing.T) {
 	}
 }
 
-func TestWebAuthMeReturnsCurrentUserAndFreshCSRFToken(t *testing.T) {
+func TestWebAuthLoginRecordsFailuresAndClearsOnSuccess(t *testing.T) {
+	fixture := setupWebAuthHandlerFixture(t, "development")
+	limiter := middleware.NewAuthFailureRateLimiterWithConfig(ratelimit.AuthFailureConfig{
+		Enabled: true,
+		Thresholds: []ratelimit.AuthFailureThreshold{
+			{Failures: 2, BlockMinutes: 5},
+		},
+	})
+	t.Cleanup(limiter.Stop)
+	clientIP := "192.0.2.10"
+
+	authHandler := NewAuthHandler(fixture.svc, &config.EnvConfig{Env: "development"})
+	authHandler.SetFailureLimiter(limiter)
+	router := gin.New()
+	router.POST("/api/auth/login", authHandler.Login)
+
+	for i := 0; i < 2; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = clientIP + ":1234"
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("failed login %d status = %d, want %d", i+1, w.Code, http.StatusUnauthorized)
+		}
+	}
+	if !limiter.IsBlocked(clientIP) {
+		t.Fatalf("expected failed portal logins to block %s", clientIP)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"admin","password":"admin-password"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = clientIP + ":1234"
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("blocked login status = %d, want %d; body=%s", w.Code, http.StatusTooManyRequests, w.Body.String())
+	}
+
+	limiter.ClearFailures(clientIP)
+	req = httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"admin","password":"admin-password"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = clientIP + ":1234"
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("successful login status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+	if limiter.IsBlocked(clientIP) {
+		t.Fatalf("expected successful portal login to clear failures for %s", clientIP)
+	}
+}
+
+func TestWebAuthMeReturnsCurrentUserAndKeepsExistingCSRFTokenValid(t *testing.T) {
 	fixture := setupWebAuthHandlerFixture(t, "development")
 	cookie, firstCSRFToken, _ := loginViaHandler(t, fixture, "user", "user-password")
 
@@ -239,26 +293,15 @@ func TestWebAuthMeReturnsCurrentUserAndFreshCSRFToken(t *testing.T) {
 		t.Fatalf("unexpected user response: %+v", body.User)
 	}
 	if body.CSRFToken == "" {
-		t.Fatal("expected rotated csrf token")
-	}
-	if body.CSRFToken == firstCSRFToken {
-		t.Fatal("expected me to rotate csrf token")
+		t.Fatal("expected csrf token")
 	}
 
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/auth/change-password", gin.H{
 		"oldPassword": "user-password",
 		"newPassword": "new-user-password",
 	}, cookie, firstCSRFToken)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("old csrf status = %d, want %d", w.Code, http.StatusForbidden)
-	}
-
-	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/auth/change-password", gin.H{
-		"oldPassword": "user-password",
-		"newPassword": "new-user-password",
-	}, cookie, body.CSRFToken)
 	if w.Code != http.StatusOK {
-		t.Fatalf("rotated csrf status = %d, body=%s", w.Code, w.Body.String())
+		t.Fatalf("original csrf status = %d, body=%s", w.Code, w.Body.String())
 	}
 }
 

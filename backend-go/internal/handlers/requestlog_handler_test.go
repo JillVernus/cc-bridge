@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
@@ -299,6 +300,50 @@ func TestRequestLogHandlerUserStreamReceivesOnlyOwnRedactedEvents(t *testing.T) 
 	}
 	if !strings.Contains(body, `"channelId":0`) {
 		t.Fatalf("expected stream event channelId to be redacted, body=%s", body)
+	}
+}
+
+func TestRequestLogHandlerStreamDoesNotReflectDisallowedCredentialedOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, mgr := newRequestLogHandlerScopeTest(t)
+
+	router := gin.New()
+	router.Use(middleware.CORSMiddleware(&config.EnvConfig{
+		Env:        "production",
+		EnableCORS: true,
+		CORSOrigin: "https://portal.example.com",
+	}))
+	router.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextKeyWebUserID, "user-1")
+		c.Set(middleware.ContextKeyWebUsername, "user")
+		c.Set(middleware.ContextKeyWebUserRole, webauth.RoleUser)
+		c.Set(middleware.ContextKeyWebUser, webauth.CurrentUser{ID: "user-1", Username: "user", Role: webauth.RoleUser})
+		c.Next()
+	})
+	router.GET("/api/logs/stream", handler.StreamLogs)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodGet, "/api/logs/stream", nil).WithContext(ctx)
+	req.Header.Set("Origin", "https://evil.example.com")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		router.ServeHTTP(rec, req)
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for mgr.GetBroadcaster().ClientCount() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("disallowed stream origin was reflected: %q", got)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Fatalf("disallowed stream origin received credentials header: %q", got)
 	}
 }
 

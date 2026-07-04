@@ -1174,11 +1174,6 @@ func (h *RequestLogHandler) StreamLogs(c *gin.Context) {
 	header.Set("X-Accel-Buffering", "no")
 	header.Set("Pragma", "no-cache")
 	header.Set("Expires", "0")
-	// For SSE, also set CORS if origin is present (EventSource doesn't send preflight)
-	if origin := c.GetHeader("Origin"); origin != "" {
-		header.Set("Access-Control-Allow-Origin", origin)
-		header.Set("Access-Control-Allow-Credentials", "true")
-	}
 
 	// Flush headers immediately by writing status
 	c.Status(http.StatusOK)

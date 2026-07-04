@@ -278,6 +278,51 @@ func (s *Store) UpdateSessionCSRFHash(ctx context.Context, sessionID, csrfHash s
 		WHERE id = ? AND expires_at > ?`, csrfHash, sessionID, time.Now().UTC())
 }
 
+func (s *Store) AddSessionCSRFHash(ctx context.Context, sessionID, csrfHash string, maxHashes int) error {
+	for attempt := 0; attempt < 5; attempt++ {
+		session, _, err := s.GetSessionByID(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+
+		nextHashSet := appendCSRFHash(session.CSRFTokenHash, csrfHash, maxHashes)
+		result, err := s.db.ExecContext(ctx, `
+			UPDATE web_sessions
+			SET csrf_token_hash = ?
+			WHERE id = ? AND csrf_token_hash = ? AND expires_at > ?`,
+			nextHashSet, sessionID, session.CSRFTokenHash, time.Now().UTC(),
+		)
+		if err != nil {
+			return fmt.Errorf("update session csrf hash: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("check session csrf update: %w", err)
+		}
+		if affected == 1 {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("update session csrf hash: concurrent updates exceeded retry limit")
+}
+
+func appendCSRFHash(current, csrfHash string, maxHashes int) string {
+	hashes := make([]string, 0, maxHashes)
+	for _, hash := range strings.Split(current, ",") {
+		hash = strings.TrimSpace(hash)
+		if hash == "" || hash == csrfHash {
+			continue
+		}
+		hashes = append(hashes, hash)
+	}
+	hashes = append(hashes, csrfHash)
+	if maxHashes > 0 && len(hashes) > maxHashes {
+		hashes = hashes[len(hashes)-maxHashes:]
+	}
+	return strings.Join(hashes, ",")
+}
+
 func (s *Store) DeleteSession(ctx context.Context, sessionID string) error {
 	result, err := s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE id = ?`, sessionID)
 	if err != nil {

@@ -184,6 +184,18 @@ func TestSessionsByTokenHash(t *testing.T) {
 	}
 }
 
+func TestAppendCSRFHashKeepsRecentUniqueHashes(t *testing.T) {
+	got := appendCSRFHash("one,two,three", "two", 3)
+	if got != "one,three,two" {
+		t.Fatalf("dedup append = %q", got)
+	}
+
+	got = appendCSRFHash("one,two,three", "four", 3)
+	if got != "two,three,four" {
+		t.Fatalf("trim append = %q", got)
+	}
+}
+
 func TestDeleteSessionsForUser(t *testing.T) {
 	ctx := context.Background()
 	store, _ := newTestStore(t)

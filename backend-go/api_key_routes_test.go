@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/JillVernus/cc-bridge/internal/apikey"
+	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/database"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
@@ -97,5 +98,62 @@ func TestPortalAPIKeyRoutesAllowAuthenticatedUsersWithoutOpeningAdminRoutes(t *t
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected unrelated admin route to remain forbidden, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAPIOnlyModeBlocksPortalRoutesButKeepsKeyIntegrations(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	envCfg := &config.EnvConfig{
+		EnableWebUI:     false,
+		ProxyAccessKey:  "bootstrap-secret-key",
+		HealthCheckPath: "/health",
+	}
+
+	router := gin.New()
+	router.Use(middleware.BlockPortalRoutesWhenWebUIDisabled(envCfg))
+	apiKeyOnlyAuth := middleware.WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg, nil, nil, nil)
+	router.POST("/api/auth/login", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	router.GET("/api/keys", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	router.GET("/api/logs", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	router.GET("/api/messages/channels/current", apiKeyOnlyAuth, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	router.POST("/api/logs/hooks/anthropic", apiKeyOnlyAuth, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	for _, path := range []string{"/api/auth/login", "/api/keys", "/api/logs"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if path == "/api/auth/login" {
+			req.Method = http.MethodPost
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d, want %d; body=%s", path, rec.Code, http.StatusNotFound, rec.Body.String())
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/messages/channels/current", nil)
+	req.Header.Set("x-api-key", envCfg.ProxyAccessKey)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("api-key current channel status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/logs/hooks/anthropic", nil)
+	req.Header.Set("x-api-key", envCfg.ProxyAccessKey)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("api-key hook status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
 	}
 }

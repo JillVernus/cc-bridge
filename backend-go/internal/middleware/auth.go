@@ -88,6 +88,24 @@ func WebAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.Co
 			return
 		}
 
+		if path == "/api/messages/channels/current" {
+			if !validateAndSetContext(c, envCfg, apiKeyManager, false) {
+				return
+			}
+			if !checkMessagesCurrentChannelPermission(c) {
+				return
+			}
+			c.Next()
+			return
+		}
+		if path == "/api/logs/hooks/anthropic" {
+			if !validateAndSetContext(c, envCfg, apiKeyManager, true) {
+				return
+			}
+			c.Next()
+			return
+		}
+
 		if !envCfg.EnableWebUI {
 			c.JSON(404, gin.H{
 				"error":   "Web UI disabled",
@@ -441,6 +459,30 @@ func isMutatingMethod(method string) bool {
 	}
 }
 
+func BlockPortalRoutesWhenWebUIDisabled(envCfg *config.EnvConfig) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if envCfg == nil || envCfg.EnableWebUI {
+			c.Next()
+			return
+		}
+		path := c.Request.URL.Path
+		if !strings.HasPrefix(path, "/api/") {
+			c.Next()
+			return
+		}
+		if path == "/api/messages/channels/current" || path == "/api/logs/hooks/anthropic" {
+			c.Next()
+			return
+		}
+
+		c.JSON(http.StatusNotFound, gin.H{
+			"error":   "Web UI disabled",
+			"message": "Portal APIs are disabled because this server is running in API-only mode.",
+		})
+		c.Abort()
+	}
+}
+
 func WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg *config.EnvConfig, cfgManager *config.ConfigManager, apiKeyManager *apikey.Manager, failureLimiter *AuthFailureRateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
@@ -482,6 +524,24 @@ func WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg *config.EnvConfig, cfgM
 		}
 
 		if isProxyAPIPath(path) {
+			c.Next()
+			return
+		}
+
+		if path == "/api/messages/channels/current" {
+			if !validateAndSetContextWithFailureLimiter(c, envCfg, apiKeyManager, false, failureLimiter) {
+				return
+			}
+			if !checkMessagesCurrentChannelPermission(c) {
+				return
+			}
+			c.Next()
+			return
+		}
+		if path == "/api/logs/hooks/anthropic" {
+			if !validateAndSetContextWithFailureLimiter(c, envCfg, apiKeyManager, true, failureLimiter) {
+				return
+			}
 			c.Next()
 			return
 		}

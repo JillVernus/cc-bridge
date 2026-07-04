@@ -15,8 +15,9 @@ import (
 const webSessionTTL = 7 * 24 * time.Hour
 
 type AuthHandler struct {
-	service      *webauth.Service
-	secureCookie bool
+	service        *webauth.Service
+	secureCookie   bool
+	failureLimiter *middleware.AuthFailureRateLimiter
 }
 
 func NewAuthHandler(service *webauth.Service, envCfg *config.EnvConfig) *AuthHandler {
@@ -26,7 +27,20 @@ func NewAuthHandler(service *webauth.Service, envCfg *config.EnvConfig) *AuthHan
 	}
 }
 
+func (h *AuthHandler) SetFailureLimiter(limiter *middleware.AuthFailureRateLimiter) {
+	h.failureLimiter = limiter
+}
+
 func (h *AuthHandler) Login(c *gin.Context) {
+	clientIP := c.ClientIP()
+	if h.failureLimiter != nil && h.failureLimiter.IsBlocked(clientIP) {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"error":   "Too Many Requests",
+			"message": "Your IP has been temporarily blocked due to repeated authentication failures",
+		})
+		return
+	}
+
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -38,10 +52,16 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	sessionToken, csrfToken, user, err := h.service.Login(c.Request.Context(), req.Username, req.Password)
 	if err != nil {
+		if errors.Is(err, webauth.ErrInvalidCredentials) && h.failureLimiter != nil {
+			h.failureLimiter.RecordFailure(clientIP)
+		}
 		writeWebAuthError(c, err)
 		return
 	}
 
+	if h.failureLimiter != nil {
+		h.failureLimiter.ClearFailures(clientIP)
+	}
 	h.setSessionCookie(c, sessionToken)
 	c.JSON(http.StatusOK, gin.H{
 		"user":      currentUserResponse(user),
