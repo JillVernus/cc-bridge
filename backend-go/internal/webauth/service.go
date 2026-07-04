@@ -1,0 +1,193 @@
+package webauth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+const (
+	defaultSessionTTL = 7 * 24 * time.Hour
+	dummyPassword     = "cc-bridge-dummy-password"
+)
+
+var dummyPasswordHash = []byte("$2a$10$OYNqXW4rJiWdecR2WUDic.vWTvLwEf.cvX.Ht.ixzM92zhTIY0G.W")
+
+type Service struct {
+	store *Store
+}
+
+func NewService(store *Store) *Service {
+	return &Service{store: store}
+}
+
+func (s *Service) Login(ctx context.Context, username, password string) (sessionToken, csrfToken string, user *User, err error) {
+	user, err = s.store.GetUserByUsername(ctx, username)
+	if err != nil {
+		if err == ErrNotFound {
+			_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(password))
+			return "", "", nil, ErrInvalidCredentials
+		}
+		return "", "", nil, err
+	}
+	if user.Status != UserStatusActive {
+		return "", "", nil, ErrDisabledUser
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+		return "", "", nil, ErrInvalidCredentials
+	}
+
+	sessionToken, err = generateToken()
+	if err != nil {
+		return "", "", nil, err
+	}
+	csrfToken, err = generateToken()
+	if err != nil {
+		return "", "", nil, err
+	}
+
+	if _, err := s.store.CreateSession(ctx, user.ID, hashToken(sessionToken), hashToken(csrfToken), time.Now().UTC().Add(defaultSessionTTL)); err != nil {
+		return "", "", nil, err
+	}
+	if err := s.store.setLastLoginAt(ctx, user.ID, time.Now().UTC()); err != nil {
+		return "", "", nil, err
+	}
+
+	return sessionToken, csrfToken, user, nil
+}
+
+func (s *Service) AuthenticateSession(ctx context.Context, sessionToken string) (*User, *Session, error) {
+	session, user, err := s.store.GetSessionByTokenHash(ctx, hashToken(sessionToken))
+	if err != nil {
+		if err == ErrNotFound {
+			return nil, nil, ErrInvalidSession
+		}
+		return nil, nil, err
+	}
+	if user.Status != UserStatusActive {
+		_ = s.store.DeleteSession(ctx, session.ID)
+		return nil, nil, ErrDisabledUser
+	}
+	if err := s.store.TouchSession(ctx, session.ID); err != nil {
+		if err == ErrNotFound {
+			return nil, nil, ErrInvalidSession
+		}
+		return nil, nil, err
+	}
+	return user, session, nil
+}
+
+func (s *Service) IssueCSRFToken(ctx context.Context, sessionID string) (csrfToken string, err error) {
+	_, user, err := s.store.GetSessionByID(ctx, sessionID)
+	if err != nil {
+		if err == ErrNotFound {
+			return "", ErrInvalidSession
+		}
+		return "", err
+	}
+	if user.Status != UserStatusActive {
+		_ = s.store.DeleteSession(ctx, sessionID)
+		return "", ErrDisabledUser
+	}
+
+	csrfToken, err = generateToken()
+	if err != nil {
+		return "", err
+	}
+	if err := s.store.UpdateSessionCSRFHash(ctx, sessionID, hashToken(csrfToken)); err != nil {
+		if err == ErrNotFound {
+			return "", ErrInvalidSession
+		}
+		return "", err
+	}
+	return csrfToken, nil
+}
+
+func (s *Service) Logout(ctx context.Context, sessionToken string) error {
+	session, _, err := s.store.GetSessionByTokenHash(ctx, hashToken(sessionToken))
+	if err != nil {
+		if err == ErrNotFound {
+			return nil
+		}
+		return err
+	}
+	return s.store.DeleteSession(ctx, session.ID)
+}
+
+func (s *Service) ChangePassword(ctx context.Context, userID, oldPassword, newPassword string) error {
+	user, err := s.store.GetUserByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(oldPassword)); err != nil {
+		return ErrInvalidPassword
+	}
+	if err := s.setPassword(ctx, userID, newPassword); err != nil {
+		return err
+	}
+	return s.store.DeleteSessionsForUser(ctx, userID)
+}
+
+func (s *Service) CreateUser(ctx context.Context, username, password, role string) (*User, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, fmt.Errorf("hash password: %w", err)
+	}
+	return s.store.CreateUser(ctx, username, string(hash), role)
+}
+
+func (s *Service) DisableUser(ctx context.Context, actorID, targetID string) error {
+	_ = actorID
+
+	if err := s.store.SetUserStatusGuardingLastAdmin(ctx, targetID, UserStatusDisabled); err != nil {
+		return err
+	}
+	return s.store.DeleteSessionsForUser(ctx, targetID)
+}
+
+func (s *Service) EnableUser(ctx context.Context, targetID string) error {
+	return s.store.SetUserStatus(ctx, targetID, UserStatusActive)
+}
+
+func (s *Service) SetRole(ctx context.Context, actorID, targetID, role string) error {
+	_ = actorID
+
+	if err := s.store.SetUserRoleGuardingLastAdmin(ctx, targetID, role); err != nil {
+		return err
+	}
+	return s.store.DeleteSessionsForUser(ctx, targetID)
+}
+
+func (s *Service) ResetPassword(ctx context.Context, targetID, newPassword string) error {
+	if err := s.setPassword(ctx, targetID, newPassword); err != nil {
+		return err
+	}
+	return s.store.DeleteSessionsForUser(ctx, targetID)
+}
+
+func (s *Service) setPassword(ctx context.Context, userID, password string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	return s.store.SetPasswordHash(ctx, userID, string(hash))
+}
+
+func generateToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
