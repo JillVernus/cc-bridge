@@ -316,6 +316,7 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 		payload.ChannelID = 0
 		payload.ChannelUID = ""
 		payload.ChannelName = ""
+		payload.Domain = ""
 		redacted.Data = payload
 	case *LogCreatedPayload:
 		cloned := *payload
@@ -323,12 +324,14 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 		cloned.ChannelID = 0
 		cloned.ChannelUID = ""
 		cloned.ChannelName = ""
+		cloned.Domain = ""
 		redacted.Data = &cloned
 	case LogUpdatedPayload:
 		payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
 		payload.ChannelID = 0
 		payload.ChannelUID = ""
 		payload.ChannelName = ""
+		payload.Domain = ""
 		redacted.Data = payload
 	case *LogUpdatedPayload:
 		cloned := *payload
@@ -336,6 +339,7 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 		cloned.ChannelID = 0
 		cloned.ChannelUID = ""
 		cloned.ChannelName = ""
+		cloned.Domain = ""
 		redacted.Data = &cloned
 	case StatsPayload:
 		payload.ByProvider = map[string]ProviderStats{}

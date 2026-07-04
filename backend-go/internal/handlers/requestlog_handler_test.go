@@ -270,6 +270,7 @@ func TestRequestLogHandlerUserStreamReceivesOnlyOwnRedactedEvents(t *testing.T) 
 		ChannelID:    7,
 		ChannelUID:   "secret-uid",
 		ChannelName:  "secret-channel",
+		Domain:       "secret-domain.example.com",
 		Endpoint:     "/v1/messages",
 	}))
 	mgr.GetBroadcaster().Broadcast(requestlog.NewLogCreatedEvent(&requestlog.RequestLog{
@@ -291,7 +292,7 @@ func TestRequestLogHandlerUserStreamReceivesOnlyOwnRedactedEvents(t *testing.T) 
 	if !strings.Contains(body, "stream-owned") {
 		t.Fatalf("expected stream to include owned event, body=%s", body)
 	}
-	for _, forbidden := range []string{"stream-other", "secret-channel", "secret-uid", "other-secret-channel", "other-secret-uid"} {
+	for _, forbidden := range []string{"stream-other", "secret-channel", "secret-uid", "secret-domain.example.com", "other-secret-channel", "other-secret-uid"} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("expected stream body not to contain %q, body=%s", forbidden, body)
 		}
@@ -301,14 +302,21 @@ func TestRequestLogHandlerUserStreamReceivesOnlyOwnRedactedEvents(t *testing.T) 
 	}
 }
 
-func TestRequestLogHandlerUserSeesOnlyOwnLogsWithChannelRedacted(t *testing.T) {
+func TestRequestLogHandlerUserSeesOnlyOwnLogsWithChannelAndDomainRedacted(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	handler, mgr := newRequestLogHandlerScopeTest(t)
 
 	userKey := int64(101)
 	otherKey := int64(202)
 	now := time.Now().UTC()
-	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "owned", InitialTime: now, APIKeyID: &userKey})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
+		ID:           "owned",
+		InitialTime:  now,
+		APIKeyID:     &userKey,
+		ProviderName: "messages-primary",
+		ChannelName:  "messages-primary",
+		Domain:       "secret-user.example.com",
+	})
 	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "other", InitialTime: now.Add(time.Second), APIKeyID: &otherKey})
 
 	rec := performRequestLogHandlerRequest(handler, webauth.CurrentUser{ID: "user-1", Username: "user", Role: webauth.RoleUser}, http.MethodGet, "/api/logs", nil)
@@ -332,6 +340,9 @@ func TestRequestLogHandlerUserSeesOnlyOwnLogsWithChannelRedacted(t *testing.T) {
 		if _, exists := request[hidden]; exists {
 			t.Fatalf("expected %s to be hidden for user, got %#v", hidden, request)
 		}
+	}
+	if _, exists := request["domain"]; exists {
+		t.Fatalf("expected domain to be hidden for user, got %#v", request)
 	}
 	if request["channelId"] != float64(0) {
 		t.Fatalf("expected channelId to be redacted to 0 for user, got %#v", request)
@@ -389,8 +400,8 @@ func TestRequestLogHandlerAdminAllSeesAllRowsWithChannelFields(t *testing.T) {
 
 	adminKey := int64(303)
 	userKey := int64(101)
-	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "admin-owned", APIKeyID: &adminKey, ChannelName: "admin-channel"})
-	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "user-owned", APIKeyID: &userKey, ChannelName: "user-channel"})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "admin-owned", APIKeyID: &adminKey, ChannelName: "admin-channel", Domain: "admin-domain.example.com"})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "user-owned", APIKeyID: &userKey, ChannelName: "user-channel", Domain: "admin-visible.example.com"})
 
 	rec := performRequestLogHandlerRequest(handler, webauth.CurrentUser{ID: "admin-1", Username: "admin", Role: webauth.RoleAdmin}, http.MethodGet, "/api/logs?scope=all", nil)
 	if rec.Code != http.StatusOK {
@@ -406,7 +417,7 @@ func TestRequestLogHandlerAdminAllSeesAllRowsWithChannelFields(t *testing.T) {
 		t.Fatalf("expected two requests, got %d: %s", len(requests), rec.Body.String())
 	}
 	request := requests[0].(map[string]any)
-	for _, field := range []string{"channelId", "channelName"} {
+	for _, field := range []string{"channelId", "channelName", "domain"} {
 		if _, exists := request[field]; !exists {
 			t.Fatalf("expected admin all response to include %s, got %#v", field, request)
 		}

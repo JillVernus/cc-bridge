@@ -138,6 +138,7 @@ func redactLogForScope(record *RequestLog, filter *RequestLogFilter) {
 	record.ChannelID = 0
 	record.ChannelUID = ""
 	record.ChannelName = ""
+	record.Domain = ""
 	record.ProviderName = GenericProviderLabel(record.Type, record.Endpoint)
 }
 
