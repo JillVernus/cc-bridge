@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -22,6 +23,8 @@ const (
 	prefixLength = 8  // First 8 chars for display
 )
 
+var ErrOwnerKeyLimitExceeded = errors.New("api key owner limit exceeded")
+
 // ChannelIDResolver resolves a channel index to its stable ID.
 // endpointType: "messages", "responses", or "gemini"
 // Returns empty string if index is invalid or channel not found.
@@ -34,6 +37,7 @@ type OwnerStatusResolver func(ownerUserID string) (active bool, role string, err
 type Manager struct {
 	db                  *sql.DB
 	mu                  sync.RWMutex
+	createMu            sync.Mutex
 	cache               map[string]*ValidatedKey // key_hash -> ValidatedKey
 	dialect             database.Dialect
 	channelIDResolver   ChannelIDResolver   // optional resolver for migrating int indices to string IDs
@@ -320,6 +324,33 @@ func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error
 		},
 		Key: key,
 	}, nil
+}
+
+// CreateWithOwnerLimit atomically checks an owner's active/disabled key count and creates a key.
+// The process-local mutex is sufficient for cc-bridge's single service instance and keeps
+// SQLite/PostgreSQL behavior consistent without broad transaction plumbing in this manager.
+func (m *Manager) CreateWithOwnerLimit(req *CreateAPIKeyRequest, maxActiveOrDisabled int) (*CreateAPIKeyResponse, error) {
+	if maxActiveOrDisabled <= 0 {
+		return m.Create(req)
+	}
+
+	ownerUserID := strings.TrimSpace(req.OwnerUserID)
+	if ownerUserID == "" {
+		return m.Create(req)
+	}
+
+	m.createMu.Lock()
+	defer m.createMu.Unlock()
+
+	count, err := m.CountActiveOrDisabledByOwner(ownerUserID)
+	if err != nil {
+		return nil, err
+	}
+	if count >= maxActiveOrDisabled {
+		return nil, ErrOwnerKeyLimitExceeded
+	}
+
+	return m.Create(req)
 }
 
 // GetByID retrieves an API key by ID
@@ -765,7 +796,7 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 	m.mu.RLock()
 	if vk, ok := m.cache[keyHash]; ok {
 		m.mu.RUnlock()
-		if !m.ownerAllowsValidation(vk.OwnerUserID) {
+		if !m.ownerAllowsValidation(vk.OwnerUserID, vk.IsAdmin) {
 			return nil
 		}
 		// Update last_used_at asynchronously
@@ -794,7 +825,7 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 		return nil
 	}
 	ownerID := nullStringValue(ownerUserID)
-	if !m.ownerAllowsValidation(ownerID) {
+	if !m.ownerAllowsValidation(ownerID, isAdmin) {
 		return nil
 	}
 
@@ -898,7 +929,7 @@ func nullStringValue(value sql.NullString) string {
 	return value.String
 }
 
-func (m *Manager) ownerAllowsValidation(ownerUserID string) bool {
+func (m *Manager) ownerAllowsValidation(ownerUserID string, isAdmin bool) bool {
 	if strings.TrimSpace(ownerUserID) == "" {
 		return true
 	}
@@ -908,8 +939,11 @@ func (m *Manager) ownerAllowsValidation(ownerUserID string) bool {
 	if resolver == nil {
 		return true
 	}
-	active, _, err := resolver(ownerUserID)
-	return err == nil && active
+	active, role, err := resolver(ownerUserID)
+	if err != nil || !active {
+		return false
+	}
+	return !isAdmin || role == "admin"
 }
 
 func (m *Manager) validateOwnerForAdminKey(ownerUserID string, isAdmin bool) error {

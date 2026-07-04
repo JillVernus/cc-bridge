@@ -133,26 +133,23 @@ func (h *APIKeyHandler) CreateKey(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "admin API keys may only be owned by admin users"})
 		return
 	}
-	if owner.Role == webauth.RoleUser {
-		count, err := h.manager.CountActiveOrDisabledByOwner(owner.ID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if count >= maxKeysPerUser {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "user API key limit reached"})
-			return
-		}
-	}
-
 	const maxRateLimitRPM = 10000
 	if req.RateLimitRPM < 0 || req.RateLimitRPM > maxRateLimitRPM {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "rateLimitRpm must be between 0 and 10000"})
 		return
 	}
 
-	result, err := h.manager.Create(&req)
+	var result *apikey.CreateAPIKeyResponse
+	if owner.Role == webauth.RoleUser {
+		result, err = h.manager.CreateWithOwnerLimit(&req, maxKeysPerUser)
+	} else {
+		result, err = h.manager.Create(&req)
+	}
 	if err != nil {
+		if errors.Is(err, apikey.ErrOwnerKeyLimitExceeded) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "user API key limit reached"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}

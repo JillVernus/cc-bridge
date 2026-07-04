@@ -2,8 +2,10 @@ package apikey
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -137,6 +139,59 @@ func TestAPIKeyOwnershipMaxKeysPerUserCountsActiveAndDisabledNotRevoked(t *testi
 	}
 }
 
+func TestAPIKeyOwnershipCreateWithOwnerLimitRejectsConcurrentOverCap(t *testing.T) {
+	manager := newOwnershipTestManager(t)
+
+	for i := 0; i < 19; i++ {
+		if _, err := manager.CreateWithOwnerLimit(&CreateAPIKeyRequest{
+			Name:        fmt.Sprintf("key-%02d", i),
+			OwnerUserID: "user-1",
+		}, 20); err != nil {
+			t.Fatalf("seed key %d: %v", i, err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, err := manager.CreateWithOwnerLimit(&CreateAPIKeyRequest{
+				Name:        fmt.Sprintf("concurrent-%d", i),
+				OwnerUserID: "user-1",
+			}, 20)
+			errs <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+
+	successes := 0
+	limitErrors := 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, ErrOwnerKeyLimitExceeded):
+			limitErrors++
+		default:
+			t.Fatalf("unexpected create error: %v", err)
+		}
+	}
+	if successes != 1 || limitErrors != 1 {
+		t.Fatalf("expected one success and one limit error, got successes=%d limitErrors=%d", successes, limitErrors)
+	}
+
+	count, err := manager.CountActiveOrDisabledByOwner("user-1")
+	if err != nil {
+		t.Fatalf("count keys: %v", err)
+	}
+	if count != 20 {
+		t.Fatalf("expected capped count 20, got %d", count)
+	}
+}
+
 func TestAPIKeyOwnershipTransferIsRejected(t *testing.T) {
 	manager := newOwnershipTestManager(t)
 	created, err := manager.Create(&CreateAPIKeyRequest{Name: "owned", OwnerUserID: "user-1"})
@@ -162,6 +217,27 @@ func TestAPIKeyOwnershipAdminKeyForNormalOwnerRejected(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "admin") {
 		t.Fatalf("expected admin ownership error, got %v", err)
+	}
+}
+
+func TestAPIKeyOwnershipAdminKeyFailsValidationAfterOwnerDemotion(t *testing.T) {
+	manager := newOwnershipTestManager(t)
+	ownerRole := "admin"
+	manager.SetOwnerStatusResolver(func(ownerUserID string) (bool, string, error) {
+		return true, ownerRole, nil
+	})
+
+	created, err := manager.Create(&CreateAPIKeyRequest{Name: "admin-key", OwnerUserID: "admin-1", IsAdmin: true})
+	if err != nil {
+		t.Fatalf("create admin key: %v", err)
+	}
+	if manager.Validate(created.Key) == nil {
+		t.Fatal("expected admin key to validate while owner is admin")
+	}
+
+	ownerRole = "user"
+	if manager.Validate(created.Key) != nil {
+		t.Fatal("expected admin key to fail validation after owner demotion")
 	}
 }
 
