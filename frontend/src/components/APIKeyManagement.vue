@@ -1,8 +1,13 @@
 <template>
   <div class="api-key-management">
+    <UserManagement v-if="isAdminUser" class="mb-6" @users-updated="loadUsers" />
+
     <!-- Header with Add button -->
     <div class="d-flex justify-space-between align-center mb-4">
-      <div class="text-h6">{{ t('apiKeys.title') }}</div>
+      <div>
+        <div class="text-h6">{{ isAdminUser ? t('apiKeys.title') : t('apiKeys.myTitle') }}</div>
+        <div v-if="!isAdminUser" class="text-caption text-medium-emphasis">{{ t('apiKeys.userPoolHint') }}</div>
+      </div>
       <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreateDialog">
         {{ t('apiKeys.create') }}
       </v-btn>
@@ -10,7 +15,7 @@
 
     <!-- API Keys Table -->
     <v-card>
-      <v-data-table :headers="headers" :items="keys" :loading="loading" :items-per-page="20" class="elevation-1">
+      <v-data-table :headers="visibleHeaders" :items="keys" :loading="loading" :items-per-page="20" class="elevation-1">
         <!-- Key Prefix -->
         <template v-slot:item.keyPrefix="{ item }">
           <code class="key-prefix">{{ item.keyPrefix }}</code>
@@ -29,6 +34,13 @@
             {{ t('apiKeys.admin') }}
           </v-chip>
           <span v-else class="text-grey">-</span>
+        </template>
+
+        <!-- Owner -->
+        <template v-slot:item.ownerUsername="{ item }">
+          <v-chip size="small" variant="tonal">
+            {{ item.ownerUsername || item.ownerUserId || t('common.unknown') }}
+          </v-chip>
         </template>
 
         <!-- Rate Limit -->
@@ -159,6 +171,17 @@
               required
             />
             <v-textarea v-model="form.description" :label="t('apiKeys.description')" rows="2" />
+            <v-select
+              v-if="isAdminUser && !editingKey"
+              v-model="form.ownerUserId"
+              :items="ownerOptions"
+              item-title="title"
+              item-value="value"
+              :label="t('apiKeys.owner')"
+              :hint="t('apiKeys.ownerHint')"
+              persistent-hint
+              class="mt-2"
+            />
             <v-checkbox
               v-if="isAdminUser"
               v-model="form.isAdmin"
@@ -409,12 +432,21 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, type APIKey, type CreateAPIKeyRequest, type Channel } from '../services/api'
+import {
+  api,
+  type APIKey,
+  type CreateAPIKeyRequest,
+  type UpdateAPIKeyRequest,
+  type Channel,
+  type PortalUser
+} from '../services/api'
+import UserManagement from './UserManagement.vue'
 
 const { t } = useI18n()
 
 const props = defineProps<{
   currentUserRole?: 'admin' | 'user'
+  currentUserId?: string
 }>()
 
 const isAdminUser = computed(() => props.currentUserRole === 'admin')
@@ -426,6 +458,7 @@ const saving = ref(false)
 const rotating = ref(false)
 const revoking = ref(false)
 const deleting = ref(false)
+const users = ref<PortalUser[]>([])
 
 // Channels for permission selection
 const messagesChannels = ref<Channel[]>([])
@@ -465,6 +498,7 @@ const form = ref<FormState>({
   allowedChannelsGemini: [],
   allowedChannelsChat: [],
   allowedModels: [],
+  ownerUserId: '',
   allowedModelsText: ''
 })
 
@@ -494,12 +528,36 @@ const headers = computed(() => [
   { title: t('apiKeys.name'), key: 'name', sortable: true },
   { title: t('apiKeys.keyPrefix'), key: 'keyPrefix', sortable: false },
   { title: t('apiKeys.status.label'), key: 'status', sortable: true },
+  { title: t('apiKeys.owner'), key: 'ownerUsername', sortable: true },
   { title: t('apiKeys.role'), key: 'isAdmin', sortable: true },
   { title: t('apiKeys.rateLimit'), key: 'rateLimitRpm', sortable: true },
   { title: t('apiKeys.lastUsed'), key: 'lastUsedAt', sortable: true },
   { title: t('apiKeys.createdAt'), key: 'createdAt', sortable: true },
   { title: t('apiKeys.actions'), key: 'actions', sortable: false, align: 'end' as const }
 ])
+
+const visibleHeaders = computed(() =>
+  headers.value.filter(h => {
+    if (isAdminUser.value) return true
+    return h.key !== 'ownerUsername' && h.key !== 'isAdmin' && h.key !== 'rateLimitRpm'
+  })
+)
+
+const ownerOptions = computed(() =>
+  users.value
+    .filter(user => user.status === 'active')
+    .map(user => ({
+      title: `${user.username} (${t(user.role === 'admin' ? 'auth.roleAdmin' : 'auth.roleUser')})`,
+      value: user.id
+    }))
+)
+
+const defaultOwnerUserId = computed(() => {
+  if (props.currentUserId && users.value.some(user => user.id === props.currentUserId && user.status === 'active')) {
+    return props.currentUserId
+  }
+  return ownerOptions.value[0]?.value || ''
+})
 
 // Methods
 const loadKeys = async () => {
@@ -531,6 +589,15 @@ const loadChannels = async () => {
   }
 }
 
+const loadUsers = async () => {
+  if (!isAdminUser.value) return
+  try {
+    users.value = await api.listUsers()
+  } catch (error: any) {
+    showSnackbar(error.message || t('users.loadError'), 'error')
+  }
+}
+
 const openCreateDialog = () => {
   editingKey.value = null
   form.value = {
@@ -544,6 +611,7 @@ const openCreateDialog = () => {
     allowedChannelsGemini: [],
     allowedChannelsChat: [],
     allowedModels: [],
+    ownerUserId: isAdminUser.value ? defaultOwnerUserId.value : '',
     allowedModelsText: ''
   }
   dialogOpen.value = true
@@ -562,9 +630,57 @@ const openEditDialog = (key: APIKey) => {
     allowedChannelsGemini: key.allowedChannelsGemini || [],
     allowedChannelsChat: key.allowedChannelsChat || [],
     allowedModels: key.allowedModels || [],
+    ownerUserId: key.ownerUserId || '',
     allowedModelsText: (key.allowedModels || []).join('\n')
   }
   dialogOpen.value = true
+}
+
+const buildUserCreateRequest = (): CreateAPIKeyRequest => ({
+  name: form.value.name,
+  description: form.value.description,
+  isAdmin: false
+})
+
+const buildAdminCreateRequest = (allowedModels: string[]): CreateAPIKeyRequest => ({
+  name: form.value.name,
+  description: form.value.description,
+  isAdmin: form.value.isAdmin,
+  rateLimitRpm: form.value.rateLimitRpm || 0,
+  ownerUserId: form.value.ownerUserId || undefined,
+  allowedEndpoints: form.value.allowedEndpoints,
+  allowedChannelsMsg: form.value.allowedChannelsMsg,
+  allowedChannelsResp: form.value.allowedChannelsResp,
+  allowedChannelsGemini: form.value.allowedChannelsGemini,
+  allowedChannelsChat: form.value.allowedChannelsChat,
+  allowedModels
+})
+
+const buildCreateRequest = (allowedModels: string[]): CreateAPIKeyRequest => {
+  if (!isAdminUser.value) return buildUserCreateRequest()
+  return buildAdminCreateRequest(allowedModels)
+}
+
+const buildUserUpdateRequest = (): UpdateAPIKeyRequest => ({
+  name: form.value.name,
+  description: form.value.description
+})
+
+const buildAdminUpdateRequest = (allowedModels: string[]): UpdateAPIKeyRequest => ({
+  name: form.value.name,
+  description: form.value.description,
+  rateLimitRpm: form.value.rateLimitRpm || 0,
+  allowedEndpoints: form.value.allowedEndpoints,
+  allowedChannelsMsg: form.value.allowedChannelsMsg,
+  allowedChannelsResp: form.value.allowedChannelsResp,
+  allowedChannelsGemini: form.value.allowedChannelsGemini,
+  allowedChannelsChat: form.value.allowedChannelsChat,
+  allowedModels
+})
+
+const buildUpdateRequest = (allowedModels: string[]): UpdateAPIKeyRequest => {
+  if (!isAdminUser.value) return buildUserUpdateRequest()
+  return buildAdminUpdateRequest(allowedModels)
 }
 
 const saveKey = async () => {
@@ -579,23 +695,10 @@ const saveKey = async () => {
   saving.value = true
   try {
     if (editingKey.value) {
-      await api.updateAPIKey(editingKey.value.id, {
-        name: form.value.name,
-        description: form.value.description,
-        rateLimitRpm: form.value.rateLimitRpm || 0,
-        allowedEndpoints: form.value.allowedEndpoints,
-        allowedChannelsMsg: form.value.allowedChannelsMsg,
-        allowedChannelsResp: form.value.allowedChannelsResp,
-        allowedChannelsGemini: form.value.allowedChannelsGemini,
-        allowedChannelsChat: form.value.allowedChannelsChat,
-        allowedModels: allowedModels
-      })
+      await api.updateAPIKey(editingKey.value.id, buildUpdateRequest(allowedModels))
       showSnackbar(t('apiKeys.updateSuccess'), 'success')
     } else {
-      const response = await api.createAPIKey({
-        ...form.value,
-        allowedModels: allowedModels
-      })
+      const response = await api.createAPIKey(buildCreateRequest(allowedModels))
       newKey.value = response.key
       newKeyDialogMode.value = 'created'
       newKeyDialogOpen.value = true
@@ -640,13 +743,8 @@ const rotateKey = async () => {
 
   rotating.value = true
   try {
-    const currentAuthKey = api.getApiKey()
     const rotatedKey = keyToRotate.value
     const response = await api.rotateAPIKey(rotatedKey.id)
-
-    if (currentAuthKey && keyMatchesPrefix(currentAuthKey, rotatedKey.keyPrefix)) {
-      api.setApiKey(response.key)
-    }
 
     newKey.value = response.key
     newKeyDialogMode.value = 'rotated'
@@ -755,15 +853,11 @@ const showSnackbar = (text: string, color: string) => {
   snackbar.value = { show: true, text, color }
 }
 
-const keyMatchesPrefix = (fullKey: string, displayPrefix: string) => {
-  const rawPrefix = displayPrefix.replace(/\.\.\.$/, '')
-  return rawPrefix.length > 0 && fullKey.startsWith(rawPrefix)
-}
-
 // Lifecycle
 onMounted(() => {
   loadKeys()
   if (isAdminUser.value) {
+    loadUsers()
     loadChannels()
   }
 })

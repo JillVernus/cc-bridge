@@ -254,7 +254,11 @@
           />
         </template>
 
-        <APIKeyManagement v-if="activeTab === 'apikeys'" :current-user-role="currentUser?.role" />
+        <APIKeyManagement
+          v-if="activeTab === 'apikeys'"
+          :current-user-role="currentUser?.role"
+          :current-user-id="currentUser?.id"
+        />
 
         <ReportView v-if="activeTab === 'report'" />
 

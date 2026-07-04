@@ -120,4 +120,58 @@ describe('portal auth API service', () => {
     expect(reasons).toEqual(['csrf'])
     unsubscribe()
   })
+
+  test('admin user management methods call the expected CSRF-protected routes', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init })
+      if (String(input).endsWith('/auth/login')) {
+        return jsonResponse({
+          user: { id: 'admin-1', username: 'admin', role: 'admin', status: 'active' },
+          csrfToken: 'csrf-users'
+        })
+      }
+      if (String(input).endsWith('/users')) {
+        return jsonResponse({ users: [] })
+      }
+      if (String(input).endsWith('/users/user-1/enable') || String(input).endsWith('/users/user-1/disable')) {
+        return jsonResponse({ user: { id: 'user-1', username: 'user', role: 'user', status: 'active' } })
+      }
+      if (String(input).endsWith('/users/user-1/role')) {
+        return jsonResponse({ user: { id: 'user-1', username: 'user', role: 'admin', status: 'active' } })
+      }
+      if (String(input).endsWith('/users/user-1/reset-password')) {
+        return jsonResponse({ user: { id: 'user-1', username: 'user', role: 'user', status: 'active' } })
+      }
+      if (String(input).endsWith('/users/user-1/revoke-sessions')) {
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({ user: { id: 'user-2', username: 'new-user', role: 'user', status: 'active' } })
+    }) as typeof fetch
+
+    await api.login('admin', 'secret')
+    await api.listUsers()
+    await api.createUser({ username: 'new-user', password: 'secret123', role: 'user' })
+    await api.setUserRole('user-1', 'admin')
+    await api.disableUser('user-1')
+    await api.enableUser('user-1')
+    await api.resetUserPassword('user-1', 'new-secret')
+    await api.revokeUserSessions('user-1')
+
+    expect(calls.map(call => call.url)).toEqual([
+      '/api/auth/login',
+      '/api/users',
+      '/api/users',
+      '/api/users/user-1/role',
+      '/api/users/user-1/disable',
+      '/api/users/user-1/enable',
+      '/api/users/user-1/reset-password',
+      '/api/users/user-1/revoke-sessions'
+    ])
+    expect(calls[2].init?.method).toBe('POST')
+    expect(calls[3].init?.method).toBe('PUT')
+    expect(JSON.parse(String(calls[3].init?.body))).toEqual({ role: 'admin' })
+    expect(JSON.parse(String(calls[6].init?.body))).toEqual({ password: 'new-secret' })
+    expect((calls[7].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-users')
+  })
 })

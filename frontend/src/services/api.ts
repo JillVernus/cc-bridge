@@ -62,6 +62,18 @@ export interface CurrentUser {
   status: 'active' | 'disabled'
 }
 
+export type PortalUser = CurrentUser
+
+export interface CreatePortalUserRequest {
+  username: string
+  password: string
+  role: CurrentUser['role']
+}
+
+export interface UserListResponse {
+  users: PortalUser[]
+}
+
 interface AuthResponse {
   user: CurrentUser
   csrfToken: string
@@ -577,6 +589,55 @@ class ApiService {
       body: JSON.stringify({ oldPassword, newPassword })
     })
     this.clearPortalAuth()
+  }
+
+  async listUsers(): Promise<PortalUser[]> {
+    const data: UserListResponse = await this.request('/users')
+    return data.users || []
+  }
+
+  async createUser(req: CreatePortalUserRequest): Promise<PortalUser> {
+    const data = await this.request('/users', {
+      method: 'POST',
+      body: JSON.stringify(req)
+    })
+    return data.user
+  }
+
+  async disableUser(id: string): Promise<PortalUser> {
+    const data = await this.request(`/users/${encodeURIComponent(id)}/disable`, {
+      method: 'POST'
+    })
+    return data.user
+  }
+
+  async enableUser(id: string): Promise<PortalUser> {
+    const data = await this.request(`/users/${encodeURIComponent(id)}/enable`, {
+      method: 'POST'
+    })
+    return data.user
+  }
+
+  async setUserRole(id: string, role: CurrentUser['role']): Promise<PortalUser> {
+    const data = await this.request(`/users/${encodeURIComponent(id)}/role`, {
+      method: 'PUT',
+      body: JSON.stringify({ role })
+    })
+    return data.user
+  }
+
+  async resetUserPassword(id: string, password: string): Promise<PortalUser> {
+    const data = await this.request(`/users/${encodeURIComponent(id)}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ password })
+    })
+    return data.user
+  }
+
+  async revokeUserSessions(id: string): Promise<void> {
+    await this.request(`/users/${encodeURIComponent(id)}/revoke-sessions`, {
+      method: 'POST'
+    })
   }
 
   async getChannels(): Promise<ChannelsResponse> {
@@ -1843,6 +1904,8 @@ export interface APIKey {
   status: APIKeyStatus
   isAdmin: boolean
   rateLimitRpm: number // Requests per minute (0 = use global)
+  ownerUserId?: string
+  ownerUsername?: string
   createdAt: string
   updatedAt: string
   lastUsedAt?: string
@@ -1860,6 +1923,7 @@ export interface CreateAPIKeyRequest {
   description?: string
   isAdmin: boolean
   rateLimitRpm?: number
+  ownerUserId?: string
   // Permission fields (nil/empty = unrestricted)
   allowedEndpoints?: string[]
   allowedChannelsMsg?: string[]

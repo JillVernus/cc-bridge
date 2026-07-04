@@ -747,6 +747,8 @@ export default {
   apiKeys: {
     tabTitle: 'Keys',
     title: 'API Key Management',
+    myTitle: 'My API Keys',
+    userPoolHint: 'Keys created here belong to your user pool.',
     create: 'Create Key',
     createTitle: 'Create API Key',
     editTitle: 'Edit API Key',
@@ -755,6 +757,8 @@ export default {
     description: 'Description',
     keyPrefix: 'Key',
     role: 'Role',
+    owner: 'Owner',
+    ownerHint: 'Choose which portal user owns this key',
     admin: 'Admin',
     isAdmin: 'Admin privileges',
     isAdminHint: 'Admin keys can manage other API keys',
@@ -835,6 +839,31 @@ export default {
     restrictedEndpoints: '{count} endpoint(s)',
     restrictedModels: '{count} pattern(s)',
     restrictedChannels: '{count} channel(s)'
+  },
+
+  users: {
+    title: 'Portal Users',
+    create: 'Create User',
+    createTitle: 'Create Portal User',
+    role: 'Role',
+    status: {
+      label: 'Status',
+      active: 'Active',
+      disabled: 'Disabled'
+    },
+    makeAdmin: 'Make admin',
+    makeUser: 'Make user',
+    enable: 'Enable user',
+    disable: 'Disable user',
+    resetPassword: 'Reset password',
+    newPassword: 'New password',
+    revokeSessions: 'Revoke sessions',
+    loadError: 'Failed to load users',
+    saveError: 'Failed to save user',
+    createSuccess: 'User created',
+    updateSuccess: 'User updated',
+    passwordResetSuccess: 'Password reset',
+    sessionsRevoked: 'Sessions revoked'
   },
 
   // OAuth Status
