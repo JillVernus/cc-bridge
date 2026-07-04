@@ -669,7 +669,7 @@ import ForwardProxyDiscoveryView from './components/ForwardProxyDiscoveryView.vu
 import GlobalStatsChart from './components/GlobalStatsChart.vue'
 import ReportView from './components/ReportView.vue'
 import { useAppTheme } from './composables/useTheme'
-import { canAccessTab as canUserAccessTab, getAvailableTabs, type NavTab } from './utils/authNavigation'
+import { canAccessTab as canUserAccessTab, type NavTab } from './utils/authNavigation'
 
 // i18n
 const { t } = useI18n()
@@ -1253,7 +1253,6 @@ const darkModePreference = ref<'light' | 'dark' | 'auto'>('auto')
 const currentUser = ref<CurrentUser | null>(null)
 const isAuthenticated = computed(() => currentUser.value !== null)
 const isAdmin = computed(() => currentUser.value?.role === 'admin')
-const availableTabs = computed(() => getAvailableTabs(currentUser.value))
 const canAccessTab = (tab: NavTab) => canUserAccessTab(currentUser.value, tab)
 const authError = ref('')
 const authLoading = ref(false)

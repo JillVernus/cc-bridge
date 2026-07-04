@@ -52,6 +52,32 @@ describe('RequestLogTable channel filter', () => {
   })
 })
 
+describe('RequestLogTable log admin controls', () => {
+  test('hides admin-only log settings and aliases from regular users', async () => {
+    const source = await readRequestLogTableSource()
+
+    expect(source).toContain("const canManageLogAdminSettings = computed(() => props.currentUserRole === 'admin')")
+    expect(source).toContain('<v-btn icon variant="text" size="small" class="neo-btn" @click="showSettings = true">')
+
+    const settingsDialog = source.slice(
+      source.indexOf('<v-dialog v-model="showSettings"'),
+      source.indexOf('<v-dialog v-model="showConfirmClear"')
+    )
+    expect(settingsDialog).toContain('<template v-if="canManageLogAdminSettings">')
+    expect(settingsDialog).toContain("t('requestLog.retentionCleanup')")
+    expect(settingsDialog).toContain("t('requestLog.userAliasManagement')")
+    expect(settingsDialog).toContain("t('requestLog.databaseOps')")
+
+    expect(source).toContain("canManageLogAdminSettings && summaryGroupBy === 'client' && openAliasDialog(String(key))")
+    expect(source).toContain(":class=\"{ 'clickable-id': canManageLogAdminSettings && summaryGroupBy === 'client' }\"")
+    expect(source).toContain('canManageLogAdminSettings && openAliasDialog(item.clientId)')
+    expect(source).not.toContain('class="text-caption mono-text id-cell clickable-id"')
+    expect(source).toContain('if (!canManageLogAdminSettings.value) return')
+    expect(source).toContain('if (canManageLogAdminSettings.value) {')
+    expect(source).toContain('loadUserAliases()')
+  })
+})
+
 describe('RequestLogTable summary Avg TPS', () => {
   test('renders Avg TPS as a sortable summary column', async () => {
     const source = await readRequestLogTableSource()

@@ -70,8 +70,10 @@
                     <template v-slot:activator="{ props }">
                       <span
                         v-bind="props"
-                        :class="{ 'clickable-id': summaryGroupBy === 'client' }"
-                        @click.stop="summaryGroupBy === 'client' && openAliasDialog(String(key))"
+                        :class="{ 'clickable-id': canManageLogAdminSettings && summaryGroupBy === 'client' }"
+                        @click.stop="
+                          canManageLogAdminSettings && summaryGroupBy === 'client' && openAliasDialog(String(key))
+                        "
                       >
                         {{ formatSummaryKey(String(key)) }}
                       </span>
@@ -89,8 +91,10 @@
                   </v-tooltip>
                   <span
                     v-else
-                    :class="{ 'clickable-id': summaryGroupBy === 'client' }"
-                    @click.stop="summaryGroupBy === 'client' && openAliasDialog(String(key))"
+                    :class="{ 'clickable-id': canManageLogAdminSettings && summaryGroupBy === 'client' }"
+                    @click.stop="
+                      canManageLogAdminSettings && summaryGroupBy === 'client' && openAliasDialog(String(key))
+                    "
                   >
                     {{ formatSummaryKey(String(key)) }}
                   </span>
@@ -316,8 +320,10 @@
                         <template v-slot:activator="{ props }">
                           <span
                             v-bind="props"
-                            :class="{ 'clickable-id': summaryGroupBy === 'client' }"
-                            @click.stop="summaryGroupBy === 'client' && openAliasDialog(String(key))"
+                            :class="{ 'clickable-id': canManageLogAdminSettings && summaryGroupBy === 'client' }"
+                            @click.stop="
+                              canManageLogAdminSettings && summaryGroupBy === 'client' && openAliasDialog(String(key))
+                            "
                           >
                             {{ formatSummaryKey(String(key)) }}
                           </span>
@@ -606,82 +612,84 @@
             <div class="text-caption text-grey mt-2">{{ t('requestLog.autoRefreshIntervalDesc') }}</div>
           </div>
 
-          <v-divider class="my-4" />
+          <template v-if="canManageLogAdminSettings">
+            <v-divider class="my-4" />
 
-          <div class="settings-section mb-4">
-            <div class="text-subtitle-2 mb-2">{{ t('requestLog.retentionCleanup') }}</div>
-            <div class="d-flex align-center ga-2">
-              <v-select
-                v-model="retentionDays"
-                :items="retentionOptions"
-                item-title="label"
-                item-value="value"
-                density="compact"
-                variant="outlined"
-                hide-details
-                style="max-width: 180px"
-              />
-              <v-btn color="warning" variant="tonal" @click="confirmCleanupLogs" :loading="cleaning">
-                <v-icon class="mr-1">mdi-broom</v-icon>
-                {{ t('requestLog.cleanup') }}
-              </v-btn>
-            </div>
-            <div class="text-caption text-grey mt-2">{{ t('requestLog.retentionCleanupDesc') }}</div>
-          </div>
-
-          <v-divider class="my-4" />
-
-          <div class="settings-section mb-4">
-            <div class="text-subtitle-2 mb-2">{{ t('requestLog.userAliasManagement') }}</div>
-
-            <!-- Alias List -->
-            <div v-if="Object.keys(userAliases).length > 0" class="alias-list mb-3">
-              <div
-                v-for="(alias, visibleUserId) in userAliases"
-                :key="visibleUserId"
-                class="alias-item d-flex align-center"
-              >
-                <span class="alias-name font-weight-medium">{{ alias }}</span>
-                <span class="mx-2 text-grey">→</span>
-                <v-tooltip location="top">
-                  <template v-slot:activator="{ props }">
-                    <span v-bind="props" class="alias-userid mono-text">
-                      {{ formatId(normalizeUserId(String(visibleUserId))) }}
-                    </span>
-                  </template>
-                  <span class="id-tooltip">{{ normalizeUserId(String(visibleUserId)) }}</span>
-                </v-tooltip>
-                <v-spacer />
-                <v-btn icon size="x-small" variant="text" @click="openAliasDialog(String(visibleUserId))">
-                  <v-icon size="16">mdi-pencil</v-icon>
-                </v-btn>
-                <v-btn icon size="x-small" variant="text" color="error" @click="removeAlias(String(visibleUserId))">
-                  <v-icon size="16">mdi-delete</v-icon>
+            <div class="settings-section mb-4">
+              <div class="text-subtitle-2 mb-2">{{ t('requestLog.retentionCleanup') }}</div>
+              <div class="d-flex align-center ga-2">
+                <v-select
+                  v-model="retentionDays"
+                  :items="retentionOptions"
+                  item-title="label"
+                  item-value="value"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  style="max-width: 180px"
+                />
+                <v-btn color="warning" variant="tonal" @click="confirmCleanupLogs" :loading="cleaning">
+                  <v-icon class="mr-1">mdi-broom</v-icon>
+                  {{ t('requestLog.cleanup') }}
                 </v-btn>
               </div>
-            </div>
-            <div v-else class="text-caption text-grey mb-3">
-              {{ t('requestLog.noAliases') }}
+              <div class="text-caption text-grey mt-2">{{ t('requestLog.retentionCleanupDesc') }}</div>
             </div>
 
-            <div class="text-caption text-grey">{{ t('requestLog.userAliasDesc') }}</div>
-          </div>
+            <v-divider class="my-4" />
 
-          <v-divider class="my-4" />
+            <div class="settings-section mb-4">
+              <div class="text-subtitle-2 mb-2">{{ t('requestLog.userAliasManagement') }}</div>
 
-          <div class="settings-section">
-            <div class="text-subtitle-2 mb-2">{{ t('requestLog.databaseOps') }}</div>
-            <v-btn color="error" variant="tonal" @click="confirmClearLogs" :loading="clearing">
-              <v-icon class="mr-1">mdi-delete</v-icon>
-              {{ t('requestLog.clearLogs') }}
-            </v-btn>
-            <div class="text-caption text-grey mt-2">{{ t('requestLog.clearLogsDesc') }}</div>
-          </div>
+              <!-- Alias List -->
+              <div v-if="Object.keys(userAliases).length > 0" class="alias-list mb-3">
+                <div
+                  v-for="(alias, visibleUserId) in userAliases"
+                  :key="visibleUserId"
+                  class="alias-item d-flex align-center"
+                >
+                  <span class="alias-name font-weight-medium">{{ alias }}</span>
+                  <span class="mx-2 text-grey">→</span>
+                  <v-tooltip location="top">
+                    <template v-slot:activator="{ props }">
+                      <span v-bind="props" class="alias-userid mono-text">
+                        {{ formatId(normalizeUserId(String(visibleUserId))) }}
+                      </span>
+                    </template>
+                    <span class="id-tooltip">{{ normalizeUserId(String(visibleUserId)) }}</span>
+                  </v-tooltip>
+                  <v-spacer />
+                  <v-btn icon size="x-small" variant="text" @click="openAliasDialog(String(visibleUserId))">
+                    <v-icon size="16">mdi-pencil</v-icon>
+                  </v-btn>
+                  <v-btn icon size="x-small" variant="text" color="error" @click="removeAlias(String(visibleUserId))">
+                    <v-icon size="16">mdi-delete</v-icon>
+                  </v-btn>
+                </div>
+              </div>
+              <div v-else class="text-caption text-grey mb-3">
+                {{ t('requestLog.noAliases') }}
+              </div>
+
+              <div class="text-caption text-grey">{{ t('requestLog.userAliasDesc') }}</div>
+            </div>
+
+            <v-divider class="my-4" />
+
+            <div class="settings-section">
+              <div class="text-subtitle-2 mb-2">{{ t('requestLog.databaseOps') }}</div>
+              <v-btn color="error" variant="tonal" @click="confirmClearLogs" :loading="clearing">
+                <v-icon class="mr-1">mdi-delete</v-icon>
+                {{ t('requestLog.clearLogs') }}
+              </v-btn>
+              <div class="text-caption text-grey mt-2">{{ t('requestLog.clearLogsDesc') }}</div>
+            </div>
+          </template>
         </v-card-text>
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="showConfirmClear" max-width="400">
+    <v-dialog v-if="canManageLogAdminSettings" v-model="showConfirmClear" max-width="400">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4 text-error">
           {{ t('requestLog.confirmClear') }}
@@ -705,7 +713,7 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="showConfirmCleanup" max-width="400">
+    <v-dialog v-if="canManageLogAdminSettings" v-model="showConfirmCleanup" max-width="400">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4 text-warning">
           {{ t('requestLog.confirmCleanup') }}
@@ -731,7 +739,7 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="showCleanupResult" max-width="400">
+    <v-dialog v-if="canManageLogAdminSettings" v-model="showCleanupResult" max-width="400">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4 text-success">
           <v-icon class="mr-2" color="success">mdi-check-circle</v-icon>
@@ -749,7 +757,7 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="showAliasDialog" max-width="450">
+    <v-dialog v-if="canManageLogAdminSettings" v-model="showAliasDialog" max-width="450">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4">
           <v-icon class="mr-2">mdi-account-edit</v-icon>
@@ -1508,8 +1516,9 @@
               <div v-bind="props" class="stacked-cell">
                 <span v-if="item.clientId" class="client-id-with-transport">
                   <span
-                    class="text-caption mono-text id-cell clickable-id"
-                    @click.stop="openAliasDialog(item.clientId)"
+                    class="text-caption mono-text id-cell"
+                    :class="{ 'clickable-id': canManageLogAdminSettings }"
+                    @click.stop="canManageLogAdminSettings && openAliasDialog(item.clientId)"
                   >
                     {{ getDisplayUserId(item.clientId) }}
                   </span>
@@ -1571,7 +1580,11 @@
           <v-tooltip v-else-if="item.clientId" location="top" max-width="600">
             <template v-slot:activator="{ props }">
               <span v-bind="props" class="client-id-with-transport">
-                <span class="text-caption mono-text id-cell clickable-id" @click.stop="openAliasDialog(item.clientId)">
+                <span
+                  class="text-caption mono-text id-cell"
+                  :class="{ 'clickable-id': canManageLogAdminSettings }"
+                  @click.stop="canManageLogAdminSettings && openAliasDialog(item.clientId)"
+                >
                   {{ getDisplayUserId(item.clientId) }}
                 </span>
                 <v-tooltip v-if="getTransportIcon(item)" location="top">
@@ -1803,6 +1816,8 @@ const isMobile = computed(() => {
 const props = defineProps<{
   currentUserRole?: 'admin' | 'user'
 }>()
+
+const canManageLogAdminSettings = computed(() => props.currentUserRole === 'admin')
 
 const currentLogStreamScope = (): LogStreamScope | undefined =>
   props.currentUserRole === 'admin' ? 'admin' : undefined
@@ -2483,6 +2498,8 @@ const stopActiveSessionResize = () => {
 
 // User alias API functions
 const loadUserAliases = async () => {
+  if (!canManageLogAdminSettings.value) return
+
   try {
     // First, check if there are aliases in localStorage to migrate
     const localAliases = localStorage.getItem('requestlog-user-aliases')
@@ -4262,10 +4279,13 @@ const openDebugModal = (item: RequestLog) => {
 }
 
 const confirmClearLogs = () => {
+  if (!canManageLogAdminSettings.value) return
   showConfirmClear.value = true
 }
 
 const clearLogs = async () => {
+  if (!canManageLogAdminSettings.value) return
+
   clearing.value = true
   try {
     await api.clearRequestLogs()
@@ -4280,10 +4300,13 @@ const clearLogs = async () => {
 }
 
 const confirmCleanupLogs = () => {
+  if (!canManageLogAdminSettings.value) return
   showConfirmCleanup.value = true
 }
 
 const cleanupLogs = async () => {
+  if (!canManageLogAdminSettings.value) return
+
   cleaning.value = true
   try {
     const result = await api.cleanupRequestLogs(retentionDays.value)
@@ -4301,6 +4324,8 @@ const cleanupLogs = async () => {
 
 // User alias dialog functions
 const openAliasDialog = (userId: string) => {
+  if (!canManageLogAdminSettings.value) return
+
   editingUserId.value = userId
   aliasInput.value = getUserAlias(userId) || ''
   aliasError.value = ''
@@ -4308,6 +4333,8 @@ const openAliasDialog = (userId: string) => {
 }
 
 const validateAlias = () => {
+  if (!canManageLogAdminSettings.value) return
+
   const alias = aliasInput.value.trim()
   if (!alias) {
     aliasError.value = ''
@@ -4321,6 +4348,8 @@ const validateAlias = () => {
 }
 
 const saveAlias = async () => {
+  if (!canManageLogAdminSettings.value) return
+
   const alias = aliasInput.value.trim()
   if (!alias || aliasError.value) return
 
@@ -4340,6 +4369,8 @@ const saveAlias = async () => {
 }
 
 const removeAlias = async (userId?: string) => {
+  if (!canManageLogAdminSettings.value) return
+
   const targetId = userId || editingUserId.value
   try {
     await api.deleteUserAlias(targetId)
@@ -4380,7 +4411,9 @@ onMounted(() => {
     }
     panelWidths.value.dateFilter = collapsedWidth
   }
-  loadUserAliases()
+  if (canManageLogAdminSettings.value) {
+    loadUserAliases()
+  }
   loadAPIKeys()
   loadSSEEnabled()
   loadAutoRefreshInterval()
