@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -107,6 +108,13 @@ func (s *Service) IssueCSRFToken(ctx context.Context, sessionID string) (csrfTok
 		return "", err
 	}
 	return csrfToken, nil
+}
+
+func (s *Service) ValidateCSRFToken(session *Session, token string) bool {
+	if session == nil || token == "" || session.CSRFTokenHash == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(session.CSRFTokenHash), []byte(hashToken(token))) == 1
 }
 
 func (s *Service) Logout(ctx context.Context, sessionToken string) error {

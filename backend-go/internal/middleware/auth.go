@@ -1,13 +1,16 @@
 package middleware
 
 import (
+	"context"
 	"crypto/subtle"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/apikey"
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -19,10 +22,19 @@ const (
 	ContextKeyIsBootstrap   = "isBootstrapAdmin"
 	ContextKeyRateLimitRPM  = "rateLimitRPM"
 	ContextKeyValidatedKey  = "validatedKey" // Full ValidatedKey struct for permission checks
+	ContextKeyWebUserID     = "webUserID"
+	ContextKeyWebUsername   = "webUsername"
+	ContextKeyWebUserRole   = "webUserRole"
+	ContextKeyWebUser       = "webUser"
 
 	// Endpoint permission token for non-admin access to:
 	// GET /api/messages/channels/current
 	EndpointPermissionMessagesChannelCurrent = "messages_current_channel"
+)
+
+const (
+	webSessionCookieName = "cc_bridge_session"
+	contextKeyWebSession = "webSession"
 )
 
 // secureCompare performs a constant-time comparison of two strings
@@ -263,6 +275,167 @@ func ProxyAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, apiKeyManager *apik
 			"error": "Invalid proxy access key",
 		})
 		c.Abort()
+	}
+}
+
+func WebSessionMiddleware(authSvc *webauth.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		sessionToken, err := c.Cookie(webSessionCookieName)
+		if err != nil || strings.TrimSpace(sessionToken) == "" {
+			c.Next()
+			return
+		}
+
+		if !authenticateWebSession(c.Request.Context(), c, authSvc, sessionToken) {
+			return
+		}
+
+		c.Next()
+	}
+}
+
+func RequireWebAuth(authSvc *webauth.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if hasWebUser(c) {
+			c.Next()
+			return
+		}
+
+		sessionToken, err := c.Cookie(webSessionCookieName)
+		if err != nil || strings.TrimSpace(sessionToken) == "" {
+			abortWebUnauthorized(c)
+			return
+		}
+		if !authenticateWebSession(c.Request.Context(), c, authSvc, sessionToken) {
+			return
+		}
+
+		c.Next()
+	}
+}
+
+func RequireAdminWebAuth(authSvc *webauth.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !hasWebUser(c) {
+			sessionToken, err := c.Cookie(webSessionCookieName)
+			if err != nil || strings.TrimSpace(sessionToken) == "" {
+				abortWebUnauthorized(c)
+				return
+			}
+			if !authenticateWebSession(c.Request.Context(), c, authSvc, sessionToken) {
+				return
+			}
+		}
+
+		if c.GetString(ContextKeyWebUserRole) != webauth.RoleAdmin {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":   "Forbidden",
+				"message": "Admin privileges required",
+			})
+			c.Abort()
+			return
+		}
+
+		c.Next()
+	}
+}
+
+func RequireCSRF(authSvc *webauth.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !isMutatingMethod(c.Request.Method) {
+			c.Next()
+			return
+		}
+
+		if !ValidateCSRFForSession(c, authSvc) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":   "Forbidden",
+				"message": "Invalid or missing CSRF token",
+			})
+			c.Abort()
+			return
+		}
+
+		c.Next()
+	}
+}
+
+func ValidateCSRFForSession(c *gin.Context, authSvc *webauth.Service) bool {
+	if authSvc == nil {
+		return false
+	}
+
+	session, ok := currentWebSession(c)
+	if !ok {
+		sessionToken, err := c.Cookie(webSessionCookieName)
+		if err != nil || strings.TrimSpace(sessionToken) == "" {
+			return false
+		}
+		if !authenticateWebSession(c.Request.Context(), c, authSvc, sessionToken) {
+			return false
+		}
+		session, ok = currentWebSession(c)
+		if !ok {
+			return false
+		}
+	}
+
+	return authSvc.ValidateCSRFToken(session, c.GetHeader("X-CSRF-Token"))
+}
+
+func authenticateWebSession(ctx context.Context, c *gin.Context, authSvc *webauth.Service, sessionToken string) bool {
+	if authSvc == nil {
+		abortWebUnauthorized(c)
+		return false
+	}
+
+	user, session, err := authSvc.AuthenticateSession(ctx, sessionToken)
+	if err != nil {
+		abortWebUnauthorized(c)
+		return false
+	}
+
+	c.Set(ContextKeyWebUserID, user.ID)
+	c.Set(ContextKeyWebUsername, user.Username)
+	c.Set(ContextKeyWebUserRole, user.Role)
+	c.Set(ContextKeyWebUser, webauth.CurrentUser{
+		ID:       user.ID,
+		Username: user.Username,
+		Role:     user.Role,
+		Status:   user.Status,
+	})
+	c.Set(contextKeyWebSession, session)
+	return true
+}
+
+func hasWebUser(c *gin.Context) bool {
+	userID := c.GetString(ContextKeyWebUserID)
+	return strings.TrimSpace(userID) != ""
+}
+
+func currentWebSession(c *gin.Context) (*webauth.Session, bool) {
+	value, exists := c.Get(contextKeyWebSession)
+	if !exists {
+		return nil, false
+	}
+	session, ok := value.(*webauth.Session)
+	return session, ok && session != nil
+}
+
+func abortWebUnauthorized(c *gin.Context) {
+	c.JSON(http.StatusUnauthorized, gin.H{
+		"error":   "Unauthorized",
+		"message": "Invalid or missing web session",
+	})
+	c.Abort()
+}
+
+func isMutatingMethod(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
 	}
 }
 

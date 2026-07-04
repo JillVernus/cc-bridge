@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"fmt"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/aliases"
 	"github.com/JillVernus/cc-bridge/internal/apikey"
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/database"
 	"github.com/JillVernus/cc-bridge/internal/forwardproxy"
 	"github.com/JillVernus/cc-bridge/internal/handlers"
 	"github.com/JillVernus/cc-bridge/internal/logger"
@@ -25,6 +27,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/JillVernus/cc-bridge/internal/session"
 	"github.com/JillVernus/cc-bridge/internal/utils"
+	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 )
@@ -106,20 +109,46 @@ func main() {
 		defer dbStorageMgr.Close()
 	}
 
+	var defaultStorageDB database.DB
+	var webAuthDB database.DB
+	if dbStorageMgr != nil {
+		webAuthDB = dbStorageMgr.GetDB()
+	} else {
+		defaultStorageDB, err = database.New(database.Config{
+			Type: database.DialectSQLite,
+			URL:  ".config/request_logs.db",
+		})
+		if err != nil {
+			log.Fatalf("failed to initialize default SQLite storage: %v", err)
+		}
+		if err := database.RunMigrations(defaultStorageDB); err != nil {
+			_ = defaultStorageDB.Close()
+			log.Fatalf("failed to run default SQLite migrations: %v", err)
+		}
+		defer defaultStorageDB.Close()
+		webAuthDB = defaultStorageDB
+		log.Printf("✅ default SQLite migrations applied")
+	}
+
+	webAuthStore := webauth.NewStore(webAuthDB)
+	webAuthService := webauth.NewService(webAuthStore)
+	if err := webAuthService.BootstrapAdmin(context.Background(), envCfg, webAuthDB); err != nil {
+		log.Fatalf("failed to bootstrap web portal admin: %v", err)
+	}
+	log.Printf("✅ web portal auth service initialized")
+
 	// When using unified database, get the manager from dbStorageMgr
 	var reqLogManager *requestlog.Manager
 	if dbStorageMgr != nil && dbStorageMgr.GetRequestLogManager() != nil {
 		reqLogManager = dbStorageMgr.GetRequestLogManager()
 		log.Printf("✅ request log manager initialized (using unified database)")
-	} else {
-		// Fallback to separate database
-		var err error
-		reqLogManager, err = requestlog.NewManager(".config/request_logs.db")
+	} else if defaultStorageDB != nil {
+		reqLogManager, err = requestlog.NewManagerWithDB(defaultStorageDB, "")
 		if err != nil {
 			log.Printf("⚠️ request log manager initialization failed: %v (logging will be disabled)", err)
 			reqLogManager = nil
 		} else {
-			log.Printf("✅ request log manager initialized")
+			log.Printf("✅ request log manager initialized (using default SQLite database)")
 		}
 	}
 
@@ -419,15 +448,13 @@ func main() {
 	if dbStorageMgr != nil && dbStorageMgr.GetAPIKeyManager() != nil {
 		apiKeyManager = dbStorageMgr.GetAPIKeyManager()
 		log.Printf("✅ API key manager initialized (using unified database)")
-	} else if reqLogManager != nil {
-		// Fallback to using request log manager's database
-		var err error
-		apiKeyManager, err = apikey.NewManager(reqLogManager.GetDB())
+	} else if defaultStorageDB != nil {
+		apiKeyManager, err = apikey.NewManagerWithDB(defaultStorageDB)
 		if err != nil {
 			log.Printf("⚠️ API key manager initialization failed: %v (API key features will be disabled)", err)
 			apiKeyManager = nil
 		} else {
-			log.Printf("✅ API key manager initialized")
+			log.Printf("✅ API key manager initialized (using default SQLite database)")
 		}
 	}
 
@@ -563,16 +590,14 @@ func main() {
 
 	r.Use(middleware.PortalRateLimitMiddleware(portalRateLimiter))
 
-	r.Use(middleware.WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg, cfgManager, apiKeyManager, authFailureLimiter))
+	apiKeyOnlyAuth := middleware.WebAuthMiddlewareWithAPIKeyAndFailureLimiter(envCfg, cfgManager, apiKeyManager, authFailureLimiter)
 
 	r.GET(envCfg.HealthCheckPath, handlers.HealthCheck())
 
-	r.POST("/admin/config/reload", handlers.ReloadConfig(cfgManager))
-
-	r.GET("/api/health/details", handlers.HealthCheckDetailed(envCfg, cfgManager))
+	r.POST("/admin/config/reload", apiKeyOnlyAuth, handlers.ReloadConfig(cfgManager))
 
 	if envCfg.IsDevelopment() {
-		r.GET("/admin/dev/info", handlers.DevInfo(envCfg, cfgManager))
+		r.GET("/admin/dev/info", apiKeyOnlyAuth, handlers.DevInfo(envCfg, cfgManager))
 	}
 
 	// 🔒 Deprecated endpoints toggle (insecure: puts API keys in URL path)
@@ -582,10 +607,17 @@ func main() {
 		log.Printf("⚠️ insecure legacy API key path endpoints are enabled (keys in URL path); use only for temporary compatibility")
 	}
 
+	apiKeyIntegrationGroup := r.Group("/api")
+	apiKeyIntegrationGroup.Use(apiKeyOnlyAuth)
+	apiKeyIntegrationGroup.GET("/messages/channels/current", handlers.GetCurrentMessagesChannel(cfgManager))
+
 	apiGroup := r.Group("/api")
+	apiGroup.Use(middleware.WebSessionMiddleware(webAuthService))
+	apiGroup.Use(middleware.RequireAdminWebAuth(webAuthService))
+	apiGroup.Use(middleware.RequireCSRF(webAuthService))
 	{
+		apiGroup.GET("/health/details", handlers.HealthCheckDetailed(envCfg, cfgManager))
 		apiGroup.GET("/channels", handlers.GetUpstreams(cfgManager))
-		apiGroup.GET("/messages/channels/current", handlers.GetCurrentMessagesChannel(cfgManager))
 		apiGroup.POST("/channels", handlers.AddUpstream(cfgManager))
 		apiGroup.PUT("/channels/:id", handlers.UpdateUpstream(cfgManager, channelScheduler))
 		apiGroup.DELETE("/channels/:id", handlers.DeleteUpstream(cfgManager, channelRateLimiter))
@@ -667,8 +699,8 @@ func main() {
 
 		if reqLogManager != nil {
 			reqLogHandler := handlers.NewRequestLogHandler(reqLogManager)
+			apiKeyIntegrationGroup.POST("/logs/hooks/anthropic", reqLogHandler.IngestAnthropicHookLog)
 			apiGroup.GET("/logs", reqLogHandler.GetLogs)
-			apiGroup.POST("/logs/hooks/anthropic", reqLogHandler.IngestAnthropicHookLog)
 			apiGroup.GET("/logs/stream", reqLogHandler.StreamLogs) // SSE real-time updates
 			apiGroup.GET("/logs/stats", reqLogHandler.GetStats)
 			apiGroup.GET("/logs/stats/daily", reqLogHandler.GetDailyStats)
@@ -794,6 +826,14 @@ func main() {
 	v1betaGroup.Use(middleware.APIRateLimitMiddleware(apiRateLimiter))
 	{
 		v1betaGroup.POST("/models/*action", handlers.GeminiHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
+	}
+
+	// Gemini-compatible alpha base path (for clients expecting /v1alpha/models/{model}:{action})
+	v1alphaGroup := r.Group("/v1alpha")
+	v1alphaGroup.Use(middleware.ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager))
+	v1alphaGroup.Use(middleware.APIRateLimitMiddleware(apiRateLimiter))
+	{
+		v1alphaGroup.POST("/models/*action", handlers.GeminiHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
 	}
 
 	if envCfg.EnableWebUI {

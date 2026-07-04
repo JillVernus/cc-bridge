@@ -1,14 +1,18 @@
 package middleware
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/JillVernus/cc-bridge/internal/apikey"
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/database"
+	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -80,6 +84,134 @@ func createTestAPIKey(t *testing.T, manager *apikey.Manager, name string, isAdmi
 		t.Fatalf("create api key %s: %v", name, err)
 	}
 	return resp.Key
+}
+
+type testWebSessionAuthRouter struct {
+	router         *gin.Engine
+	userSession    string
+	adminSession   string
+	adminCSRFToken string
+	adminAPIKey    string
+	allowedAPIKey  string
+	envCfg         *config.EnvConfig
+}
+
+func setupWebSessionAuthRouter(t *testing.T) testWebSessionAuthRouter {
+	t.Helper()
+
+	gin.SetMode(gin.TestMode)
+
+	db, err := database.New(database.Config{
+		Type: database.DialectSQLite,
+		URL:  filepath.Join(t.TempDir(), "auth-router-test.db"),
+	})
+	if err != nil {
+		t.Fatalf("create database: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Fatalf("close database: %v", err)
+		}
+	})
+	if err := database.RunMigrations(db); err != nil {
+		t.Fatalf("run migrations: %v", err)
+	}
+
+	authSvc := webauth.NewService(webauth.NewStore(db))
+	if _, err := authSvc.CreateUser(context.Background(), "portal-user", "password", webauth.RoleUser); err != nil {
+		t.Fatalf("create portal user: %v", err)
+	}
+	if _, err := authSvc.CreateUser(context.Background(), "portal-admin", "password", webauth.RoleAdmin); err != nil {
+		t.Fatalf("create portal admin: %v", err)
+	}
+	userSession, _, _, err := authSvc.Login(context.Background(), "portal-user", "password")
+	if err != nil {
+		t.Fatalf("login user: %v", err)
+	}
+	adminSession, adminCSRFToken, _, err := authSvc.Login(context.Background(), "portal-admin", "password")
+	if err != nil {
+		t.Fatalf("login admin: %v", err)
+	}
+
+	apiKeyManager, err := apikey.NewManagerWithDB(db)
+	if err != nil {
+		t.Fatalf("new api key manager: %v", err)
+	}
+	adminAPIKey := createTestAPIKey(t, apiKeyManager, "admin-api-key", true, nil)
+	allowedAPIKey := createTestAPIKey(t, apiKeyManager, "messages-current-api-key", false, []string{EndpointPermissionMessagesChannelCurrent})
+
+	envCfg := &config.EnvConfig{
+		Env:              "development",
+		ProxyAccessKey:   "bootstrap-secret-key",
+		EnableWebUI:      true,
+		HealthCheckPath:  "/health",
+		EnableRateLimit:  false,
+		ForwardProxyPort: 3001,
+	}
+
+	r := gin.New()
+	r.POST("/api/auth/login", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	authGroup := r.Group("/api/auth")
+	authGroup.Use(WebSessionMiddleware(authSvc), RequireWebAuth(authSvc))
+	authGroup.GET("/me", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"id":       c.GetString(ContextKeyWebUserID),
+			"username": c.GetString(ContextKeyWebUsername),
+			"role":     c.GetString(ContextKeyWebUserRole),
+		})
+	})
+
+	userGroup := r.Group("/api/users")
+	userGroup.Use(WebSessionMiddleware(authSvc), RequireAdminWebAuth(authSvc))
+	userGroup.GET("", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	userGroup.POST("", RequireCSRF(authSvc), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	apiKeyOnly := WebAuthMiddlewareWithAPIKey(envCfg, nil, apiKeyManager)
+	r.POST("/api/logs/hooks/anthropic", apiKeyOnly, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	r.GET("/api/messages/channels/current", apiKeyOnly, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	r.POST("/admin/config/reload", apiKeyOnly, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	r.GET("/admin/dev/info", apiKeyOnly, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	r.POST("/v1/messages", ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	return testWebSessionAuthRouter{
+		router:         r,
+		userSession:    userSession,
+		adminSession:   adminSession,
+		adminCSRFToken: adminCSRFToken,
+		adminAPIKey:    adminAPIKey,
+		allowedAPIKey:  allowedAPIKey,
+		envCfg:         envCfg,
+	}
+}
+
+func performRequest(router *gin.Engine, method, path string, headers map[string]string, sessionToken string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	if sessionToken != "" {
+		req.AddCookie(&http.Cookie{Name: "cc_bridge_session", Value: sessionToken})
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
 }
 
 func TestWebAuthMiddleware_APIRequiresKey(t *testing.T) {
@@ -215,6 +347,120 @@ func TestWebAuthMiddleware_MessagesCurrentChannelPermission(t *testing.T) {
 
 		if w.Code != http.StatusForbidden {
 			t.Fatalf("status = %d, want %d", w.Code, http.StatusForbidden)
+		}
+	})
+}
+
+func TestWebSessionMiddleware_RouteBoundaries(t *testing.T) {
+	fixture := setupWebSessionAuthRouter(t)
+
+	t.Run("valid web session reaches me endpoint", func(t *testing.T) {
+		w := performRequest(fixture.router, http.MethodGet, "/api/auth/me", nil, fixture.userSession)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+	})
+
+	t.Run("user session cannot reach admin users endpoint", func(t *testing.T) {
+		w := performRequest(fixture.router, http.MethodGet, "/api/users", nil, fixture.userSession)
+
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusForbidden)
+		}
+	})
+
+	t.Run("admin session reaches admin users endpoint", func(t *testing.T) {
+		w := performRequest(fixture.router, http.MethodGet, "/api/users", nil, fixture.adminSession)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+	})
+
+	t.Run("mutating portal route without csrf token is forbidden", func(t *testing.T) {
+		w := performRequest(fixture.router, http.MethodPost, "/api/users", nil, fixture.adminSession)
+
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusForbidden)
+		}
+	})
+
+	t.Run("mutating portal route with invalid csrf token is forbidden", func(t *testing.T) {
+		w := performRequest(fixture.router, http.MethodPost, "/api/users", map[string]string{
+			"X-CSRF-Token": "invalid-token",
+		}, fixture.adminSession)
+
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusForbidden)
+		}
+	})
+
+	t.Run("mutating portal route with matching csrf token succeeds", func(t *testing.T) {
+		w := performRequest(fixture.router, http.MethodPost, "/api/users", map[string]string{
+			"X-CSRF-Token": fixture.adminCSRFToken,
+		}, fixture.adminSession)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+	})
+
+	t.Run("api key cannot reach web-session portal endpoint", func(t *testing.T) {
+		w := performRequest(fixture.router, http.MethodGet, "/api/auth/me", map[string]string{
+			"x-api-key": fixture.adminAPIKey,
+		}, "")
+
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+		}
+	})
+
+	t.Run("web session cannot reach api-key-only integration endpoints", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			method string
+			path   string
+		}{
+			{name: "anthropic hook", method: http.MethodPost, path: "/api/logs/hooks/anthropic"},
+			{name: "current messages channel", method: http.MethodGet, path: "/api/messages/channels/current"},
+			{name: "config reload", method: http.MethodPost, path: "/admin/config/reload"},
+			{name: "dev info", method: http.MethodGet, path: "/admin/dev/info"},
+			{name: "proxy messages", method: http.MethodPost, path: "/v1/messages"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w := performRequest(fixture.router, tc.method, tc.path, nil, fixture.adminSession)
+
+				if w.Code != http.StatusUnauthorized {
+					t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+				}
+			})
+		}
+	})
+
+	t.Run("api-key integration endpoints accept admin api key or allowed key", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			method string
+			path   string
+			key    string
+		}{
+			{name: "anthropic hook admin key", method: http.MethodPost, path: "/api/logs/hooks/anthropic", key: fixture.adminAPIKey},
+			{name: "current messages channel admin key", method: http.MethodGet, path: "/api/messages/channels/current", key: fixture.adminAPIKey},
+			{name: "current messages channel allowed key", method: http.MethodGet, path: "/api/messages/channels/current", key: fixture.allowedAPIKey},
+			{name: "config reload admin key", method: http.MethodPost, path: "/admin/config/reload", key: fixture.adminAPIKey},
+			{name: "dev info admin key", method: http.MethodGet, path: "/admin/dev/info", key: fixture.adminAPIKey},
+			{name: "proxy messages admin key", method: http.MethodPost, path: "/v1/messages", key: fixture.adminAPIKey},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w := performRequest(fixture.router, tc.method, tc.path, map[string]string{
+					"x-api-key": tc.key,
+				}, "")
+
+				if w.Code != http.StatusOK {
+					t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+				}
+			})
 		}
 	})
 }
