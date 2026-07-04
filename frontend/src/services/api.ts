@@ -19,8 +19,10 @@ export interface LogStreamURLInput {
   apiBase: string
   locationProtocol: string
   locationHost: string
-  scope?: 'admin' | 'all'
+  scope?: PortalDataScope
 }
+
+export type PortalDataScope = 'admin' | 'all'
 
 export const buildLogStreamURL = ({ apiBase, locationProtocol, locationHost, scope }: LogStreamURLInput): string => {
   const base = apiBase.replace(/\/+$/, '')
@@ -1200,6 +1202,7 @@ class ApiService {
     if (filter?.offset) params.set('offset', String(filter.offset))
     if (filter?.from) params.set('from', filter.from)
     if (filter?.to) params.set('to', filter.to)
+    if (filter?.scope && this.currentUser?.role === 'admin') params.set('scope', filter.scope)
     const query = params.toString() ? `?${params.toString()}` : ''
     return this.request(`/logs${query}`)
   }
@@ -1209,19 +1212,22 @@ class ApiService {
     to?: string
     clientId?: string
     sessionId?: string
+    scope?: PortalDataScope
   }): Promise<RequestLogStats> {
     const params = new URLSearchParams()
     if (filter?.from) params.set('from', filter.from)
     if (filter?.to) params.set('to', filter.to)
     if (filter?.clientId) params.set('clientId', filter.clientId)
     if (filter?.sessionId) params.set('sessionId', filter.sessionId)
+    if (filter?.scope && this.currentUser?.role === 'admin') params.set('scope', filter.scope)
     const query = params.toString() ? `?${params.toString()}` : ''
     return this.request(`/logs/stats${query}`)
   }
 
-  async getActiveSessions(threshold?: string): Promise<ActiveSession[]> {
+  async getActiveSessions(threshold?: string, scope?: PortalDataScope): Promise<ActiveSession[]> {
     const params = new URLSearchParams()
     if (threshold) params.set('threshold', threshold)
+    if (scope && this.currentUser?.role === 'admin') params.set('scope', scope)
     const query = params.toString() ? `?${params.toString()}` : ''
     return this.request(`/logs/sessions/active${query}`)
   }
@@ -1485,8 +1491,8 @@ class ApiService {
   // ============== Stats History API (for Charts) ==============
 
   // Get the URL for SSE log stream (used by useLogStream composable)
-  getLogStreamURL(scope?: 'admin' | 'all'): string {
-    const streamScope = scope || (this.currentUser?.role === 'admin' ? 'admin' : undefined)
+  getLogStreamURL(scope?: PortalDataScope): string {
+    const streamScope = this.currentUser?.role === 'admin' ? scope || 'all' : undefined
     return buildLogStreamURL({
       apiBase: API_BASE,
       locationProtocol: window.location.protocol === 'https:' ? 'https:' : 'http:',
@@ -1495,19 +1501,26 @@ class ApiService {
     })
   }
 
-  async getReportStats(from: string, to: string, endpoint?: string): Promise<RequestLogStats> {
+  async getReportStats(from: string, to: string, endpoint?: string, scope?: PortalDataScope): Promise<RequestLogStats> {
     const params = new URLSearchParams()
     params.set('from', from)
     params.set('to', to)
     if (endpoint) params.set('endpoint', endpoint)
+    if (scope && this.currentUser?.role === 'admin') params.set('scope', scope)
     return this.request(`/logs/stats?${params.toString()}`)
   }
 
-  async getReportDailyStats(from: string, to: string, endpoint?: string): Promise<DailyStatsResponse> {
+  async getReportDailyStats(
+    from: string,
+    to: string,
+    endpoint?: string,
+    scope?: PortalDataScope
+  ): Promise<DailyStatsResponse> {
     const params = new URLSearchParams()
     params.set('from', from)
     params.set('to', to)
     if (endpoint) params.set('endpoint', endpoint)
+    if (scope && this.currentUser?.role === 'admin') params.set('scope', scope)
     return this.request(`/logs/stats/daily?${params.toString()}`)
   }
 
@@ -1515,13 +1528,15 @@ class ApiService {
     duration: Duration = '1h',
     endpoint?: string,
     from?: string,
-    to?: string
+    to?: string,
+    scope?: PortalDataScope
   ): Promise<StatsHistoryResponse> {
     const params = new URLSearchParams()
     params.set('duration', duration)
     if (endpoint) params.set('endpoint', endpoint)
     if (from) params.set('from', from)
     if (to) params.set('to', to)
+    if (scope && this.currentUser?.role === 'admin') params.set('scope', scope)
     return this.request(`/logs/stats/history?${params.toString()}`)
   }
 
@@ -1529,13 +1544,15 @@ class ApiService {
     duration: Duration = '1h',
     endpoint?: string,
     from?: string,
-    to?: string
+    to?: string,
+    scope?: PortalDataScope
   ): Promise<ProviderStatsHistoryResponse> {
     const params = new URLSearchParams()
     params.set('duration', duration)
     if (endpoint) params.set('endpoint', endpoint)
     if (from) params.set('from', from)
     if (to) params.set('to', to)
+    if (scope && this.currentUser?.role === 'admin') params.set('scope', scope)
     return this.request(`/logs/providers/stats/history?${params.toString()}`)
   }
 
@@ -1699,6 +1716,7 @@ export interface RequestLogFilter {
   to?: string
   limit?: number
   offset?: number
+  scope?: PortalDataScope
 }
 
 export interface RequestLogListResponse {

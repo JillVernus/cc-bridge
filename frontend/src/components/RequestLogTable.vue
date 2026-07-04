@@ -1,5 +1,12 @@
 <template>
   <div class="request-log-container">
+    <div v-if="canManageLogAdminSettings" class="d-flex justify-end mb-2">
+      <v-btn-toggle v-model="selectedAdminScope" mandatory density="compact" variant="outlined" divided>
+        <v-btn value="all" size="small">{{ t('auth.scopeAll') }}</v-btn>
+        <v-btn value="admin" size="small">{{ t('auth.scopeAdmin') }}</v-btn>
+      </v-btn-toggle>
+    </div>
+
     <div class="top-panels-container mb-4" ref="topPanelsContainer">
       <div class="panel-wrapper" :style="{ width: mainSummaryPanelWidth + '%' }">
         <v-card class="summary-card" density="compact">
@@ -1777,6 +1784,7 @@ import {
   type ActiveSession,
   type APIKey,
   type ForwardProxyConfig,
+  type PortalDataScope,
   type XInitiatorOverrideDomainStatus
 } from '../services/api'
 import RequestDebugModal from './RequestDebugModal.vue'
@@ -1815,12 +1823,13 @@ const isMobile = computed(() => {
 
 const props = defineProps<{
   currentUserRole?: 'admin' | 'user'
+  adminScope?: PortalDataScope
 }>()
 
 const canManageLogAdminSettings = computed(() => props.currentUserRole === 'admin')
 
 const currentLogStreamScope = (): LogStreamScope | undefined =>
-  props.currentUserRole === 'admin' ? 'admin' : undefined
+  props.currentUserRole === 'admin' ? selectedAdminScope.value : undefined
 
 const connectLogStream = () => {
   connectSSE(currentLogStreamScope())
@@ -1849,7 +1858,19 @@ const emit = defineEmits<{
   (e: 'dateRangeChange', payload: { from: string; to: string }): void
   (e: 'sseStateChange', state: ConnectionState): void
   (e: 'pollingEnabledChange', enabled: boolean): void
+  (e: 'update:adminScope', scope: PortalDataScope): void
 }>()
+
+const selectedAdminScope = computed({
+  get: () => props.adminScope || 'all',
+  set: (scope: PortalDataScope) => emit('update:adminScope', scope)
+})
+
+let logScopeGeneration = 0
+const currentLogScope = (): PortalDataScope | undefined =>
+  canManageLogAdminSettings.value ? selectedAdminScope.value : undefined
+const isRequestLogRefreshCurrent = (generation: number, scope: PortalDataScope | undefined) =>
+  generation === logScopeGeneration && scope === currentLogScope()
 
 const logs = ref<RequestLog[]>([])
 const stats = ref<RequestLogStats | null>(null)
@@ -1954,6 +1975,17 @@ watch([canManageLogAdminSettings, summaryGroupByOptions], () => {
     selectedChannelFilter.value = null
   }
 })
+
+watch(selectedAdminScope, () => {
+  if (!canManageLogAdminSettings.value) return
+  logScopeGeneration += 1
+  offset.value = 0
+  refreshLogs()
+  if (sseEnabled.value) {
+    connectLogStream()
+  }
+})
+
 const summaryColumnLabels = computed(() => ({
   avgTps: t('requestLog.tps')
 }))
@@ -3535,18 +3567,24 @@ const resetStackingPrefs = () => {
 }
 
 // Column display names for the settings UI
-const columnDisplayNames = computed(() => ({
-  status: t('requestLog.status'),
-  initialTime: t('requestLog.time'),
-  firstTokenDurationMs: t('requestLog.timing'),
-  providerName: t('requestLog.channel'),
-  model: t('requestLog.model'),
-  apiKeyId: t('requestLog.apiKey'),
-  clientId: t('requestLog.client'),
-  sessionId: t('requestLog.session'),
-  tokens: t('requestLog.tokens'),
-  price: t('requestLog.price')
-}))
+const columnDisplayNames = computed<Record<string, string>>(() => {
+  const names = {
+    status: t('requestLog.status'),
+    initialTime: t('requestLog.time'),
+    firstTokenDurationMs: t('requestLog.timing'),
+    providerName: t('requestLog.channel'),
+    model: t('requestLog.model'),
+    apiKeyId: t('requestLog.apiKey'),
+    clientId: t('requestLog.client'),
+    sessionId: t('requestLog.session'),
+    tokens: t('requestLog.tokens'),
+    price: t('requestLog.price')
+  }
+
+  return canManageLogAdminSettings.value
+    ? names
+    : Object.fromEntries(Object.entries(names).filter(([key]) => key !== 'providerName'))
+})
 
 // Load column visibility from localStorage
 const loadColumnVisibility = () => {
@@ -3831,6 +3869,8 @@ const forwardProxyOverrideBadgeLabel = computed(() => {
 })
 
 const refreshLogs = async () => {
+  const generation = logScopeGeneration
+  const scope = currentLogScope()
   loading.value = true
   try {
     const { from, to } = getDateRange()
@@ -3844,31 +3884,42 @@ const refreshLogs = async () => {
     if (canManageLogAdminSettings.value && selectedChannelFilter.value) {
       filter.channel = selectedChannelFilter.value
     }
+    if (scope) {
+      filter.scope = scope
+    }
 
-    const [logsRes, statsRes, proxyCfg] = await Promise.all([
+    const [logsRes, statsRes, proxyCfg, activeSessionsRes] = await Promise.all([
       api.getRequestLogs(filter),
-      api.getRequestLogStats({ from, to }),
-      loadForwardProxyConfig()
+      api.getRequestLogStats({
+        from,
+        to,
+        scope
+      }),
+      loadForwardProxyConfig(),
+      api.getActiveSessions(undefined, scope).catch(e => {
+        console.warn('Failed to fetch active sessions:', e)
+        return [] as ActiveSession[]
+      })
     ])
+
+    if (!isRequestLogRefreshCurrent(generation, scope)) return
+
     logs.value = logsRes.requests || []
     total.value = logsRes.total
     hasMore.value = logsRes.hasMore
     stats.value = statsRes
+    activeSessions.value = activeSessionsRes
     if (proxyCfg) {
       forwardProxyConfig.value = proxyCfg
     }
-
-    // Fetch active sessions separately to avoid breaking main data on error
-    try {
-      activeSessions.value = await api.getActiveSessions()
-    } catch (e) {
-      console.warn('Failed to fetch active sessions:', e)
-      activeSessions.value = []
-    }
   } catch (error) {
-    console.error('Failed to load logs:', error)
+    if (isRequestLogRefreshCurrent(generation, scope)) {
+      console.error('Failed to load logs:', error)
+    }
   } finally {
-    loading.value = false
+    if (isRequestLogRefreshCurrent(generation, scope)) {
+      loading.value = false
+    }
   }
 }
 
@@ -4576,13 +4627,17 @@ const toggleAutoRefresh = () => {
 
 // Stats-only refresh for SSE mode (summary tables)
 const refreshStatsOnly = async () => {
+  const generation = logScopeGeneration
+  const scope = currentLogScope()
   try {
     const { from, to } = getDateRange()
     const [statsRes, activeSessionsRes, proxyCfg] = await Promise.all([
-      api.getRequestLogStats({ from, to }),
-      api.getActiveSessions().catch(() => [] as ActiveSession[]),
+      api.getRequestLogStats({ from, to, scope }),
+      api.getActiveSessions(undefined, scope).catch(() => [] as ActiveSession[]),
       loadForwardProxyConfig()
     ])
+
+    if (!isRequestLogRefreshCurrent(generation, scope)) return
 
     // Detect updated groups in stats
     const newUpdatedModels = detectUpdatedGroups(stats.value?.byModel, statsRes?.byModel)
@@ -4659,21 +4714,25 @@ const stopSSEStatsRefresh = () => {
 
 // Silent refresh without loading indicator
 const silentRefresh = async () => {
+  const generation = logScopeGeneration
+  const scope = currentLogScope()
   try {
     const { from, to } = getDateRange()
     const [logsRes, statsRes, proxyCfg] = await Promise.all([
-      api.getRequestLogs({ limit: pageSize, offset: offset.value, from, to }),
-      api.getRequestLogStats({ from, to }),
+      api.getRequestLogs({ limit: pageSize, offset: offset.value, from, to, scope }),
+      api.getRequestLogStats({ from, to, scope }),
       loadForwardProxyConfig()
     ])
 
     // Fetch active sessions separately to avoid breaking main data on error
     let activeSessionsRes: ActiveSession[] = []
     try {
-      activeSessionsRes = await api.getActiveSessions()
+      activeSessionsRes = await api.getActiveSessions(undefined, scope)
     } catch (e) {
       console.warn('Failed to fetch active sessions:', e)
     }
+
+    if (!isRequestLogRefreshCurrent(generation, scope)) return
 
     // When SSE is connected, skip flash animations.
     // SSE event handlers already flash rows/groups for real changes.

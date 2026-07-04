@@ -222,6 +222,7 @@
               :to="logsDateRange?.to"
               :auto-refresh="logsPollingEnabled"
               :current-user-role="currentUser?.role"
+              :admin-scope="logsAdminScope"
             />
             <div class="chart-collapse-btn">
               <v-btn
@@ -249,6 +250,7 @@
 
           <RequestLogTable
             :current-user-role="currentUser?.role"
+            v-model:admin-scope="logsAdminScope"
             @date-range-change="onLogsDateRangeChange"
             @polling-enabled-change="logsPollingEnabled = $event"
           />
@@ -260,7 +262,7 @@
           :current-user-id="currentUser?.id"
         />
 
-        <ReportView v-if="activeTab === 'report'" />
+        <ReportView v-if="activeTab === 'report'" :current-user-role="currentUser?.role" />
 
         <!-- Forward Proxy Discovery -->
         <ForwardProxyDiscoveryView v-if="activeTab === 'forward-proxy-discovery'" />
@@ -655,7 +657,8 @@ import {
   type ChannelMutationResponse,
   type ChannelPool,
   type ChannelsResponse,
-  type CurrentUser
+  type CurrentUser,
+  type PortalDataScope
 } from './services/api'
 import AddChannelModal from './components/AddChannelModal.vue'
 import ChannelOrchestration from './components/ChannelOrchestration.vue'
@@ -734,6 +737,7 @@ const resetAllChannelsData = () => {
 
 type LogDateRange = { from: string; to: string }
 const logsDateRange = ref<LogDateRange | null>(null)
+const logsAdminScope = ref<PortalDataScope>('all')
 const onLogsDateRangeChange = (range: LogDateRange) => {
   logsDateRange.value = range
 }

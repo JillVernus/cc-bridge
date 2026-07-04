@@ -33,6 +33,11 @@
         <v-btn value="chat" size="small">{{ t('chart.endpoint.chat') }}</v-btn>
       </v-btn-toggle>
 
+      <v-btn-toggle v-if="isAdminUser" v-model="adminScope" mandatory density="compact" variant="outlined" divided>
+        <v-btn value="all" size="small">{{ t('auth.scopeAll') }}</v-btn>
+        <v-btn value="admin" size="small">{{ t('auth.scopeAdmin') }}</v-btn>
+      </v-btn-toggle>
+
       <v-btn icon size="small" variant="text" @click="fetchData" :loading="isLoading">
         <v-icon size="small">mdi-refresh</v-icon>
       </v-btn>
@@ -149,7 +154,7 @@
       <!-- Breakdown Tables -->
       <v-card elevation="0" class="report-breakdown-card">
         <v-tabs v-model="activeBreakdown" density="compact">
-          <v-tab value="channel">{{ t('report.byChannel') }}</v-tab>
+          <v-tab v-if="isAdminUser" value="channel">{{ t('report.byChannel') }}</v-tab>
           <v-tab value="model">{{ t('report.byModel') }}</v-tab>
           <v-tab value="apikey">{{ t('report.byApiKey') }}</v-tab>
           <v-tab value="client">{{ t('report.byClient') }}</v-tab>
@@ -179,25 +184,41 @@
                   </button>
                 </th>
                 <th class="text-right" :aria-sort="getBreakdownSortAria('successRate')">
-                  <button type="button" class="report-sort-header justify-end" @click="toggleBreakdownSort('successRate')">
+                  <button
+                    type="button"
+                    class="report-sort-header justify-end"
+                    @click="toggleBreakdownSort('successRate')"
+                  >
                     {{ t('report.successRateShort') }}
                     <v-icon v-if="breakdownSortColumn === 'successRate'" size="14">{{ breakdownSortIcon }}</v-icon>
                   </button>
                 </th>
                 <th class="text-right" :aria-sort="getBreakdownSortAria('inputTokens')">
-                  <button type="button" class="report-sort-header justify-end" @click="toggleBreakdownSort('inputTokens')">
+                  <button
+                    type="button"
+                    class="report-sort-header justify-end"
+                    @click="toggleBreakdownSort('inputTokens')"
+                  >
                     {{ t('report.inputTokensShort') }}
                     <v-icon v-if="breakdownSortColumn === 'inputTokens'" size="14">{{ breakdownSortIcon }}</v-icon>
                   </button>
                 </th>
                 <th class="text-right" :aria-sort="getBreakdownSortAria('outputTokens')">
-                  <button type="button" class="report-sort-header justify-end" @click="toggleBreakdownSort('outputTokens')">
+                  <button
+                    type="button"
+                    class="report-sort-header justify-end"
+                    @click="toggleBreakdownSort('outputTokens')"
+                  >
                     {{ t('report.outputTokensShort') }}
                     <v-icon v-if="breakdownSortColumn === 'outputTokens'" size="14">{{ breakdownSortIcon }}</v-icon>
                   </button>
                 </th>
                 <th class="text-right" :aria-sort="getBreakdownSortAria('cacheTokens')">
-                  <button type="button" class="report-sort-header justify-end" @click="toggleBreakdownSort('cacheTokens')">
+                  <button
+                    type="button"
+                    class="report-sort-header justify-end"
+                    @click="toggleBreakdownSort('cacheTokens')"
+                  >
                     {{ t('report.cacheTokens') }}
                     <v-icon v-if="breakdownSortColumn === 'cacheTokens'" size="14">{{ breakdownSortIcon }}</v-icon>
                   </button>
@@ -215,7 +236,11 @@
                   </button>
                 </th>
                 <th class="text-right" :aria-sort="getBreakdownSortAria('avgLatencyMs')">
-                  <button type="button" class="report-sort-header justify-end" @click="toggleBreakdownSort('avgLatencyMs')">
+                  <button
+                    type="button"
+                    class="report-sort-header justify-end"
+                    @click="toggleBreakdownSort('avgLatencyMs')"
+                  >
                     {{ t('report.avgLatencyShort') }}
                     <v-icon v-if="breakdownSortColumn === 'avgLatencyMs'" size="14">{{ breakdownSortIcon }}</v-icon>
                   </button>
@@ -257,13 +282,21 @@
                   </button>
                 </th>
                 <th class="text-right" :aria-sort="getBreakdownSortAria('inputTokens')">
-                  <button type="button" class="report-sort-header justify-end" @click="toggleBreakdownSort('inputTokens')">
+                  <button
+                    type="button"
+                    class="report-sort-header justify-end"
+                    @click="toggleBreakdownSort('inputTokens')"
+                  >
                     {{ t('report.inputTokensShort') }}
                     <v-icon v-if="breakdownSortColumn === 'inputTokens'" size="14">{{ breakdownSortIcon }}</v-icon>
                   </button>
                 </th>
                 <th class="text-right" :aria-sort="getBreakdownSortAria('outputTokens')">
-                  <button type="button" class="report-sort-header justify-end" @click="toggleBreakdownSort('outputTokens')">
+                  <button
+                    type="button"
+                    class="report-sort-header justify-end"
+                    @click="toggleBreakdownSort('outputTokens')"
+                  >
                     {{ t('report.outputTokensShort') }}
                     <v-icon v-if="breakdownSortColumn === 'outputTokens'" size="14">{{ breakdownSortIcon }}</v-icon>
                   </button>
@@ -281,7 +314,11 @@
                   </button>
                 </th>
                 <th class="text-right" :aria-sort="getBreakdownSortAria('avgCostPerReq')">
-                  <button type="button" class="report-sort-header justify-end" @click="toggleBreakdownSort('avgCostPerReq')">
+                  <button
+                    type="button"
+                    class="report-sort-header justify-end"
+                    @click="toggleBreakdownSort('avgCostPerReq')"
+                  >
                     {{ t('report.avgCostPerReq') }}
                     <v-icon v-if="breakdownSortColumn === 'avgCostPerReq'" size="14">{{ breakdownSortIcon }}</v-icon>
                   </button>
@@ -414,7 +451,14 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
 import VueApexCharts from 'vue3-apexcharts'
-import { api, type RequestLogStats, type DailyStatsResponse, type GroupStats, type APIKey } from '../services/api'
+import {
+  api,
+  type RequestLogStats,
+  type DailyStatsResponse,
+  type GroupStats,
+  type APIKey,
+  type PortalDataScope
+} from '../services/api'
 
 const apexchart = VueApexCharts
 const { t } = useI18n()
@@ -437,6 +481,12 @@ type BreakdownSortColumn =
   | 'avgLatencyMs'
   | 'avgCostPerReq'
 
+const props = defineProps<{
+  currentUserRole?: 'admin' | 'user'
+}>()
+
+const isAdminUser = computed(() => props.currentUserRole === 'admin')
+
 const endpointMap: Record<string, string> = {
   messages: '/v1/messages',
   responses: '/v1/responses',
@@ -454,7 +504,8 @@ const showError = ref(false)
 const errorMessage = ref('')
 const stats = ref<RequestLogStats | null>(null)
 const dailyData = ref<DailyStatsResponse | null>(null)
-const activeBreakdown = ref('channel')
+const activeBreakdown = ref(isAdminUser.value ? 'channel' : 'model')
+const adminScope = ref<PortalDataScope>('all')
 const breakdownSortColumn = ref<BreakdownSortColumn>('cost')
 const breakdownSortDirection = ref<SortDirection>('desc')
 const apiKeys = ref<APIKey[]>([])
@@ -541,21 +592,47 @@ const endpointParam = computed(() => {
   return endpointMap[selectedEndpoint.value]
 })
 
+const reportScope = computed(() => (isAdminUser.value ? adminScope.value : undefined))
+let reportFetchGeneration = 0
+
+watch(
+  [isAdminUser, activeBreakdown],
+  () => {
+    if (!isAdminUser.value && activeBreakdown.value === 'channel') {
+      activeBreakdown.value = 'model'
+    }
+  },
+  { immediate: true }
+)
+
+watch(adminScope, () => {
+  if (isAdminUser.value) {
+    fetchData()
+  }
+})
+
 async function fetchData() {
+  const generation = ++reportFetchGeneration
+  const scope = reportScope.value
   isLoading.value = true
   try {
     const { from, to } = getDateRange()
     const [s, d] = await Promise.all([
-      api.getReportStats(from, to, endpointParam.value),
-      api.getReportDailyStats(from, to, endpointParam.value)
+      api.getReportStats(from, to, endpointParam.value, scope),
+      api.getReportDailyStats(from, to, endpointParam.value, scope)
     ])
+    if (generation !== reportFetchGeneration || scope !== reportScope.value) return
     stats.value = s
     dailyData.value = d
   } catch (e: any) {
-    errorMessage.value = e?.message || 'Failed to load report data'
-    showError.value = true
+    if (generation === reportFetchGeneration && scope === reportScope.value) {
+      errorMessage.value = e?.message || 'Failed to load report data'
+      showError.value = true
+    }
   } finally {
-    isLoading.value = false
+    if (generation === reportFetchGeneration && scope === reportScope.value) {
+      isLoading.value = false
+    }
   }
 }
 

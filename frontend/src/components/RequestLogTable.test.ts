@@ -96,6 +96,26 @@ describe('RequestLogTable user log scope', () => {
     expect(source).toContain('filter.channel = selectedChannelFilter.value')
     expect(source).toContain('if (!canManageLogAdminSettings.value) return')
   })
+
+  test('admins can switch all/admin log scope and regular users do not send scope', async () => {
+    const source = await readRequestLogTableSource()
+
+    expect(source).toContain('v-if="canManageLogAdminSettings" class="d-flex justify-end mb-2"')
+    expect(source).toContain('v-model="selectedAdminScope"')
+    expect(source).toContain('type PortalDataScope')
+    expect(source).toContain("get: () => props.adminScope || 'all'")
+    expect(source).toContain("props.currentUserRole === 'admin' ? selectedAdminScope.value : undefined")
+    expect(source).toContain('filter.scope = scope')
+    expect(source).toContain('const scope = currentLogScope()')
+    expect(source).toContain("Object.fromEntries(Object.entries(names).filter(([key]) => key !== 'providerName'))")
+    expect(source).toContain('api.getActiveSessions(undefined, scope)')
+    expect(source).toContain('let logScopeGeneration = 0')
+    expect(source).toContain(
+      'const isRequestLogRefreshCurrent = (generation: number, scope: PortalDataScope | undefined) =>'
+    )
+    expect(source).toContain('logScopeGeneration += 1')
+    expect(source).toContain('if (!isRequestLogRefreshCurrent(generation, scope)) return')
+  })
 })
 
 describe('RequestLogTable summary Avg TPS', () => {

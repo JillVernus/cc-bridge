@@ -121,6 +121,56 @@ describe('portal auth API service', () => {
     unsubscribe()
   })
 
+  test('log and report scope query params are sent only for admin users', async () => {
+    const calls: string[] = []
+    globalThis.fetch = mock(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      calls.push(url)
+      if (url.endsWith('/auth/login')) {
+        const username = calls.filter(call => call.endsWith('/auth/login')).length === 1 ? 'admin' : 'user'
+        return jsonResponse({
+          user: {
+            id: `${username}-1`,
+            username,
+            role: username === 'admin' ? 'admin' : 'user',
+            status: 'active'
+          },
+          csrfToken: `csrf-${username}`
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    await api.login('admin', 'secret')
+    await api.getRequestLogs({ scope: 'all' })
+    await api.getRequestLogStats({ scope: 'admin' })
+    await api.getReportStats('2026-07-01T00:00:00Z', '2026-07-02T00:00:00Z', undefined, 'all')
+    await api.getReportDailyStats('2026-07-01T00:00:00Z', '2026-07-02T00:00:00Z', undefined, 'admin')
+    await api.getStatsHistory('1h', undefined, undefined, undefined, 'all')
+    await api.getProviderStatsHistory('1h', undefined, undefined, undefined, 'admin')
+    await api.getActiveSessions(undefined, 'all')
+
+    await api.login('user', 'secret')
+    await api.getRequestLogs({ scope: 'all' })
+    await api.getReportStats('2026-07-01T00:00:00Z', '2026-07-02T00:00:00Z', undefined, 'all')
+    await api.getActiveSessions(undefined, 'all')
+
+    expect(calls).toContain('/api/logs?scope=all')
+    expect(calls).toContain('/api/logs/stats?scope=admin')
+    expect(calls).toContain('/api/logs/stats?from=2026-07-01T00%3A00%3A00Z&to=2026-07-02T00%3A00%3A00Z&scope=all')
+    expect(calls).toContain(
+      '/api/logs/stats/daily?from=2026-07-01T00%3A00%3A00Z&to=2026-07-02T00%3A00%3A00Z&scope=admin'
+    )
+    expect(calls).toContain('/api/logs/stats/history?duration=1h&scope=all')
+    expect(calls).toContain('/api/logs/providers/stats/history?duration=1h&scope=admin')
+    expect(calls).toContain('/api/logs/sessions/active?scope=all')
+    expect(calls.slice(-3)).toEqual([
+      '/api/logs',
+      '/api/logs/stats?from=2026-07-01T00%3A00%3A00Z&to=2026-07-02T00%3A00%3A00Z',
+      '/api/logs/sessions/active'
+    ])
+  })
+
   test('admin user management methods call the expected CSRF-protected routes', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = []
     globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {

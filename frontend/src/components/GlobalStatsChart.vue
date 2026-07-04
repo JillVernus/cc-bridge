@@ -170,7 +170,13 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
 import VueApexCharts from 'vue3-apexcharts'
-import { api, type ProviderStatsHistoryResponse, type StatsHistoryResponse, type Duration } from '../services/api'
+import {
+  api,
+  type ProviderStatsHistoryResponse,
+  type StatsHistoryResponse,
+  type Duration,
+  type PortalDataScope
+} from '../services/api'
 
 // Register apexchart component
 const apexchart = VueApexCharts
@@ -189,9 +195,11 @@ const props = defineProps<{
   // Useful when the logs SSE stream is active (avoid redundant polling).
   autoRefresh?: boolean
   currentUserRole?: 'admin' | 'user'
+  adminScope?: PortalDataScope
 }>()
 
 const canViewProviderCost = computed(() => props.currentUserRole === 'admin')
+const statsScope = computed(() => (props.currentUserRole === 'admin' ? props.adminScope || 'all' : undefined))
 
 // LocalStorage keys for preferences
 const getStorageKey = (key: string) => `globalStats:${key}`
@@ -250,6 +258,7 @@ const renderSeries = ref<any[]>([])
 // Auto refresh timer (keep charts fresh without hammering the API)
 const AUTO_REFRESH_INTERVAL = 10000
 let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
+let chartFetchGeneration = 0
 
 const startAutoRefresh = () => {
   if (props.autoRefresh === false) return
@@ -598,6 +607,8 @@ const applySeriesToChart = async (series: any[], animate: boolean) => {
 
 // Fetch data
 const refreshData = async (isAutoRefresh = false) => {
+  const generation = chartFetchGeneration
+  const scope = statsScope.value
   if (isRefreshing.value) {
     // Coalesce refreshes: user-triggered refresh should override queued auto refresh
     if (pendingRefresh.value === null || (!isAutoRefresh && pendingRefresh.value)) {
@@ -629,24 +640,28 @@ const refreshData = async (isAutoRefresh = false) => {
               : undefined
 
     if (selectedView.value === 'cost' && canViewProviderCost.value) {
-      const newData = await api.getProviderStatsHistory(selectedDuration.value, endpoint, props.from, props.to)
+      const newData = await api.getProviderStatsHistory(selectedDuration.value, endpoint, props.from, props.to, scope)
+      if (generation !== chartFetchGeneration || scope !== statsScope.value) return
       providerHistoryData.value = newData
       await applySeriesToChart(chartSeries.value, false)
       return
     }
 
-    const newData = await api.getStatsHistory(selectedDuration.value, endpoint, props.from, props.to)
+    const newData = await api.getStatsHistory(selectedDuration.value, endpoint, props.from, props.to, scope)
+    if (generation !== chartFetchGeneration || scope !== statsScope.value) return
     historyData.value = newData
     await applySeriesToChart(chartSeries.value, false)
   } catch (error) {
-    console.error('Failed to fetch global stats:', error)
-    if (!isAutoRefresh) {
+    if (generation === chartFetchGeneration && scope === statsScope.value) {
+      console.error('Failed to fetch global stats:', error)
+    }
+    if (!isAutoRefresh && generation === chartFetchGeneration && scope === statsScope.value) {
       errorMessage.value = error instanceof Error ? error.message : t('chart.error.fetchFailed')
       showError.value = true
     }
   } finally {
     isRefreshing.value = false
-    if (!isAutoRefresh) {
+    if (!isAutoRefresh && generation === chartFetchGeneration && scope === statsScope.value) {
       isLoading.value = false
     }
 
@@ -702,6 +717,11 @@ watch(canViewProviderCost, canView => {
   if (!canView && selectedView.value === 'cost') {
     selectedView.value = 'traffic'
   }
+})
+
+watch(statsScope, () => {
+  chartFetchGeneration += 1
+  refreshData()
 })
 
 // Initial load and start auto refresh

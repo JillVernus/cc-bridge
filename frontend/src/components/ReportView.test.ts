@@ -50,3 +50,23 @@ describe('ReportView breakdown sorting', () => {
     expect(source).toContain("toggleBreakdownSort('avgCostPerReq')")
   })
 })
+
+describe('ReportView role-aware scope', () => {
+  test('hides channel breakdown for regular users and sends admin report scope only for admins', async () => {
+    const source = await readReportViewSource()
+
+    expect(source).toContain("currentUserRole?: 'admin' | 'user'")
+    expect(source).toContain("const isAdminUser = computed(() => props.currentUserRole === 'admin')")
+    expect(source).toContain('v-if="isAdminUser" v-model="adminScope"')
+    expect(source).toContain('<v-tab v-if="isAdminUser" value="channel"')
+    expect(source).toContain("const activeBreakdown = ref(isAdminUser.value ? 'channel' : 'model')")
+    expect(source).toContain("if (!isAdminUser.value && activeBreakdown.value === 'channel')")
+    expect(source).toContain('const reportScope = computed(() => (isAdminUser.value ? adminScope.value : undefined))')
+    expect(source).toContain('let reportFetchGeneration = 0')
+    expect(source).toContain('const generation = ++reportFetchGeneration')
+    expect(source).toContain('const scope = reportScope.value')
+    expect(source).toContain('api.getReportStats(from, to, endpointParam.value, scope)')
+    expect(source).toContain('api.getReportDailyStats(from, to, endpointParam.value, scope)')
+    expect(source).toContain('if (generation !== reportFetchGeneration || scope !== reportScope.value) return')
+  })
+})
