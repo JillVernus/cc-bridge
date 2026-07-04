@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -37,10 +38,10 @@ func (s *Service) Login(ctx context.Context, username, password string) (session
 		}
 		return "", "", nil, err
 	}
-	if user.Status != UserStatusActive {
-		return "", "", nil, ErrDisabledUser
-	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+		return "", "", nil, ErrInvalidCredentials
+	}
+	if user.Status != UserStatusActive {
 		return "", "", nil, ErrInvalidCredentials
 	}
 
@@ -129,6 +130,10 @@ func (s *Service) Logout(ctx context.Context, sessionToken string) error {
 }
 
 func (s *Service) ChangePassword(ctx context.Context, userID, oldPassword, newPassword string) error {
+	if strings.TrimSpace(newPassword) == "" {
+		return ErrPasswordRequired
+	}
+
 	user, err := s.store.GetUserByID(ctx, userID)
 	if err != nil {
 		return err
@@ -143,6 +148,10 @@ func (s *Service) ChangePassword(ctx context.Context, userID, oldPassword, newPa
 }
 
 func (s *Service) CreateUser(ctx context.Context, username, password, role string) (*User, error) {
+	if strings.TrimSpace(password) == "" {
+		return nil, ErrPasswordRequired
+	}
+
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, fmt.Errorf("hash password: %w", err)
@@ -173,7 +182,26 @@ func (s *Service) SetRole(ctx context.Context, actorID, targetID, role string) e
 }
 
 func (s *Service) ResetPassword(ctx context.Context, targetID, newPassword string) error {
+	if strings.TrimSpace(newPassword) == "" {
+		return ErrPasswordRequired
+	}
+
 	if err := s.setPassword(ctx, targetID, newPassword); err != nil {
+		return err
+	}
+	return s.store.DeleteSessionsForUser(ctx, targetID)
+}
+
+func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
+	return s.store.ListUsers(ctx)
+}
+
+func (s *Service) GetUserByID(ctx context.Context, userID string) (*User, error) {
+	return s.store.GetUserByID(ctx, userID)
+}
+
+func (s *Service) RevokeSessions(ctx context.Context, targetID string) error {
+	if _, err := s.store.GetUserByID(ctx, targetID); err != nil {
 		return err
 	}
 	return s.store.DeleteSessionsForUser(ctx, targetID)

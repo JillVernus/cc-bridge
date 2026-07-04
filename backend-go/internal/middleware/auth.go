@@ -33,7 +33,9 @@ const (
 )
 
 const (
-	webSessionCookieName = "cc_bridge_session"
+	WebSessionCookieName = "cc_bridge_session"
+
+	webSessionCookieName = WebSessionCookieName
 	contextKeyWebSession = "webSession"
 )
 

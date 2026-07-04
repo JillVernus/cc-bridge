@@ -24,6 +24,7 @@ var (
 	ErrBootstrapPassword    = errors.New("webauth: CC_BRIDGE_ADMIN_PASSWORD is required to bootstrap an admin")
 	ErrInvalidSession       = errors.New("webauth: invalid session")
 	ErrInvalidPassword      = errors.New("webauth: invalid password")
+	ErrPasswordRequired     = errors.New("webauth: password is required")
 	ErrAdminUsernameMissing = errors.New("webauth: CC_BRIDGE_ADMIN_USERNAME is required")
 )
 

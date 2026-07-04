@@ -611,10 +611,28 @@ func main() {
 	apiKeyIntegrationGroup.Use(apiKeyOnlyAuth)
 	apiKeyIntegrationGroup.GET("/messages/channels/current", handlers.GetCurrentMessagesChannel(cfgManager))
 
-	apiGroup := r.Group("/api")
-	apiGroup.Use(middleware.WebSessionMiddleware(webAuthService))
+	portalAPIGroup := r.Group("/api")
+	authHandler := handlers.NewAuthHandler(webAuthService, envCfg)
+	userHandler := handlers.NewUserHandler(webAuthService)
+
+	portalAPIGroup.POST("/auth/login", authHandler.Login)
+
+	webGroup := portalAPIGroup.Group("/")
+	webGroup.Use(middleware.RequireWebAuth(webAuthService))
+	webGroup.GET("/auth/me", authHandler.Me)
+	webGroup.POST("/auth/logout", middleware.RequireCSRF(webAuthService), authHandler.Logout)
+	webGroup.POST("/auth/change-password", middleware.RequireCSRF(webAuthService), authHandler.ChangePassword)
+
+	apiGroup := portalAPIGroup.Group("/")
 	apiGroup.Use(middleware.RequireAdminWebAuth(webAuthService))
 	apiGroup.Use(middleware.RequireCSRF(webAuthService))
+	apiGroup.GET("/users", userHandler.ListUsers)
+	apiGroup.POST("/users", userHandler.CreateUser)
+	apiGroup.POST("/users/:id/disable", userHandler.DisableUser)
+	apiGroup.POST("/users/:id/enable", userHandler.EnableUser)
+	apiGroup.PUT("/users/:id/role", userHandler.SetRole)
+	apiGroup.POST("/users/:id/reset-password", userHandler.ResetPassword)
+	apiGroup.POST("/users/:id/revoke-sessions", userHandler.RevokeSessions)
 	{
 		apiGroup.GET("/health/details", handlers.HealthCheckDetailed(envCfg, cfgManager))
 		apiGroup.GET("/channels", handlers.GetUpstreams(cfgManager))

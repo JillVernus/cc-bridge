@@ -111,8 +111,8 @@ func TestDisabledUserCannotLogin(t *testing.T) {
 		t.Fatalf("disable user: %v", err)
 	}
 
-	if _, _, _, err := service.Login(ctx, "user", "password"); !errors.Is(err, ErrDisabledUser) {
-		t.Fatalf("expected disabled user error, got %v", err)
+	if _, _, _, err := service.Login(ctx, "user", "password"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("expected generic invalid credentials error, got %v", err)
 	}
 }
 
