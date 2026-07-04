@@ -1,0 +1,83 @@
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { api, buildLogStreamURL } from './api'
+
+const originalFetch = globalThis.fetch
+
+const jsonResponse = (body: unknown, init?: ResponseInit) =>
+  new Response(JSON.stringify(body), {
+    headers: { 'Content-Type': 'application/json' },
+    ...init
+  })
+
+describe('portal auth API service', () => {
+  beforeEach(() => {
+    api.clearAuth()
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    api.clearAuth()
+  })
+
+  test('builds a dev backend log stream URL without duplicating the origin or adding key auth', () => {
+    const url = buildLogStreamURL({
+      apiBase: 'http://localhost:3001/api',
+      locationProtocol: 'http:',
+      locationHost: 'localhost:5173',
+      scope: 'admin'
+    })
+
+    expect(url).toBe('http://localhost:3001/api/logs/stream?scope=admin')
+    expect(url).not.toContain('?key=')
+  })
+
+  test('builds same-origin log stream URLs for relative API bases', () => {
+    expect(
+      buildLogStreamURL({
+        apiBase: '/api',
+        locationProtocol: 'http:',
+        locationHost: 'localhost:5173'
+      })
+    ).toBe('http://localhost:5173/api/logs/stream')
+
+    expect(
+      buildLogStreamURL({
+        apiBase: '/api',
+        locationProtocol: 'https:',
+        locationHost: 'bridge.example.com',
+        scope: 'all'
+      })
+    ).toBe('https://bridge.example.com/api/logs/stream?scope=all')
+  })
+
+  test('login posts credentials with cookie auth enabled and keeps CSRF in memory for mutations', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init })
+      if (String(input).endsWith('/auth/login')) {
+        return jsonResponse({
+          user: { id: 'user-1', username: 'alice', role: 'admin', status: 'active' },
+          csrfToken: 'csrf-1'
+        })
+      }
+      return jsonResponse({ ok: true })
+    }) as typeof fetch
+
+    const user = await api.login('alice', 'secret')
+    await api.logout()
+
+    expect(user).toEqual({ id: 'user-1', username: 'alice', role: 'admin', status: 'active' })
+    expect(calls[0]).toMatchObject({ url: '/api/auth/login' })
+    expect(calls[0].init?.credentials).toBe('include')
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ username: 'alice', password: 'secret' })
+    expect(calls[1]).toMatchObject({ url: '/api/auth/logout' })
+    expect((calls[1].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-1')
+  })
+
+  test('failed getMe clears the current user and surfaces an API error', async () => {
+    globalThis.fetch = mock(async () => jsonResponse({ error: 'Unauthorized' }, { status: 401 })) as typeof fetch
+
+    await expect(api.getMe()).rejects.toMatchObject({ status: 401 })
+    expect(api.getCurrentUser()).toBeNull()
+  })
+})

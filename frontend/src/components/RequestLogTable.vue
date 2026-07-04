@@ -1787,6 +1787,7 @@ import {
   releasePointerResize,
   type PointerCaptureTarget
 } from '../utils/pointerResize'
+import { canLoadForwardProxyConfig } from '../utils/authNavigation'
 
 // i18n
 const { t } = useI18n()
@@ -1809,6 +1810,11 @@ const currentLogStreamScope = (): LogStreamScope | undefined =>
 const connectLogStream = () => {
   connectSSE(currentLogStreamScope())
 }
+
+const loadForwardProxyConfig = () =>
+  canLoadForwardProxyConfig(props.currentUserRole)
+    ? api.getForwardProxyConfig().catch(() => null)
+    : Promise.resolve(null)
 
 const resizePointerTarget = ref<PointerCaptureTarget | null>(null)
 const resizePointerId = ref<number | null>(null)
@@ -3672,6 +3678,9 @@ const stopResize = () => {
 }
 
 const refreshForwardProxyConfig = async () => {
+  if (!canLoadForwardProxyConfig(props.currentUserRole)) {
+    return
+  }
   try {
     forwardProxyConfig.value = await api.getForwardProxyConfig()
   } catch (error) {
@@ -3795,7 +3804,7 @@ const refreshLogs = async () => {
     const [logsRes, statsRes, proxyCfg] = await Promise.all([
       api.getRequestLogs(filter),
       api.getRequestLogStats({ from, to }),
-      api.getForwardProxyConfig().catch(() => null)
+      loadForwardProxyConfig()
     ])
     logs.value = logsRes.requests || []
     total.value = logsRes.total
@@ -4504,7 +4513,7 @@ const refreshStatsOnly = async () => {
     const [statsRes, activeSessionsRes, proxyCfg] = await Promise.all([
       api.getRequestLogStats({ from, to }),
       api.getActiveSessions().catch(() => [] as ActiveSession[]),
-      api.getForwardProxyConfig().catch(() => null)
+      loadForwardProxyConfig()
     ])
 
     // Detect updated groups in stats
@@ -4587,7 +4596,7 @@ const silentRefresh = async () => {
     const [logsRes, statsRes, proxyCfg] = await Promise.all([
       api.getRequestLogs({ limit: pageSize, offset: offset.value, from, to }),
       api.getRequestLogStats({ from, to }),
-      api.getForwardProxyConfig().catch(() => null)
+      loadForwardProxyConfig()
     ])
 
     // Fetch active sessions separately to avoid breaking main data on error

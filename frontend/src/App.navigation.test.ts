@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { canAccessTab, canLoadForwardProxyConfig, getAvailableTabs } from './utils/authNavigation'
 
 const appSourcePath = new URL('./App.vue', import.meta.url)
 const apiSourcePath = new URL('./services/api.ts', import.meta.url)
@@ -73,8 +74,17 @@ describe('App navigation tabs', () => {
   test('admin users can access the full navigation', async () => {
     const source = await readAppSource()
 
-    expect(source).toContain('const adminTabs: NavTab[] = [')
-    expect(source).toContain("currentUser.value?.role === 'admin'")
+    expect(getAvailableTabs({ id: 'admin-1', username: 'admin', role: 'admin', status: 'active' })).toEqual([
+      'logs',
+      'responses',
+      'messages',
+      'gemini',
+      'chat',
+      'apikeys',
+      'report',
+      'forward-proxy-discovery'
+    ])
+    expect(canAccessTab({ id: 'admin-1', username: 'admin', role: 'admin', status: 'active' }, 'messages')).toBe(true)
     expect(extractButtonValues(source)).toEqual([
       'logs',
       'responses',
@@ -88,10 +98,19 @@ describe('App navigation tabs', () => {
   })
 
   test('regular users can access only Logs, API Keys, and Report', async () => {
-    const source = await readAppSource()
+    expect(getAvailableTabs({ id: 'user-1', username: 'user', role: 'user', status: 'active' })).toEqual([
+      'logs',
+      'apikeys',
+      'report'
+    ])
+    expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'logs')).toBe(true)
+    expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'messages')).toBe(false)
+  })
 
-    expect(source).toContain("const userTabs: NavTab[] = ['logs', 'apikeys', 'report']")
-    expect(source).toContain('availableTabs')
+  test('regular users do not load admin-only forward proxy config on allowed pages', () => {
+    expect(canLoadForwardProxyConfig('admin')).toBe(true)
+    expect(canLoadForwardProxyConfig('user')).toBe(false)
+    expect(canLoadForwardProxyConfig(undefined)).toBe(false)
   })
 
   test('portal auth does not read or write raw proxy access keys in sessionStorage', async () => {

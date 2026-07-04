@@ -15,6 +15,23 @@ const getApiBase = () => {
 
 const API_BASE = getApiBase()
 
+export interface LogStreamURLInput {
+  apiBase: string
+  locationProtocol: string
+  locationHost: string
+  scope?: 'admin' | 'all'
+}
+
+export const buildLogStreamURL = ({ apiBase, locationProtocol, locationHost, scope }: LogStreamURLInput): string => {
+  const base = apiBase.replace(/\/+$/, '')
+  const origin = `${locationProtocol}//${locationHost}`
+  const url = /^https?:\/\//i.test(base) ? new URL(`${base}/logs/stream`) : new URL(`${base}/logs/stream`, origin)
+  if (scope) {
+    url.searchParams.set('scope', scope)
+  }
+  return url.toString()
+}
+
 export class ApiError extends Error {
   status: number
   payload: unknown
@@ -1374,16 +1391,13 @@ class ApiService {
 
   // Get the URL for SSE log stream (used by useLogStream composable)
   getLogStreamURL(scope?: 'admin' | 'all'): string {
-    const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:'
-    const host = import.meta.env.PROD
-      ? window.location.host
-      : import.meta.env.VITE_BACKEND_URL?.replace(/^https?:\/\//, '') || window.location.host
-    const url = new URL(`${protocol}//${host}${API_BASE}/logs/stream`)
     const streamScope = scope || (this.currentUser?.role === 'admin' ? 'admin' : undefined)
-    if (streamScope) {
-      url.searchParams.set('scope', streamScope)
-    }
-    return url.toString()
+    return buildLogStreamURL({
+      apiBase: API_BASE,
+      locationProtocol: window.location.protocol === 'https:' ? 'https:' : 'http:',
+      locationHost: window.location.host,
+      scope: streamScope
+    })
   }
 
   async getReportStats(from: string, to: string, endpoint?: string): Promise<RequestLogStats> {

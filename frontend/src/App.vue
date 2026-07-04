@@ -669,6 +669,7 @@ import ForwardProxyDiscoveryView from './components/ForwardProxyDiscoveryView.vu
 import GlobalStatsChart from './components/GlobalStatsChart.vue'
 import ReportView from './components/ReportView.vue'
 import { useAppTheme } from './composables/useTheme'
+import { canAccessTab as canUserAccessTab, getAvailableTabs, type NavTab } from './utils/authNavigation'
 
 // i18n
 const { t } = useI18n()
@@ -1249,25 +1250,11 @@ const setTheme = (themeName: ThemeOption) => {
 // Legacy support - keep for compatibility
 const darkModePreference = ref<'light' | 'dark' | 'auto'>('auto')
 
-type NavTab = 'messages' | 'responses' | 'gemini' | 'chat' | 'logs' | 'apikeys' | 'report' | 'forward-proxy-discovery'
-
-const adminTabs: NavTab[] = [
-  'logs',
-  'responses',
-  'messages',
-  'gemini',
-  'chat',
-  'apikeys',
-  'report',
-  'forward-proxy-discovery'
-]
-const userTabs: NavTab[] = ['logs', 'apikeys', 'report']
-
 const currentUser = ref<CurrentUser | null>(null)
 const isAuthenticated = computed(() => currentUser.value !== null)
 const isAdmin = computed(() => currentUser.value?.role === 'admin')
-const availableTabs = computed(() => (currentUser.value?.role === 'admin' ? adminTabs : userTabs))
-const canAccessTab = (tab: NavTab) => availableTabs.value.includes(tab)
+const availableTabs = computed(() => getAvailableTabs(currentUser.value))
+const canAccessTab = (tab: NavTab) => canUserAccessTab(currentUser.value, tab)
 const authError = ref('')
 const authLoading = ref(false)
 const isAutoAuthenticating = ref(true)
