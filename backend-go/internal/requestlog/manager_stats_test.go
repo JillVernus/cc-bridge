@@ -122,6 +122,62 @@ func TestGetStats_IncludesAverageTPSPerSummaryGroup(t *testing.T) {
 	assertAvgTPS("byApiKey", decoded.ByAPIKey, "7")
 }
 
+func TestGetStats_RedactedScopeOmitsProviderBreakdownAndScopesAPIKeys(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "request_logs_stats_scope.db")
+	manager, err := NewManager(dbPath)
+	if err != nil {
+		t.Fatalf("failed to create manager: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = manager.Close()
+	})
+
+	userKey := int64(101)
+	otherKey := int64(202)
+	base := time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)
+	mustAddLog(t, manager, &RequestLog{
+		Status:       StatusCompleted,
+		InitialTime:  base,
+		Type:         "claude",
+		ProviderName: "secret-user-channel",
+		Model:        "model-a",
+		HTTPStatus:   200,
+		ChannelID:    1,
+		ChannelName:  "secret-user-channel",
+		Endpoint:     "/v1/messages",
+		APIKeyID:     &userKey,
+	})
+	mustAddLog(t, manager, &RequestLog{
+		Status:       StatusCompleted,
+		InitialTime:  base.Add(time.Second),
+		Type:         "claude",
+		ProviderName: "secret-other-channel",
+		Model:        "model-b",
+		HTTPStatus:   200,
+		ChannelID:    2,
+		ChannelName:  "secret-other-channel",
+		Endpoint:     "/v1/messages",
+		APIKeyID:     &otherKey,
+	})
+
+	stats, err := manager.GetStats(&RequestLogFilter{
+		APIKeyIDs:     []int64{userKey},
+		RedactChannel: true,
+	})
+	if err != nil {
+		t.Fatalf("GetStats failed: %v", err)
+	}
+	if stats.TotalRequests != 1 {
+		t.Fatalf("TotalRequests = %d, want 1", stats.TotalRequests)
+	}
+	if len(stats.ByProvider) != 0 {
+		t.Fatalf("expected redacted stats to omit provider breakdown, got %#v", stats.ByProvider)
+	}
+	if len(stats.ByAPIKey) != 1 || stats.ByAPIKey["101"].Count != 1 {
+		t.Fatalf("expected stats to include only own API key 101, got %#v", stats.ByAPIKey)
+	}
+}
+
 func TestGetDailyStats_IncludesAverageTPSPerDay(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "request_logs_daily_tps.db")
 	manager, err := NewManager(dbPath)

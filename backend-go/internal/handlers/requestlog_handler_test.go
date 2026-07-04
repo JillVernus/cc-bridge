@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,6 +119,7 @@ func performRequestLogHandlerRequest(handler *RequestLogHandler, current webauth
 	router.DELETE("/api/logs/debug", handler.PurgeDebugLogs)
 	router.DELETE("/api/logs/debug/headers", handler.PurgeDebugLogHeaders)
 	router.GET("/api/logs/debug/stats", handler.GetDebugLogStats)
+	router.GET("/api/logs/stream", handler.StreamLogs)
 	router.POST("/api/logs/hooks/anthropic", handler.IngestAnthropicHookLog)
 
 	var reader *bytes.Reader
@@ -134,6 +136,169 @@ func performRequestLogHandlerRequest(handler *RequestLogHandler, current webauth
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestRequestLogHandlerEventAllowedForScopeFiltersByAPIKey(t *testing.T) {
+	userAKey := int64(101)
+	userBKey := int64(202)
+	adminKey := int64(303)
+	masterKey := int64(0)
+
+	events := map[string]*requestlog.LogEvent{
+		"user-a": requestlog.NewLogCreatedEvent(&requestlog.RequestLog{ID: "user-a", APIKeyID: &userAKey}),
+		"user-b": requestlog.NewLogCreatedEvent(&requestlog.RequestLog{ID: "user-b", APIKeyID: &userBKey}),
+		"admin":  requestlog.NewLogUpdatedEvent("admin", &requestlog.RequestLog{ID: "admin", APIKeyID: &adminKey}),
+		"master": requestlog.NewLogCreatedEvent(&requestlog.RequestLog{ID: "master", APIKeyID: &masterKey}),
+		"nil":    requestlog.NewLogCreatedEvent(&requestlog.RequestLog{ID: "nil", APIKeyID: nil}),
+	}
+
+	tests := []struct {
+		name  string
+		scope *requestlog.RequestLogFilter
+		want  map[string]bool
+	}{
+		{
+			name:  "user A",
+			scope: &requestlog.RequestLogFilter{APIKeyIDs: []int64{userAKey}, RedactChannel: true},
+			want:  map[string]bool{"user-a": true},
+		},
+		{
+			name:  "user B",
+			scope: &requestlog.RequestLogFilter{APIKeyIDs: []int64{userBKey}, RedactChannel: true},
+			want:  map[string]bool{"user-b": true},
+		},
+		{
+			name:  "admin all",
+			scope: &requestlog.RequestLogFilter{},
+			want:  map[string]bool{"user-a": true, "user-b": true, "admin": true, "master": true, "nil": true},
+		},
+		{
+			name:  "admin admin-scope",
+			scope: &requestlog.RequestLogFilter{APIKeyIDs: []int64{adminKey}, IncludeMaster: true},
+			want:  map[string]bool{"admin": true, "master": true, "nil": true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for id, event := range events {
+				got := eventAllowedForScope(event, tt.scope)
+				if got != tt.want[id] {
+					t.Fatalf("eventAllowedForScope(%s) = %v, want %v", id, got, tt.want[id])
+				}
+			}
+		})
+	}
+}
+
+func TestRequestLogHandlerDebugDataEventAllowedForScopeUsesLogScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, mgr := newRequestLogHandlerScopeTest(t)
+
+	userKey := int64(101)
+	otherKey := int64(202)
+	adminKey := int64(303)
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "debug-user", APIKeyID: &userKey})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "debug-other", APIKeyID: &otherKey})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "debug-admin", APIKeyID: &adminKey})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "debug-bootstrap", APIKeyID: nil})
+
+	userScope := &requestlog.RequestLogFilter{APIKeyIDs: []int64{userKey}, RedactChannel: true}
+	adminAllScope := &requestlog.RequestLogFilter{}
+	adminDefaultScope := &requestlog.RequestLogFilter{APIKeyIDs: []int64{adminKey}, IncludeMaster: true}
+
+	if !handler.debugDataEventAllowedForScope(context.Background(), requestlog.NewLogDebugDataEvent("debug-user"), userScope) {
+		t.Fatalf("expected user scope to allow own debug-data event")
+	}
+	if handler.debugDataEventAllowedForScope(context.Background(), requestlog.NewLogDebugDataEvent("debug-other"), userScope) {
+		t.Fatalf("expected user scope to reject other user's debug-data event")
+	}
+	if !handler.debugDataEventAllowedForScope(context.Background(), requestlog.NewLogDebugDataEvent("debug-other"), adminAllScope) {
+		t.Fatalf("expected admin all scope to allow other user's debug-data event")
+	}
+	if !handler.debugDataEventAllowedForScope(context.Background(), requestlog.NewLogDebugDataEvent("debug-admin"), adminDefaultScope) {
+		t.Fatalf("expected admin default scope to allow admin-owned debug-data event")
+	}
+	if !handler.debugDataEventAllowedForScope(context.Background(), requestlog.NewLogDebugDataEvent("debug-bootstrap"), adminDefaultScope) {
+		t.Fatalf("expected admin default scope to allow bootstrap debug-data event")
+	}
+	if handler.debugDataEventAllowedForScope(context.Background(), requestlog.NewLogDebugDataEvent("debug-user"), adminDefaultScope) {
+		t.Fatalf("expected admin default scope to reject user-owned debug-data event")
+	}
+}
+
+func TestRequestLogHandlerUserStreamReceivesOnlyOwnRedactedEvents(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, mgr := newRequestLogHandlerScopeTest(t)
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextKeyWebUserID, "user-1")
+		c.Set(middleware.ContextKeyWebUsername, "user")
+		c.Set(middleware.ContextKeyWebUserRole, webauth.RoleUser)
+		c.Set(middleware.ContextKeyWebUser, webauth.CurrentUser{ID: "user-1", Username: "user", Role: webauth.RoleUser})
+		c.Next()
+	})
+	router.GET("/api/logs/stream", handler.StreamLogs)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodGet, "/api/logs/stream", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		router.ServeHTTP(rec, req)
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for mgr.GetBroadcaster().ClientCount() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if mgr.GetBroadcaster().ClientCount() == 0 {
+		cancel()
+		<-done
+		t.Fatal("stream client did not connect")
+	}
+
+	userKey := int64(101)
+	otherKey := int64(202)
+	mgr.GetBroadcaster().Broadcast(requestlog.NewLogCreatedEvent(&requestlog.RequestLog{
+		ID:           "stream-owned",
+		APIKeyID:     &userKey,
+		Type:         "claude",
+		ProviderName: "secret-channel",
+		ChannelID:    7,
+		ChannelUID:   "secret-uid",
+		ChannelName:  "secret-channel",
+		Endpoint:     "/v1/messages",
+	}))
+	mgr.GetBroadcaster().Broadcast(requestlog.NewLogCreatedEvent(&requestlog.RequestLog{
+		ID:           "stream-other",
+		APIKeyID:     &otherKey,
+		Type:         "claude",
+		ProviderName: "other-secret-channel",
+		ChannelID:    8,
+		ChannelUID:   "other-secret-uid",
+		ChannelName:  "other-secret-channel",
+		Endpoint:     "/v1/messages",
+	}))
+
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	<-done
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "stream-owned") {
+		t.Fatalf("expected stream to include owned event, body=%s", body)
+	}
+	for _, forbidden := range []string{"stream-other", "secret-channel", "secret-uid", "other-secret-channel", "other-secret-uid"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("expected stream body not to contain %q, body=%s", forbidden, body)
+		}
+	}
+	if !strings.Contains(body, `"channelId":0`) {
+		t.Fatalf("expected stream event channelId to be redacted, body=%s", body)
+	}
 }
 
 func TestRequestLogHandlerUserSeesOnlyOwnLogsWithChannelRedacted(t *testing.T) {
@@ -326,6 +491,54 @@ func TestRequestLogHandlerUserHiddenFiltersReturnBadRequest(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s, got %d body=%s", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestRequestLogHandlerUserStatsAreShapedWithoutProviderLabels(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, mgr := newRequestLogHandlerScopeTest(t)
+
+	userKey := int64(101)
+	otherKey := int64(202)
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
+		ID:           "user-stats",
+		APIKeyID:     &userKey,
+		ProviderName: "secret-user-channel",
+		ChannelName:  "secret-user-channel",
+		Price:        1,
+	})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
+		ID:           "other-stats",
+		APIKeyID:     &otherKey,
+		ProviderName: "secret-other-channel",
+		ChannelName:  "secret-other-channel",
+		Price:        10,
+	})
+
+	rec := performRequestLogHandlerRequest(handler, webauth.CurrentUser{ID: "user-1", Username: "user", Role: webauth.RoleUser}, http.MethodGet, "/api/logs/stats", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		TotalRequests int64                               `json:"totalRequests"`
+		ByProvider    map[string]requestlog.ProviderStats `json:"byProvider"`
+		ByAPIKey      map[string]requestlog.GroupStats    `json:"byApiKey"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode stats response: %v", err)
+	}
+	if payload.TotalRequests != 1 {
+		t.Fatalf("totalRequests = %d, want 1", payload.TotalRequests)
+	}
+	if len(payload.ByProvider) != 0 {
+		t.Fatalf("expected byProvider to be empty for normal user, got %#v", payload.ByProvider)
+	}
+	if len(payload.ByAPIKey) != 1 || payload.ByAPIKey["101"].Count != 1 {
+		t.Fatalf("expected byApiKey to contain only own key 101, got %#v", payload.ByAPIKey)
+	}
+	if strings.Contains(rec.Body.String(), "secret-user-channel") || strings.Contains(rec.Body.String(), "secret-other-channel") {
+		t.Fatalf("stats response leaked channel label: %s", rec.Body.String())
 	}
 }
 

@@ -80,6 +80,7 @@ type LogUpdatedPayload struct {
 	ChannelID                int        `json:"channelId"`
 	ChannelUID               string     `json:"channelUid,omitempty"`
 	ChannelName              string     `json:"channelName"`
+	Endpoint                 string     `json:"endpoint,omitempty"`
 	Domain                   string     `json:"domain,omitempty"`
 	Transport                string     `json:"transport,omitempty"`
 	InputTokens              int        `json:"inputTokens"`
@@ -196,6 +197,7 @@ func NewLogUpdatedEvent(id string, record *RequestLog) *LogEvent {
 			ChannelID:                record.ChannelID,
 			ChannelUID:               record.ChannelUID,
 			ChannelName:              record.ChannelName,
+			Endpoint:                 record.Endpoint,
 			Domain:                   record.Domain,
 			Transport:                record.Transport,
 			InputTokens:              record.InputTokens,
@@ -265,6 +267,85 @@ func NewLogDebugDataEvent(id string) *LogEvent {
 		},
 		Timestamp: time.Now(),
 	}
+}
+
+// EventAPIKeyID returns the API key identity carried by request-log SSE events.
+func EventAPIKeyID(event *LogEvent) (*int64, bool) {
+	if event == nil {
+		return nil, false
+	}
+	switch payload := event.Data.(type) {
+	case LogCreatedPayload:
+		return payload.APIKeyID, true
+	case *LogCreatedPayload:
+		return payload.APIKeyID, true
+	case LogUpdatedPayload:
+		return payload.APIKeyID, true
+	case *LogUpdatedPayload:
+		return payload.APIKeyID, true
+	default:
+		return nil, false
+	}
+}
+
+// EventDebugLogID returns the request log ID carried by debug-data SSE events.
+func EventDebugLogID(event *LogEvent) (string, bool) {
+	if event == nil || event.Type != EventLogDebugData {
+		return "", false
+	}
+	switch payload := event.Data.(type) {
+	case LogDebugDataPayload:
+		return payload.ID, payload.ID != ""
+	case *LogDebugDataPayload:
+		return payload.ID, payload.ID != ""
+	default:
+		return "", false
+	}
+}
+
+// RedactEventForScope returns an SSE event safe for a redacted request-log scope.
+func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
+	if event == nil || filter == nil || !filter.RedactChannel {
+		return event
+	}
+
+	redacted := *event
+	switch payload := event.Data.(type) {
+	case LogCreatedPayload:
+		payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
+		payload.ChannelID = 0
+		payload.ChannelUID = ""
+		payload.ChannelName = ""
+		redacted.Data = payload
+	case *LogCreatedPayload:
+		cloned := *payload
+		cloned.ProviderName = GenericProviderLabel(cloned.Type, cloned.Endpoint)
+		cloned.ChannelID = 0
+		cloned.ChannelUID = ""
+		cloned.ChannelName = ""
+		redacted.Data = &cloned
+	case LogUpdatedPayload:
+		payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
+		payload.ChannelID = 0
+		payload.ChannelUID = ""
+		payload.ChannelName = ""
+		redacted.Data = payload
+	case *LogUpdatedPayload:
+		cloned := *payload
+		cloned.ProviderName = GenericProviderLabel(cloned.Type, cloned.Endpoint)
+		cloned.ChannelID = 0
+		cloned.ChannelUID = ""
+		cloned.ChannelName = ""
+		redacted.Data = &cloned
+	case StatsPayload:
+		payload.ByProvider = map[string]ProviderStats{}
+		redacted.Data = payload
+	case *StatsPayload:
+		cloned := *payload
+		cloned.ByProvider = map[string]ProviderStats{}
+		redacted.Data = &cloned
+	}
+	return &redacted
 }
 
 // ToSSE formats the event as an SSE message

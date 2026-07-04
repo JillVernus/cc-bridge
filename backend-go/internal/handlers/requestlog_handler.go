@@ -1102,8 +1102,57 @@ func (h *RequestLogHandler) GetDebugLogStats(c *gin.Context) {
 	})
 }
 
+func eventAllowedForScope(event *requestlog.LogEvent, scope *requestlog.RequestLogFilter) bool {
+	if event == nil {
+		return false
+	}
+	switch event.Type {
+	case requestlog.EventHeartbeat:
+		return true
+	case requestlog.EventLogStats:
+		return scope == nil || !scope.RedactChannel
+	case requestlog.EventLogCreated, requestlog.EventLogUpdated:
+		apiKeyID, ok := requestlog.EventAPIKeyID(event)
+		return ok && apiKeyAllowedForScope(apiKeyID, scope)
+	default:
+		return false
+	}
+}
+
+func apiKeyAllowedForScope(apiKeyID *int64, scope *requestlog.RequestLogFilter) bool {
+	if scope == nil || (scope.APIKeyIDs == nil && !scope.IncludeMaster) {
+		return true
+	}
+	if scope.IncludeMaster && (apiKeyID == nil || *apiKeyID == 0) {
+		return true
+	}
+	if apiKeyID == nil {
+		return false
+	}
+	for _, id := range scope.APIKeyIDs {
+		if id == *apiKeyID {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *RequestLogHandler) debugDataEventAllowedForScope(ctx context.Context, event *requestlog.LogEvent, scope *requestlog.RequestLogFilter) bool {
+	id, ok := requestlog.EventDebugLogID(event)
+	if !ok {
+		return false
+	}
+	record, err := h.manager.GetByIDScoped(id, scope)
+	return err == nil && record != nil
+}
+
 // GET /api/logs/stream
 func (h *RequestLogHandler) StreamLogs(c *gin.Context) {
+	scopeFilter, ok := h.resolveLogScope(c)
+	if !ok {
+		return
+	}
+
 	broadcaster := h.manager.GetBroadcaster()
 	if broadcaster == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "SSE not available"})
@@ -1151,7 +1200,15 @@ func (h *RequestLogHandler) StreamLogs(c *gin.Context) {
 			if !ok {
 				return
 			}
-			sseData, err := event.ToSSE()
+			if event.Type == requestlog.EventLogDebugData {
+				if !h.debugDataEventAllowedForScope(ctx, event, scopeFilter) {
+					continue
+				}
+			} else if !eventAllowedForScope(event, scopeFilter) {
+				continue
+			}
+			scopedEvent := requestlog.RedactEventForScope(event, scopeFilter)
+			sseData, err := scopedEvent.ToSSE()
 			if err != nil {
 				continue
 			}

@@ -1845,38 +1845,23 @@ func (m *Manager) GetStats(filter *RequestLogFilter) (*RequestLogStats, error) {
 			COALESCE(AVG(CASE WHEN output_tokens > 0 AND duration_ms > 0 THEN output_tokens * 1000.0 / duration_ms END), 0),
 			COALESCE(SUM(CASE WHEN output_tokens > 0 AND duration_ms > 0 THEN 1 ELSE 0 END), 0)`
 
-	var providerQuery string
-	if filter.RedactChannel {
-		providerQuery = m.convertQuery(fmt.Sprintf(`
-			SELECT provider, endpoint, %s
-			FROM request_logs %s
-			GROUP BY provider, endpoint
-		`, groupSelectCols, whereClause))
-	} else {
+	if !filter.RedactChannel {
 		// Get stats by provider (group by provider_name, the actual channel name)
-		providerQuery = m.convertQuery(fmt.Sprintf(`
+		providerQuery := m.convertQuery(fmt.Sprintf(`
 			SELECT COALESCE(provider_name, provider), %s
 			FROM request_logs %s
 			GROUP BY COALESCE(provider_name, provider)
 		`, groupSelectCols, whereClause))
-	}
 
-	providerRows, err := m.db.Query(providerQuery, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get provider stats: %w", err)
-	}
-	defer providerRows.Close()
+		providerRows, err := m.db.Query(providerQuery, args...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get provider stats: %w", err)
+		}
+		defer providerRows.Close()
 
-	for providerRows.Next() {
-		var provider string
-		var endpoint string
-		var ps ProviderStats
-		if filter.RedactChannel {
-			if err := providerRows.Scan(&provider, &endpoint, &ps.Count, &ps.Success, &ps.Failure, &ps.InputTokens, &ps.OutputTokens, &ps.CacheCreationInputTokens, &ps.CacheReadInputTokens, &ps.Cost, &ps.AvgLatencyMs, &ps.AvgTPS, &ps.AvgTPSSampleCount); err != nil {
-				return nil, fmt.Errorf("failed to scan provider stats: %w", err)
-			}
-			mergeProviderStats(stats.ByProvider, GenericProviderLabel(provider, endpoint), ps)
-		} else {
+		for providerRows.Next() {
+			var provider string
+			var ps ProviderStats
 			if err := providerRows.Scan(&provider, &ps.Count, &ps.Success, &ps.Failure, &ps.InputTokens, &ps.OutputTokens, &ps.CacheCreationInputTokens, &ps.CacheReadInputTokens, &ps.Cost, &ps.AvgLatencyMs, &ps.AvgTPS, &ps.AvgTPSSampleCount); err != nil {
 				return nil, fmt.Errorf("failed to scan provider stats: %w", err)
 			}

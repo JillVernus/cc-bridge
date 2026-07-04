@@ -25,7 +25,8 @@ func NewBroadcaster() *Broadcaster {
 	}
 }
 
-// Subscribe adds a new client and returns an event channel
+// Subscribe adds a new client and returns an event channel.
+// Consumers are responsible for applying any auth or role scope before writing.
 // Returns (clientID, eventChannel) or ("", nil) if at capacity
 func (b *Broadcaster) Subscribe() (string, <-chan *LogEvent) {
 	b.mu.Lock()
