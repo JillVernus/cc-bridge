@@ -1803,7 +1803,8 @@ const props = defineProps<{
   currentUserRole?: 'admin' | 'user'
 }>()
 
-const currentLogStreamScope = (): LogStreamScope | undefined => (props.currentUserRole === 'admin' ? 'admin' : undefined)
+const currentLogStreamScope = (): LogStreamScope | undefined =>
+  props.currentUserRole === 'admin' ? 'admin' : undefined
 
 const connectLogStream = () => {
   connectSSE(currentLogStreamScope())
@@ -5732,11 +5733,11 @@ const silentRefresh = async () => {
 }
 
 .cost-breakdown-row.cache-create-row .cost-value {
-  color:
+  color: rgb(var(--v-theme-success));
 }
 
 .cost-breakdown-row.cache-hit-row .cost-value {
-  color:
+  color: rgb(var(--v-theme-warning));
 }
 
 .cost-breakdown-total {
