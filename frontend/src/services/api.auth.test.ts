@@ -80,4 +80,44 @@ describe('portal auth API service', () => {
     await expect(api.getMe()).rejects.toMatchObject({ status: 401 })
     expect(api.getCurrentUser()).toBeNull()
   })
+
+  test('notifies listeners when a request receives 401', async () => {
+    const reasons: string[] = []
+    const unsubscribe = api.onAuthInvalidated(reason => reasons.push(reason))
+    globalThis.fetch = mock(async () => jsonResponse({ error: 'Unauthorized' }, { status: 401 })) as typeof fetch
+
+    await expect(api.getChannels()).rejects.toMatchObject({ status: 401 })
+    expect(reasons).toEqual(['unauthorized'])
+    unsubscribe()
+  })
+
+  test('notifies listeners for CSRF-shaped 403 responses only', async () => {
+    const reasons: string[] = []
+    const unsubscribe = api.onAuthInvalidated(reason => reasons.push(reason))
+
+    globalThis.fetch = mock(async () =>
+      jsonResponse({ error: 'Forbidden', message: 'Invalid or missing CSRF token' }, { status: 403 })
+    ) as typeof fetch
+    await expect(api.getChannels()).rejects.toMatchObject({ status: 403 })
+
+    globalThis.fetch = mock(async () =>
+      jsonResponse({ error: 'Forbidden', message: 'Admin privileges required' }, { status: 403 })
+    ) as typeof fetch
+    await expect(api.getChannels()).rejects.toMatchObject({ status: 403 })
+
+    expect(reasons).toEqual(['csrf'])
+    unsubscribe()
+  })
+
+  test('notifies listeners when CA certificate download receives an auth failure', async () => {
+    const reasons: string[] = []
+    const unsubscribe = api.onAuthInvalidated(reason => reasons.push(reason))
+    globalThis.fetch = mock(async () =>
+      jsonResponse({ error: 'Forbidden', message: 'Invalid or missing CSRF token' }, { status: 403 })
+    ) as typeof fetch
+
+    await expect(api.downloadForwardProxyCACert()).rejects.toThrow('Invalid or missing CSRF token')
+    expect(reasons).toEqual(['csrf'])
+    unsubscribe()
+  })
 })

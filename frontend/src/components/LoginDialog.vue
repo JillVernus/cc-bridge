@@ -45,10 +45,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-defineProps<{
+const props = defineProps<{
   modelValue: boolean
   loading?: boolean
   error?: string
@@ -63,10 +63,25 @@ const { t } = useI18n()
 const username = ref('')
 const password = ref('')
 
+const clearPassword = () => {
+  password.value = ''
+}
+
 const submit = () => {
+  if (props.loading) return
   if (!username.value.trim() || !password.value) return
   emit('submit', { username: username.value.trim(), password: password.value })
+  clearPassword()
 }
+
+watch(
+  () => props.modelValue,
+  modelValue => {
+    if (!modelValue) {
+      clearPassword()
+    }
+  }
+)
 </script>
 
 <style scoped>

@@ -67,6 +67,9 @@ interface AuthResponse {
   csrfToken: string
 }
 
+export type AuthInvalidationReason = 'unauthorized' | 'csrf'
+export type AuthInvalidatedListener = (reason: AuthInvalidationReason) => void
+
 export interface TimeWindowStats {
   requestCount: number
   successCount: number
@@ -413,6 +416,7 @@ class ApiService {
   private apiKey: string | null = null
   private csrfToken: string | null = null
   private currentUser: CurrentUser | null = null
+  private authInvalidatedListeners = new Set<AuthInvalidatedListener>()
   private channelConfigEtags: Partial<Record<ChannelPool, string>> = {}
 
   setApiKey(key: string | null) {
@@ -435,6 +439,36 @@ class ApiService {
 
   getCurrentUser(): CurrentUser | null {
     return this.currentUser
+  }
+
+  onAuthInvalidated(listener: AuthInvalidatedListener): () => void {
+    this.authInvalidatedListeners.add(listener)
+    return () => {
+      this.authInvalidatedListeners.delete(listener)
+    }
+  }
+
+  private notifyAuthInvalidated(reason: AuthInvalidationReason) {
+    this.clearPortalAuth()
+    this.authInvalidatedListeners.forEach(listener => listener(reason))
+  }
+
+  private authInvalidationReason(status: number, payload: unknown): AuthInvalidationReason | null {
+    if (status === 401) return 'unauthorized'
+    if (status !== 403) return null
+
+    if (!payload || typeof payload !== 'object') return null
+    const fields = payload as { error?: unknown; message?: unknown }
+    const message = [fields.error, fields.message]
+      .filter(value => typeof value === 'string')
+      .join(' ')
+      .toLowerCase()
+
+    return message.includes('csrf') ? 'csrf' : null
+  }
+
+  private async responseErrorPayload(response: Response): Promise<Record<string, unknown>> {
+    return response.json().catch(() => ({ error: response.statusText || 'Request failed' }))
   }
 
   private storeAuthResponse(data: AuthResponse): CurrentUser {
@@ -498,14 +532,14 @@ class ApiService {
     })
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: 'Unknown error' }))
+      const error = await this.responseErrorPayload(response)
 
-      if (response.status === 401) {
-        this.clearPortalAuth()
-        throw new ApiError(error.error || error.message || 'authentication failed', response.status, error)
+      const authReason = this.authInvalidationReason(response.status, error)
+      if (authReason) {
+        this.notifyAuthInvalidated(authReason)
       }
 
-      throw new ApiError(error.error || error.message || 'Request failed', response.status, error)
+      throw new ApiError(String(error.error || error.message || 'Request failed'), response.status, error)
     }
 
     const etag = response.headers.get('ETag')
@@ -1521,7 +1555,16 @@ class ApiService {
     }
     const response = await fetch(`${baseUrl}/forward-proxy/ca-cert`, { headers, credentials: 'include' })
     if (!response.ok) {
-      throw new Error(`Failed to download CA certificate: ${response.statusText}`)
+      const error = await this.responseErrorPayload(response)
+      const authReason = this.authInvalidationReason(response.status, error)
+      if (authReason) {
+        this.notifyAuthInvalidated(authReason)
+      }
+      throw new ApiError(
+        String(error.message || error.error || `Failed to download CA certificate: ${response.statusText}`),
+        response.status,
+        error
+      )
     }
     return response.blob()
   }

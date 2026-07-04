@@ -1261,6 +1261,15 @@ const isAutoAuthenticating = ref(true)
 const isInitialized = ref(false)
 
 const showLoginDialog = computed(() => isInitialized.value && !isAuthenticated.value && !isAutoAuthenticating.value)
+let unsubscribeAuthInvalidated: (() => void) | null = null
+
+const clearAuthenticatedSession = (message = t('auth.sessionExpired')) => {
+  currentUser.value = null
+  authError.value = message
+  resetAllChannelsData()
+  appVersion.value = ''
+  activeTab.value = 'logs'
+}
 
 const autoAuthenticate = async () => {
   try {
@@ -1305,18 +1314,16 @@ const handleLogout = async () => {
   } catch (error) {
     console.warn('Logout failed:', error)
   }
-  currentUser.value = null
-  authError.value = t('auth.enterCredentialsToContinue')
-  resetAllChannelsData()
-  activeTab.value = 'logs'
+  clearAuthenticatedSession(t('auth.enterCredentialsToContinue'))
   showToast(t('app.loggedOut'), 'info')
 }
 
 const handleAuthError = (error: any) => {
-  if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-    currentUser.value = null
-    resetAllChannelsData()
-    authError.value = t('auth.sessionExpired')
+  const authFailure =
+    error instanceof ApiError &&
+    (error.status === 401 || (error.status === 403 && JSON.stringify(error.payload).toLowerCase().includes('csrf')))
+  if (authFailure) {
+    clearAuthenticatedSession()
   } else {
     showToast(`${t('common.error')}: ${error instanceof Error ? error.message : t('common.unknown')}`, 'error')
   }
@@ -1438,6 +1445,9 @@ const handleKeydown = (event: KeyboardEvent) => {
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  unsubscribeAuthInvalidated = api.onAuthInvalidated(() => {
+    clearAuthenticatedSession()
+  })
 
   initTheme()
   document.documentElement.lang = 'en'
@@ -1553,6 +1563,8 @@ const handleVisibilityChange = () => {
 
 onUnmounted(() => {
   stopAutoRefresh()
+  unsubscribeAuthInvalidated?.()
+  unsubscribeAuthInvalidated = null
   window.removeEventListener('keydown', handleKeydown)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
 })

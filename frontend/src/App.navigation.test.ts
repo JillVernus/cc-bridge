@@ -107,6 +107,11 @@ describe('App navigation tabs', () => {
     expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'messages')).toBe(false)
   })
 
+  test('unauthenticated users have no navigation tabs', () => {
+    expect(getAvailableTabs(null)).toEqual([])
+    expect(canAccessTab(null, 'logs')).toBe(false)
+  })
+
   test('regular users do not load admin-only forward proxy config on allowed pages', () => {
     expect(canLoadForwardProxyConfig('admin')).toBe(true)
     expect(canLoadForwardProxyConfig('user')).toBe(false)

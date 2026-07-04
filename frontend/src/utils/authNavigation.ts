@@ -17,7 +17,10 @@ export const adminTabs: NavTab[] = [
 
 export const userTabs: NavTab[] = ['logs', 'apikeys', 'report']
 
-export const getAvailableTabs = (user: CurrentUser | null): NavTab[] => (user?.role === 'admin' ? adminTabs : userTabs)
+export const getAvailableTabs = (user: CurrentUser | null): NavTab[] => {
+  if (!user) return []
+  return user.role === 'admin' ? adminTabs : userTabs
+}
 
 export const canAccessTab = (user: CurrentUser | null, tab: NavTab): boolean => getAvailableTabs(user).includes(tab)
 
