@@ -154,6 +154,41 @@ Historical request logs do not need a new owner column for the MVP. Ownership is
 derived through `request_logs.api_key_id -> api_keys.owner_user_id`. Records with
 `api_key_id = 0` or `api_key_id IS NULL` are treated as admin/bootstrap records.
 
+### Production Database Auto-Patching
+
+The feature must ship as automatic database migrations for both SQLite and
+PostgreSQL. Existing production deployments using PostgreSQL must not require
+manual SQL patching before startup.
+
+Startup migration requirements:
+
+- Add all new tables, columns, indexes, and constraints through versioned
+  migration files under `backend-go/internal/database/migrations`.
+- Keep migrations idempotent where practical, matching the project's existing
+  migration style.
+- Support PostgreSQL and SQLite syntax differences explicitly.
+- Run migrations before admin bootstrap and ownership backfill.
+- Backfill `api_keys.owner_user_id` for existing rows after the admin user is
+  ensured.
+- Fail startup with a clear error if a required migration or backfill cannot be
+  applied.
+- Never drop, truncate, or rewrite existing `api_keys` or `request_logs` data as
+  part of this auth migration.
+
+PostgreSQL-specific requirements:
+
+- Use PostgreSQL-compatible index and constraint syntax in migrations.
+- Avoid SQLite-only constructs in shared migration SQL unless the existing
+  migration converter handles them correctly.
+- Validate the migration path against an existing PostgreSQL schema that already
+  has `api_keys`, `request_logs`, and prior schema migrations applied.
+- Ensure bootstrap/backfill statements use the active database dialect's
+  placeholder syntax.
+
+Rollback is not required for the MVP because the project migration system is
+forward-only, but the rollout must be safe to retry after a partially failed
+startup once the underlying issue is fixed.
+
 ## Authentication Model
 
 Portal authentication uses username/password login and a cookie session.
@@ -542,6 +577,9 @@ Changed or security-sensitive `/api` routes use this access model:
 Backend tests:
 
 - migrations create `users`, `web_sessions`, and `api_keys.owner_user_id`.
+- PostgreSQL migration path applies cleanly to an existing production-like schema.
+- PostgreSQL bootstrap/backfill uses correct dialect placeholders and preserves
+  existing API keys and request logs.
 - bootstrap creates the first admin.
 - reset flag updates the configured admin password and revokes sessions.
 - last-admin protection rejects unsafe demote/disable/delete operations.
