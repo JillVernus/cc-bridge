@@ -437,7 +437,7 @@ func TestWebAuthMutatingRoutesRequireValidCSRFToken(t *testing.T) {
 	}{
 		{method: http.MethodPost, path: "/api/auth/logout"},
 		{method: http.MethodPost, path: "/api/auth/change-password", body: gin.H{"oldPassword": "admin-password", "newPassword": "new-admin-password"}},
-		{method: http.MethodPost, path: "/api/users", body: gin.H{"username": "new-user", "password": "password", "role": webauth.RoleUser}},
+		{method: http.MethodPost, path: "/api/users", body: gin.H{"username": "new-user", "password": "strong-password", "role": webauth.RoleUser}},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/disable"},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/enable"},
 		{method: http.MethodPut, path: "/api/users/" + fixture.userID + "/role", body: gin.H{"role": webauth.RoleAdmin}},
@@ -463,7 +463,7 @@ func TestWebAuthMutatingRoutesRequireValidCSRFToken(t *testing.T) {
 
 	w := performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/users", gin.H{
 		"username": "valid-csrf-user",
-		"password": "password",
+		"password": "strong-password",
 		"role":     webauth.RoleUser,
 	}, cookie, csrfToken)
 	if w.Code != http.StatusCreated {
@@ -616,6 +616,27 @@ func TestUserManagementRejectsBlankPasswords(t *testing.T) {
 	}, cookie, csrfToken)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("reset blank password status = %d, want %d; body=%s", w.Code, http.StatusBadRequest, w.Body.String())
+	}
+}
+
+func TestUserManagementRejectsWeakPasswords(t *testing.T) {
+	fixture := setupWebAuthHandlerFixture(t, "development")
+	cookie, csrfToken, _ := loginViaHandler(t, fixture, "admin", "admin-password")
+
+	w := performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/users", gin.H{
+		"username": "weak-password",
+		"password": "short",
+		"role":     webauth.RoleUser,
+	}, cookie, csrfToken)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("create weak password status = %d, want %d; body=%s", w.Code, http.StatusBadRequest, w.Body.String())
+	}
+
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/users/"+fixture.userID+"/reset-password", gin.H{
+		"password": "short",
+	}, cookie, csrfToken)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("reset weak password status = %d, want %d; body=%s", w.Code, http.StatusBadRequest, w.Body.String())
 	}
 }
 

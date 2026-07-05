@@ -17,6 +17,7 @@ import (
 const (
 	defaultSessionTTL = 7 * 24 * time.Hour
 	maxCSRFHashes     = 5
+	minPasswordLength = 12
 	dummyPassword     = "cc-bridge-dummy-password"
 )
 
@@ -138,8 +139,8 @@ func (s *Service) Logout(ctx context.Context, sessionToken string) error {
 }
 
 func (s *Service) ChangePassword(ctx context.Context, userID, oldPassword, newPassword string) error {
-	if strings.TrimSpace(newPassword) == "" {
-		return ErrPasswordRequired
+	if err := validatePassword(newPassword); err != nil {
+		return err
 	}
 
 	user, err := s.store.GetUserByID(ctx, userID)
@@ -156,8 +157,8 @@ func (s *Service) ChangePassword(ctx context.Context, userID, oldPassword, newPa
 }
 
 func (s *Service) CreateUser(ctx context.Context, username, password, role string) (*User, error) {
-	if strings.TrimSpace(password) == "" {
-		return nil, ErrPasswordRequired
+	if err := validatePassword(password); err != nil {
+		return nil, err
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -190,8 +191,8 @@ func (s *Service) SetRole(ctx context.Context, actorID, targetID, role string) e
 }
 
 func (s *Service) ResetPassword(ctx context.Context, targetID, newPassword string) error {
-	if strings.TrimSpace(newPassword) == "" {
-		return ErrPasswordRequired
+	if err := validatePassword(newPassword); err != nil {
+		return err
 	}
 
 	if err := s.setPassword(ctx, targetID, newPassword); err != nil {
@@ -221,6 +222,16 @@ func (s *Service) setPassword(ctx context.Context, userID, password string) erro
 		return fmt.Errorf("hash password: %w", err)
 	}
 	return s.store.SetPasswordHash(ctx, userID, string(hash))
+}
+
+func validatePassword(password string) error {
+	if strings.TrimSpace(password) == "" {
+		return ErrPasswordRequired
+	}
+	if len([]rune(password)) < minPasswordLength {
+		return ErrPasswordTooWeak
+	}
+	return nil
 }
 
 func generateToken() (string, error) {

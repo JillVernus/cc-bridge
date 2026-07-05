@@ -25,6 +25,7 @@ var (
 	ErrInvalidSession       = errors.New("webauth: invalid session")
 	ErrInvalidPassword      = errors.New("webauth: invalid password")
 	ErrPasswordRequired     = errors.New("webauth: password is required")
+	ErrPasswordTooWeak      = errors.New("webauth: password must be at least 12 characters")
 	ErrAdminUsernameMissing = errors.New("webauth: CC_BRIDGE_ADMIN_USERNAME is required")
 )
 

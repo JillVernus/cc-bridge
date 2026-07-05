@@ -15,7 +15,7 @@ import (
 
 const maxKeysPerUser = 20
 
-var defaultUserAllowedEndpoints = []string{"messages", "responses", "gemini", "chat"}
+var defaultUserAllowedEndpoints = []string{middleware.EndpointPermissionMessagesChannelCurrent}
 
 // APIKeyOwnerResolver resolves portal users for API key ownership checks.
 type APIKeyOwnerResolver func(ctx context.Context, userID string) (*webauth.User, error)

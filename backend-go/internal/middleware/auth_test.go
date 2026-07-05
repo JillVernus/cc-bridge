@@ -121,17 +121,17 @@ func setupWebSessionAuthRouter(t *testing.T) testWebSessionAuthRouter {
 	}
 
 	authSvc := webauth.NewService(webauth.NewStore(db))
-	if _, err := authSvc.CreateUser(context.Background(), "portal-user", "password", webauth.RoleUser); err != nil {
+	if _, err := authSvc.CreateUser(context.Background(), "portal-user", "strong-password", webauth.RoleUser); err != nil {
 		t.Fatalf("create portal user: %v", err)
 	}
-	if _, err := authSvc.CreateUser(context.Background(), "portal-admin", "password", webauth.RoleAdmin); err != nil {
+	if _, err := authSvc.CreateUser(context.Background(), "portal-admin", "strong-password", webauth.RoleAdmin); err != nil {
 		t.Fatalf("create portal admin: %v", err)
 	}
-	userSession, _, _, err := authSvc.Login(context.Background(), "portal-user", "password")
+	userSession, _, _, err := authSvc.Login(context.Background(), "portal-user", "strong-password")
 	if err != nil {
 		t.Fatalf("login user: %v", err)
 	}
-	adminSession, adminCSRFToken, _, err := authSvc.Login(context.Background(), "portal-admin", "password")
+	adminSession, adminCSRFToken, _, err := authSvc.Login(context.Background(), "portal-admin", "strong-password")
 	if err != nil {
 		t.Fatalf("login admin: %v", err)
 	}

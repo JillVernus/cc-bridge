@@ -335,7 +335,7 @@ func writeWebAuthError(c *gin.Context, err error) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": err.Error()})
 	case errors.Is(err, webauth.ErrDisabledUser):
 		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden", "message": err.Error()})
-	case errors.Is(err, webauth.ErrInvalidRole), errors.Is(err, webauth.ErrInvalidStatus), errors.Is(err, webauth.ErrPasswordRequired):
+	case errors.Is(err, webauth.ErrInvalidRole), errors.Is(err, webauth.ErrInvalidStatus), errors.Is(err, webauth.ErrPasswordRequired), errors.Is(err, webauth.ErrPasswordTooWeak):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Bad Request", "message": err.Error()})
 	case errors.Is(err, webauth.ErrDuplicateUsername), errors.Is(err, webauth.ErrLastActiveAdmin):
 		c.JSON(http.StatusConflict, gin.H{"error": "Conflict", "message": err.Error()})

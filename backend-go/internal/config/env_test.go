@@ -19,3 +19,37 @@ func TestNewEnvConfigParsesAdminBootstrapEnv(t *testing.T) {
 		t.Fatal("Expected AdminReset to be true")
 	}
 }
+
+func TestValidateProductionSafetyRejectsWebUIOutsideProduction(t *testing.T) {
+	cfg := &EnvConfig{
+		Env:         "development",
+		EnableWebUI: true,
+	}
+
+	if err := cfg.ValidateProductionSafety(); err == nil {
+		t.Fatal("expected web UI outside production to require explicit insecure override")
+	}
+}
+
+func TestValidateProductionSafetyAllowsProductionWebUI(t *testing.T) {
+	cfg := &EnvConfig{
+		Env:         "production",
+		EnableWebUI: true,
+	}
+
+	if err := cfg.ValidateProductionSafety(); err != nil {
+		t.Fatalf("expected production web UI to be allowed, got %v", err)
+	}
+}
+
+func TestValidateProductionSafetyAllowsExplicitInsecureWebUIOverride(t *testing.T) {
+	cfg := &EnvConfig{
+		Env:                "development",
+		EnableWebUI:        true,
+		AllowInsecureWebUI: true,
+	}
+
+	if err := cfg.ValidateProductionSafety(); err != nil {
+		t.Fatalf("expected explicit insecure web UI override to be allowed, got %v", err)
+	}
+}

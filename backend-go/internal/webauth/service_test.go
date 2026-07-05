@@ -108,11 +108,48 @@ func TestDummyPasswordHashIsValidBcryptHash(t *testing.T) {
 	}
 }
 
+func TestCreateUserRejectsWeakPassword(t *testing.T) {
+	ctx := context.Background()
+	service, _, _ := newTestService(t)
+
+	if _, err := service.CreateUser(ctx, "User", "short", RoleUser); !errors.Is(err, ErrPasswordTooWeak) {
+		t.Fatalf("expected weak password error, got %v", err)
+	}
+}
+
+func TestResetPasswordRejectsWeakPassword(t *testing.T) {
+	ctx := context.Background()
+	service, _, _ := newTestService(t)
+
+	user, err := service.CreateUser(ctx, "User", "strong-password", RoleUser)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	if err := service.ResetPassword(ctx, user.ID, "short"); !errors.Is(err, ErrPasswordTooWeak) {
+		t.Fatalf("expected weak password error, got %v", err)
+	}
+}
+
+func TestChangePasswordRejectsWeakPassword(t *testing.T) {
+	ctx := context.Background()
+	service, _, _ := newTestService(t)
+
+	user, err := service.CreateUser(ctx, "User", "strong-password", RoleUser)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	if err := service.ChangePassword(ctx, user.ID, "strong-password", "short"); !errors.Is(err, ErrPasswordTooWeak) {
+		t.Fatalf("expected weak password error, got %v", err)
+	}
+}
+
 func TestDisabledUserCannotLogin(t *testing.T) {
 	ctx := context.Background()
 	service, store, _ := newTestService(t)
 
-	user, err := service.CreateUser(ctx, "User", "password", RoleUser)
+	user, err := service.CreateUser(ctx, "User", "strong-password", RoleUser)
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
@@ -120,7 +157,7 @@ func TestDisabledUserCannotLogin(t *testing.T) {
 		t.Fatalf("disable user: %v", err)
 	}
 
-	if _, _, _, err := service.Login(ctx, "user", "password"); !errors.Is(err, ErrInvalidCredentials) {
+	if _, _, _, err := service.Login(ctx, "user", "strong-password"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("expected generic invalid credentials error, got %v", err)
 	}
 }
@@ -129,11 +166,11 @@ func TestDisabledExistingSessionIsRejected(t *testing.T) {
 	ctx := context.Background()
 	service, store, _ := newTestService(t)
 
-	user, err := service.CreateUser(ctx, "User", "password", RoleUser)
+	user, err := service.CreateUser(ctx, "User", "strong-password", RoleUser)
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	sessionToken, _, _, err := service.Login(ctx, "user", "password")
+	sessionToken, _, _, err := service.Login(ctx, "user", "strong-password")
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -150,11 +187,11 @@ func TestDisabledUserCannotRotateSessionCSRFToken(t *testing.T) {
 	ctx := context.Background()
 	service, store, _ := newTestService(t)
 
-	user, err := service.CreateUser(ctx, "User", "password", RoleUser)
+	user, err := service.CreateUser(ctx, "User", "strong-password", RoleUser)
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	sessionToken, _, _, err := service.Login(ctx, "user", "password")
+	sessionToken, _, _, err := service.Login(ctx, "user", "strong-password")
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -175,7 +212,7 @@ func TestExpiredSessionCannotRotateCSRFToken(t *testing.T) {
 	ctx := context.Background()
 	service, store, _ := newTestService(t)
 
-	user, err := service.CreateUser(ctx, "User", "password", RoleUser)
+	user, err := service.CreateUser(ctx, "User", "strong-password", RoleUser)
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
@@ -202,7 +239,7 @@ func TestLastAdminCannotBeDisabledOrDemoted(t *testing.T) {
 	ctx := context.Background()
 	service, store, _ := newTestService(t)
 
-	admin, err := service.CreateUser(ctx, "Admin", "password", RoleAdmin)
+	admin, err := service.CreateUser(ctx, "Admin", "strong-password", RoleAdmin)
 	if err != nil {
 		t.Fatalf("create admin: %v", err)
 	}
@@ -227,11 +264,11 @@ func TestConcurrentAdminDisableKeepsOneActiveAdmin(t *testing.T) {
 	ctx := context.Background()
 	service, store, _ := newTestService(t)
 
-	adminOne, err := service.CreateUser(ctx, "Admin One", "password", RoleAdmin)
+	adminOne, err := service.CreateUser(ctx, "Admin One", "strong-password-one", RoleAdmin)
 	if err != nil {
 		t.Fatalf("create first admin: %v", err)
 	}
-	adminTwo, err := service.CreateUser(ctx, "Admin Two", "password", RoleAdmin)
+	adminTwo, err := service.CreateUser(ctx, "Admin Two", "strong-password-two", RoleAdmin)
 	if err != nil {
 		t.Fatalf("create second admin: %v", err)
 	}
@@ -265,11 +302,11 @@ func TestConcurrentAdminDemotionKeepsOneActiveAdmin(t *testing.T) {
 	ctx := context.Background()
 	service, store, _ := newTestService(t)
 
-	adminOne, err := service.CreateUser(ctx, "Admin One", "password", RoleAdmin)
+	adminOne, err := service.CreateUser(ctx, "Admin One", "strong-password-one", RoleAdmin)
 	if err != nil {
 		t.Fatalf("create first admin: %v", err)
 	}
-	adminTwo, err := service.CreateUser(ctx, "Admin Two", "password", RoleAdmin)
+	adminTwo, err := service.CreateUser(ctx, "Admin Two", "strong-password-two", RoleAdmin)
 	if err != nil {
 		t.Fatalf("create second admin: %v", err)
 	}
@@ -455,7 +492,7 @@ func TestBootstrapBackfillsAPIKeyOwners(t *testing.T) {
 
 	cfg := &config.EnvConfig{
 		AdminUsername: "admin",
-		AdminPassword: "password",
+		AdminPassword: "strong-password",
 	}
 	if err := service.BootstrapAdmin(ctx, cfg, db); err != nil {
 		t.Fatalf("bootstrap admin: %v", err)

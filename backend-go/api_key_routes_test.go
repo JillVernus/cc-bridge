@@ -37,14 +37,14 @@ func TestPortalAPIKeyRoutesAllowAuthenticatedUsersWithoutOpeningAdminRoutes(t *t
 	}
 
 	authSvc := webauth.NewService(webauth.NewStore(db))
-	if _, err := authSvc.CreateUser(context.Background(), "admin", "password", webauth.RoleAdmin); err != nil {
+	if _, err := authSvc.CreateUser(context.Background(), "admin", "strong-password", webauth.RoleAdmin); err != nil {
 		t.Fatalf("create admin: %v", err)
 	}
-	user, err := authSvc.CreateUser(context.Background(), "user", "password", webauth.RoleUser)
+	user, err := authSvc.CreateUser(context.Background(), "user", "strong-password", webauth.RoleUser)
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	sessionToken, csrfToken, _, err := authSvc.Login(context.Background(), "user", "password")
+	sessionToken, csrfToken, _, err := authSvc.Login(context.Background(), "user", "strong-password")
 	if err != nil {
 		t.Fatalf("login user: %v", err)
 	}

@@ -151,9 +151,16 @@ func TestAPIKeyHandlerUserCreateForcesOwnerNonAdminAndDefaults(t *testing.T) {
 	if response.OwnerUserID != "user-1" || response.IsAdmin || response.RateLimitRPM != 0 {
 		t.Fatalf("expected forced user owner/non-admin/default rate limit, got %#v", response.APIKey)
 	}
-	wantEndpoints := []string{"messages", "responses", "gemini", "chat"}
+	wantEndpoints := []string{middleware.EndpointPermissionMessagesChannelCurrent}
 	if !sameStrings(response.AllowedEndpoints, wantEndpoints) {
 		t.Fatalf("expected default endpoints %v, got %v", wantEndpoints, response.AllowedEndpoints)
+	}
+	validated := manager.Validate(response.Key)
+	if validated == nil {
+		t.Fatal("expected created API key to validate")
+	}
+	if validated.CheckEndpointPermission("messages") || validated.CheckEndpointPermission("responses") || validated.CheckEndpointPermission("gemini") || validated.CheckEndpointPermission("chat") {
+		t.Fatalf("expected user-created key to deny proxy endpoints by default, got %v", validated.AllowedEndpoints)
 	}
 }
 

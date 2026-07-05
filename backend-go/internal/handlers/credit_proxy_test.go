@@ -151,11 +151,11 @@ func newCreditProxyIntegrationFixture(t *testing.T) *creditProxyIntegrationFixtu
 	}
 
 	authService := webauth.NewService(webauth.NewStore(db))
-	admin, err := authService.CreateUser(context.Background(), "credit-admin", "password", webauth.RoleAdmin)
+	admin, err := authService.CreateUser(context.Background(), "credit-admin", "strong-password", webauth.RoleAdmin)
 	if err != nil {
 		t.Fatalf("create admin user: %v", err)
 	}
-	user, err := authService.CreateUser(context.Background(), "credit-user", "password", webauth.RoleUser)
+	user, err := authService.CreateUser(context.Background(), "credit-user", "strong-password", webauth.RoleUser)
 	if err != nil {
 		t.Fatalf("create normal user: %v", err)
 	}

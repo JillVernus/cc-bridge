@@ -46,6 +46,9 @@ func main() {
 	handlers.SetVersionInfo(Version, BuildTime, GitCommit)
 
 	envCfg := config.NewEnvConfig()
+	if err := envCfg.ValidateProductionSafety(); err != nil {
+		log.Fatalf("🚨 Security error: %v", err)
+	}
 
 	log.Printf(
 		"🧭 Runtime storage profile: ENV=%s, STORAGE_BACKEND=%s, DATABASE_TYPE=%s",
