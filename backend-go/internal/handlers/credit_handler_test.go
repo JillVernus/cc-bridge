@@ -133,6 +133,19 @@ func TestCreditHandlerUserListsOnlyOwnTransactions(t *testing.T) {
 	if transactions[0].UserID != fixture.userID {
 		t.Fatalf("listed transaction for user %s, want %s", transactions[0].UserID, fixture.userID)
 	}
+
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/credits/transactions?userId="+other.ID, nil, userCookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list own transactions with userId override status = %d, body=%s", w.Code, w.Body.String())
+	}
+
+	transactions = decodeCreditTransactionsResponse(t, w.Body.Bytes())
+	if len(transactions) != 1 {
+		t.Fatalf("override transactions len = %d, want 1: %+v", len(transactions), transactions)
+	}
+	if transactions[0].UserID != fixture.userID {
+		t.Fatalf("userId override listed transaction for user %s, want %s", transactions[0].UserID, fixture.userID)
+	}
 }
 
 func TestCreditHandlerAdminListsAllTransactions(t *testing.T) {
@@ -156,6 +169,19 @@ func TestCreditHandlerAdminListsAllTransactions(t *testing.T) {
 	}
 	if !hasCreditTransactionForUser(transactions, fixture.userID) || !hasCreditTransactionForUser(transactions, other.ID) {
 		t.Fatalf("admin response missing transactions for expected users: %+v", transactions)
+	}
+
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/credits/transactions?userId="+fixture.userID, nil, adminCookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin filtered list transactions status = %d, body=%s", w.Code, w.Body.String())
+	}
+
+	transactions = decodeCreditTransactionsResponse(t, w.Body.Bytes())
+	if len(transactions) != 1 {
+		t.Fatalf("filtered transactions len = %d, want 1: %+v", len(transactions), transactions)
+	}
+	if transactions[0].UserID != fixture.userID {
+		t.Fatalf("filtered transaction user = %s, want %s", transactions[0].UserID, fixture.userID)
 	}
 }
 

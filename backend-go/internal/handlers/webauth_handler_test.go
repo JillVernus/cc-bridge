@@ -410,6 +410,7 @@ func TestWebAuthMutatingRoutesRequireValidCSRFToken(t *testing.T) {
 		{method: http.MethodPut, path: "/api/users/" + fixture.userID + "/role", body: gin.H{"role": webauth.RoleAdmin}},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/reset-password", body: gin.H{"password": "reset-password"}},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/revoke-sessions"},
+		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/credits", body: gin.H{"amount": 10, "remark": "csrf check"}},
 	}
 
 	for _, route := range routes {
