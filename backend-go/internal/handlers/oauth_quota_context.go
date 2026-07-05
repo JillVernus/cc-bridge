@@ -23,3 +23,37 @@ func resolveOAuthQuotaUpdateContext(upstream *config.UpstreamConfig, logChannelI
 
 	return channelIndex, strings.TrimSpace(upstream.ID), channelName
 }
+
+func codexOAuthQuotaRefreshContextFromUpstream(
+	cfgManager *config.ConfigManager,
+	upstream *config.UpstreamConfig,
+	logChannelIndex int,
+	logChannelName string,
+	accessToken string,
+	accountID string,
+) *codexOAuthQuotaRefreshContext {
+	if upstream == nil || upstream.OAuthTokens == nil {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(upstream.ServiceType), "openai-oauth") {
+		return nil
+	}
+
+	tokens := *upstream.OAuthTokens
+	if strings.TrimSpace(accessToken) != "" {
+		tokens.AccessToken = accessToken
+	}
+	if strings.TrimSpace(accountID) != "" {
+		tokens.AccountID = accountID
+	}
+
+	channelIndex, stableID, channelName := resolveOAuthQuotaUpdateContext(upstream, logChannelIndex, logChannelName)
+	return &codexOAuthQuotaRefreshContext{
+		cfgManager:   cfgManager,
+		tokens:       tokens,
+		upstreamName: strings.TrimSpace(upstream.Name),
+		channelID:    channelIndex,
+		stableID:     stableID,
+		channelName:  channelName,
+	}
+}

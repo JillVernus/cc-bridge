@@ -1551,6 +1551,7 @@ func tryMessagesChannelWithOAuth(
 	// Keep quota/status bookkeeping behavior consistent with existing responses OAuth path.
 	quotaChannelIndex, quotaStableID, quotaChannelName := resolveOAuthQuotaUpdateContext(upstream, logChannelIndex, logChannelName)
 	quota.GetManager().UpdateFromHeadersForChannel(quotaChannelIndex, quotaStableID, quotaChannelName, resp.Header)
+	quotaRefreshCtx := codexOAuthQuotaRefreshContextFromUpstream(cfgManager, upstream, logChannelIndex, logChannelName, accessToken, accountID)
 
 	provider := &providers.ResponsesUpstreamProvider{}
 	isFastMode := isFastModeForMessagesBridge(claudeReq.Speed, upstream.ServiceType)
@@ -1558,6 +1559,9 @@ func tryMessagesChannelWithOAuth(
 		handleStreamResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode)
 	} else {
 		handleNormalResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode)
+	}
+	if quotaRefreshCtx != nil {
+		go refreshCodexOAuthQuotaAfterCompletion(quotaRefreshCtx)
 	}
 
 	return true, nil

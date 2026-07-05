@@ -1532,12 +1532,16 @@ func tryResponsesChannelWithOAuth(
 
 	quotaChannelIndex, quotaStableID, quotaChannelName := resolveOAuthQuotaUpdateContext(upstream, logChannelIndex, logChannelName)
 	quota.GetManager().UpdateFromHeadersForChannel(quotaChannelIndex, quotaStableID, quotaChannelName, resp.Header)
+	quotaRefreshCtx := codexOAuthQuotaRefreshContextFromUpstream(cfgManager, upstream, logChannelIndex, logChannelName, accessToken, accountID)
 
 	provider := &providers.ResponsesProvider{SessionManager: sessionManager}
 	ctOpener := maybeContinueThinkingOpener(upstream, &ctRequestContext{
 		c: c, cfgManager: cfgManager, upstream: upstream, envCfg: envCfg, responsesReq: responsesReq,
 	})
 	handleResponsesSuccess(c, resp, provider, upstream, envCfg, cfgManager, sessionManager, startTime, &responsesReq, effectiveBodyBytes, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, ctOpener)
+	if quotaRefreshCtx != nil {
+		go refreshCodexOAuthQuotaAfterCompletion(quotaRefreshCtx)
+	}
 	return true, nil
 }
 

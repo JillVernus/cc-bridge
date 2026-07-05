@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/quota"
+	"github.com/JillVernus/cc-bridge/internal/session"
 	"github.com/JillVernus/cc-bridge/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -107,6 +111,325 @@ func TestBuildCodexOAuthRequest_ForcesStoreFalse(t *testing.T) {
 				t.Fatalf("expected metadata to be preserved, got %#v", payload["metadata"])
 			}
 		})
+	}
+}
+
+func TestRefreshCodexOAuthQuotaAfterCompletionFetchesAndStoresUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	usageRequests := make(chan http.Header, 1)
+	usageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		usageRequests <- r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{
+			"plan_type": "pro",
+			"rate_limit": {
+				"primary_window": {
+					"used_percent": 7,
+					"limit_window_seconds": 18000,
+					"reset_at": 1893456000
+				},
+				"secondary_window": {
+					"used_percent": 13,
+					"limit_window_seconds": 604800,
+					"reset_at": 1894060800
+				}
+			}
+		}`)
+	}))
+	defer usageServer.Close()
+
+	oldUsageEndpoints := codexOAuthUsageEndpoints
+	oldResetStatusEndpoints := codexOAuthResetCreditStatusEndpoints
+	oldUsageHTTPClient := codexOAuthUsageHTTPClient
+	codexOAuthUsageEndpoints = []string{usageServer.URL + "/backend-api/codex/usage"}
+	codexOAuthResetCreditStatusEndpoints = nil
+	codexOAuthUsageHTTPClient = usageServer.Client()
+	t.Cleanup(func() {
+		codexOAuthUsageEndpoints = oldUsageEndpoints
+		codexOAuthResetCreditStatusEndpoints = oldResetStatusEndpoints
+		codexOAuthUsageHTTPClient = oldUsageHTTPClient
+	})
+
+	refreshCodexOAuthQuotaAfterCompletion(&codexOAuthQuotaRefreshContext{
+		tokens: config.OAuthTokens{
+			AccessToken: "access-token",
+			AccountID:   "account-id",
+		},
+		channelID:   3,
+		stableID:    "oauth-stable-http",
+		channelName: "oauth-http",
+	})
+
+	select {
+	case headers := <-usageRequests:
+		if got := headers.Get("Authorization"); got != "Bearer access-token" {
+			t.Fatalf("usage Authorization = %q", got)
+		}
+		if got := headers.Get("Chatgpt-Account-Id"); got != "account-id" {
+			t.Fatalf("usage Chatgpt-Account-Id = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for quota refresh")
+	}
+
+	stored := quota.GetManager().GetStatusForChannel(3, "oauth-stable-http", "oauth-http")
+	if stored == nil || stored.CodexQuota == nil {
+		t.Fatalf("expected stored Codex quota, got %+v", stored)
+	}
+	if stored.CodexQuota.PrimaryUsedPercentValue() != 7 || stored.CodexQuota.SecondaryUsedPercentValue() != 13 {
+		t.Fatalf("stored quota = primary:%v secondary:%v, want primary:7 secondary:13",
+			stored.CodexQuota.PrimaryUsedPercentValue(),
+			stored.CodexQuota.SecondaryUsedPercentValue())
+	}
+}
+
+func TestTryResponsesChannelWithOAuthRefreshesQuotaAfterSuccessfulHTTPResponse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{
+			"id":"resp_http_quota",
+			"object":"response",
+			"model":"gpt-5",
+			"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],
+			"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}
+		}`)
+	}))
+	defer upstreamServer.Close()
+
+	oldResponsesEndpoint := codexOAuthResponsesEndpoint
+	codexOAuthResponsesEndpoint = upstreamServer.URL
+	t.Cleanup(func() { codexOAuthResponsesEndpoint = oldResponsesEndpoint })
+
+	usageRequests := make(chan http.Header, 1)
+	usageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		usageRequests <- r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{
+			"plan_type": "pro",
+			"rate_limit": {
+				"primary_window": {
+					"used_percent": 9,
+					"limit_window_seconds": 18000,
+					"reset_at": 1893456000
+				},
+				"secondary_window": {
+					"used_percent": 17,
+					"limit_window_seconds": 604800,
+					"reset_at": 1894060800
+				}
+			}
+		}`)
+	}))
+	defer usageServer.Close()
+
+	oldUsageEndpoints := codexOAuthUsageEndpoints
+	oldResetStatusEndpoints := codexOAuthResetCreditStatusEndpoints
+	oldUsageHTTPClient := codexOAuthUsageHTTPClient
+	codexOAuthUsageEndpoints = []string{usageServer.URL + "/backend-api/codex/usage"}
+	codexOAuthResetCreditStatusEndpoints = nil
+	codexOAuthUsageHTTPClient = usageServer.Client()
+	t.Cleanup(func() {
+		codexOAuthUsageEndpoints = oldUsageEndpoints
+		codexOAuthResetCreditStatusEndpoints = oldResetStatusEndpoints
+		codexOAuthUsageHTTPClient = oldUsageHTTPClient
+	})
+
+	cfgManager := newResponsesWebSocketTestConfigManager(t)
+	upstream := &config.UpstreamConfig{
+		ID:          "oauth-http-quota-stable",
+		Index:       4,
+		Name:        "oauth-http-quota",
+		ServiceType: "openai-oauth",
+		OAuthTokens: &config.OAuthTokens{
+			AccessToken: "access-token",
+			AccountID:   "account-id",
+		},
+	}
+	store := false
+	body := []byte(`{"model":"gpt-5","input":[{"role":"user","content":"hi"}],"stream":false,"store":false}`)
+	responsesReq := types.ResponsesRequest{
+		Model: "gpt-5",
+		Store: &store,
+	}
+	recorder := newCloseNotifyRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+
+	success, failoverErr := tryResponsesChannelWithOAuth(
+		c,
+		&config.EnvConfig{RequestTimeout: 30000, MaxRequestBodyMB: 20},
+		cfgManager,
+		session.NewSessionManager(time.Hour, 100, 100000),
+		upstream,
+		body,
+		responsesReq,
+		time.Now(),
+		nil,
+		"",
+		nil,
+		4,
+		"oauth-http-quota",
+		false,
+	)
+	if !success || failoverErr != nil {
+		t.Fatalf("tryResponsesChannelWithOAuth success=%v failoverErr=%+v response=%s", success, failoverErr, recorder.Body.String())
+	}
+
+	select {
+	case headers := <-usageRequests:
+		if got := headers.Get("Authorization"); got != "Bearer access-token" {
+			t.Fatalf("usage Authorization = %q", got)
+		}
+		if got := headers.Get("Chatgpt-Account-Id"); got != "account-id" {
+			t.Fatalf("usage Chatgpt-Account-Id = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for post-request quota refresh")
+	}
+
+	var stored *quota.QuotaStatus
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		stored = quota.GetManager().GetStatusForChannel(4, "oauth-http-quota-stable", "oauth-http-quota")
+		if stored != nil && stored.CodexQuota != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if stored == nil || stored.CodexQuota == nil {
+		t.Fatalf("expected stored Codex quota, got %+v", stored)
+	}
+	if stored.CodexQuota.PrimaryUsedPercentValue() != 9 || stored.CodexQuota.SecondaryUsedPercentValue() != 17 {
+		t.Fatalf("stored quota = primary:%v secondary:%v, want primary:9 secondary:17",
+			stored.CodexQuota.PrimaryUsedPercentValue(),
+			stored.CodexQuota.SecondaryUsedPercentValue())
+	}
+}
+
+func TestTryMessagesChannelWithOAuthRefreshesQuotaAfterSuccessfulHTTPResponse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{
+			"id":"resp_messages_quota",
+			"object":"response",
+			"model":"gpt-5",
+			"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],
+			"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}
+		}`)
+	}))
+	defer upstreamServer.Close()
+
+	oldResponsesEndpoint := codexOAuthResponsesEndpoint
+	codexOAuthResponsesEndpoint = upstreamServer.URL
+	t.Cleanup(func() { codexOAuthResponsesEndpoint = oldResponsesEndpoint })
+
+	usageRequests := make(chan http.Header, 1)
+	usageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		usageRequests <- r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{
+			"plan_type": "pro",
+			"rate_limit": {
+				"primary_window": {
+					"used_percent": 19,
+					"limit_window_seconds": 18000,
+					"reset_at": 1893456000
+				},
+				"secondary_window": {
+					"used_percent": 23,
+					"limit_window_seconds": 604800,
+					"reset_at": 1894060800
+				}
+			}
+		}`)
+	}))
+	defer usageServer.Close()
+
+	oldUsageEndpoints := codexOAuthUsageEndpoints
+	oldResetStatusEndpoints := codexOAuthResetCreditStatusEndpoints
+	oldUsageHTTPClient := codexOAuthUsageHTTPClient
+	codexOAuthUsageEndpoints = []string{usageServer.URL + "/backend-api/codex/usage"}
+	codexOAuthResetCreditStatusEndpoints = nil
+	codexOAuthUsageHTTPClient = usageServer.Client()
+	t.Cleanup(func() {
+		codexOAuthUsageEndpoints = oldUsageEndpoints
+		codexOAuthResetCreditStatusEndpoints = oldResetStatusEndpoints
+		codexOAuthUsageHTTPClient = oldUsageHTTPClient
+	})
+
+	cfgManager := newResponsesWebSocketTestConfigManager(t)
+	upstream := &config.UpstreamConfig{
+		ID:          "oauth-messages-quota-stable",
+		Index:       5,
+		Name:        "oauth-messages-quota",
+		ServiceType: "openai-oauth",
+		OAuthTokens: &config.OAuthTokens{
+			AccessToken: "access-token",
+			AccountID:   "account-id",
+		},
+	}
+	body := []byte(`{"model":"claude-3-5-sonnet-20241022","max_tokens":128,"messages":[{"role":"user","content":"hi"}],"stream":false}`)
+	claudeReq := types.ClaudeRequest{
+		Model:     "claude-3-5-sonnet-20241022",
+		MaxTokens: 128,
+		Messages:  []types.ClaudeMessage{{Role: "user", Content: "hi"}},
+		Stream:    false,
+	}
+	recorder := newCloseNotifyRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+
+	success, failoverErr := tryMessagesChannelWithOAuth(
+		c,
+		&config.EnvConfig{RequestTimeout: 30000, MaxRequestBodyMB: 20},
+		cfgManager,
+		upstream,
+		body,
+		claudeReq,
+		time.Now(),
+		nil,
+		"",
+		nil,
+		5,
+		"oauth-messages-quota",
+	)
+	if !success || failoverErr != nil {
+		t.Fatalf("tryMessagesChannelWithOAuth success=%v failoverErr=%+v response=%s", success, failoverErr, recorder.Body.String())
+	}
+
+	select {
+	case headers := <-usageRequests:
+		if got := headers.Get("Authorization"); got != "Bearer access-token" {
+			t.Fatalf("usage Authorization = %q", got)
+		}
+		if got := headers.Get("Chatgpt-Account-Id"); got != "account-id" {
+			t.Fatalf("usage Chatgpt-Account-Id = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for post-request quota refresh")
+	}
+
+	var stored *quota.QuotaStatus
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		stored = quota.GetManager().GetStatusForChannel(5, "oauth-messages-quota-stable", "oauth-messages-quota")
+		if stored != nil && stored.CodexQuota != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if stored == nil || stored.CodexQuota == nil {
+		t.Fatalf("expected stored Codex quota, got %+v", stored)
+	}
+	if stored.CodexQuota.PrimaryUsedPercentValue() != 19 || stored.CodexQuota.SecondaryUsedPercentValue() != 23 {
+		t.Fatalf("stored quota = primary:%v secondary:%v, want primary:19 secondary:23",
+			stored.CodexQuota.PrimaryUsedPercentValue(),
+			stored.CodexQuota.SecondaryUsedPercentValue())
 	}
 }
 

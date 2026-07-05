@@ -673,11 +673,11 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 		t.scheduler.RecordSuccessWithStatusDetail(t.channelID, true, http.StatusOK, t.model, t.channelName)
 	}
 	if refreshCtx := t.oauthQuotaRefreshContextLocked(); refreshCtx != nil {
-		go refreshCodexOAuthQuotaAfterWebSocketCompletion(refreshCtx)
+		go refreshCodexOAuthQuotaAfterCompletion(refreshCtx)
 	}
 }
 
-type responsesWebSocketQuotaRefreshContext struct {
+type codexOAuthQuotaRefreshContext struct {
 	cfgManager   *config.ConfigManager
 	tokens       config.OAuthTokens
 	upstreamName string
@@ -686,7 +686,7 @@ type responsesWebSocketQuotaRefreshContext struct {
 	channelName  string
 }
 
-func (t *responsesWebSocketLogTracker) oauthQuotaRefreshContextLocked() *responsesWebSocketQuotaRefreshContext {
+func (t *responsesWebSocketLogTracker) oauthQuotaRefreshContextLocked() *codexOAuthQuotaRefreshContext {
 	if t == nil || t.cfgManager == nil || t.upstream == nil || t.upstream.OAuthTokens == nil {
 		return nil
 	}
@@ -699,7 +699,7 @@ func (t *responsesWebSocketLogTracker) oauthQuotaRefreshContextLocked() *respons
 		channelName = strings.TrimSpace(t.upstream.Name)
 	}
 
-	return &responsesWebSocketQuotaRefreshContext{
+	return &codexOAuthQuotaRefreshContext{
 		cfgManager:   t.cfgManager,
 		tokens:       *t.upstream.OAuthTokens,
 		upstreamName: strings.TrimSpace(t.upstream.Name),
@@ -709,19 +709,19 @@ func (t *responsesWebSocketLogTracker) oauthQuotaRefreshContextLocked() *respons
 	}
 }
 
-func refreshCodexOAuthQuotaAfterWebSocketCompletion(refreshCtx *responsesWebSocketQuotaRefreshContext) {
-	if refreshCtx == nil || refreshCtx.cfgManager == nil {
+func refreshCodexOAuthQuotaAfterCompletion(refreshCtx *codexOAuthQuotaRefreshContext) {
+	if refreshCtx == nil {
 		return
 	}
 
 	accessToken, accountID, updatedTokens, err := codexTokenManager.GetValidToken(&refreshCtx.tokens)
 	if err != nil {
-		log.Printf("⚠️ [OAuth WebSocket] failed to get token for quota refresh: %v", err)
+		log.Printf("⚠️ [OAuth] failed to get token for quota refresh: %v", err)
 		return
 	}
-	if updatedTokens != nil {
+	if updatedTokens != nil && refreshCtx.cfgManager != nil {
 		if saveErr := refreshCtx.cfgManager.UpdateResponsesOAuthTokensByName(refreshCtx.upstreamName, updatedTokens); saveErr != nil {
-			log.Printf("⚠️ [OAuth WebSocket] failed to save refreshed token before quota refresh: %v", saveErr)
+			log.Printf("⚠️ [OAuth] failed to save refreshed token before quota refresh: %v", saveErr)
 		}
 	}
 
@@ -730,11 +730,11 @@ func refreshCodexOAuthQuotaAfterWebSocketCompletion(refreshCtx *responsesWebSock
 
 	codexInfo, err := fetchCodexOAuthUsageQuota(ctx, accessToken, accountID)
 	if err != nil {
-		log.Printf("⚠️ [OAuth WebSocket] failed to refresh Codex quota after completion: %v", err)
+		log.Printf("⚠️ [OAuth] failed to refresh Codex quota after completion: %v", err)
 		return
 	}
 	if err := quota.GetManager().UpdateCodexQuotaForChannel(refreshCtx.channelID, refreshCtx.stableID, refreshCtx.channelName, codexInfo); err != nil {
-		log.Printf("⚠️ [OAuth WebSocket] failed to persist Codex quota after completion: %v", err)
+		log.Printf("⚠️ [OAuth] failed to persist Codex quota after completion: %v", err)
 	}
 }
 
