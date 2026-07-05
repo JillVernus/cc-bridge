@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/JillVernus/cc-bridge/internal/apikey"
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/credit"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
@@ -31,6 +33,11 @@ const (
 	// GET /api/messages/channels/current
 	EndpointPermissionMessagesChannelCurrent = "messages_current_channel"
 )
+
+type CreditChecker interface {
+	CheckUserCanSpend(ctx context.Context, userID, role string) error
+	ResolveUser(ctx context.Context, userID string) (*webauth.User, error)
+}
 
 const (
 	WebSessionCookieName = "cc_bridge_session"
@@ -254,6 +261,51 @@ func isProxyAPIPath(path string) bool {
 
 func ProxyAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 	return ProxyAuthMiddlewareWithAPIKey(envCfg, nil)
+}
+
+func CreditBalanceMiddleware(checker CreditChecker) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if checker == nil {
+			c.Next()
+			return
+		}
+
+		value, exists := c.Get(ContextKeyValidatedKey)
+		if !exists || value == nil {
+			c.Next()
+			return
+		}
+
+		vk, ok := value.(*apikey.ValidatedKey)
+		if !ok || vk == nil || strings.TrimSpace(vk.OwnerUserID) == "" {
+			c.Next()
+			return
+		}
+
+		user, err := checker.ResolveUser(c.Request.Context(), vk.OwnerUserID)
+		if err != nil || user == nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid proxy access key"})
+			c.Abort()
+			return
+		}
+
+		if err := checker.CheckUserCanSpend(c.Request.Context(), user.ID, user.Role); err != nil {
+			if errors.Is(err, credit.ErrInsufficientCredit) {
+				c.JSON(http.StatusPaymentRequired, gin.H{
+					"error": "insufficient credit",
+					"code":  "INSUFFICIENT_CREDIT",
+				})
+				c.Abort()
+				return
+			}
+
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "credit check failed"})
+			c.Abort()
+			return
+		}
+
+		c.Next()
+	}
 }
 
 func ProxyAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, apiKeyManager *apikey.Manager) gin.HandlerFunc {

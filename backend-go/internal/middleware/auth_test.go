@@ -3,14 +3,17 @@ package middleware
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/JillVernus/cc-bridge/internal/apikey"
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/credit"
 	"github.com/JillVernus/cc-bridge/internal/database"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
@@ -247,6 +250,181 @@ func performRequest(router *gin.Engine, method, path string, headers map[string]
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	return w
+}
+
+type fakeCreditChecker struct {
+	user       *webauth.User
+	resolveErr error
+	checkErr   error
+	checkFunc  func(userID, role string) error
+
+	resolveCalls int
+	checkCalls   int
+}
+
+func (f *fakeCreditChecker) ResolveUser(ctx context.Context, userID string) (*webauth.User, error) {
+	f.resolveCalls++
+	if f.resolveErr != nil {
+		return nil, f.resolveErr
+	}
+	if f.user != nil {
+		return f.user, nil
+	}
+	return &webauth.User{ID: userID, Role: webauth.RoleUser}, nil
+}
+
+func (f *fakeCreditChecker) CheckUserCanSpend(ctx context.Context, userID, role string) error {
+	f.checkCalls++
+	if f.checkFunc != nil {
+		return f.checkFunc(userID, role)
+	}
+	return f.checkErr
+}
+
+func TestCreditBalanceMiddlewareRejectsNormalUserAtZero(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(ContextKeyValidatedKey, &apikey.ValidatedKey{ID: 7, OwnerUserID: "user-1"})
+		c.Next()
+	})
+	r.Use(CreditBalanceMiddleware(&fakeCreditChecker{checkErr: credit.ErrInsufficientCredit}))
+	r.GET("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/messages", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusPaymentRequired {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusPaymentRequired)
+	}
+	if !strings.Contains(w.Body.String(), "INSUFFICIENT_CREDIT") {
+		t.Fatalf("body = %s", w.Body.String())
+	}
+}
+
+func TestCreditBalanceMiddlewareAllowsNormalUserWithCredit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	checker := &fakeCreditChecker{}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(ContextKeyValidatedKey, &apikey.ValidatedKey{ID: 7, OwnerUserID: "user-1"})
+		c.Next()
+	})
+	r.Use(CreditBalanceMiddleware(checker))
+	r.GET("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/messages", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+	if checker.resolveCalls != 1 {
+		t.Fatalf("resolve calls = %d, want 1", checker.resolveCalls)
+	}
+	if checker.checkCalls != 1 {
+		t.Fatalf("check calls = %d, want 1", checker.checkCalls)
+	}
+}
+
+func TestCreditBalanceMiddlewareAllowsAdminViaCreditServiceBypass(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	checker := &fakeCreditChecker{
+		user: &webauth.User{ID: "admin-1", Role: webauth.RoleAdmin},
+		checkFunc: func(userID, role string) error {
+			if role == webauth.RoleAdmin {
+				return nil
+			}
+			return credit.ErrInsufficientCredit
+		},
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(ContextKeyValidatedKey, &apikey.ValidatedKey{ID: 8, OwnerUserID: "admin-1"})
+		c.Next()
+	})
+	r.Use(CreditBalanceMiddleware(checker))
+	r.GET("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/messages", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+	if checker.checkCalls != 1 {
+		t.Fatalf("check calls = %d, want 1", checker.checkCalls)
+	}
+}
+
+func TestCreditBalanceMiddlewareAllowsUnownedKey(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	checker := &fakeCreditChecker{checkErr: credit.ErrInsufficientCredit}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(ContextKeyValidatedKey, &apikey.ValidatedKey{ID: 0, OwnerUserID: ""})
+		c.Next()
+	})
+	r.Use(CreditBalanceMiddleware(checker))
+	r.GET("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/messages", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+	if checker.resolveCalls != 0 {
+		t.Fatalf("resolve calls = %d, want 0", checker.resolveCalls)
+	}
+	if checker.checkCalls != 0 {
+		t.Fatalf("check calls = %d, want 0", checker.checkCalls)
+	}
+}
+
+func TestCreditBalanceMiddlewareAllowsNilChecker(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(ContextKeyValidatedKey, &apikey.ValidatedKey{ID: 7, OwnerUserID: "user-1"})
+		c.Next()
+	})
+	r.Use(CreditBalanceMiddleware(nil))
+	r.GET("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/messages", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+}
+
+func TestCreditBalanceMiddlewareResolveUserErrorFailsClosed(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(ContextKeyValidatedKey, &apikey.ValidatedKey{ID: 7, OwnerUserID: "user-1"})
+		c.Next()
+	})
+	r.Use(CreditBalanceMiddleware(&fakeCreditChecker{resolveErr: errors.New("user lookup failed")}))
+	r.GET("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/messages", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+	}
+	if !strings.Contains(w.Body.String(), "Invalid proxy access key") {
+		t.Fatalf("body = %s", w.Body.String())
+	}
 }
 
 func TestWebAuthMiddleware_APIRequiresKey(t *testing.T) {
