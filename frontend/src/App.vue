@@ -13,7 +13,7 @@
       </v-card>
     </v-overlay>
 
-    <LoginDialog :model-value="showLoginDialog" :loading="authLoading" :error="authError" @submit="handleLogin" />
+    <LoginDialog v-if="showLoginDialog" :model-value="true" :loading="authLoading" :error="authError" @submit="handleLogin" />
 
     <v-app-bar elevation="0" :height="$vuetify.display.mobile ? 56 : 72" class="app-header">
       <template v-if="isAdmin" #prepend>

@@ -60,7 +60,15 @@ describe('App navigation tabs', () => {
     expect(source).toContain('<LoginDialog')
     expect(source).toContain('api.getMe()')
     expect(source).toContain('currentUser.value = null')
-    expect(source).toContain(':model-value="showLoginDialog"')
+    expect(source).toContain('v-if="showLoginDialog"')
+    expect(source).toContain(':model-value="true"')
+  })
+
+  test('does not keep portal login credential fields mounted after authentication', async () => {
+    const source = await readAppSource()
+
+    expect(source).toContain('<LoginDialog v-if="showLoginDialog"')
+    expect(source).toContain(':model-value="true"')
   })
 
   test('login submits credentials to /api/auth/login through the auth service', async () => {

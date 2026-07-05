@@ -71,13 +71,21 @@ const submit = () => {
   if (props.loading) return
   if (!username.value.trim() || !password.value) return
   emit('submit', { username: username.value.trim(), password: password.value })
-  clearPassword()
 }
 
 watch(
   () => props.modelValue,
   modelValue => {
     if (!modelValue) {
+      clearPassword()
+    }
+  }
+)
+
+watch(
+  () => props.loading,
+  loading => {
+    if (!loading && props.modelValue) {
       clearPassword()
     }
   }
