@@ -19,12 +19,12 @@ export const adminTabs: NavTab[] = [
   'gemini',
   'chat',
   'apikeys',
-  'credits',
   'report',
+  'credits',
   'forward-proxy-discovery'
 ]
 
-export const userTabs: NavTab[] = ['logs', 'apikeys', 'credits', 'report']
+export const userTabs: NavTab[] = ['logs', 'apikeys', 'report', 'credits']
 
 export const getAvailableTabs = (user: CurrentUser | null): NavTab[] => {
   if (!user) return []

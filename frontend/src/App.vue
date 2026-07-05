@@ -139,15 +139,6 @@
             <span>{{ t('apiKeys.tabTitle') }}</span>
           </v-btn>
           <v-btn
-            v-if="canAccessTab('credits')"
-            value="credits"
-            class="nav-btn"
-            :size="$vuetify.display.mobile ? 'small' : 'default'"
-          >
-            <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-wallet-outline</v-icon>
-            <span>{{ t('credits.title') }}</span>
-          </v-btn>
-          <v-btn
             v-if="canAccessTab('report')"
             value="report"
             class="nav-btn"
@@ -155,6 +146,15 @@
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-chart-box-outline</v-icon>
             <span>{{ t('report.tabTitle') }}</span>
+          </v-btn>
+          <v-btn
+            v-if="canAccessTab('credits')"
+            value="credits"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
+            <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-wallet-outline</v-icon>
+            <span>{{ t('credits.title') }}</span>
           </v-btn>
           <v-btn
             v-if="canAccessTab('forward-proxy-discovery')"

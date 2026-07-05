@@ -36,8 +36,8 @@ describe('App navigation tabs', () => {
       'gemini',
       'chat',
       'apikeys',
-      'credits',
       'report',
+      'credits',
       'forward-proxy-discovery'
     ])
   })
@@ -82,8 +82,8 @@ describe('App navigation tabs', () => {
       'gemini',
       'chat',
       'apikeys',
-      'credits',
       'report',
+      'credits',
       'forward-proxy-discovery'
     ])
     expect(canAccessTab({ id: 'admin-1', username: 'admin', role: 'admin', status: 'active' }, 'messages')).toBe(true)
@@ -95,8 +95,8 @@ describe('App navigation tabs', () => {
       'gemini',
       'chat',
       'apikeys',
-      'credits',
       'report',
+      'credits',
       'forward-proxy-discovery'
     ])
   })
@@ -105,8 +105,8 @@ describe('App navigation tabs', () => {
     expect(getAvailableTabs({ id: 'user-1', username: 'user', role: 'user', status: 'active' })).toEqual([
       'logs',
       'apikeys',
-      'credits',
-      'report'
+      'report',
+      'credits'
     ])
     expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'logs')).toBe(true)
     expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'credits')).toBe(true)
