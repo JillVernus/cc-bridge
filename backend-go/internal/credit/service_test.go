@@ -48,23 +48,61 @@ func TestServiceGrantRequiresAdminActor(t *testing.T) {
 func TestServiceGrantRequiresActiveNormalTarget(t *testing.T) {
 	svc := newCreditServiceForTest(t)
 	ctx := context.Background()
+	seedCreditTestUser(t, svc.store.db, "disabled-1", "disabled-user", webauth.RoleUser)
+	if _, err := svc.store.db.Exec(`UPDATE users SET status = ? WHERE id = ?`, webauth.UserStatusDisabled, "disabled-1"); err != nil {
+		t.Fatalf("disable test user: %v", err)
+	}
 
 	tests := []struct {
-		name   string
-		role   string
-		status string
+		name         string
+		targetUserID string
+		targetRole   string
+		targetStatus string
 	}{
-		{name: "admin target", role: webauth.RoleAdmin, status: webauth.UserStatusActive},
-		{name: "disabled target", role: webauth.RoleUser, status: webauth.UserStatusDisabled},
+		{name: "admin target", targetUserID: "admin-1", targetRole: webauth.RoleAdmin, targetStatus: webauth.UserStatusActive},
+		{name: "disabled target", targetUserID: "disabled-1", targetRole: webauth.RoleUser, targetStatus: webauth.UserStatusDisabled},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, err := svc.GrantCredit(ctx, GrantCreditCommand{
 				ActorUserID:  "admin-1",
-				TargetUserID: "user-1",
-				TargetRole:   tt.role,
-				TargetStatus: tt.status,
+				TargetUserID: tt.targetUserID,
+				TargetRole:   tt.targetRole,
+				TargetStatus: tt.targetStatus,
+				Amount:       10,
+				Remark:       "seed",
+			})
+			if !errors.Is(err, ErrInvalidCreditTarget) {
+				t.Fatalf("error = %v, want ErrInvalidCreditTarget", err)
+			}
+		})
+	}
+}
+
+func TestServiceGrantRejectsForgedTargetMetadata(t *testing.T) {
+	svc := newCreditServiceForTest(t)
+	ctx := context.Background()
+	seedCreditTestUser(t, svc.store.db, "disabled-1", "disabled-user", webauth.RoleUser)
+	if _, err := svc.store.db.Exec(`UPDATE users SET status = ? WHERE id = ?`, webauth.UserStatusDisabled, "disabled-1"); err != nil {
+		t.Fatalf("disable test user: %v", err)
+	}
+
+	tests := []struct {
+		name         string
+		targetUserID string
+	}{
+		{name: "admin target forged as normal", targetUserID: "admin-1"},
+		{name: "disabled target forged as active", targetUserID: "disabled-1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := svc.GrantCredit(ctx, GrantCreditCommand{
+				ActorUserID:  "admin-1",
+				TargetUserID: tt.targetUserID,
+				TargetRole:   webauth.RoleUser,
+				TargetStatus: webauth.UserStatusActive,
 				Amount:       10,
 				Remark:       "seed",
 			})
@@ -198,6 +236,22 @@ func TestServiceGetSummaryReturnsUnlimitedAdminAccount(t *testing.T) {
 	}
 }
 
+func TestServiceGetSummarySetsHasMoreForRecentTransactions(t *testing.T) {
+	svc := newCreditServiceForTest(t)
+	ctx := context.Background()
+	for i := 0; i < 51; i++ {
+		mustGrantCredit(t, svc.store, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 1, Remark: "seed"})
+	}
+
+	summary, err := svc.GetSummary(ctx, "user-1", webauth.RoleUser)
+	if err != nil {
+		t.Fatalf("GetSummary() error = %v", err)
+	}
+	if len(summary.Transactions) != 50 || summary.Total != 51 || !summary.HasMore {
+		t.Fatalf("unexpected summary pagination: len=%d total=%d hasMore=%v", len(summary.Transactions), summary.Total, summary.HasMore)
+	}
+}
+
 func TestServiceResolveUserRequiresResolver(t *testing.T) {
 	svc := NewService(newCreditStoreForTest(t), nil)
 
@@ -266,6 +320,25 @@ func TestServiceDebitRequestLogIgnoresMissingZeroNoAPIKeyAndAdminLogs(t *testing
 	}
 }
 
+func TestServiceDebitRequestLogIgnoresNullPrice(t *testing.T) {
+	svc := newCreditServiceForTest(t)
+	ctx := context.Background()
+	seedCreditServiceAPIKey(t, svc.store, 101, "user-1")
+	seedRequestLogWithNullablePriceForCreditService(t, svc.store, "req-null-price", nil, ptrInt64(101))
+
+	if err := svc.DebitRequestLog(ctx, "req-null-price"); err != nil {
+		t.Fatalf("DebitRequestLog() error = %v", err)
+	}
+
+	rows, total, err := svc.ListTransactions(ctx, TransactionFilter{Type: TransactionTypeDebit})
+	if err != nil {
+		t.Fatalf("ListTransactions() error = %v", err)
+	}
+	if total != 0 || len(rows) != 0 {
+		t.Fatalf("null price request log created debits: total=%d rows=%+v", total, rows)
+	}
+}
+
 func newCreditServiceForTest(t *testing.T) *Service {
 	t.Helper()
 
@@ -315,16 +388,26 @@ func seedCreditServiceAPIKey(t *testing.T, store *Store, id int64, ownerUserID s
 func seedRequestLogWithAPIKeyForCreditService(t *testing.T, store *Store, id string, price float64, apiKeyID *int64) {
 	t.Helper()
 
+	seedRequestLogWithNullablePriceForCreditService(t, store, id, &price, apiKeyID)
+}
+
+func seedRequestLogWithNullablePriceForCreditService(t *testing.T, store *Store, id string, price *float64, apiKeyID *int64) {
+	t.Helper()
+
 	var apiKeyIDValue interface{}
 	if apiKeyID != nil {
 		apiKeyIDValue = *apiKeyID
+	}
+	var priceValue interface{}
+	if price != nil {
+		priceValue = *price
 	}
 
 	_, err := store.db.Exec(`
 		INSERT INTO request_logs (
 			id, status, initial_time, complete_time, provider, provider_name, model, price, stream, endpoint, api_key_id
 		) VALUES (?, 'completed', ?, ?, 'openai', 'Codex', 'gpt-5', ?, 0, '/v1/responses', ?)`,
-		id, time.Now().UTC(), time.Now().UTC(), price, apiKeyIDValue,
+		id, time.Now().UTC(), time.Now().UTC(), priceValue, apiKeyIDValue,
 	)
 	if err != nil {
 		t.Fatalf("seed request log %s: %v", id, err)

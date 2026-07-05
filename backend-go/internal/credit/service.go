@@ -99,9 +99,6 @@ func (s *Service) GrantCredit(ctx context.Context, cmd GrantCreditCommand) (*Tra
 	if remark == "" {
 		return nil, nil, ErrRemarkRequired
 	}
-	if cmd.TargetRole != webauth.RoleUser || cmd.TargetStatus != webauth.UserStatusActive {
-		return nil, nil, ErrInvalidCreditTarget
-	}
 
 	actor, err := s.ResolveUser(ctx, cmd.ActorUserID)
 	if err != nil {
@@ -109,6 +106,14 @@ func (s *Service) GrantCredit(ctx context.Context, cmd GrantCreditCommand) (*Tra
 	}
 	if actor.Role != webauth.RoleAdmin {
 		return nil, nil, ErrAdminRequired
+	}
+
+	target, err := s.ResolveUser(ctx, cmd.TargetUserID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve credit grant target: %w", err)
+	}
+	if target.Role != webauth.RoleUser || target.Status != webauth.UserStatusActive {
+		return nil, nil, ErrInvalidCreditTarget
 	}
 
 	return s.store.Grant(ctx, GrantInput{
@@ -164,7 +169,7 @@ func (s *Service) readRequestLogDebitSource(ctx context.Context, requestLogID st
 	var price float64
 	var apiKeyID sql.NullInt64
 	err := s.store.db.QueryRowContext(ctx, s.store.convert(`
-		SELECT id, price, api_key_id
+		SELECT id, COALESCE(price, 0), api_key_id
 		FROM request_logs
 		WHERE id = ?`),
 		requestLogID,
