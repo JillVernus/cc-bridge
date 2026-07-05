@@ -11,10 +11,11 @@ const (
 )
 
 var (
-	ErrInsufficientCredit = errors.New("insufficient credit")
-	ErrInvalidAmount      = errors.New("credit amount must be positive")
-	ErrRemarkRequired     = errors.New("credit remark is required")
-	ErrDuplicateDebit     = errors.New("credit debit already recorded")
+	ErrInsufficientCredit         = errors.New("insufficient credit")
+	ErrInvalidAmount              = errors.New("credit amount must be positive")
+	ErrRemarkRequired             = errors.New("credit remark is required")
+	ErrDuplicateDebit             = errors.New("credit debit already recorded")
+	ErrSourceRequestLogIDRequired = errors.New("credit debit source request log id is required")
 )
 
 type Account struct {

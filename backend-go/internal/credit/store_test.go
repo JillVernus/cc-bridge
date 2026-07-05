@@ -3,6 +3,7 @@ package credit
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ func TestStoreGrantRequiresPositiveAmountAndRemark(t *testing.T) {
 func TestStoreDebitRequestLogIsIdempotent(t *testing.T) {
 	store := newCreditStoreForTest(t)
 	ctx := context.Background()
-	_, _, _ = store.Grant(ctx, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 10, Remark: "seed"})
+	mustGrantCredit(t, store, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 10, Remark: "seed"})
 
 	first, account, err := store.Debit(ctx, DebitInput{UserID: "user-1", Amount: 1.25, SourceRequestLogID: "req-1"})
 	if err != nil {
@@ -82,6 +83,15 @@ func TestStoreDebitRequestLogIsIdempotent(t *testing.T) {
 	}
 	if account.Balance != 8.75 || account2.Balance != 8.75 {
 		t.Fatalf("balance should be debited once, got %v then %v", account.Balance, account2.Balance)
+	}
+}
+
+func TestStoreDebitRequiresSourceRequestLogID(t *testing.T) {
+	store := newCreditStoreForTest(t)
+	ctx := context.Background()
+
+	if _, _, err := store.Debit(ctx, DebitInput{UserID: "user-1", Amount: 1.25}); err != ErrSourceRequestLogIDRequired {
+		t.Fatalf("Debit() error = %v, want %v", err, ErrSourceRequestLogIDRequired)
 	}
 }
 
@@ -102,9 +112,9 @@ func TestStoreListTransactionsFiltersByUserAndType(t *testing.T) {
 	store := newCreditStoreForTest(t)
 	ctx := context.Background()
 	seedCreditTestUser(t, store.db, "user-2", "other-user", "user")
-	_, _, _ = store.Grant(ctx, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 10, Remark: "seed"})
-	_, _, _ = store.Debit(ctx, DebitInput{UserID: "user-1", Amount: 1.25, SourceRequestLogID: "req-1"})
-	_, _, _ = store.Grant(ctx, GrantInput{UserID: "user-2", ActorUserID: "admin-1", Amount: 20, Remark: "other"})
+	mustGrantCredit(t, store, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 10, Remark: "seed"})
+	mustDebitCredit(t, store, DebitInput{UserID: "user-1", Amount: 1.25, SourceRequestLogID: "req-1"})
+	mustGrantCredit(t, store, GrantInput{UserID: "user-2", ActorUserID: "admin-1", Amount: 20, Remark: "other"})
 
 	rows, total, err := store.ListTransactions(ctx, TransactionFilter{UserID: "user-1", Type: TransactionTypeDebit, Limit: 10})
 	if err != nil {
@@ -123,8 +133,8 @@ func TestStoreListTransactionsIncludesUserAndRequestMetadata(t *testing.T) {
 	store := newCreditStoreForTest(t)
 	ctx := context.Background()
 	seedRequestLogForCreditTest(t, store.db, "req-1", 1.25, "gpt-5", "/v1/responses", "Codex")
-	_, _, _ = store.Grant(ctx, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 10, Remark: "seed"})
-	_, _, _ = store.Debit(ctx, DebitInput{UserID: "user-1", Amount: 1.25, SourceRequestLogID: "req-1"})
+	mustGrantCredit(t, store, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 10, Remark: "seed"})
+	mustDebitCredit(t, store, DebitInput{UserID: "user-1", Amount: 1.25, SourceRequestLogID: "req-1"})
 
 	rows, _, err := store.ListTransactions(ctx, TransactionFilter{UserID: "user-1", Limit: 10})
 	if err != nil {
@@ -143,8 +153,8 @@ func TestStoreListTransactionsIncludesUserAndRequestMetadata(t *testing.T) {
 func TestStoreListTransactionsKeepsDebitWhenRequestLogIsMissing(t *testing.T) {
 	store := newCreditStoreForTest(t)
 	ctx := context.Background()
-	_, _, _ = store.Grant(ctx, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 10, Remark: "seed"})
-	_, _, _ = store.Debit(ctx, DebitInput{UserID: "user-1", Amount: 1.25, SourceRequestLogID: "req-cleaned-up"})
+	mustGrantCredit(t, store, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 10, Remark: "seed"})
+	mustDebitCredit(t, store, DebitInput{UserID: "user-1", Amount: 1.25, SourceRequestLogID: "req-cleaned-up"})
 
 	rows, total, err := store.ListTransactions(ctx, TransactionFilter{UserID: "user-1", Type: TransactionTypeDebit, Limit: 10})
 	if err != nil {
@@ -159,6 +169,32 @@ func TestStoreListTransactionsKeepsDebitWhenRequestLogIsMissing(t *testing.T) {
 	}
 	if rows[0].Model != "" || rows[0].Endpoint != "" || rows[0].ProviderName != "" || !rows[0].RequestTime.IsZero() {
 		t.Fatalf("missing request log should leave joined metadata empty: %+v", rows[0])
+	}
+}
+
+func TestStorePostgresAccountReadUsesRowLock(t *testing.T) {
+	store := &Store{dialect: database.DialectPostgreSQL}
+
+	query := store.accountSelectQuery(true)
+	converted := store.convert(query)
+
+	if !strings.Contains(query, "FOR UPDATE") {
+		t.Fatalf("postgres account read query should lock row: %s", query)
+	}
+	if strings.Contains(store.accountSelectQuery(false), "FOR UPDATE") {
+		t.Fatalf("unlocked account read query should not lock row")
+	}
+	if !strings.Contains(converted, "$1") || strings.Contains(converted, "?") {
+		t.Fatalf("postgres account read query placeholders not converted: %s", converted)
+	}
+}
+
+func TestStoreDebitInsertIgnoresUniqueConflictForIdempotency(t *testing.T) {
+	store := &Store{dialect: database.DialectPostgreSQL}
+	query := store.insertDebitTransactionQuery()
+
+	if !strings.Contains(query, "ON CONFLICT DO NOTHING") {
+		t.Fatalf("debit insert query should ignore source_request_log_id conflicts: %s", query)
 	}
 }
 
@@ -185,6 +221,26 @@ func newCreditStoreForTest(t *testing.T) *Store {
 	seedCreditTestUser(t, db, "user-1", "credit-user", "user")
 
 	return NewStore(db)
+}
+
+func mustGrantCredit(t *testing.T, store *Store, input GrantInput) (*Transaction, *Account) {
+	t.Helper()
+
+	tx, account, err := store.Grant(context.Background(), input)
+	if err != nil {
+		t.Fatalf("Grant(%+v) error = %v", input, err)
+	}
+	return tx, account
+}
+
+func mustDebitCredit(t *testing.T, store *Store, input DebitInput) (*Transaction, *Account) {
+	t.Helper()
+
+	tx, account, err := store.Debit(context.Background(), input)
+	if err != nil {
+		t.Fatalf("Debit(%+v) error = %v", input, err)
+	}
+	return tx, account
 }
 
 func seedCreditTestUser(t *testing.T, db database.DB, id, username, role string) {
