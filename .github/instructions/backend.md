@@ -6,7 +6,7 @@
 
 ## Quick Facts
 
-- **Language**: Go 1.22+
+- **Language**: Go 1.25+
 - **Framework**: Gin Web Framework (lightweight, fast routing)
 - **Package manager**: Go Modules (`go.mod`)
 - **DB**: SQLite (request logs), PostgreSQL (optional)

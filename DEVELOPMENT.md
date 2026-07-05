@@ -4,7 +4,7 @@ This document summarizes the local development flow for CC-Bridge.
 
 ## Requirements
 
-- Go 1.22+
+- Go 1.25+
 - Bun
 - SQLite for local development
 
