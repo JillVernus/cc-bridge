@@ -27,16 +27,17 @@ type ChannelDomainResolver func(endpoint string, channelIndex int, channelUID st
 
 // Manager manages request log storage using SQLite
 type Manager struct {
-	db             *sql.DB
-	mu             sync.RWMutex
-	dbPath         string
-	broadcaster    *Broadcaster
-	dialect        database.Dialect // sqlite or postgresql
-	connStr        string           // PostgreSQL connection string (for LISTEN)
-	listenerCtx    context.Context
-	listenerStop   context.CancelFunc
-	uidResolver    ChannelUIDResolver
-	domainResolver ChannelDomainResolver
+	db                  *sql.DB
+	mu                  sync.RWMutex
+	dbPath              string
+	broadcaster         *Broadcaster
+	dialect             database.Dialect // sqlite or postgresql
+	connStr             string           // PostgreSQL connection string (for LISTEN)
+	listenerCtx         context.Context
+	listenerStop        context.CancelFunc
+	uidResolver         ChannelUIDResolver
+	domainResolver      ChannelDomainResolver
+	creditDebitRecorder func(requestLogID string)
 }
 
 // NewManager creates a new request log manager with SQLite storage
@@ -734,6 +735,25 @@ func (m *Manager) SetChannelDomainResolver(resolver ChannelDomainResolver) {
 	m.domainResolver = resolver
 }
 
+// SetCreditDebitRecorder configures credit debit recording after priced terminal request updates.
+func (m *Manager) SetCreditDebitRecorder(recorder func(requestLogID string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.creditDebitRecorder = recorder
+}
+
+func (m *Manager) maybeRecordCreditDebit(id string, record *RequestLog) {
+	if record == nil || record.Price <= 0 || record.Status == StatusPending || record.Status == StatusFailover || record.Status == StatusRetryWait {
+		return
+	}
+	m.mu.RLock()
+	recorder := m.creditDebitRecorder
+	m.mu.RUnlock()
+	if recorder != nil {
+		recorder(id)
+	}
+}
+
 func normalizeChannelContext(record *RequestLog) {
 	if record == nil {
 		return
@@ -1026,7 +1046,6 @@ func (m *Manager) Add(record *RequestLog) error {
 // Update updates an existing request log record (used to complete a pending request)
 func (m *Manager) Update(id string, record *RequestLog) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 
 	normalizeChannelContext(record)
 	m.resolveChannelUID(record)
@@ -1136,15 +1155,18 @@ func (m *Manager) Update(id string, record *RequestLog) error {
 	}
 
 	if err != nil {
+		m.mu.Unlock()
 		return fmt.Errorf("failed to update request log: %w", err)
 	}
 
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
+		m.mu.Unlock()
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
 
 	if rowsAffected == 0 {
+		m.mu.Unlock()
 		return fmt.Errorf("request log not found: %s", id)
 	}
 
@@ -1161,6 +1183,9 @@ func (m *Manager) Update(id string, record *RequestLog) error {
 
 	// Notify other instances (PostgreSQL only)
 	m.notifyOtherInstances("updated", id)
+
+	m.mu.Unlock()
+	m.maybeRecordCreditDebit(id, record)
 
 	return nil
 }
