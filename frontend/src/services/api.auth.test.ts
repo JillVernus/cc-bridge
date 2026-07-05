@@ -224,4 +224,70 @@ describe('portal auth API service', () => {
     expect(JSON.parse(String(calls[6].init?.body))).toEqual({ password: 'new-secret' })
     expect((calls[7].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-users')
   })
+
+  test('credit API methods call the expected routes with query params and CSRF body', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init })
+      if (String(input).endsWith('/auth/login')) {
+        return jsonResponse({
+          user: { id: 'admin-1', username: 'admin', role: 'admin', status: 'active' },
+          csrfToken: 'csrf-credit'
+        })
+      }
+      if (String(input).includes('/credits/me')) {
+        return jsonResponse({
+          account: { userId: 'admin-1', balance: 12.5, unlimited: false },
+          transactions: []
+        })
+      }
+      if (String(input).includes('/credits/transactions')) {
+        return jsonResponse({
+          account: { userId: 'user-1' },
+          transactions: [],
+          total: 0,
+          hasMore: false
+        })
+      }
+      return jsonResponse({
+        transaction: {
+          id: 'txn-1',
+          userId: 'user-1',
+          type: 'grant',
+          amount: 25,
+          balanceBefore: 0,
+          balanceAfter: 25,
+          createdAt: '2026-07-05T00:00:00Z'
+        }
+      })
+    }) as typeof fetch
+
+    await api.login('admin', 'secret')
+    await api.getCreditSummary()
+    await api.listCreditTransactions({ userId: 'user-1', type: 'grant', limit: 25, offset: 50 })
+    await api.listCreditTransactions()
+    await api.grantUserCredit('user/id', { amount: 25, remark: 'monthly grant' })
+
+    expect(calls.map(call => call.url)).toEqual([
+      '/api/auth/login',
+      '/api/credits/me',
+      '/api/credits/transactions?userId=user-1&type=grant&limit=25&offset=50',
+      '/api/credits/transactions',
+      '/api/users/user%2Fid/credits'
+    ])
+    expect(calls[4].init?.method).toBe('POST')
+    expect(JSON.parse(String(calls[4].init?.body))).toEqual({ amount: 25, remark: 'monthly grant' })
+    expect((calls[4].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-credit')
+  })
+
+  test('credit DTOs and CurrentUser credit fields are exported from the API service source', async () => {
+    const source = await Bun.file(new URL('./api.ts', import.meta.url)).text()
+
+    expect(source).toContain('export interface CreditTransaction')
+    expect(source).toContain("type: 'grant' | 'debit'")
+    expect(source).toContain('export interface CreditSummary')
+    expect(source).toContain('export interface GrantCreditRequest')
+    expect(source).toContain('creditBalance?: number')
+    expect(source).toContain('creditUnlimited?: boolean')
+  })
 })

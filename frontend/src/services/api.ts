@@ -62,6 +62,8 @@ export interface CurrentUser {
   username: string
   role: 'admin' | 'user'
   status: 'active' | 'disabled'
+  creditBalance?: number
+  creditUnlimited?: boolean
 }
 
 export type PortalUser = CurrentUser
@@ -74,6 +76,59 @@ export interface CreatePortalUserRequest {
 
 export interface UserListResponse {
   users: PortalUser[]
+}
+
+export interface CreditTransaction {
+  id: string
+  userId: string
+  username?: string
+  type: 'grant' | 'debit'
+  amount: number
+  balanceBefore: number
+  balanceAfter: number
+  actorUserId?: string
+  actorUsername?: string
+  sourceRequestLogId?: string
+  remark?: string
+  model?: string
+  endpoint?: string
+  providerName?: string
+  requestTime?: string
+  createdAt: string
+}
+
+export interface CreditSummary {
+  account: {
+    userId: string
+    balance?: number
+    unlimited?: boolean
+  }
+  transactions: CreditTransaction[]
+  total?: number
+  hasMore?: boolean
+}
+
+export interface CreditTransactionListResponse {
+  transactions: CreditTransaction[]
+  total?: number
+  hasMore?: boolean
+}
+
+export interface GrantCreditRequest {
+  amount: number
+  remark: string
+}
+
+export interface GrantCreditResponse {
+  account: CreditSummary['account']
+  transaction: CreditTransaction
+}
+
+export interface CreditTransactionFilter {
+  userId?: string
+  type?: 'grant' | 'debit'
+  limit?: number
+  offset?: number
 }
 
 interface AuthResponse {
@@ -639,6 +694,27 @@ class ApiService {
   async revokeUserSessions(id: string): Promise<void> {
     await this.request(`/users/${encodeURIComponent(id)}/revoke-sessions`, {
       method: 'POST'
+    })
+  }
+
+  async getCreditSummary(): Promise<CreditSummary> {
+    return this.request('/credits/me')
+  }
+
+  async listCreditTransactions(filter?: CreditTransactionFilter): Promise<CreditTransactionListResponse> {
+    const params = new URLSearchParams()
+    if (filter?.userId) params.set('userId', filter.userId)
+    if (filter?.type) params.set('type', filter.type)
+    if (filter?.limit !== undefined) params.set('limit', String(filter.limit))
+    if (filter?.offset !== undefined) params.set('offset', String(filter.offset))
+    const query = params.toString() ? `?${params.toString()}` : ''
+    return this.request(`/credits/transactions${query}`)
+  }
+
+  async grantUserCredit(userId: string, req: GrantCreditRequest): Promise<GrantCreditResponse> {
+    return this.request(`/users/${encodeURIComponent(userId)}/credits`, {
+      method: 'POST',
+      body: JSON.stringify(req)
     })
   }
 
