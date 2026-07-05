@@ -97,7 +97,7 @@
         </template>
 
         <template #item.createdAt="{ item }">
-          {{ formatDate(item.requestTime || item.createdAt) }}
+          {{ formatDate(resolveCreditTransactionTimestamp(item)) }}
         </template>
 
         <template #no-data>
@@ -108,23 +108,59 @@
   </div>
 </template>
 
+<script lang="ts">
+export type CreditHistoryTransactionType = 'grant' | 'debit'
+export type TransactionTypeFilter = 'all' | CreditHistoryTransactionType
+
+export interface CreditHistoryFilterState {
+  isAdminUser: boolean
+  selectedType: TransactionTypeFilter
+  selectedUserId: string
+}
+
+export interface CreditHistoryTimestampSource {
+  requestTime?: string
+  createdAt?: string
+}
+
+export const CREDIT_TRANSACTION_LIMIT = 100
+
+export const buildCreditTransactionFilter = ({
+  isAdminUser,
+  selectedType,
+  selectedUserId
+}: CreditHistoryFilterState) => {
+  const filter: { userId?: string; type?: CreditHistoryTransactionType; limit: number } = {
+    limit: CREDIT_TRANSACTION_LIMIT
+  }
+  if (selectedType !== 'all') {
+    filter.type = selectedType
+  }
+  if (isAdminUser && selectedUserId !== 'all') {
+    filter.userId = selectedUserId
+  }
+  return filter
+}
+
+export const usableCreditTimestamp = (value?: string) => {
+  if (!value) return undefined
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1) return undefined
+  return value
+}
+
+export const resolveCreditTransactionTimestamp = ({ requestTime, createdAt }: CreditHistoryTimestampSource) =>
+  usableCreditTimestamp(requestTime) || usableCreditTimestamp(createdAt)
+</script>
+
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  api,
-  type CreditSummary,
-  type CreditTransaction,
-  type CreditTransactionFilter,
-  type CurrentUser,
-  type PortalUser
-} from '../services/api'
+import { api, type CreditSummary, type CreditTransaction, type CurrentUser, type PortalUser } from '../services/api'
 
 const props = defineProps<{ currentUser: CurrentUser | null }>()
 
 const { t } = useI18n()
-
-type TransactionTypeFilter = 'all' | CreditTransaction['type']
 
 const loading = ref(false)
 const error = ref('')
@@ -133,6 +169,7 @@ const transactions = ref<CreditTransaction[]>([])
 const users = ref<PortalUser[]>([])
 const selectedType = ref<TransactionTypeFilter>('all')
 const selectedUserId = ref('all')
+let transactionLoadGeneration = 0
 
 const isAdminUser = computed(() => props.currentUser?.role === 'admin')
 
@@ -163,12 +200,7 @@ const balanceText = computed(() => {
   return formatCredit(balance)
 })
 
-const displayedTransactions = computed(() => {
-  if (isAdminUser.value || selectedType.value === 'all') {
-    return transactions.value
-  }
-  return transactions.value.filter(transaction => transaction.type === selectedType.value)
-})
+const displayedTransactions = computed(() => transactions.value)
 
 const formatCredit = (value: number) => creditFormatter.format(value)
 
@@ -184,17 +216,6 @@ const formatDate = (value?: string) => {
   return date.toLocaleString()
 }
 
-const transactionFilter = (): CreditTransactionFilter => {
-  const filter: CreditTransactionFilter = { limit: 100 }
-  if (selectedType.value !== 'all') {
-    filter.type = selectedType.value
-  }
-  if (isAdminUser.value && selectedUserId.value !== 'all') {
-    filter.userId = selectedUserId.value
-  }
-  return filter
-}
-
 const loadUsers = async () => {
   if (!isAdminUser.value) return
   try {
@@ -204,15 +225,21 @@ const loadUsers = async () => {
   }
 }
 
-const loadTransactions = async () => {
-  if (!isAdminUser.value) {
-    const creditSummary = await api.getCreditSummary()
-    summary.value = creditSummary
-    transactions.value = creditSummary.transactions || []
-    return
-  }
+const loadSummary = async () => {
+  if (isAdminUser.value) return
+  summary.value = await api.getCreditSummary()
+}
 
-  const response = await api.listCreditTransactions(transactionFilter())
+const loadTransactions = async () => {
+  const generation = ++transactionLoadGeneration
+  const response = await api.listCreditTransactions(
+    buildCreditTransactionFilter({
+      isAdminUser: isAdminUser.value,
+      selectedType: selectedType.value,
+      selectedUserId: selectedUserId.value
+    })
+  )
+  if (generation !== transactionLoadGeneration) return
   transactions.value = response.transactions || []
 }
 
@@ -222,6 +249,8 @@ const loadData = async () => {
   try {
     if (isAdminUser.value) {
       await loadUsers()
+    } else {
+      await loadSummary()
     }
     await loadTransactions()
   } catch (err) {
@@ -232,14 +261,18 @@ const loadData = async () => {
 }
 
 const reloadTransactions = async () => {
+  const generation = transactionLoadGeneration + 1
   loading.value = true
   error.value = ''
   try {
     await loadTransactions()
   } catch (err) {
+    if (generation !== transactionLoadGeneration) return
     error.value = err instanceof Error ? err.message : t('credits.loadError')
   } finally {
-    loading.value = false
+    if (generation === transactionLoadGeneration) {
+      loading.value = false
+    }
   }
 }
 
