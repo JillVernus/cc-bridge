@@ -92,6 +92,20 @@ func TestMigrations(t *testing.T) {
 	}
 }
 
+func TestRunMigrationsCreatesUserCreditTables(t *testing.T) {
+	db := newTestSQLiteDB(t)
+	defer db.Close()
+
+	if err := RunMigrations(db); err != nil {
+		t.Fatalf("RunMigrations() error = %v", err)
+	}
+
+	assertTableExists(t, db.Raw(), "user_credit_accounts")
+	assertTableExists(t, db.Raw(), "user_credit_transactions")
+	assertIndexExists(t, db.Raw(), "idx_user_credit_transactions_user_created")
+	assertIndexExists(t, db.Raw(), "idx_user_credit_transactions_source_request")
+}
+
 func TestSettingsTable(t *testing.T) {
 	// Create temp directory for test database
 	tmpDir, err := os.MkdirTemp("", "ccbridge-db-test")
