@@ -22,8 +22,26 @@
         </v-chip>
       </template>
 
+      <template v-slot:item.creditBalance="{ item }">
+        <span v-if="item.creditUnlimited">{{ t('credits.unlimited') }}</span>
+        <span v-else>{{ formatCredit(item.creditBalance ?? 0) }}</span>
+      </template>
+
       <template v-slot:item.actions="{ item }">
         <div class="d-flex gap-1 justify-end">
+          <v-tooltip v-if="canGrantCredit(item)" :text="t('credits.addCredit')" location="top">
+            <template v-slot:activator="{ props }">
+              <v-btn
+                v-bind="props"
+                icon="mdi-cash-plus"
+                size="small"
+                variant="text"
+                color="success"
+                @click="openCreditDialog(item)"
+              />
+            </template>
+          </v-tooltip>
+
           <v-tooltip :text="item.role === 'admin' ? t('users.makeUser') : t('users.makeAdmin')" location="top">
             <template v-slot:activator="{ props }">
               <v-btn
@@ -120,6 +138,37 @@
       </v-card>
     </v-dialog>
 
+    <v-dialog v-model="creditDialogOpen" max-width="460">
+      <v-card class="modal-card">
+        <v-card-title class="d-flex align-center modal-header pa-4">
+          {{ t('credits.addCredit') }}
+          <v-spacer />
+          <v-btn icon variant="text" size="small" @click="creditDialogOpen = false" class="modal-action-btn">
+            <v-icon>mdi-close</v-icon>
+          </v-btn>
+          <v-btn
+            icon
+            variant="flat"
+            size="small"
+            color="primary"
+            :disabled="!creditFormValid"
+            :loading="saving"
+            @click="grantCredit"
+            class="modal-action-btn"
+          >
+            <v-icon>mdi-check</v-icon>
+          </v-btn>
+        </v-card-title>
+        <v-card-text class="modal-content">
+          <v-form v-model="creditFormValid">
+            <v-text-field :model-value="selectedUser?.username" :label="t('auth.username')" readonly />
+            <v-text-field v-model.number="creditForm.amount" type="number" min="0" :label="t('credits.amount')" />
+            <v-textarea v-model="creditForm.remark" :label="t('credits.remark')" :rules="[requiredRule]" />
+          </v-form>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="resetDialogOpen" max-width="460">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4">
@@ -165,7 +214,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, type CurrentUser, type PortalUser } from '../services/api'
+import { api, type CurrentUser, type GrantCreditRequest, type PortalUser } from '../services/api'
 
 const { t } = useI18n()
 const emit = defineEmits<{ (e: 'users-updated'): void }>()
@@ -174,8 +223,10 @@ const users = ref<PortalUser[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const createDialogOpen = ref(false)
+const creditDialogOpen = ref(false)
 const resetDialogOpen = ref(false)
 const createFormValid = ref(false)
+const creditFormValid = ref(false)
 const resetFormValid = ref(false)
 const selectedUser = ref<PortalUser | null>(null)
 const resetPasswordValue = ref('')
@@ -184,12 +235,17 @@ const createForm = ref({
   password: '',
   role: 'user' as CurrentUser['role']
 })
+const creditForm = ref<GrantCreditRequest>({
+  amount: 0,
+  remark: ''
+})
 const snackbar = ref({ show: false, text: '', color: 'success' })
 
 const headers = computed(() => [
   { title: t('auth.username'), key: 'username', sortable: true },
   { title: t('users.role'), key: 'role', sortable: true },
   { title: t('users.status.label'), key: 'status', sortable: true },
+  { title: t('credits.balance'), key: 'creditBalance', sortable: true },
   { title: t('common.actions'), key: 'actions', sortable: false, align: 'end' as const }
 ])
 
@@ -198,7 +254,16 @@ const roleOptions = computed(() => [
   { title: t('auth.roleAdmin'), value: 'admin' }
 ])
 
-const requiredRule = (value: string) => !!value || t('common.required')
+const requiredRule = (value: unknown) => !!value || t('common.required')
+
+const creditFormatter = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2
+})
+
+const formatCredit = (value: number) => creditFormatter.format(value)
+
+const canGrantCredit = (user: PortalUser | null) => !!user && user.role === 'user' && user.status === 'active'
 
 const showSnackbar = (text: string, color: string) => {
   snackbar.value = { show: true, text, color }
@@ -221,6 +286,14 @@ const openCreateDialog = () => {
   createDialogOpen.value = true
 }
 
+const openCreditDialog = (user: PortalUser) => {
+  if (!canGrantCredit(user)) return
+  selectedUser.value = user
+  creditForm.value = { amount: 0, remark: '' }
+  creditFormValid.value = false
+  creditDialogOpen.value = true
+}
+
 const createUser = async () => {
   if (!createFormValid.value) return
   saving.value = true
@@ -231,6 +304,21 @@ const createUser = async () => {
     await loadUsers()
   } catch (error: any) {
     showSnackbar(error.message || t('users.saveError'), 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
+const grantCredit = async () => {
+  if (!selectedUser.value || !canGrantCredit(selectedUser.value) || !creditFormValid.value) return
+  saving.value = true
+  try {
+    await api.grantUserCredit(selectedUser.value.id, creditForm.value)
+    creditDialogOpen.value = false
+    showSnackbar(t('credits.grantSuccess'), 'success')
+    await loadUsers()
+  } catch (error: any) {
+    showSnackbar(error.message || t('credits.grantError'), 'error')
   } finally {
     saving.value = false
   }

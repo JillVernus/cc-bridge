@@ -866,6 +866,18 @@ export default {
     sessionsRevoked: 'Sessions revoked'
   },
 
+  credits: {
+    title: 'Credit History',
+    balance: 'Balance',
+    unlimited: 'Unlimited',
+    addCredit: 'Add Credit',
+    amount: 'Amount',
+    remark: 'Remark',
+    grantSuccess: 'Credit added',
+    loadError: 'Unable to load credit history',
+    grantError: 'Unable to add credit'
+  },
+
   // OAuth Status
   oauth: {
     status: 'OAuth Status',
