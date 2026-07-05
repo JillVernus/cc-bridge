@@ -136,6 +136,53 @@ func TestCleanFinish_PassthroughsOriginalRound1Stream(t *testing.T) {
 		`data: {"type":"response.created","response":{"id":"resp_x","created_at":1000,"status":"in_progress"}}`,
 		``,
 		`event: response.output_item.added`,
+		`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[]}}`,
+		``,
+		`event: response.content_part.added`,
+		`data: {"type":"response.content_part.added","output_index":0,"content_index":0,"item_id":"msg_1","part":{"type":"output_text","text":""}}`,
+		``,
+		`event: response.output_text.delta`,
+		`data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_1","delta":"hello"}`,
+		``,
+		`event: response.output_text.done`,
+		`data: {"type":"response.output_text.done","output_index":0,"content_index":0,"item_id":"msg_1","text":"hello"}`,
+		``,
+		`event: response.content_part.done`,
+		`data: {"type":"response.content_part.done","output_index":0,"content_index":0,"item_id":"msg_1","part":{"type":"output_text","text":"hello"}}`,
+		``,
+		`event: response.output_item.done`,
+		`data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"hello"}]}}`,
+		``,
+		`event: response.completed`,
+		`data: {"type":"response.completed","response":{"id":"resp_x","created_at":1000,"completed_at":1234,"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}],"usage":{"input_tokens":100,"output_tokens":10,"total_tokens":110,"output_tokens_details":{"reasoning_tokens":0}}}}`,
+		``,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+
+	deps := Deps{
+		Round1Body:       io.NopCloser(strings.NewReader(raw)),
+		Round1StatusCode: 200,
+		BaseBody:         map[string]any{"model": "gpt-5"},
+		OrigInput:        []any{"orig"},
+		OpenRound: func(ctx context.Context, payload map[string]any) (*http.Response, error) {
+			t.Fatal("should not open continuation")
+			return nil, nil
+		},
+	}
+
+	out := FoldStream(context.Background(), deps)
+	if string(out) != raw {
+		t.Fatalf("clean single-round fold should preserve raw upstream stream\nwant:\n%s\n\ngot:\n%s", raw, string(out))
+	}
+}
+
+func TestCleanFinish_HidesInternalReasoningFromDownstream(t *testing.T) {
+	raw := strings.Join([]string{
+		`event: response.created`,
+		`data: {"type":"response.created","response":{"id":"resp_x","created_at":1000,"status":"in_progress"}}`,
+		``,
+		`event: response.output_item.added`,
 		`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_1","encrypted_content":"ENC"}}`,
 		``,
 		`event: response.output_item.done`,
@@ -162,8 +209,6 @@ func TestCleanFinish_PassthroughsOriginalRound1Stream(t *testing.T) {
 		`event: response.completed`,
 		`data: {"type":"response.completed","response":{"id":"resp_x","created_at":1000,"completed_at":1234,"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}],"usage":{"input_tokens":100,"output_tokens":10,"total_tokens":110,"output_tokens_details":{"reasoning_tokens":0}}}}`,
 		``,
-		`data: [DONE]`,
-		``,
 	}, "\n")
 
 	deps := Deps{
@@ -178,8 +223,15 @@ func TestCleanFinish_PassthroughsOriginalRound1Stream(t *testing.T) {
 	}
 
 	out := FoldStream(context.Background(), deps)
-	if string(out) != raw {
-		t.Fatalf("clean single-round fold should preserve raw upstream stream\nwant:\n%s\n\ngot:\n%s", raw, string(out))
+	s := string(out)
+	if strings.Contains(s, `"type":"reasoning"`) || strings.Contains(s, "encrypted_content") {
+		t.Fatalf("clean continue-thinking output should hide internal reasoning events, got:\n%s", s)
+	}
+	if strings.Contains(s, `"output_index":1`) {
+		t.Fatalf("assistant message should be re-indexed as output_index 0 after hiding reasoning, got:\n%s", s)
+	}
+	if !strings.Contains(s, `"delta":"hello"`) || !strings.Contains(s, `"type":"response.completed"`) {
+		t.Fatalf("expected assistant text and terminal response, got:\n%s", s)
 	}
 }
 
