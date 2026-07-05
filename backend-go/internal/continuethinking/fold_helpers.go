@@ -153,6 +153,9 @@ func (st *foldState) reconstructTerminal(terminal map[string]any, status string,
 		if ind, ok := tresp["incomplete_details"]; ok {
 			resp["incomplete_details"] = ind
 		}
+		if completedAt, ok := tresp["completed_at"]; ok {
+			resp["completed_at"] = completedAt
+		}
 	}
 
 	withProxyMetadata(resp, st.roundsInfo, stoppedReason, st.billedUsage())

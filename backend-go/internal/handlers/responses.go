@@ -2749,10 +2749,7 @@ func handleResponsesSuccess(
 		c.Status(resp.StatusCode)
 		flusher, _ := c.Writer.(http.Flusher)
 
-		scanner := bufio.NewScanner(resp.Body)
-		const maxCapacity = 1024 * 1024 // 1MB
-		buf := make([]byte, 0, 64*1024)
-		scanner.Buffer(buf, maxCapacity)
+		reader := bufio.NewReaderSize(resp.Body, 64*1024)
 
 		var codexUsage *CodexUsage
 		var responseModel string
@@ -2762,8 +2759,20 @@ func handleResponsesSuccess(
 		var firstStreamPayloadTime *time.Time
 		responsesTerminalState := responsesTerminalSSEState{}
 
-		for scanner.Scan() {
-			line := scanner.Text()
+		for {
+			rawLine, readErr := reader.ReadString('\n')
+			if len(rawLine) == 0 {
+				if readErr != nil && readErr != io.EOF {
+					log.Printf("⚠️ stream response read error: %v", readErr)
+					if streamWriteErr == nil {
+						streamWriteErr = readErr
+					}
+				}
+				break
+			}
+
+			line := strings.TrimSuffix(rawLine, "\n")
+			line = strings.TrimSuffix(line, "\r")
 			isResponsesTerminalLine := responsesTerminalState.Observe(line)
 			if !isResponsesTerminalLine && !isResponsesFinalizationSSELine(line, responsesTerminalState.lastEvent) {
 				markFirstSSEPayloadIfPresent(line, &firstStreamPayloadTime)
@@ -2772,9 +2781,6 @@ func handleResponsesSuccess(
 				markFirstTokenIfDetected(firstTokenDetector.ObserveLine(line), &firstTokenTime)
 			}
 
-			if streamLoggingEnabled || debugLogEnabled {
-				logBuffer.WriteString(line + "\n")
-			}
 			if synthesizer != nil {
 				synthesizer.ProcessLine(line)
 			}
@@ -2804,16 +2810,23 @@ func handleResponsesSuccess(
 						streamWriteErr = err
 						break
 					}
+					if streamLoggingEnabled || debugLogEnabled {
+						logBuffer.WriteString(event)
+					}
 				}
 				if streamWriteErr != nil {
 					break
 				}
 			} else {
-				_, err := c.Writer.Write([]byte(line + "\n"))
+				writtenLine := line + "\n"
+				_, err := c.Writer.Write([]byte(writtenLine))
 				if err != nil {
 					log.Printf("⚠️ stream response transfer error: %v", err)
 					streamWriteErr = err
 					break
+				}
+				if streamLoggingEnabled || debugLogEnabled {
+					logBuffer.WriteString(writtenLine)
 				}
 			}
 
@@ -2835,12 +2848,15 @@ func handleResponsesSuccess(
 				}
 				break
 			}
-		}
 
-		if err := scanner.Err(); err != nil {
-			log.Printf("⚠️ stream response read error: %v", err)
-			if streamWriteErr == nil {
-				streamWriteErr = err
+			if readErr != nil {
+				if readErr != io.EOF {
+					log.Printf("⚠️ stream response read error: %v", readErr)
+					if streamWriteErr == nil {
+						streamWriteErr = readErr
+					}
+				}
+				break
 			}
 		}
 

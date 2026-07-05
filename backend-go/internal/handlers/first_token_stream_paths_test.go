@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -610,6 +611,179 @@ func TestHandleResponsesSuccess_CompletesAfterResponsesTerminalEventWithoutEOF(t
 	}
 }
 
+func TestHandleResponsesSuccess_ForwardsNativeResponsesStreamLineLargerThanScannerLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cfgManager := newTestConfigManager(t)
+	reqLogManager := newTestRequestLogManager(t)
+
+	startTime := time.Now().Add(-150 * time.Millisecond)
+	requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/responses", "responses", "gpt-5", true, 2, "responses-2")
+
+	largeDelta := strings.Repeat("x", 1024*1024+128)
+	sseBody := strings.Join([]string{
+		`event: response.output_text.delta`,
+		`data: {"type":"response.output_text.delta","delta":"` + largeDelta + `"}`,
+		``,
+		`event: response.completed`,
+		`data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"done"}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}`,
+		``,
+	}, "\n")
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"stream":true}`))
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header: http.Header{
+			"Content-Type": []string{"text/event-stream"},
+		},
+		Body: io.NopCloser(strings.NewReader(sseBody)),
+	}
+
+	upstream := &config.UpstreamConfig{
+		Index:       2,
+		Name:        "responses-2",
+		ServiceType: "responses",
+	}
+	envCfg := &config.EnvConfig{LogLevel: "error"}
+
+	handleResponsesSuccess(
+		c,
+		resp,
+		nil,
+		upstream,
+		envCfg,
+		cfgManager,
+		nil,
+		startTime,
+		&types.ResponsesRequest{Model: "gpt-5", Stream: true},
+		[]byte(`{"model":"gpt-5","stream":true}`),
+		reqLogManager,
+		requestLogID,
+		nil,
+		2,
+		"responses-2",
+		false,
+		false,
+		nil,
+	)
+
+	responseBody := rec.Body.String()
+	if !strings.Contains(responseBody, largeDelta) {
+		t.Fatal("expected oversized stream delta to be forwarded")
+	}
+	if !strings.Contains(responseBody, `"type":"response.completed"`) {
+		tailStart := len(responseBody) - 500
+		if tailStart < 0 {
+			tailStart = 0
+		}
+		t.Fatalf("expected response.completed after oversized stream line, body tail=%q", responseBody[tailStart:])
+	}
+
+	got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
+	if got.Status != requestlog.StatusCompleted {
+		t.Fatalf("expected completed status, got %s error=%q", got.Status, got.Error)
+	}
+}
+
+func TestHandleResponsesSuccess_DebugLogCapturesOnlyWrittenNativeResponsesStream(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cfgManager := newTestConfigManagerWithConfig(t, config.Config{
+		DebugLog: config.DebugLogConfig{
+			Enabled:              true,
+			FullRetentionHours:   24,
+			HeaderRetentionHours: 168,
+			MaxBodySize:          1024 * 1024,
+		},
+	})
+	reqLogManager := newTestRequestLogManager(t)
+
+	startTime := time.Now().Add(-150 * time.Millisecond)
+	requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/responses", "responses", "gpt-5", true, 2, "responses-2")
+
+	sseBody := strings.Join([]string{
+		`event: response.output_text.delta`,
+		`data: {"type":"response.output_text.delta","delta":"partial"}`,
+		``,
+		`event: response.completed`,
+		`data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"partial final"}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}`,
+		``,
+	}, "\n")
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Writer = &failAfterWritesResponseWriter{ResponseWriter: c.Writer, failAfter: 4}
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"stream":true}`))
+	StoreDebugRequestData(c, []byte(`{"stream":true}`))
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header: http.Header{
+			"Content-Type": []string{"text/event-stream"},
+		},
+		Body: io.NopCloser(strings.NewReader(sseBody)),
+	}
+
+	upstream := &config.UpstreamConfig{
+		Index:       2,
+		Name:        "responses-2",
+		ServiceType: "responses",
+	}
+	envCfg := &config.EnvConfig{LogLevel: "error"}
+
+	handleResponsesSuccess(
+		c,
+		resp,
+		nil,
+		upstream,
+		envCfg,
+		cfgManager,
+		nil,
+		startTime,
+		&types.ResponsesRequest{Model: "gpt-5", Stream: true},
+		[]byte(`{"model":"gpt-5","stream":true}`),
+		reqLogManager,
+		requestLogID,
+		nil,
+		2,
+		"responses-2",
+		false,
+		false,
+		nil,
+	)
+
+	var debugEntry *requestlog.DebugLogEntry
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		var err error
+		debugEntry, err = reqLogManager.GetDebugLog(requestLogID)
+		if err != nil {
+			t.Fatalf("GetDebugLog failed: %v", err)
+		}
+		if debugEntry != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if debugEntry == nil {
+		t.Fatal("expected debug log")
+	}
+	if strings.Contains(debugEntry.ResponseBody, `"type":"response.completed"`) {
+		t.Fatalf("debug log must not include terminal event that failed downstream write, body=%q", debugEntry.ResponseBody)
+	}
+	if !strings.Contains(debugEntry.ResponseBody, `"delta":"partial"`) {
+		t.Fatalf("debug log should include successfully written delta, body=%q", debugEntry.ResponseBody)
+	}
+
+	got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
+	if got.Status != requestlog.StatusError {
+		t.Fatalf("expected request log error after downstream write failure, got %s", got.Status)
+	}
+}
+
 func TestTryResponsesChannelWithAllKeys_ContinueThinkingFoldsSSE(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -733,6 +907,221 @@ func TestTryResponsesChannelWithAllKeys_ContinueThinkingFoldsSSE(t *testing.T) {
 	}
 	if !strings.Contains(body, "proxy_rounds") {
 		t.Fatalf("expected continue-thinking proxy metadata in downstream body, got %s", body)
+	}
+}
+
+func TestTryResponsesChannelWithAllKeys_ContinueThinkingWritesFoldedSSEInFrames(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		body := strings.Join([]string{
+			`event: response.created`,
+			`data: {"type":"response.created","response":{"id":"resp_1","model":"gpt-5","status":"in_progress"}}`,
+			``,
+			`event: response.output_item.added`,
+			`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[]}}`,
+			``,
+			`event: response.content_part.added`,
+			`data: {"type":"response.content_part.added","output_index":0,"content_index":0,"item_id":"msg_1","part":{"type":"output_text","text":""}}`,
+			``,
+			`event: response.output_text.delta`,
+			`data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_1","delta":"COMPLETE_ANSWER"}`,
+			``,
+			`event: response.output_text.done`,
+			`data: {"type":"response.output_text.done","output_index":0,"content_index":0,"item_id":"msg_1","text":"COMPLETE_ANSWER"}`,
+			``,
+			`event: response.output_item.done`,
+			`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"COMPLETE_ANSWER"}]}}`,
+			``,
+			`event: response.completed`,
+			`data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"COMPLETE_ANSWER"}]}],"usage":{"input_tokens":10,"output_tokens":10,"total_tokens":20,"output_tokens_details":{"reasoning_tokens":0}}}}`,
+			``,
+		}, "\n")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(upstreamServer.Close)
+
+	cfgManager := newTestConfigManager(t)
+	reqLogManager := newTestRequestLogManager(t)
+
+	startTime := time.Now().Add(-150 * time.Millisecond)
+	requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/responses", "responses", "gpt-5", true, 4, "responses-4")
+	requestBody := []byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"high"},"input":[]}`)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	countingWriter := &countingResponseWriter{ResponseWriter: c.Writer}
+	c.Writer = countingWriter
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(requestBody))
+
+	upstream := &config.UpstreamConfig{
+		Index:                   4,
+		Name:                    "responses-4",
+		ServiceType:             "responses",
+		BaseURL:                 upstreamServer.URL,
+		APIKeys:                 []string{"sk-test"},
+		ContinueThinkingEnabled: true,
+	}
+	envCfg := &config.EnvConfig{LogLevel: "error"}
+
+	success, failoverErr, _ := tryResponsesChannelWithAllKeys(
+		c,
+		envCfg,
+		cfgManager,
+		nil,
+		upstream,
+		requestBody,
+		types.ResponsesRequest{Model: "gpt-5", Stream: true},
+		&startTime,
+		reqLogManager,
+		requestLogID,
+		nil,
+		nil,
+		"",
+		"",
+		nil,
+		4,
+		"responses-4",
+		false,
+	)
+
+	if !success || failoverErr != nil {
+		t.Fatalf("expected successful folded response, success=%v failoverErr=%v", success, failoverErr)
+	}
+	if got := countingWriter.writes; got < 3 {
+		t.Fatalf("expected folded SSE to be written in multiple frames, got %d write(s)", got)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "COMPLETE_ANSWER") || !strings.Contains(body, `"type":"response.completed"`) {
+		t.Fatalf("expected complete folded response body, got %s", body)
+	}
+}
+
+func TestTryResponsesChannelWithAllKeys_ContinueThinkingDebugCapturesFoldedDownstreamSSE(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		body := strings.Join([]string{
+			`event: response.created`,
+			`data: {"type":"response.created","response":{"id":"resp_1","model":"gpt-5","status":"in_progress","output":[],"metadata":{}}}`,
+			``,
+			`event: response.output_item.added`,
+			`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[]}}`,
+			``,
+			`event: response.output_text.delta`,
+			`data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_1","delta":"FINAL"}`,
+			``,
+			`event: response.output_item.done`,
+			`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"FINAL"}]}}`,
+			``,
+			`event: response.completed`,
+			`data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"FINAL"}]}],"metadata":{},"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15,"output_tokens_details":{"reasoning_tokens":0}}}}`,
+			``,
+		}, "\n")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(upstreamServer.Close)
+
+	cfgManager := newTestConfigManagerWithConfig(t, config.Config{
+		DebugLog: config.DebugLogConfig{
+			Enabled:              true,
+			FullRetentionHours:   24,
+			HeaderRetentionHours: 168,
+			MaxBodySize:          1024 * 1024,
+		},
+	})
+	reqLogManager := newTestRequestLogManager(t)
+
+	startTime := time.Now().Add(-150 * time.Millisecond)
+	requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/responses", "responses", "gpt-5", true, 4, "responses-4")
+	requestBody := []byte(`{"model":"gpt-5","stream":true,"input":[]}`)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(requestBody))
+	StoreDebugRequestData(c, requestBody)
+
+	upstream := &config.UpstreamConfig{
+		Index:                   4,
+		Name:                    "responses-4",
+		ServiceType:             "responses",
+		BaseURL:                 upstreamServer.URL,
+		APIKeys:                 []string{"sk-test"},
+		ContinueThinkingEnabled: true,
+	}
+	envCfg := &config.EnvConfig{LogLevel: "error"}
+
+	success, failoverErr, _ := tryResponsesChannelWithAllKeys(
+		c,
+		envCfg,
+		cfgManager,
+		nil,
+		upstream,
+		requestBody,
+		types.ResponsesRequest{Model: "gpt-5", Stream: true},
+		&startTime,
+		reqLogManager,
+		requestLogID,
+		nil,
+		nil,
+		"",
+		"",
+		nil,
+		4,
+		"responses-4",
+		false,
+	)
+
+	if !success || failoverErr != nil {
+		t.Fatalf("expected successful folded response, success=%v failoverErr=%v", success, failoverErr)
+	}
+
+	var debugEntry *requestlog.DebugLogEntry
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		var err error
+		debugEntry, err = reqLogManager.GetDebugLog(requestLogID)
+		if err != nil {
+			t.Fatalf("GetDebugLog failed: %v", err)
+		}
+		if debugEntry != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if debugEntry == nil {
+		t.Fatal("expected debug log")
+	}
+	if !strings.Contains(debugEntry.ResponseBody, `"proxy_rounds"`) {
+		t.Fatalf("expected primary debug body to contain folded downstream metadata, body=%s", debugEntry.ResponseBody)
+	}
+	if !strings.Contains(debugEntry.ResponseBody, "FINAL") {
+		t.Fatalf("expected primary debug body to contain folded final text, body=%s", debugEntry.ResponseBody)
+	}
+}
+
+func TestWriteFoldedSSEFramesCapturesSuccessfulBytesAndDetectsShortWrite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Writer = &shortWriteResponseWriter{ResponseWriter: c.Writer, limit: 9}
+
+	out := []byte("event: one\ndata: 1\n\nevent: two\ndata: 2\n\n")
+	var captured bytes.Buffer
+	err := writeFoldedSSEFrames(c, out, nil, &captured)
+
+	if !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("expected short write error, got %v", err)
+	}
+	if got := captured.String(); got != "event: on" {
+		t.Fatalf("captured bytes = %q, want first successfully written bytes", got)
+	}
+	if got := rec.Body.String(); got != captured.String() {
+		t.Fatalf("recorder body = %q, captured = %q", got, captured.String())
 	}
 }
 
@@ -1519,4 +1908,44 @@ func (d *delayedHandlerReadCloser) Read(p []byte) (int, error) {
 
 func (d *delayedHandlerReadCloser) Close() error {
 	return nil
+}
+
+type failAfterWritesResponseWriter struct {
+	gin.ResponseWriter
+	writes    int
+	failAfter int
+}
+
+func (w *failAfterWritesResponseWriter) Write(data []byte) (int, error) {
+	if w.writes >= w.failAfter {
+		return 0, errors.New("forced downstream write failure")
+	}
+	w.writes++
+	return w.ResponseWriter.Write(data)
+}
+
+type countingResponseWriter struct {
+	gin.ResponseWriter
+	writes int
+}
+
+func (w *countingResponseWriter) Write(data []byte) (int, error) {
+	w.writes++
+	return w.ResponseWriter.Write(data)
+}
+
+type shortWriteResponseWriter struct {
+	gin.ResponseWriter
+	limit int
+}
+
+func (w *shortWriteResponseWriter) Write(data []byte) (int, error) {
+	if len(data) > w.limit {
+		_, err := w.ResponseWriter.Write(data[:w.limit])
+		if err != nil {
+			return 0, err
+		}
+		return w.limit, nil
+	}
+	return w.ResponseWriter.Write(data)
 }

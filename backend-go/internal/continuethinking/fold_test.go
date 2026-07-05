@@ -97,6 +97,39 @@ func TestCleanFinish_NoTruncation(t *testing.T) {
 	}
 }
 
+func TestCleanFinish_PreservesTerminalCompletedAt(t *testing.T) {
+	deps := Deps{
+		Round1Body: sseStream(
+			`{"type":"response.created","response":{"id":"resp_x","created_at":1000,"completed_at":null,"status":"in_progress"}}`,
+			`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[]}}`,
+			`{"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_1","delta":"hello"}`,
+			`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"hello"}]}}`,
+			`{"type":"response.completed","response":{"id":"resp_x","created_at":1000,"completed_at":1234,"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}],"usage":{"input_tokens":100,"output_tokens":10,"total_tokens":110,"output_tokens_details":{"reasoning_tokens":0}}}}`,
+		),
+		Round1StatusCode: 200,
+		BaseBody:         map[string]any{"model": "gpt-5"},
+		OrigInput:        []any{"orig"},
+		OpenRound: func(ctx context.Context, payload map[string]any) (*http.Response, error) {
+			t.Fatal("should not open continuation")
+			return nil, nil
+		},
+	}
+
+	out := FoldStream(context.Background(), deps)
+	s := string(out)
+	terminalStart := strings.LastIndex(s, "event: response.completed")
+	if terminalStart < 0 {
+		t.Fatalf("missing response.completed terminal, got: %s", s)
+	}
+	terminal := s[terminalStart:]
+	if !strings.Contains(terminal, `"completed_at":1234`) {
+		t.Fatalf("folded terminal should preserve completed_at from terminal event, got: %s", terminal)
+	}
+	if strings.Contains(terminal, `"completed_at":null`) {
+		t.Fatalf("folded terminal must not keep completed_at=null from response.created, got: %s", terminal)
+	}
+}
+
 // TestSingleFold: round 1 truncated at 516 -> continue; round 2 clean.
 // Round-1 buffered message must be DISCARDED; round-2 message flushed.
 func TestSingleFold(t *testing.T) {

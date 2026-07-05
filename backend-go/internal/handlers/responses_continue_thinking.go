@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -286,7 +287,7 @@ func runContinueThinkingFold(
 				reqLogManager, roundLogID, round, u, upstream, originalReq,
 				channelIndex, channelName, isFastMode, effectiveServiceTier, serviceTierOverridden, startTime, "sse", client,
 			)
-			if debugLogEnabled && roundLogID != "" {
+			if debugLogEnabled && roundLogID != "" && !(round == 1 && roundLogID == requestLogID) {
 				saveContinueThinkingRoundDebug(reqLogManager, cfgManager, c, roundLogID, u.Trace)
 			}
 			if u.Status == requestlog.StatusCompleted {
@@ -302,14 +303,62 @@ func runContinueThinkingFold(
 
 	out := continuethinking.FoldStream(c.Request.Context(), deps)
 
-	if _, err := c.Writer.Write(out); err != nil {
+	var written bytes.Buffer
+	if err := writeFoldedSSEFrames(c, out, flusher, &written); err != nil {
 		if envCfg != nil && envCfg.ShouldLog("warn") {
 			log.Printf("⚠️ continue-thinking: downstream write error: %v", err)
 		}
+		if reqLogManager != nil && requestLogID != "" {
+			status, httpStatus, errMsg := classifyStreamingRequestLogOutcome(resp.StatusCode, c.Request.Context().Err(), err)
+			_ = reqLogManager.Update(requestLogID, &requestlog.RequestLog{
+				Status:     status,
+				HTTPStatus: httpStatus,
+				Error:      errMsg,
+			})
+		}
 	}
-	if flusher != nil {
-		flusher.Flush()
+	if debugLogEnabled && reqLogManager != nil && requestLogID != "" {
+		SaveDebugLog(c, cfgManager, reqLogManager, requestLogID, resp.StatusCode, resp.Header, written.Bytes())
 	}
+}
+
+func writeFoldedSSEFrames(c *gin.Context, out []byte, flusher http.Flusher, capture *bytes.Buffer) error {
+	for len(out) > 0 {
+		frameEnd := bytes.Index(out, []byte("\n\n"))
+		if frameEnd < 0 {
+			if err := writeFoldedSSEChunk(c, out, capture); err != nil {
+				return err
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return nil
+		}
+
+		frame := out[:frameEnd+2]
+		if err := writeFoldedSSEChunk(c, frame, capture); err != nil {
+			return err
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		out = out[frameEnd+2:]
+	}
+	return nil
+}
+
+func writeFoldedSSEChunk(c *gin.Context, chunk []byte, capture *bytes.Buffer) error {
+	n, err := c.Writer.Write(chunk)
+	if n > 0 && capture != nil {
+		capture.Write(chunk[:n])
+	}
+	if err != nil {
+		return err
+	}
+	if n != len(chunk) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 // clientAttribution carries the original request's client identity so every
