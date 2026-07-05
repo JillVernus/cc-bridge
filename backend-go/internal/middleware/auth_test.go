@@ -312,7 +312,12 @@ func TestCreditBalanceMiddlewareAllowsNormalUserWithCredit(t *testing.T) {
 		c.Next()
 	})
 	r.Use(CreditBalanceMiddleware(checker))
-	r.GET("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/v1/messages", func(c *gin.Context) {
+		if got := c.GetString(ContextKeyAPIKeyOwnerRole); got != webauth.RoleUser {
+			t.Fatalf("owner role = %q, want %q", got, webauth.RoleUser)
+		}
+		c.Status(http.StatusOK)
+	})
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/messages", nil)
@@ -346,7 +351,12 @@ func TestCreditBalanceMiddlewareAllowsAdminViaCreditServiceBypass(t *testing.T) 
 		c.Next()
 	})
 	r.Use(CreditBalanceMiddleware(checker))
-	r.GET("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/v1/messages", func(c *gin.Context) {
+		if got := c.GetString(ContextKeyAPIKeyOwnerRole); got != webauth.RoleAdmin {
+			t.Fatalf("owner role = %q, want %q", got, webauth.RoleAdmin)
+		}
+		c.Status(http.StatusOK)
+	})
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/messages", nil)

@@ -21,7 +21,9 @@ const loadCreditHistoryHelpers = async () => {
     `${code}
 exports.buildCreditTransactionFilter = buildCreditTransactionFilter
 exports.buildCreditTransactionListRequest = buildCreditTransactionListRequest
-exports.resolveCreditTransactionTimestamp = resolveCreditTransactionTimestamp`
+exports.resolveCreditTransactionTimestamp = resolveCreditTransactionTimestamp
+exports.formatCreditHistoryTokens = formatCreditHistoryTokens
+exports.hasCreditCostBreakdown = hasCreditCostBreakdown`
   )(helpers)
   return helpers
 }
@@ -42,19 +44,19 @@ describe('CreditHistory component', () => {
   test('builds server-side transaction filters for both regular users and admins', async () => {
     const { buildCreditTransactionFilter } = await loadCreditHistoryHelpers()
 
-    expect(buildCreditTransactionFilter({ isAdminUser: false, selectedType: 'debit', selectedUserId: 'user-2' })).toEqual(
-      {
-        limit: 100,
-        type: 'debit'
-      }
-    )
-    expect(buildCreditTransactionFilter({ isAdminUser: true, selectedType: 'grant', selectedUserId: 'user-2' })).toEqual(
-      {
-        limit: 100,
-        type: 'grant',
-        userId: 'user-2'
-      }
-    )
+    expect(
+      buildCreditTransactionFilter({ isAdminUser: false, selectedType: 'debit', selectedUserId: 'user-2' })
+    ).toEqual({
+      limit: 100,
+      type: 'debit'
+    })
+    expect(
+      buildCreditTransactionFilter({ isAdminUser: true, selectedType: 'grant', selectedUserId: 'user-2' })
+    ).toEqual({
+      limit: 100,
+      type: 'grant',
+      userId: 'user-2'
+    })
     expect(buildCreditTransactionFilter({ isAdminUser: true, selectedType: 'all', selectedUserId: 'all' })).toEqual({
       limit: 100
     })
@@ -119,7 +121,7 @@ describe('CreditHistory component', () => {
     expect(resolveCreditTransactionTimestamp(transaction)).toBe(transaction.createdAt)
   })
 
-  test('renders grants and debits with operational row details', async () => {
+  test('renders credit history with spend columns and no channel details', async () => {
     const source = await readComponentSource()
 
     expect(source).toContain('mdi-cash-plus')
@@ -127,12 +129,38 @@ describe('CreditHistory component', () => {
     expect(source).toContain('mdi-refresh')
     expect(source).toContain("item.type === 'grant'")
     expect(source).toContain("item.type === 'debit'")
+    expect(source).toContain("{ title: 'Type', key: 'type'")
+    expect(source).toContain("{ title: 'Time', key: 'createdAt'")
+    expect(source).toContain("{ title: 'Request ID', key: 'sourceRequestLogId'")
+    expect(source).toContain("{ title: 'Model', key: 'model'")
+    expect(source).toContain("{ title: 'Tokens', key: 'tokens'")
+    expect(source).toContain("{ title: 'Amount', key: 'amount'")
+    expect(source).toContain("{ title: 'Remain Balance', key: 'balanceAfter'")
+    expect(source).not.toContain("{ title: 'Details', key: 'details'")
+    expect(source).toContain('formatCreditHistoryTokens(item)')
+    expect(source).toContain('hasCreditCostBreakdown(item)')
     expect(source).toContain('item.model')
-    expect(source).toContain('item.endpoint')
-    expect(source).toContain('item.providerName')
     expect(source).toContain('item.sourceRequestLogId')
     expect(source).toContain('item.actorUsername')
     expect(source).toContain('item.remark')
+    expect(source).not.toContain('item.endpoint')
+    expect(source).not.toContain('item.providerName')
+  })
+
+  test('formats tokens and cost breakdown data from request logs', async () => {
+    const { formatCreditHistoryTokens, hasCreditCostBreakdown } = await loadCreditHistoryHelpers()
+
+    expect(
+      formatCreditHistoryTokens({
+        inputTokens: 1200,
+        outputTokens: 450,
+        cacheCreationInputTokens: 0,
+        cacheReadInputTokens: 300
+      })
+    ).toBe('1.20K ↑ / 450 ↓ / 300 ⚡')
+    expect(formatCreditHistoryTokens({ inputTokens: 0, outputTokens: 0 })).toBe('-')
+    expect(hasCreditCostBreakdown({ inputCost: 0.01, outputCost: 0 })).toBe(true)
+    expect(hasCreditCostBreakdown({ inputCost: 0, outputCost: 0, cacheCreationCost: 0, cacheReadCost: 0 })).toBe(false)
   })
 
   test('uses compact Vuetify filters and a dense transaction table', async () => {

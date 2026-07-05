@@ -91,8 +91,15 @@ export interface CreditTransaction {
   sourceRequestLogId?: string
   remark?: string
   model?: string
-  endpoint?: string
-  providerName?: string
+  inputTokens: number
+  outputTokens: number
+  cacheCreationInputTokens: number
+  cacheReadInputTokens: number
+  inputCost: number
+  outputCost: number
+  cacheCreationCost: number
+  cacheReadCost: number
+  pricedByTargetModel?: boolean
   requestTime?: string
   createdAt: string
 }

@@ -989,7 +989,7 @@ func tryGeminiChannel(
 						_ = reqLogManager.Update(currentRequestLogID, record)
 					}
 					SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
-					c.Data(resp.StatusCode, "application/json", respBodyBytes)
+					writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 					return true, &struct {
 						Status       int
 						Body         []byte
@@ -1176,7 +1176,7 @@ func tryGeminiChannel(
 						_ = reqLogManager.Update(currentRequestLogID, record)
 					}
 					SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
-					c.Data(resp.StatusCode, "application/json", respBodyBytes)
+					writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 					return true, &struct {
 						Status       int
 						Body         []byte
@@ -1207,7 +1207,7 @@ func tryGeminiChannel(
 					_ = reqLogManager.Update(currentRequestLogID, record)
 				}
 				SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
-				c.Data(resp.StatusCode, "application/json", respBodyBytes)
+				writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 				return true, &struct {
 					Status       int
 					Body         []byte

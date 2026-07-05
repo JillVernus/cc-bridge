@@ -27,22 +27,31 @@ type Account struct {
 }
 
 type Transaction struct {
-	ID                 string    `json:"id"`
-	UserID             string    `json:"userId"`
-	Username           string    `json:"username,omitempty"`
-	Type               string    `json:"type"`
-	Amount             float64   `json:"amount"`
-	BalanceBefore      float64   `json:"balanceBefore"`
-	BalanceAfter       float64   `json:"balanceAfter"`
-	ActorUserID        string    `json:"actorUserId,omitempty"`
-	ActorUsername      string    `json:"actorUsername,omitempty"`
-	SourceRequestLogID string    `json:"sourceRequestLogId,omitempty"`
-	Remark             string    `json:"remark,omitempty"`
-	Model              string    `json:"model,omitempty"`
-	Endpoint           string    `json:"endpoint,omitempty"`
-	ProviderName       string    `json:"providerName,omitempty"`
-	RequestTime        time.Time `json:"requestTime,omitempty"`
-	CreatedAt          time.Time `json:"createdAt"`
+	ID                       string    `json:"id"`
+	UserID                   string    `json:"userId"`
+	Username                 string    `json:"username,omitempty"`
+	Type                     string    `json:"type"`
+	Amount                   float64   `json:"amount"`
+	BalanceBefore            float64   `json:"balanceBefore"`
+	BalanceAfter             float64   `json:"balanceAfter"`
+	ActorUserID              string    `json:"actorUserId,omitempty"`
+	ActorUsername            string    `json:"actorUsername,omitempty"`
+	SourceRequestLogID       string    `json:"sourceRequestLogId,omitempty"`
+	Remark                   string    `json:"remark,omitempty"`
+	Model                    string    `json:"model,omitempty"`
+	Endpoint                 string    `json:"-"`
+	ProviderName             string    `json:"-"`
+	InputTokens              int       `json:"inputTokens"`
+	OutputTokens             int       `json:"outputTokens"`
+	CacheCreationInputTokens int       `json:"cacheCreationInputTokens"`
+	CacheReadInputTokens     int       `json:"cacheReadInputTokens"`
+	InputCost                float64   `json:"inputCost"`
+	OutputCost               float64   `json:"outputCost"`
+	CacheCreationCost        float64   `json:"cacheCreationCost"`
+	CacheReadCost            float64   `json:"cacheReadCost"`
+	PricedByTargetModel      bool      `json:"pricedByTargetModel,omitempty"`
+	RequestTime              time.Time `json:"requestTime,omitempty"`
+	CreatedAt                time.Time `json:"createdAt"`
 }
 
 type GrantInput struct {

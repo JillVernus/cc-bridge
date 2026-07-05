@@ -19,16 +19,18 @@ import (
 
 // Context keys for storing validated API key info
 const (
-	ContextKeyAPIKeyID      = "apiKeyID"
-	ContextKeyAPIKeyName    = "apiKeyName"
-	ContextKeyAPIKeyIsAdmin = "apiKeyIsAdmin"
-	ContextKeyIsBootstrap   = "isBootstrapAdmin"
-	ContextKeyRateLimitRPM  = "rateLimitRPM"
-	ContextKeyValidatedKey  = "validatedKey" // Full ValidatedKey struct for permission checks
-	ContextKeyWebUserID     = "webUserID"
-	ContextKeyWebUsername   = "webUsername"
-	ContextKeyWebUserRole   = "webUserRole"
-	ContextKeyWebUser       = "webUser"
+	ContextKeyAPIKeyID        = "apiKeyID"
+	ContextKeyAPIKeyName      = "apiKeyName"
+	ContextKeyAPIKeyIsAdmin   = "apiKeyIsAdmin"
+	ContextKeyIsBootstrap     = "isBootstrapAdmin"
+	ContextKeyRateLimitRPM    = "rateLimitRPM"
+	ContextKeyValidatedKey    = "validatedKey" // Full ValidatedKey struct for permission checks
+	ContextKeyAPIKeyOwnerID   = "apiKeyOwnerID"
+	ContextKeyAPIKeyOwnerRole = "apiKeyOwnerRole"
+	ContextKeyWebUserID       = "webUserID"
+	ContextKeyWebUsername     = "webUsername"
+	ContextKeyWebUserRole     = "webUserRole"
+	ContextKeyWebUser         = "webUser"
 
 	// Endpoint permission token for non-admin access to:
 	// GET /api/messages/channels/current
@@ -294,6 +296,8 @@ func CreditBalanceMiddleware(checker CreditChecker) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		c.Set(ContextKeyAPIKeyOwnerID, user.ID)
+		c.Set(ContextKeyAPIKeyOwnerRole, user.Role)
 
 		if err := checker.CheckUserCanSpend(c.Request.Context(), user.ID, user.Role); err != nil {
 			if errors.Is(err, credit.ErrInsufficientCredit) {
@@ -339,6 +343,7 @@ func ProxyAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, apiKeyManager *apik
 				c.Set(ContextKeyAPIKeyID, vk.ID)
 				c.Set(ContextKeyAPIKeyName, vk.Name)
 				c.Set(ContextKeyAPIKeyIsAdmin, vk.IsAdmin)
+				c.Set(ContextKeyAPIKeyOwnerID, vk.OwnerUserID)
 				c.Set(ContextKeyIsBootstrap, false)
 				c.Set(ContextKeyRateLimitRPM, vk.RateLimitRPM)
 				c.Set(ContextKeyValidatedKey, vk) // Store full ValidatedKey for permission checks

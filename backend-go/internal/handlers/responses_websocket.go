@@ -122,9 +122,9 @@ func ResponsesWebSocketHandler(
 		upstreamConn, resp, err := dialResponsesWebSocket(c.Request.Context(), upstreamURL, upstreamHeaders, upstream)
 		if err != nil {
 			if resp != nil {
-				_ = clientConn.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf(`{"type":"error","status":%d,"error":{"message":%q}}`, resp.StatusCode, http.StatusText(resp.StatusCode))))
+				_ = clientConn.WriteMessage(websocket.TextMessage, upstreamErrorWebSocketMessage(c, resp.StatusCode, http.StatusText(resp.StatusCode)))
 			} else {
-				_ = clientConn.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf(`{"type":"error","status":502,"error":{"message":%q}}`, err.Error())))
+				_ = clientConn.WriteMessage(websocket.TextMessage, upstreamErrorWebSocketMessage(c, http.StatusBadGateway, err.Error()))
 			}
 			if channelScheduler != nil && selection != nil {
 				channelScheduler.RecordFailure(selection.ChannelIndex, true)

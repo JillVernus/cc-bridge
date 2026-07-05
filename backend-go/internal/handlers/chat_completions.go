@@ -880,10 +880,16 @@ func respondChatExecutionErrorWithFallback(
 		}
 	}
 
+	if shouldSanitizeUpstreamError(c) {
+		SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, statusCode, body)
+		writeUpstreamErrorResponse(c, statusCode, body)
+		return
+	}
+
 	var errObj map[string]interface{}
 	if json.Unmarshal(body, &errObj) == nil {
 		SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, statusCode, body)
-		c.Data(statusCode, "application/json; charset=utf-8", body)
+		writeUpstreamErrorResponse(c, statusCode, body)
 		return
 	}
 

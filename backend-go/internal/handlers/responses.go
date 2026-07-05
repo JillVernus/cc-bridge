@@ -1086,7 +1086,7 @@ func tryResponsesChannelWithAllKeys(
 						_ = reqLogManager.Update(currentRequestLogID, record)
 					}
 					SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
-					c.Data(resp.StatusCode, "application/json", respBodyBytes)
+					writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 					return true, &struct {
 						Status       int
 						Body         []byte
@@ -1276,7 +1276,7 @@ func tryResponsesChannelWithAllKeys(
 						_ = reqLogManager.Update(currentRequestLogID, record)
 					}
 					SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
-					c.Data(resp.StatusCode, "application/json", respBodyBytes)
+					writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 					return true, &struct {
 						Status       int
 						Body         []byte
@@ -1308,7 +1308,7 @@ func tryResponsesChannelWithAllKeys(
 					_ = reqLogManager.Update(currentRequestLogID, record)
 				}
 				SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
-				c.Data(resp.StatusCode, "application/json", respBodyBytes)
+				writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 				return true, &struct {
 					Status       int
 					Body         []byte
@@ -2262,7 +2262,7 @@ func handleSingleChannelResponses(
 					}
 					SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
 					recordSingleFailure(resp.StatusCode)
-					c.Data(resp.StatusCode, "application/json", respBodyBytes)
+					writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 					return
 
 				default:
@@ -2290,7 +2290,7 @@ func handleSingleChannelResponses(
 					}
 					SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
 					recordSingleFailure(resp.StatusCode)
-					c.Data(resp.StatusCode, "application/json", respBodyBytes)
+					writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 					return
 				}
 			}
@@ -2462,7 +2462,7 @@ func handleSingleChannelResponses(
 					}
 					SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
 					recordSingleFailure(resp.StatusCode)
-					c.Data(resp.StatusCode, "application/json", respBodyBytes)
+					writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 					return
 
 				default:
@@ -2504,7 +2504,7 @@ func handleSingleChannelResponses(
 					}
 					SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
 					recordSingleFailure(resp.StatusCode)
-					c.Data(resp.StatusCode, "application/json", respBodyBytes)
+					writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 					return
 				}
 			} else {
@@ -2537,7 +2537,7 @@ func handleSingleChannelResponses(
 				}
 				SaveDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, resp.StatusCode, resp.Header, respBodyBytes)
 				recordSingleFailure(resp.StatusCode)
-				c.Data(resp.StatusCode, "application/json", respBodyBytes)
+				writeUpstreamErrorResponse(c, resp.StatusCode, respBodyBytes)
 				return
 			}
 		}

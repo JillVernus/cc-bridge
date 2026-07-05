@@ -141,8 +141,16 @@ func TestStoreListTransactionsIncludesUserAndRequestMetadata(t *testing.T) {
 		t.Fatalf("ListTransactions() error = %v", err)
 	}
 	debit := findTransactionByType(t, rows, TransactionTypeDebit)
-	if debit.Username != "credit-user" || debit.Model != "gpt-5" || debit.Endpoint != "/v1/responses" || debit.ProviderName != "Codex" || debit.RequestTime.IsZero() {
+	if debit.Username != "credit-user" || debit.Model != "gpt-5" || debit.RequestTime.IsZero() {
 		t.Fatalf("debit metadata not populated: %+v", debit)
+	}
+	if debit.InputTokens != 1200 || debit.OutputTokens != 450 || debit.CacheCreationInputTokens != 0 || debit.CacheReadInputTokens != 300 {
+		t.Fatalf("debit token metadata = in:%d out:%d create:%d read:%d, want 1200/450/0/300",
+			debit.InputTokens, debit.OutputTokens, debit.CacheCreationInputTokens, debit.CacheReadInputTokens)
+	}
+	if debit.InputCost != 0.10 || debit.OutputCost != 0.20 || debit.CacheCreationCost != 0 || debit.CacheReadCost != 0.03 {
+		t.Fatalf("debit cost metadata = input:%f output:%f create:%f read:%f, want 0.10/0.20/0/0.03",
+			debit.InputCost, debit.OutputCost, debit.CacheCreationCost, debit.CacheReadCost)
 	}
 	grant := findTransactionByType(t, rows, TransactionTypeGrant)
 	if grant.ActorUsername != "credit-admin" {
@@ -167,8 +175,30 @@ func TestStoreListTransactionsKeepsDebitWhenRequestLogIsMissing(t *testing.T) {
 	if rows[0].SourceRequestLogID != "req-cleaned-up" || rows[0].Amount != 1.25 {
 		t.Fatalf("debit lost stored fields without request log: %+v", rows[0])
 	}
-	if rows[0].Model != "" || rows[0].Endpoint != "" || rows[0].ProviderName != "" || !rows[0].RequestTime.IsZero() {
+	if rows[0].Model != "" || rows[0].InputTokens != 0 || rows[0].OutputTokens != 0 || !rows[0].RequestTime.IsZero() {
 		t.Fatalf("missing request log should leave joined metadata empty: %+v", rows[0])
+	}
+}
+
+func TestStoreListTransactionsWorksWithLegacyRequestLogSchemaWithoutPricedFlag(t *testing.T) {
+	store := newCreditStoreForTest(t)
+	ctx := context.Background()
+	if _, err := store.db.Exec(`ALTER TABLE request_logs DROP COLUMN priced_by_target_model`); err != nil {
+		t.Fatalf("drop priced_by_target_model from legacy schema: %v", err)
+	}
+	seedRequestLogForCreditTest(t, store.db, "req-legacy-priced", 1.25, "gpt-5", "/v1/responses", "Codex")
+	mustGrantCredit(t, store, GrantInput{UserID: "user-1", ActorUserID: "admin-1", Amount: 10, Remark: "seed"})
+	mustDebitCredit(t, store, DebitInput{UserID: "user-1", Amount: 1.25, SourceRequestLogID: "req-legacy-priced"})
+
+	rows, total, err := store.ListTransactions(ctx, TransactionFilter{UserID: "user-1", Type: TransactionTypeDebit, Limit: 10})
+	if err != nil {
+		t.Fatalf("ListTransactions() with legacy request log schema error = %v", err)
+	}
+	if total != 1 || len(rows) != 1 {
+		t.Fatalf("got total=%d len=%d rows=%+v, want one debit", total, len(rows), rows)
+	}
+	if rows[0].Model != "gpt-5" || rows[0].InputTokens != 1200 || rows[0].CacheReadCost != 0.03 {
+		t.Fatalf("legacy schema debit metadata not populated: %+v", rows[0])
 	}
 }
 
@@ -261,8 +291,10 @@ func seedRequestLogForCreditTest(t *testing.T, db database.DB, id string, price 
 
 	_, err := db.Exec(`
 		INSERT INTO request_logs (
-			id, status, initial_time, complete_time, provider, provider_name, model, price, stream, endpoint
-		) VALUES (?, 'completed', ?, ?, 'openai', ?, ?, ?, 0, ?)`,
+			id, status, initial_time, complete_time, provider, provider_name, model, input_tokens, output_tokens,
+			cache_creation_input_tokens, cache_read_input_tokens, price, input_cost, output_cost,
+			cache_creation_cost, cache_read_cost, stream, endpoint
+		) VALUES (?, 'completed', ?, ?, 'openai', ?, ?, 1200, 450, 0, 300, ?, 0.10, 0.20, 0, 0.03, 0, ?)`,
 		id, time.Now().UTC(), time.Now().UTC(), providerName, model, price, endpoint,
 	)
 	if err != nil {

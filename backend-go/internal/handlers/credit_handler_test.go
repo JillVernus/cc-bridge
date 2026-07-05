@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -209,9 +210,17 @@ func TestCreditHandlerListTransactionsIncludesEnrichedMetadata(t *testing.T) {
 		t.Fatalf("grant metadata = target:%q actor:%q, want user/admin", grant.Username, grant.ActorUsername)
 	}
 	debit := findCreditTransactionByType(t, transactions, credit.TransactionTypeDebit)
-	if debit.Username != "user" || debit.Model != "gpt-5" || debit.Endpoint != "/v1/responses" ||
-		debit.ProviderName != "Codex" || debit.RequestTime.IsZero() {
+	if debit.Username != "user" || debit.Model != "gpt-5" || debit.RequestTime.IsZero() {
 		t.Fatalf("debit metadata not populated: %+v", debit)
+	}
+	if debit.InputTokens != 1200 || debit.OutputTokens != 450 || debit.CacheReadInputTokens != 300 {
+		t.Fatalf("debit token metadata not populated: %+v", debit)
+	}
+	if debit.InputCost != 0.10 || debit.OutputCost != 0.20 || debit.CacheReadCost != 0.03 {
+		t.Fatalf("debit cost metadata not populated: %+v", debit)
+	}
+	if bytes.Contains(w.Body.Bytes(), []byte("providerName")) || bytes.Contains(w.Body.Bytes(), []byte("endpoint")) {
+		t.Fatalf("credit transactions response exposed hidden channel details: %s", w.Body.String())
 	}
 }
 
@@ -268,8 +277,10 @@ func seedRequestLogForCreditHandlerTest(t *testing.T, fixture webAuthHandlerFixt
 
 	_, err := fixture.db.Exec(`
 		INSERT INTO request_logs (
-			id, status, initial_time, complete_time, provider, provider_name, model, price, stream, endpoint
-		) VALUES (?, 'completed', ?, ?, 'openai', ?, ?, ?, 0, ?)`,
+			id, status, initial_time, complete_time, provider, provider_name, model, input_tokens, output_tokens,
+			cache_creation_input_tokens, cache_read_input_tokens, price, input_cost, output_cost,
+			cache_creation_cost, cache_read_cost, stream, endpoint
+		) VALUES (?, 'completed', ?, ?, 'openai', ?, ?, 1200, 450, 0, 300, ?, 0.10, 0.20, 0, 0.03, 0, ?)`,
 		id, time.Now().UTC(), time.Now().UTC(), providerName, model, price, endpoint,
 	)
 	if err != nil {

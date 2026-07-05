@@ -60,16 +60,27 @@
         density="compact"
       >
         <template #item.type="{ item }">
-          <v-chip :color="item.type === 'grant' ? 'success' : 'error'" size="small" variant="tonal">
+          <v-tooltip
+            v-if="item.type === 'grant' && (item.actorUsername || item.actorUserId || item.remark)"
+            location="top"
+          >
+            <template #activator="{ props: tooltipProps }">
+              <v-chip v-bind="tooltipProps" color="success" size="small" variant="tonal">
+                <v-icon start size="14">mdi-cash-plus</v-icon>
+                Grant
+              </v-chip>
+            </template>
+            <div class="grant-tooltip">
+              <div v-if="item.actorUsername || item.actorUserId">
+                Admin: {{ item.actorUsername || item.actorUserId }}
+              </div>
+              <div v-if="item.remark">Remark: {{ item.remark }}</div>
+            </div>
+          </v-tooltip>
+          <v-chip v-else :color="item.type === 'grant' ? 'success' : 'error'" size="small" variant="tonal">
             <v-icon start size="14">{{ item.type === 'grant' ? 'mdi-cash-plus' : 'mdi-cash-minus' }}</v-icon>
             {{ item.type === 'grant' ? 'Grant' : 'Debit' }}
           </v-chip>
-        </template>
-
-        <template #item.amount="{ item }">
-          <span :class="item.type === 'grant' ? 'text-success' : 'text-error'">
-            {{ formatSignedAmount(item) }}
-          </span>
         </template>
 
         <template #item.user="{ item }">
@@ -78,26 +89,95 @@
           </v-chip>
         </template>
 
-        <template #item.details="{ item }">
-          <div v-if="item.type === 'debit'" class="transaction-details">
-            <span v-if="item.model">{{ item.model }}</span>
-            <span v-if="item.endpoint">{{ item.endpoint }}</span>
-            <span v-if="item.providerName">{{ item.providerName }}</span>
-            <span v-if="item.sourceRequestLogId" class="request-id">{{ item.sourceRequestLogId }}</span>
-            <span v-if="!item.model && !item.endpoint && !item.providerName && !item.sourceRequestLogId">-</span>
-          </div>
-          <div v-else class="transaction-details">
-            <span>{{ item.actorUsername || item.actorUserId || '-' }}</span>
-            <span v-if="item.remark">{{ item.remark }}</span>
-          </div>
+        <template #item.createdAt="{ item }">
+          {{ formatDate(resolveCreditTransactionTimestamp(item)) }}
+        </template>
+
+        <template #item.sourceRequestLogId="{ item }">
+          <v-tooltip v-if="item.sourceRequestLogId" location="top" max-width="520">
+            <template #activator="{ props: tooltipProps }">
+              <span v-bind="tooltipProps" class="request-id">{{ item.sourceRequestLogId }}</span>
+            </template>
+            <span class="request-id-tooltip">{{ item.sourceRequestLogId }}</span>
+          </v-tooltip>
+          <span v-else>-</span>
+        </template>
+
+        <template #item.model="{ item }">
+          <span class="model-cell">{{ item.model || '-' }}</span>
+        </template>
+
+        <template #item.tokens="{ item }">
+          <v-tooltip v-if="formatCreditHistoryTokens(item) !== '-'" location="top" max-width="300">
+            <template #activator="{ props: tooltipProps }">
+              <span v-bind="tooltipProps" class="tokens-cell">{{ formatCreditHistoryTokens(item) }}</span>
+            </template>
+            <div class="tokens-tooltip">
+              <div class="tooltip-row">
+                <span class="tooltip-label">Input:</span>
+                <span>{{ formatNumber(item.inputTokens) }}</span>
+              </div>
+              <div class="tooltip-row">
+                <span class="tooltip-label">Output:</span>
+                <span>{{ formatNumber(item.outputTokens) }}</span>
+              </div>
+              <div v-if="item.cacheCreationInputTokens" class="tooltip-row">
+                <span class="tooltip-label">Cache Create:</span>
+                <span>{{ formatNumber(item.cacheCreationInputTokens) }}</span>
+              </div>
+              <div v-if="item.cacheReadInputTokens" class="tooltip-row">
+                <span class="tooltip-label">Cache Hit:</span>
+                <span>{{ formatNumber(item.cacheReadInputTokens) }}</span>
+              </div>
+            </div>
+          </v-tooltip>
+          <span v-else>-</span>
+        </template>
+
+        <template #item.amount="{ item }">
+          <v-tooltip v-if="item.type === 'debit' && hasCreditCostBreakdown(item)" location="top" max-width="300">
+            <template #activator="{ props: tooltipProps }">
+              <span v-bind="tooltipProps" class="text-error amount-with-tooltip">
+                {{ formatSignedAmount(item) }}
+                <span v-if="item.pricedByTargetModel" class="priced-by-target-badge" title="Priced by target model"
+                  >T</span
+                >
+              </span>
+            </template>
+            <div class="cost-breakdown-tooltip">
+              <div class="cost-breakdown-title">Cost Breakdown</div>
+              <div v-if="item.pricedByTargetModel" class="cost-breakdown-row cost-note">
+                <span class="cost-label">Priced by target model</span>
+              </div>
+              <div v-if="item.inputCost" class="cost-breakdown-row">
+                <span class="cost-label">Input:</span>
+                <span class="cost-value">{{ formatDetailedCredit(item.inputCost) }}</span>
+              </div>
+              <div v-if="item.outputCost" class="cost-breakdown-row">
+                <span class="cost-label">Output:</span>
+                <span class="cost-value">{{ formatDetailedCredit(item.outputCost) }}</span>
+              </div>
+              <div v-if="item.cacheCreationCost" class="cost-breakdown-row">
+                <span class="cost-label">Cache Create:</span>
+                <span class="cost-value">{{ formatDetailedCredit(item.cacheCreationCost) }}</span>
+              </div>
+              <div v-if="item.cacheReadCost" class="cost-breakdown-row">
+                <span class="cost-label">Cache Hit:</span>
+                <span class="cost-value">{{ formatDetailedCredit(item.cacheReadCost) }}</span>
+              </div>
+              <div class="cost-breakdown-total">
+                <span class="cost-label">Total:</span>
+                <span class="cost-value">{{ formatDetailedCredit(item.amount) }}</span>
+              </div>
+            </div>
+          </v-tooltip>
+          <span v-else :class="item.type === 'grant' ? 'text-success' : 'text-error'">
+            {{ formatSignedAmount(item) }}
+          </span>
         </template>
 
         <template #item.balanceAfter="{ item }">
           {{ formatCredit(item.balanceAfter) }}
-        </template>
-
-        <template #item.createdAt="{ item }">
-          {{ formatDate(resolveCreditTransactionTimestamp(item)) }}
         </template>
 
         <template #no-data>
@@ -121,6 +201,17 @@ export interface CreditHistoryFilterState {
 export interface CreditHistoryTimestampSource {
   requestTime?: string
   createdAt?: string
+}
+
+export interface CreditHistorySpendFields {
+  inputTokens?: number
+  outputTokens?: number
+  cacheCreationInputTokens?: number
+  cacheReadInputTokens?: number
+  inputCost?: number
+  outputCost?: number
+  cacheCreationCost?: number
+  cacheReadCost?: number
 }
 
 export interface CreditHistoryTransactionListRequest {
@@ -159,6 +250,25 @@ export const usableCreditTimestamp = (value?: string) => {
 
 export const resolveCreditTransactionTimestamp = ({ requestTime, createdAt }: CreditHistoryTimestampSource) =>
   usableCreditTimestamp(requestTime) || usableCreditTimestamp(createdAt)
+
+export const formatCreditHistoryTokenNumber = (tokens?: number) => {
+  const value = tokens ?? 0
+  if (value >= 1000000) return (value / 1000000).toFixed(2) + 'M'
+  if (value >= 1000) return (value / 1000).toFixed(2) + 'K'
+  return String(value)
+}
+
+export const formatCreditHistoryTokens = (item: CreditHistorySpendFields) => {
+  const parts: string[] = []
+  if (item.inputTokens) parts.push(`${formatCreditHistoryTokenNumber(item.inputTokens)} ↑`)
+  if (item.outputTokens) parts.push(`${formatCreditHistoryTokenNumber(item.outputTokens)} ↓`)
+  if (item.cacheCreationInputTokens) parts.push(`${formatCreditHistoryTokenNumber(item.cacheCreationInputTokens)} +`)
+  if (item.cacheReadInputTokens) parts.push(`${formatCreditHistoryTokenNumber(item.cacheReadInputTokens)} ⚡`)
+  return parts.length ? parts.join(' / ') : '-'
+}
+
+export const hasCreditCostBreakdown = (item: CreditHistorySpendFields) =>
+  !!(item.inputCost || item.outputCost || item.cacheCreationCost || item.cacheReadCost)
 </script>
 
 <script setup lang="ts">
@@ -189,10 +299,12 @@ const creditFormatter = new Intl.NumberFormat(undefined, {
 const headers = computed(() => [
   { title: 'Type', key: 'type', sortable: true },
   ...(isAdminUser.value ? [{ title: 'User', key: 'user', sortable: true }] : []),
-  { title: t('credits.amount'), key: 'amount', sortable: true },
-  { title: 'Details', key: 'details', sortable: false },
-  { title: t('credits.balance'), key: 'balanceAfter', sortable: true },
-  { title: 'Time', key: 'createdAt', sortable: true }
+  { title: 'Time', key: 'createdAt', sortable: true },
+  { title: 'Request ID', key: 'sourceRequestLogId', sortable: false },
+  { title: 'Model', key: 'model', sortable: true },
+  { title: 'Tokens', key: 'tokens', sortable: false },
+  { title: 'Amount', key: 'amount', sortable: true },
+  { title: 'Remain Balance', key: 'balanceAfter', sortable: true }
 ])
 
 const userOptions = computed(() => [
@@ -212,9 +324,19 @@ const displayedTransactions = computed(() => transactions.value)
 
 const formatCredit = (value: number) => creditFormatter.format(value)
 
+const formatDetailedCredit = (value: number) => `$${value.toFixed(6)}`
+
 const formatSignedAmount = (transaction: CreditTransaction) => {
   const prefix = transaction.type === 'grant' ? '+' : '-'
-  return `${prefix}${formatCredit(Math.abs(transaction.amount))}`
+  const amount = Math.abs(transaction.amount)
+  return transaction.type === 'debit' ? `${prefix}${formatDetailedCredit(amount)}` : `${prefix}${formatCredit(amount)}`
+}
+
+const formatNumber = (value?: number) => {
+  const n = value ?? 0
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M'
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'K'
+  return String(n)
 }
 
 const formatDate = (value?: string) => {
@@ -297,14 +419,9 @@ onMounted(() => {
   max-width: 260px;
 }
 
-.transaction-details {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: center;
-}
-
-.transaction-details span {
+.request-id,
+.model-cell {
+  display: inline-block;
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -314,5 +431,68 @@ onMounted(() => {
 .request-id {
   font-family: monospace;
   font-size: 0.78rem;
+}
+
+.request-id-tooltip,
+.tokens-cell {
+  font-family: monospace;
+  font-size: 0.78rem;
+}
+
+.amount-with-tooltip {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.grant-tooltip,
+.tokens-tooltip,
+.cost-breakdown-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+}
+
+.tooltip-row,
+.cost-breakdown-row,
+.cost-breakdown-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.tooltip-label,
+.cost-label {
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+
+.cost-breakdown-title,
+.cost-breakdown-total {
+  font-weight: 600;
+}
+
+.cost-breakdown-total {
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.18);
+  padding-top: 4px;
+  margin-top: 2px;
+}
+
+.cost-note {
+  font-style: italic;
+}
+
+.priced-by-target-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+  font-size: 0.62rem;
+  font-weight: 700;
 }
 </style>
