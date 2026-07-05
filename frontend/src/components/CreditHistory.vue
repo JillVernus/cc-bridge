@@ -123,6 +123,10 @@ export interface CreditHistoryTimestampSource {
   createdAt?: string
 }
 
+export interface CreditHistoryTransactionListRequest {
+  filter: ReturnType<typeof buildCreditTransactionFilter>
+}
+
 export const CREDIT_TRANSACTION_LIMIT = 100
 
 export const buildCreditTransactionFilter = ({
@@ -141,6 +145,10 @@ export const buildCreditTransactionFilter = ({
   }
   return filter
 }
+
+export const buildCreditTransactionListRequest = (state: CreditHistoryFilterState) => ({
+  filter: buildCreditTransactionFilter(state)
+})
 
 export const usableCreditTimestamp = (value?: string) => {
   if (!value) return undefined
@@ -232,13 +240,12 @@ const loadSummary = async () => {
 
 const loadTransactions = async () => {
   const generation = ++transactionLoadGeneration
-  const response = await api.listCreditTransactions(
-    buildCreditTransactionFilter({
-      isAdminUser: isAdminUser.value,
-      selectedType: selectedType.value,
-      selectedUserId: selectedUserId.value
-    })
-  )
+  const request = buildCreditTransactionListRequest({
+    isAdminUser: isAdminUser.value,
+    selectedType: selectedType.value,
+    selectedUserId: selectedUserId.value
+  })
+  const response = await api.listCreditTransactions(request.filter)
   if (generation !== transactionLoadGeneration) return
   transactions.value = response.transactions || []
 }

@@ -20,6 +20,7 @@ const loadCreditHistoryHelpers = async () => {
     'exports',
     `${code}
 exports.buildCreditTransactionFilter = buildCreditTransactionFilter
+exports.buildCreditTransactionListRequest = buildCreditTransactionListRequest
 exports.resolveCreditTransactionTimestamp = resolveCreditTransactionTimestamp`
   )(helpers)
   return helpers
@@ -32,7 +33,7 @@ describe('CreditHistory component', () => {
     expect(source).toContain('const loadSummary = async () =>')
     expect(source).toContain('api.getCreditSummary()')
     expect(source).toContain('api.listCreditTransactions(')
-    expect(source).toContain('buildCreditTransactionFilter({')
+    expect(source).toContain('buildCreditTransactionListRequest({')
     expect(source).toContain('api.listUsers()')
     expect(source).not.toContain('transactions.value = creditSummary.transactions')
     expect(source).not.toContain('transactions.value.filter')
@@ -59,6 +60,33 @@ describe('CreditHistory component', () => {
     })
   })
 
+  test('builds the admin transaction list request with the selected userId', async () => {
+    const { buildCreditTransactionListRequest } = await loadCreditHistoryHelpers()
+
+    expect(
+      buildCreditTransactionListRequest({ isAdminUser: true, selectedType: 'debit', selectedUserId: 'user-selected' })
+    ).toEqual({
+      filter: {
+        limit: 100,
+        type: 'debit',
+        userId: 'user-selected'
+      }
+    })
+  })
+
+  test('builds the normal-user transaction list request without a selected userId', async () => {
+    const { buildCreditTransactionListRequest } = await loadCreditHistoryHelpers()
+
+    expect(
+      buildCreditTransactionListRequest({ isAdminUser: false, selectedType: 'grant', selectedUserId: 'admin-selected' })
+    ).toEqual({
+      filter: {
+        limit: 100,
+        type: 'grant'
+      }
+    })
+  })
+
   test('falls back from missing invalid and Go zero request timestamps to createdAt', async () => {
     const { resolveCreditTransactionTimestamp } = await loadCreditHistoryHelpers()
     const createdAt = '2026-07-05T03:30:00Z'
@@ -69,6 +97,26 @@ describe('CreditHistory component', () => {
     expect(resolveCreditTransactionTimestamp({ requestTime: '2026-07-05T03:31:00Z', createdAt })).toBe(
       '2026-07-05T03:31:00Z'
     )
+  })
+
+  test('falls back from Go zero request time on transaction-shaped grant data', async () => {
+    const { resolveCreditTransactionTimestamp } = await loadCreditHistoryHelpers()
+    const transaction = {
+      id: 'credit-txn-1',
+      userId: 'user-1',
+      username: 'alice',
+      type: 'grant',
+      amount: 25,
+      balanceBefore: 10,
+      balanceAfter: 35,
+      actorUserId: 'admin-1',
+      actorUsername: 'admin',
+      remark: 'manual grant',
+      requestTime: '0001-01-01T00:00:00Z',
+      createdAt: '2026-07-05T03:35:00Z'
+    }
+
+    expect(resolveCreditTransactionTimestamp(transaction)).toBe(transaction.createdAt)
   })
 
   test('renders grants and debits with operational row details', async () => {
