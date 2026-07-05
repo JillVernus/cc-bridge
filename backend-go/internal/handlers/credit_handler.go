@@ -21,6 +21,16 @@ func NewCreditHandler(service *credit.Service, authService *webauth.Service) *Cr
 	return &CreditHandler{service: service, authService: authService}
 }
 
+func RegisterPortalCreditRoutes(webGroup *gin.RouterGroup, adminGroup *gin.RouterGroup, creditHandler *CreditHandler) {
+	if creditHandler == nil {
+		return
+	}
+
+	webGroup.GET("/credits/me", creditHandler.Me)
+	webGroup.GET("/credits/transactions", creditHandler.ListTransactions)
+	adminGroup.POST("/users/:id/credits", creditHandler.GrantUserCredit)
+}
+
 func (h *CreditHandler) Me(c *gin.Context) {
 	current := currentWebUser(c)
 	if strings.TrimSpace(current.ID) == "" {

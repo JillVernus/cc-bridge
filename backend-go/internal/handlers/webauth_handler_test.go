@@ -77,8 +77,6 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 	webGroup.GET("/auth/me", authHandler.Me)
 	webGroup.POST("/auth/logout", middleware.RequireCSRF(svc), authHandler.Logout)
 	webGroup.POST("/auth/change-password", middleware.RequireCSRF(svc), authHandler.ChangePassword)
-	webGroup.GET("/credits/me", creditHandler.Me)
-	webGroup.GET("/credits/transactions", creditHandler.ListTransactions)
 
 	adminGroup := apiGroup.Group("/")
 	adminGroup.Use(middleware.RequireAdminWebAuth(svc))
@@ -89,7 +87,11 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 	adminGroup.PUT("/users/:id/role", middleware.RequireCSRF(svc), userHandler.SetRole)
 	adminGroup.POST("/users/:id/reset-password", middleware.RequireCSRF(svc), userHandler.ResetPassword)
 	adminGroup.POST("/users/:id/revoke-sessions", middleware.RequireCSRF(svc), userHandler.RevokeSessions)
-	adminGroup.POST("/users/:id/credits", middleware.RequireCSRF(svc), creditHandler.GrantUserCredit)
+
+	creditAdminGroup := apiGroup.Group("/")
+	creditAdminGroup.Use(middleware.RequireAdminWebAuth(svc))
+	creditAdminGroup.Use(middleware.RequireCSRF(svc))
+	RegisterPortalCreditRoutes(webGroup, creditAdminGroup, creditHandler)
 
 	return webAuthHandlerFixture{
 		router:    r,
@@ -99,6 +101,37 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 		creditSvc: creditSvc,
 		adminID:   admin.ID,
 		userID:    user.ID,
+	}
+}
+
+func TestPortalCreditMeRouteRequiresWebSession(t *testing.T) {
+	fixture := setupWebAuthHandlerFixture(t, "development")
+
+	w := performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/credits/me", nil, nil, "")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusUnauthorized, w.Body.String())
+	}
+}
+
+func TestPortalCreditGrantRouteRequiresAdminWebAuthAndCSRF(t *testing.T) {
+	fixture := setupWebAuthHandlerFixture(t, "development")
+	userCookie, userCSRF, _ := loginViaHandler(t, fixture, "user", "user-password")
+
+	w := performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/users/"+fixture.userID+"/credits", gin.H{
+		"amount": 10,
+		"remark": "non-admin",
+	}, userCookie, userCSRF)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d, want %d; body=%s", w.Code, http.StatusForbidden, w.Body.String())
+	}
+
+	adminCookie, _, _ := loginViaHandler(t, fixture, "admin", "admin-password")
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/users/"+fixture.userID+"/credits", gin.H{
+		"amount": 10,
+		"remark": "missing csrf",
+	}, adminCookie, "")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("missing csrf status = %d, want %d; body=%s", w.Code, http.StatusForbidden, w.Body.String())
 	}
 }
 

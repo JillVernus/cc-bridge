@@ -14,6 +14,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/aliases"
 	"github.com/JillVernus/cc-bridge/internal/apikey"
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/credit"
 	"github.com/JillVernus/cc-bridge/internal/database"
 	"github.com/JillVernus/cc-bridge/internal/forwardproxy"
 	"github.com/JillVernus/cc-bridge/internal/handlers"
@@ -147,6 +148,12 @@ func main() {
 		log.Printf("✅ web portal auth service disabled (API-only mode)")
 	}
 
+	var creditService *credit.Service
+	if envCfg.EnableWebUI && webAuthService != nil && webAuthDB != nil {
+		creditStore := credit.NewStore(webAuthDB)
+		creditService = credit.NewService(creditStore, webAuthService.GetUserByID)
+	}
+
 	// When using unified database, get the manager from dbStorageMgr
 	var reqLogManager *requestlog.Manager
 	if dbStorageMgr != nil && dbStorageMgr.GetRequestLogManager() != nil {
@@ -160,6 +167,14 @@ func main() {
 		} else {
 			log.Printf("✅ request log manager initialized (using default SQLite database)")
 		}
+	}
+
+	if reqLogManager != nil && creditService != nil {
+		reqLogManager.SetCreditDebitRecorder(func(requestLogID string) {
+			if err := creditService.DebitRequestLog(context.Background(), requestLogID); err != nil {
+				log.Printf("credit debit failed for request_log_id=%s: %v", requestLogID, err)
+			}
+		})
 	}
 
 	if reqLogManager != nil {
@@ -636,7 +651,11 @@ func main() {
 		portalAPIGroup := r.Group("/api")
 		authHandler := handlers.NewAuthHandler(webAuthService, envCfg)
 		authHandler.SetFailureLimiter(authFailureLimiter)
-		userHandler := handlers.NewUserHandler(webAuthService)
+		userHandler := handlers.NewUserHandler(webAuthService, creditService)
+		var creditHandler *handlers.CreditHandler
+		if creditService != nil {
+			creditHandler = handlers.NewCreditHandler(creditService, webAuthService)
+		}
 
 		portalAPIGroup.POST("/auth/login", authHandler.Login)
 
@@ -675,6 +694,7 @@ func main() {
 		apiGroup.PUT("/users/:id/role", userHandler.SetRole)
 		apiGroup.POST("/users/:id/reset-password", userHandler.ResetPassword)
 		apiGroup.POST("/users/:id/revoke-sessions", userHandler.RevokeSessions)
+		handlers.RegisterPortalCreditRoutes(webGroup, apiGroup, creditHandler)
 		{
 			apiGroup.GET("/health/details", handlers.HealthCheckDetailed(envCfg, cfgManager))
 			apiGroup.GET("/channels", handlers.GetUpstreams(cfgManager))
@@ -824,7 +844,7 @@ func main() {
 	}
 
 	v1Group := r.Group("/v1")
-	v1Group.Use(middleware.ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager))
+	middleware.UseProxyAuthAndCreditMiddleware(v1Group, envCfg, apiKeyManager, creditService)
 	v1Group.Use(middleware.APIRateLimitMiddleware(apiRateLimiter))
 	{
 		v1Group.GET("/models", handlers.GetModels())
@@ -851,7 +871,7 @@ func main() {
 
 	// Gemini-compatible base path (for clients expecting /v1beta/models/{model}:{action})
 	v1betaGroup := r.Group("/v1beta")
-	v1betaGroup.Use(middleware.ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager))
+	middleware.UseProxyAuthAndCreditMiddleware(v1betaGroup, envCfg, apiKeyManager, creditService)
 	v1betaGroup.Use(middleware.APIRateLimitMiddleware(apiRateLimiter))
 	{
 		v1betaGroup.POST("/models/*action", handlers.GeminiHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
@@ -859,7 +879,7 @@ func main() {
 
 	// Gemini-compatible alpha base path (for clients expecting /v1alpha/models/{model}:{action})
 	v1alphaGroup := r.Group("/v1alpha")
-	v1alphaGroup.Use(middleware.ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager))
+	middleware.UseProxyAuthAndCreditMiddleware(v1alphaGroup, envCfg, apiKeyManager, creditService)
 	v1alphaGroup.Use(middleware.APIRateLimitMiddleware(apiRateLimiter))
 	{
 		v1alphaGroup.POST("/models/*action", handlers.GeminiHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))

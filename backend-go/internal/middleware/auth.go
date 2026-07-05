@@ -263,6 +263,11 @@ func ProxyAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 	return ProxyAuthMiddlewareWithAPIKey(envCfg, nil)
 }
 
+func UseProxyAuthAndCreditMiddleware(group *gin.RouterGroup, envCfg *config.EnvConfig, apiKeyManager *apikey.Manager, checker CreditChecker) {
+	group.Use(ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager))
+	group.Use(CreditBalanceMiddleware(checker))
+}
+
 func CreditBalanceMiddleware(checker CreditChecker) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if checker == nil {
