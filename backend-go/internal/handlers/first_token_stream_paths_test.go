@@ -899,6 +899,9 @@ func TestTryResponsesChannelWithAllKeys_ContinueThinkingFoldsSSE(t *testing.T) {
 		t.Fatalf("expected continuation round to be opened, got %d upstream calls", got)
 	}
 	body := rec.Body.String()
+	if strings.Contains(body, ": continue-thinking") {
+		t.Fatalf("folded Responses stream must not inject comment frames, got %s", body)
+	}
 	if !strings.Contains(body, "GOOD_FINAL_ANSWER") {
 		t.Fatalf("expected folded final answer in downstream body, got %s", body)
 	}
@@ -993,7 +996,11 @@ func TestTryResponsesChannelWithAllKeys_ContinueThinkingWritesFoldedSSEInFrames(
 	if got := countingWriter.writes; got < 3 {
 		t.Fatalf("expected folded SSE to be written in multiple frames, got %d write(s)", got)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "COMPLETE_ANSWER") || !strings.Contains(body, `"type":"response.completed"`) {
+	body := rec.Body.String()
+	if strings.Contains(body, ": continue-thinking") {
+		t.Fatalf("clean single-round continue-thinking stream must preserve upstream framing without injected comments, got %s", body)
+	}
+	if !strings.Contains(body, "COMPLETE_ANSWER") || !strings.Contains(body, `"type":"response.completed"`) {
 		t.Fatalf("expected complete folded response body, got %s", body)
 	}
 }
@@ -1095,8 +1102,11 @@ func TestTryResponsesChannelWithAllKeys_ContinueThinkingDebugCapturesFoldedDowns
 	if debugEntry == nil {
 		t.Fatal("expected debug log")
 	}
-	if !strings.Contains(debugEntry.ResponseBody, `"proxy_rounds"`) {
-		t.Fatalf("expected primary debug body to contain folded downstream metadata, body=%s", debugEntry.ResponseBody)
+	if strings.Contains(debugEntry.ResponseBody, ": continue-thinking") {
+		t.Fatalf("clean single-round continue-thinking debug body must not inject comment frames, body=%s", debugEntry.ResponseBody)
+	}
+	if strings.Contains(debugEntry.ResponseBody, `"proxy_rounds"`) {
+		t.Fatalf("clean single-round continue-thinking debug body should preserve upstream stream shape, body=%s", debugEntry.ResponseBody)
 	}
 	if !strings.Contains(debugEntry.ResponseBody, "FINAL") {
 		t.Fatalf("expected primary debug body to contain folded final text, body=%s", debugEntry.ResponseBody)

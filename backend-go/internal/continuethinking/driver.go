@@ -68,16 +68,26 @@ type FoldConfig struct {
 	// OrigInput is the original `input` items from the client request; the
 	// continuation replay tail is appended to a copy of this.
 	OrigInput []any
+	// AllowPassthroughOnCleanRound1 lets buffering transports preserve the
+	// original round-1 upstream stream when no continuation was needed.
+	AllowPassthroughOnCleanRound1 bool
 	// OnRoundUsage reports each round's real upstream usage for logging. May be nil.
 	OnRoundUsage func(round int, u RoundUsage)
 	// Log, if non-nil, is used for the per-round decision log line.
 	Log func(format string, args ...any)
 }
 
+// FoldResult carries transport-independent summary data about one fold run.
+// Drivers can use this to preserve the original round-1 stream when the fold
+// never needed to continue or rewrite it.
+type FoldResult struct {
+	PassthroughResponseBody []byte
+}
+
 // Fold drives the N-round fold over the given driver. It blocks until the fold
 // completes (clean finish, cap hit, or error). Downstream output is delivered
 // through driver.Emit / driver.EmitDone.
-func Fold(ctx context.Context, driver Driver, cfg FoldConfig) {
+func Fold(ctx context.Context, driver Driver, cfg FoldConfig) FoldResult {
 	st := &foldState{cfg: cfg, driver: driver, ctx: ctx}
-	st.run()
+	return st.run()
 }

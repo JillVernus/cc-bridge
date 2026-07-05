@@ -67,12 +67,16 @@ func FoldStream(ctx context.Context, deps Deps) []byte {
 		onRoundStart:      deps.OnRoundStart,
 		onRoundOpenFailed: deps.OnRoundOpenFailed,
 	}
-	Fold(ctx, d, FoldConfig{
-		BaseBody:     deps.BaseBody,
-		OrigInput:    deps.OrigInput,
-		OnRoundUsage: deps.OnRoundUsage,
-		Log:          deps.Log,
+	result := Fold(ctx, d, FoldConfig{
+		BaseBody:                      deps.BaseBody,
+		OrigInput:                     deps.OrigInput,
+		AllowPassthroughOnCleanRound1: true,
+		OnRoundUsage:                  deps.OnRoundUsage,
+		Log:                           deps.Log,
 	})
+	if len(result.PassthroughResponseBody) > 0 {
+		return result.PassthroughResponseBody
+	}
 	return d.out
 }
 

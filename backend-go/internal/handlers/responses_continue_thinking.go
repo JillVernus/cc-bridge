@@ -302,7 +302,6 @@ func runContinueThinkingFold(
 	}
 
 	out := continuethinking.FoldStream(c.Request.Context(), deps)
-
 	var written bytes.Buffer
 	if err := writeFoldedSSEFrames(c, out, flusher, &written); err != nil {
 		if envCfg != nil && envCfg.ShouldLog("warn") {

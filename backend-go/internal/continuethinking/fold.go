@@ -49,8 +49,9 @@ func (st *foldState) logf(format string, args ...any) {
 }
 
 // run drives the N-round fold over st.driver. Downstream output is delivered
-// through driver.Emit / driver.EmitDone; nothing is returned.
-func (st *foldState) run() {
+// through driver.Emit / driver.EmitDone. Buffering transports may also receive a
+// passthrough hint for a clean single-round finish.
+func (st *foldState) run() FoldResult {
 	round := 0
 
 	for {
@@ -59,7 +60,7 @@ func (st *foldState) run() {
 		input, ok := st.driver.ReadRound(st.ctx)
 		if !ok {
 			st.driver.Emit(st.syntheticIncomplete("upstream_error"))
-			return
+			return FoldResult{}
 		}
 		events := input.Events
 		firstPayloadAt := input.FirstPayloadAt
@@ -227,7 +228,7 @@ func (st *foldState) run() {
 			if st.sawDone {
 				st.driver.EmitDone()
 			}
-			return
+			return FoldResult{}
 		}
 
 		sawTerminal := terminal != nil
@@ -302,7 +303,7 @@ func (st *foldState) run() {
 			if !st.driver.OpenContinuation(st.ctx, payload) {
 				st.logf("continue-thinking: continuation round %d open failed", round+1)
 				st.driver.Emit(st.syntheticIncomplete("upstream_error"))
-				return
+				return FoldResult{}
 			}
 			continue
 		}
@@ -311,7 +312,19 @@ func (st *foldState) run() {
 		if !sawTerminal {
 			// Upstream closed without a terminal event. Do NOT flush tentative output.
 			st.driver.Emit(st.syntheticIncomplete("upstream_eof"))
-			return
+			return FoldResult{}
+		}
+
+		status := "completed"
+		if tresp, ok := terminal["response"].(map[string]any); ok {
+			if s, ok := tresp["status"].(string); ok && s != "" {
+				status = s
+			}
+		}
+		if round == 1 && st.cfg.AllowPassthroughOnCleanRound1 && stoppedReason == "" {
+			st.logf("continue-thinking done: %d round(s) | status=%s stop=%s",
+				round, status, "natural_passthrough")
+			return FoldResult{PassthroughResponseBody: input.ResponseBody}
 		}
 
 		// Clean finish: flush this round's tentative output as the real answer.
@@ -327,19 +340,13 @@ func (st *foldState) run() {
 			}
 		}
 
-		status := "completed"
-		if tresp, ok := terminal["response"].(map[string]any); ok {
-			if s, ok := tresp["status"].(string); ok && s != "" {
-				status = s
-			}
-		}
 		st.driver.Emit(st.reconstructTerminal(terminal, status, flushedFinal, stoppedReason))
 		if st.sawDone {
 			st.driver.EmitDone()
 		}
 		st.logf("continue-thinking done: %d round(s) | status=%s stop=%s",
 			round, status, orDefault(stoppedReason, "natural"))
-		return
+		return FoldResult{}
 	}
 }
 
