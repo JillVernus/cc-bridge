@@ -453,6 +453,33 @@ func TestProxyRouteGroupUsesCreditMiddlewareAfterAPIKeyAuth(t *testing.T) {
 	}
 }
 
+func TestProxyRouteGroupAllowsTypedNilCreditService(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	apiKeyManager := newTestAPIKeyManager(t)
+	created, err := apiKeyManager.Create(&apikey.CreateAPIKeyRequest{
+		Name:        "owned-proxy-key",
+		OwnerUserID: "user-1",
+	})
+	if err != nil {
+		t.Fatalf("create owned api key: %v", err)
+	}
+
+	var nilCreditService *credit.Service
+	r := gin.New()
+	group := r.Group("/v1")
+	UseProxyAuthAndCreditMiddleware(group, &config.EnvConfig{ProxyAccessKey: "bootstrap-secret-key"}, apiKeyManager, nilCreditService)
+	group.POST("/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req.Header.Set("Authorization", "Bearer "+created.Key)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+}
+
 func TestWebAuthMiddleware_APIRequiresKey(t *testing.T) {
 	envCfg := &config.EnvConfig{
 		ProxyAccessKey:  "secret-key",

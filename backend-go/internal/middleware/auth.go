@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -270,7 +271,7 @@ func UseProxyAuthAndCreditMiddleware(group *gin.RouterGroup, envCfg *config.EnvC
 
 func CreditBalanceMiddleware(checker CreditChecker) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if checker == nil {
+		if isNilCreditChecker(checker) {
 			c.Next()
 			return
 		}
@@ -310,6 +311,20 @@ func CreditBalanceMiddleware(checker CreditChecker) gin.HandlerFunc {
 		}
 
 		c.Next()
+	}
+}
+
+func isNilCreditChecker(checker CreditChecker) bool {
+	if checker == nil {
+		return true
+	}
+
+	value := reflect.ValueOf(checker)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
 	}
 }
 

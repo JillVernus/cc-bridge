@@ -153,6 +153,10 @@ func main() {
 		creditStore := credit.NewStore(webAuthDB)
 		creditService = credit.NewService(creditStore, webAuthService.GetUserByID)
 	}
+	var creditChecker middleware.CreditChecker
+	if creditService != nil {
+		creditChecker = creditService
+	}
 
 	// When using unified database, get the manager from dbStorageMgr
 	var reqLogManager *requestlog.Manager
@@ -651,7 +655,10 @@ func main() {
 		portalAPIGroup := r.Group("/api")
 		authHandler := handlers.NewAuthHandler(webAuthService, envCfg)
 		authHandler.SetFailureLimiter(authFailureLimiter)
-		userHandler := handlers.NewUserHandler(webAuthService, creditService)
+		userHandler := handlers.NewUserHandler(webAuthService)
+		if creditService != nil {
+			userHandler = handlers.NewUserHandler(webAuthService, creditService)
+		}
 		var creditHandler *handlers.CreditHandler
 		if creditService != nil {
 			creditHandler = handlers.NewCreditHandler(creditService, webAuthService)
@@ -844,7 +851,7 @@ func main() {
 	}
 
 	v1Group := r.Group("/v1")
-	middleware.UseProxyAuthAndCreditMiddleware(v1Group, envCfg, apiKeyManager, creditService)
+	middleware.UseProxyAuthAndCreditMiddleware(v1Group, envCfg, apiKeyManager, creditChecker)
 	v1Group.Use(middleware.APIRateLimitMiddleware(apiRateLimiter))
 	{
 		v1Group.GET("/models", handlers.GetModels())
@@ -871,7 +878,7 @@ func main() {
 
 	// Gemini-compatible base path (for clients expecting /v1beta/models/{model}:{action})
 	v1betaGroup := r.Group("/v1beta")
-	middleware.UseProxyAuthAndCreditMiddleware(v1betaGroup, envCfg, apiKeyManager, creditService)
+	middleware.UseProxyAuthAndCreditMiddleware(v1betaGroup, envCfg, apiKeyManager, creditChecker)
 	v1betaGroup.Use(middleware.APIRateLimitMiddleware(apiRateLimiter))
 	{
 		v1betaGroup.POST("/models/*action", handlers.GeminiHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
@@ -879,7 +886,7 @@ func main() {
 
 	// Gemini-compatible alpha base path (for clients expecting /v1alpha/models/{model}:{action})
 	v1alphaGroup := r.Group("/v1alpha")
-	middleware.UseProxyAuthAndCreditMiddleware(v1alphaGroup, envCfg, apiKeyManager, creditService)
+	middleware.UseProxyAuthAndCreditMiddleware(v1alphaGroup, envCfg, apiKeyManager, creditChecker)
 	v1alphaGroup.Use(middleware.APIRateLimitMiddleware(apiRateLimiter))
 	{
 		v1alphaGroup.POST("/models/*action", handlers.GeminiHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
