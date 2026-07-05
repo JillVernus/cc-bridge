@@ -872,6 +872,7 @@ export default {
     unlimited: 'Unlimited',
     addCredit: 'Add Credit',
     amount: 'Amount',
+    amountPositive: 'Enter an amount greater than 0',
     remark: 'Remark',
     grantSuccess: 'Credit added',
     loadError: 'Unable to load credit history',

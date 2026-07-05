@@ -138,12 +138,12 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="creditDialogOpen" max-width="460">
+    <v-dialog :model-value="creditDialogOpen" max-width="460" @update:model-value="setCreditDialogOpen">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4">
           {{ t('credits.addCredit') }}
           <v-spacer />
-          <v-btn icon variant="text" size="small" @click="creditDialogOpen = false" class="modal-action-btn">
+          <v-btn icon variant="text" size="small" @click="closeCreditDialog" class="modal-action-btn">
             <v-icon>mdi-close</v-icon>
           </v-btn>
           <v-btn
@@ -151,7 +151,7 @@
             variant="flat"
             size="small"
             color="primary"
-            :disabled="!creditFormValid"
+            :disabled="!creditFormValid || !hasPositiveCreditAmount"
             :loading="saving"
             @click="grantCredit"
             class="modal-action-btn"
@@ -162,7 +162,13 @@
         <v-card-text class="modal-content">
           <v-form v-model="creditFormValid">
             <v-text-field :model-value="selectedUser?.username" :label="t('auth.username')" readonly />
-            <v-text-field v-model.number="creditForm.amount" type="number" min="0" :label="t('credits.amount')" />
+            <v-text-field
+              v-model.number="creditForm.amount"
+              type="number"
+              min="0"
+              :label="t('credits.amount')"
+              :rules="[positiveAmountRule]"
+            />
             <v-textarea v-model="creditForm.remark" :label="t('credits.remark')" :rules="[requiredRule]" />
           </v-form>
         </v-card-text>
@@ -254,7 +260,13 @@ const roleOptions = computed(() => [
   { title: t('auth.roleAdmin'), value: 'admin' }
 ])
 
-const requiredRule = (value: unknown) => !!value || t('common.required')
+const requiredRule = (value: unknown) =>
+  (typeof value === 'string' ? value.trim().length > 0 : !!value) || t('common.required')
+
+const positiveAmountRule = (value: unknown) => {
+  const amount = Number(value)
+  return (Number.isFinite(amount) && amount > 0) || t('credits.amountPositive')
+}
 
 const creditFormatter = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 0,
@@ -264,6 +276,10 @@ const creditFormatter = new Intl.NumberFormat(undefined, {
 const formatCredit = (value: number) => creditFormatter.format(value)
 
 const canGrantCredit = (user: PortalUser | null) => !!user && user.role === 'user' && user.status === 'active'
+const hasPositiveCreditAmount = computed(() => {
+  const amount = Number(creditForm.value.amount)
+  return Number.isFinite(amount) && amount > 0
+})
 
 const showSnackbar = (text: string, color: string) => {
   snackbar.value = { show: true, text, color }
@@ -288,10 +304,28 @@ const openCreateDialog = () => {
 
 const openCreditDialog = (user: PortalUser) => {
   if (!canGrantCredit(user)) return
+  resetCreditForm()
   selectedUser.value = user
+  creditDialogOpen.value = true
+}
+
+const resetCreditForm = () => {
+  selectedUser.value = null
   creditForm.value = { amount: 0, remark: '' }
   creditFormValid.value = false
-  creditDialogOpen.value = true
+}
+
+const closeCreditDialog = () => {
+  creditDialogOpen.value = false
+  resetCreditForm()
+}
+
+const setCreditDialogOpen = (open: boolean) => {
+  if (open) {
+    creditDialogOpen.value = true
+    return
+  }
+  closeCreditDialog()
 }
 
 const createUser = async () => {
@@ -310,11 +344,18 @@ const createUser = async () => {
 }
 
 const grantCredit = async () => {
-  if (!selectedUser.value || !canGrantCredit(selectedUser.value) || !creditFormValid.value) return
+  if (
+    !selectedUser.value ||
+    !canGrantCredit(selectedUser.value) ||
+    !creditFormValid.value ||
+    !hasPositiveCreditAmount.value
+  )
+    return
   saving.value = true
   try {
+    creditForm.value.remark = creditForm.value.remark.trim()
     await api.grantUserCredit(selectedUser.value.id, creditForm.value)
-    creditDialogOpen.value = false
+    closeCreditDialog()
     showSnackbar(t('credits.grantSuccess'), 'success')
     await loadUsers()
   } catch (error: any) {
