@@ -139,6 +139,15 @@
             <span>{{ t('apiKeys.tabTitle') }}</span>
           </v-btn>
           <v-btn
+            v-if="canAccessTab('credits')"
+            value="credits"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
+            <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-wallet-outline</v-icon>
+            <span>{{ t('credits.title') }}</span>
+          </v-btn>
+          <v-btn
             v-if="canAccessTab('report')"
             value="report"
             class="nav-btn"
@@ -262,6 +271,8 @@
           :current-user-id="currentUser?.id"
         />
 
+        <CreditHistory v-if="activeTab === 'credits'" :current-user="currentUser" />
+
         <ReportView v-if="activeTab === 'report'" :current-user-role="currentUser?.role" />
 
         <!-- Forward Proxy Discovery -->
@@ -271,6 +282,7 @@
           v-if="
             activeTab !== 'logs' &&
             activeTab !== 'apikeys' &&
+            activeTab !== 'credits' &&
             activeTab !== 'report' &&
             activeTab !== 'forward-proxy-discovery'
           "
@@ -676,6 +688,7 @@ import ForwardProxySettings from './components/ForwardProxySettings.vue'
 import ForwardProxyDiscoveryView from './components/ForwardProxyDiscoveryView.vue'
 import GlobalStatsChart from './components/GlobalStatsChart.vue'
 import ReportView from './components/ReportView.vue'
+import CreditHistory from './components/CreditHistory.vue'
 import { useAppTheme } from './composables/useTheme'
 import { canAccessTab as canUserAccessTab, type NavTab } from './utils/authNavigation'
 
@@ -700,7 +713,15 @@ let channelsRefreshInFlight = false
 let metricsRefreshInFlight = false
 
 const activeTab = ref<
-  'messages' | 'responses' | 'gemini' | 'chat' | 'logs' | 'apikeys' | 'report' | 'forward-proxy-discovery'
+  | 'messages'
+  | 'responses'
+  | 'gemini'
+  | 'chat'
+  | 'logs'
+  | 'apikeys'
+  | 'credits'
+  | 'report'
+  | 'forward-proxy-discovery'
 >('logs')
 const channelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
 const responsesChannelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
@@ -765,6 +786,7 @@ const channelTypeForComponents = computed((): 'messages' | 'responses' | 'gemini
   if (
     activeTab.value === 'logs' ||
     activeTab.value === 'apikeys' ||
+    activeTab.value === 'credits' ||
     activeTab.value === 'report' ||
     activeTab.value === 'forward-proxy-discovery'
   ) {

@@ -1,7 +1,15 @@
 import type { CurrentUser } from '../services/api'
 
 export type NavTab =
-  'messages' | 'responses' | 'gemini' | 'chat' | 'logs' | 'apikeys' | 'report' | 'forward-proxy-discovery'
+  | 'messages'
+  | 'responses'
+  | 'gemini'
+  | 'chat'
+  | 'logs'
+  | 'apikeys'
+  | 'credits'
+  | 'report'
+  | 'forward-proxy-discovery'
 export type PortalRole = CurrentUser['role']
 
 export const adminTabs: NavTab[] = [
@@ -11,11 +19,12 @@ export const adminTabs: NavTab[] = [
   'gemini',
   'chat',
   'apikeys',
+  'credits',
   'report',
   'forward-proxy-discovery'
 ]
 
-export const userTabs: NavTab[] = ['logs', 'apikeys', 'report']
+export const userTabs: NavTab[] = ['logs', 'apikeys', 'credits', 'report']
 
 export const getAvailableTabs = (user: CurrentUser | null): NavTab[] => {
   if (!user) return []

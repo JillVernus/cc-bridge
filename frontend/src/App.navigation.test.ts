@@ -36,6 +36,7 @@ describe('App navigation tabs', () => {
       'gemini',
       'chat',
       'apikeys',
+      'credits',
       'report',
       'forward-proxy-discovery'
     ])
@@ -81,10 +82,12 @@ describe('App navigation tabs', () => {
       'gemini',
       'chat',
       'apikeys',
+      'credits',
       'report',
       'forward-proxy-discovery'
     ])
     expect(canAccessTab({ id: 'admin-1', username: 'admin', role: 'admin', status: 'active' }, 'messages')).toBe(true)
+    expect(canAccessTab({ id: 'admin-1', username: 'admin', role: 'admin', status: 'active' }, 'credits')).toBe(true)
     expect(extractButtonValues(source)).toEqual([
       'logs',
       'responses',
@@ -92,19 +95,31 @@ describe('App navigation tabs', () => {
       'gemini',
       'chat',
       'apikeys',
+      'credits',
       'report',
       'forward-proxy-discovery'
     ])
   })
 
-  test('regular users can access only Logs, API Keys, and Report', async () => {
+  test('regular users can access only Logs, API Keys, Report, and Credit History', async () => {
     expect(getAvailableTabs({ id: 'user-1', username: 'user', role: 'user', status: 'active' })).toEqual([
       'logs',
       'apikeys',
+      'credits',
       'report'
     ])
     expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'logs')).toBe(true)
+    expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'credits')).toBe(true)
     expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'messages')).toBe(false)
+  })
+
+  test('renders the credit history page for the credits tab', async () => {
+    const source = await readAppSource()
+
+    expect(source).toContain("import CreditHistory from './components/CreditHistory.vue'")
+    expect(source).toContain('value="credits"')
+    expect(source).toContain('mdi-wallet-outline')
+    expect(source).toContain('<CreditHistory v-if="activeTab === \'credits\'" :current-user="currentUser" />')
   })
 
   test('unauthenticated users have no navigation tabs', () => {
