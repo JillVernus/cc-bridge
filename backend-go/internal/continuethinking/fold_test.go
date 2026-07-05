@@ -239,6 +239,51 @@ func TestSingleFold(t *testing.T) {
 	}
 }
 
+func TestSingleFold_CompactsFinalMessageTextDelta(t *testing.T) {
+	round1 := sseStream(flatten(reasoningItemEvents(0), messageItemEvents(1, "BAD_TRUNCATED_ANSWER"), []string{usageEvent(516, 0, "gpt-5")})...)
+	round2 := sseStream(
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_final","role":"assistant","content":[]}}`,
+		`{"type":"response.content_part.added","output_index":0,"content_index":0,"item_id":"msg_final","part":{"type":"output_text","text":""}}`,
+		`{"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_final","delta":"GOOD_"}`,
+		`{"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_final","delta":"FINAL_"}`,
+		`{"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_final","delta":"ANSWER"}`,
+		`{"type":"response.output_text.done","output_index":0,"content_index":0,"item_id":"msg_final","text":"GOOD_FINAL_ANSWER"}`,
+		`{"type":"response.content_part.done","output_index":0,"content_index":0,"item_id":"msg_final","part":{"type":"output_text","text":"GOOD_FINAL_ANSWER"}}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_final","role":"assistant","content":[{"type":"output_text","text":"GOOD_FINAL_ANSWER"}]}}`,
+		usageEvent(200, 100, "gpt-5"),
+	)
+
+	deps := Deps{
+		Round1Body:       round1,
+		Round1StatusCode: 200,
+		BaseBody:         map[string]any{"model": "gpt-5"},
+		OrigInput:        []any{"orig"},
+		OpenRound: func(ctx context.Context, payload map[string]any) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: round2}, nil
+		},
+	}
+
+	out := FoldStream(context.Background(), deps)
+	events := IncrementalSSE(strings.NewReader(string(out)))
+	var deltas []string
+	for _, ev := range events {
+		if ev.Data == nil {
+			continue
+		}
+		if ev.Data["type"] == "response.output_text.delta" {
+			delta, _ := ev.Data["delta"].(string)
+			deltas = append(deltas, delta)
+		}
+	}
+
+	if len(deltas) != 1 || deltas[0] != "GOOD_FINAL_ANSWER" {
+		t.Fatalf("folded final message should be emitted as one compact delta, got %#v\nstream:\n%s", deltas, string(out))
+	}
+	if strings.Contains(string(out), "BAD_TRUNCATED_ANSWER") {
+		t.Fatalf("round-1 tentative output should still be discarded, got %s", string(out))
+	}
+}
+
 func TestDoesNotContinueToolOutputInput(t *testing.T) {
 	var openedRounds int
 	deps := Deps{

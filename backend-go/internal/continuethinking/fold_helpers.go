@@ -84,8 +84,15 @@ func toAnySlice(items []map[string]any) []any {
 
 // flushEntryObjs rewrites a buffered (message | function_call) item's events
 // for downstream emission (output_index/sequence_number) and returns them in
-// order. rechunk is hardcoded off, so original deltas pass through unchanged.
+// order. Folded message output is compacted into one final text delta to avoid
+// replaying a burst of many buffered upstream deltas after the fold decision.
 func (st *foldState) flushEntryObjs(entry bufferEntry) []map[string]any {
+	if entry.itype == "message" {
+		if out, ok := st.compactMessageEntryObjs(entry); ok {
+			return out
+		}
+	}
+
 	out := make([]map[string]any, 0, len(entry.objs))
 	for _, obj := range entry.objs {
 		if _, ok := obj["output_index"]; ok {
@@ -95,6 +102,167 @@ func (st *foldState) flushEntryObjs(entry bufferEntry) []map[string]any {
 		out = append(out, obj)
 	}
 	return out
+}
+
+func (st *foldState) compactMessageEntryObjs(entry bufferEntry) ([]map[string]any, bool) {
+	text, contentIndex, ok := compactMessageText(entry)
+	if !ok {
+		return nil, false
+	}
+
+	itemID := compactMessageItemID(entry)
+	out := make([]map[string]any, 0, 6)
+
+	addedItem := compactMessageAddedItem(entry)
+	added := map[string]any{
+		"type":            "response.output_item.added",
+		"output_index":    st.dsOI,
+		"item":            addedItem,
+		"sequence_number": st.seq.next(),
+	}
+	out = append(out, added)
+
+	partAdded := map[string]any{
+		"type":            "response.content_part.added",
+		"output_index":    st.dsOI,
+		"content_index":   contentIndex,
+		"part":            map[string]any{"type": "output_text", "text": ""},
+		"sequence_number": st.seq.next(),
+	}
+	if itemID != "" {
+		partAdded["item_id"] = itemID
+	}
+	out = append(out, partAdded)
+
+	delta := map[string]any{
+		"type":            "response.output_text.delta",
+		"output_index":    st.dsOI,
+		"content_index":   contentIndex,
+		"delta":           text,
+		"sequence_number": st.seq.next(),
+	}
+	if itemID != "" {
+		delta["item_id"] = itemID
+	}
+	out = append(out, delta)
+
+	textDone := map[string]any{
+		"type":            "response.output_text.done",
+		"output_index":    st.dsOI,
+		"content_index":   contentIndex,
+		"text":            text,
+		"sequence_number": st.seq.next(),
+	}
+	if itemID != "" {
+		textDone["item_id"] = itemID
+	}
+	out = append(out, textDone)
+
+	partDone := map[string]any{
+		"type":            "response.content_part.done",
+		"output_index":    st.dsOI,
+		"content_index":   contentIndex,
+		"part":            map[string]any{"type": "output_text", "text": text},
+		"sequence_number": st.seq.next(),
+	}
+	if itemID != "" {
+		partDone["item_id"] = itemID
+	}
+	out = append(out, partDone)
+
+	doneItem := cloneMap(entry.item)
+	if doneItem == nil {
+		doneItem = map[string]any{"type": "message"}
+	}
+	done := map[string]any{
+		"type":            "response.output_item.done",
+		"output_index":    st.dsOI,
+		"item":            doneItem,
+		"sequence_number": st.seq.next(),
+	}
+	out = append(out, done)
+
+	return out, true
+}
+
+func compactMessageText(entry bufferEntry) (string, int, bool) {
+	if entry.item != nil {
+		if content, ok := entry.item["content"].([]any); ok {
+			textCount := 0
+			text := ""
+			contentIndex := 0
+			for i, raw := range content {
+				part, ok := raw.(map[string]any)
+				if !ok || part["type"] != "output_text" {
+					return "", 0, false
+				}
+				t, _ := part["text"].(string)
+				text = t
+				contentIndex = i
+				textCount++
+			}
+			if textCount == 1 {
+				return text, contentIndex, true
+			}
+		}
+	}
+
+	for i := len(entry.objs) - 1; i >= 0; i-- {
+		obj := entry.objs[i]
+		if obj["type"] != "response.output_text.done" {
+			continue
+		}
+		text, ok := obj["text"].(string)
+		if !ok {
+			return "", 0, false
+		}
+		return text, asInt(obj["content_index"]), true
+	}
+	return "", 0, false
+}
+
+func compactMessageItemID(entry bufferEntry) string {
+	if entry.item != nil {
+		if id, ok := entry.item["id"].(string); ok && id != "" {
+			return id
+		}
+	}
+	for _, obj := range entry.objs {
+		if itemID, ok := obj["item_id"].(string); ok && itemID != "" {
+			return itemID
+		}
+		if item, ok := obj["item"].(map[string]any); ok {
+			if id, ok := item["id"].(string); ok && id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+func compactMessageAddedItem(entry bufferEntry) map[string]any {
+	for _, obj := range entry.objs {
+		if obj["type"] != "response.output_item.added" {
+			continue
+		}
+		if item, ok := obj["item"].(map[string]any); ok {
+			return cloneMap(item)
+		}
+	}
+
+	item := cloneMap(entry.item)
+	if item == nil {
+		item = map[string]any{"type": "message"}
+	}
+	item["content"] = []any{}
+	return item
+}
+
+func cloneMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	return maps.Clone(in)
 }
 
 // agentUsage builds the usage as if the fold were ONE response, for the
