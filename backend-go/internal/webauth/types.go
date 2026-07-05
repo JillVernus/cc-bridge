@@ -51,8 +51,10 @@ type Session struct {
 }
 
 type CurrentUser struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
-	Status   string `json:"status"`
+	ID              string   `json:"id"`
+	Username        string   `json:"username"`
+	Role            string   `json:"role"`
+	Status          string   `json:"status"`
+	CreditBalance   *float64 `json:"creditBalance,omitempty"`
+	CreditUnlimited bool     `json:"creditUnlimited,omitempty"`
 }

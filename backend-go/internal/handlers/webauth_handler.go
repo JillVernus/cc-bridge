@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/credit"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
@@ -157,11 +159,20 @@ func (h *AuthHandler) clearSessionCookie(c *gin.Context) {
 }
 
 type UserHandler struct {
-	service *webauth.Service
+	service        *webauth.Service
+	creditAccounts CreditAccountReader
 }
 
-func NewUserHandler(service *webauth.Service) *UserHandler {
-	return &UserHandler{service: service}
+type CreditAccountReader interface {
+	GetAccount(ctx context.Context, userID string, role string) (*credit.Account, error)
+}
+
+func NewUserHandler(service *webauth.Service, creditReaders ...CreditAccountReader) *UserHandler {
+	var creditAccounts CreditAccountReader
+	if len(creditReaders) > 0 {
+		creditAccounts = creditReaders[0]
+	}
+	return &UserHandler{service: service, creditAccounts: creditAccounts}
 }
 
 func (h *UserHandler) ListUsers(c *gin.Context) {
@@ -173,7 +184,12 @@ func (h *UserHandler) ListUsers(c *gin.Context) {
 
 	response := make([]webauth.CurrentUser, 0, len(users))
 	for i := range users {
-		response = append(response, currentUserResponse(&users[i]))
+		userResponse := currentUserResponse(&users[i])
+		if err := h.addCreditFields(c.Request.Context(), &userResponse, &users[i]); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal Server Error", "message": "credit account lookup failed"})
+			return
+		}
+		response = append(response, userResponse)
 	}
 	c.JSON(http.StatusOK, gin.H{"users": response})
 }
@@ -274,6 +290,23 @@ func (h *UserHandler) writeUser(c *gin.Context, userID string) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"user": currentUserResponse(user)})
+}
+
+func (h *UserHandler) addCreditFields(ctx context.Context, response *webauth.CurrentUser, user *webauth.User) error {
+	if response == nil || user == nil || h.creditAccounts == nil {
+		return nil
+	}
+	if user.Role == webauth.RoleAdmin {
+		response.CreditUnlimited = true
+		return nil
+	}
+
+	account, err := h.creditAccounts.GetAccount(ctx, user.ID, user.Role)
+	if err != nil {
+		return err
+	}
+	response.CreditBalance = &account.Balance
+	return nil
 }
 
 func currentActorID(c *gin.Context) string {

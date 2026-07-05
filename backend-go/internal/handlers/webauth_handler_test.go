@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/credit"
 	"github.com/JillVernus/cc-bridge/internal/database"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/ratelimit"
@@ -20,9 +21,11 @@ import (
 )
 
 type webAuthHandlerFixture struct {
-	router *gin.Engine
-	db     database.DB
-	svc    *webauth.Service
+	router    *gin.Engine
+	db        database.DB
+	svc       *webauth.Service
+	credit    *credit.Store
+	creditSvc *credit.Service
 
 	adminID string
 	userID  string
@@ -59,8 +62,11 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 		t.Fatalf("create user: %v", err)
 	}
 
+	creditStore := credit.NewStore(db)
+	creditSvc := credit.NewService(creditStore, svc.GetUserByID)
 	authHandler := NewAuthHandler(svc, &config.EnvConfig{Env: env})
-	userHandler := NewUserHandler(svc)
+	userHandler := NewUserHandler(svc, creditSvc)
+	creditHandler := NewCreditHandler(creditSvc, svc)
 
 	r := gin.New()
 	apiGroup := r.Group("/api")
@@ -71,6 +77,8 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 	webGroup.GET("/auth/me", authHandler.Me)
 	webGroup.POST("/auth/logout", middleware.RequireCSRF(svc), authHandler.Logout)
 	webGroup.POST("/auth/change-password", middleware.RequireCSRF(svc), authHandler.ChangePassword)
+	webGroup.GET("/credits/me", creditHandler.Me)
+	webGroup.GET("/credits/transactions", creditHandler.ListTransactions)
 
 	adminGroup := apiGroup.Group("/")
 	adminGroup.Use(middleware.RequireAdminWebAuth(svc))
@@ -81,13 +89,16 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 	adminGroup.PUT("/users/:id/role", middleware.RequireCSRF(svc), userHandler.SetRole)
 	adminGroup.POST("/users/:id/reset-password", middleware.RequireCSRF(svc), userHandler.ResetPassword)
 	adminGroup.POST("/users/:id/revoke-sessions", middleware.RequireCSRF(svc), userHandler.RevokeSessions)
+	adminGroup.POST("/users/:id/credits", middleware.RequireCSRF(svc), creditHandler.GrantUserCredit)
 
 	return webAuthHandlerFixture{
-		router:  r,
-		db:      db,
-		svc:     svc,
-		adminID: admin.ID,
-		userID:  user.ID,
+		router:    r,
+		db:        db,
+		svc:       svc,
+		credit:    creditStore,
+		creditSvc: creditSvc,
+		adminID:   admin.ID,
+		userID:    user.ID,
 	}
 }
 
@@ -517,6 +528,42 @@ func TestUserManagementAdminLifecycle(t *testing.T) {
 	}
 }
 
+func TestUserManagementListIncludesCreditFields(t *testing.T) {
+	fixture := setupWebAuthHandlerFixture(t, "development")
+	cookie, _, _ := loginViaHandler(t, fixture, "admin", "admin-password")
+
+	if _, _, err := fixture.creditSvc.GrantCredit(context.Background(), credit.GrantCreditCommand{
+		ActorUserID:  fixture.adminID,
+		TargetUserID: fixture.userID,
+		Amount:       12.5,
+		Remark:       "seed balance",
+	}); err != nil {
+		t.Fatalf("grant seed credit: %v", err)
+	}
+
+	w := performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/users", nil, cookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list users status = %d, body=%s", w.Code, w.Body.String())
+	}
+
+	var body struct {
+		Users []webauth.CurrentUser `json:"users"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode users response: %v", err)
+	}
+
+	admin := findCurrentUserByID(t, body.Users, fixture.adminID)
+	if !admin.CreditUnlimited || admin.CreditBalance != nil {
+		t.Fatalf("admin credit fields = balance:%v unlimited:%v, want unlimited only", admin.CreditBalance, admin.CreditUnlimited)
+	}
+
+	user := findCurrentUserByID(t, body.Users, fixture.userID)
+	if user.CreditUnlimited || user.CreditBalance == nil || *user.CreditBalance != 12.5 {
+		t.Fatalf("user credit fields = balance:%v unlimited:%v, want balance 12.5", user.CreditBalance, user.CreditUnlimited)
+	}
+}
+
 func TestUserManagementRejectsBlankPasswords(t *testing.T) {
 	fixture := setupWebAuthHandlerFixture(t, "development")
 	cookie, csrfToken, _ := loginViaHandler(t, fixture, "admin", "admin-password")
@@ -567,4 +614,16 @@ func TestUserManagementRejectsInvalidRole(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("set invalid role status = %d, want %d", w.Code, http.StatusBadRequest)
 	}
+}
+
+func findCurrentUserByID(t *testing.T, users []webauth.CurrentUser, userID string) webauth.CurrentUser {
+	t.Helper()
+
+	for _, user := range users {
+		if user.ID == userID {
+			return user
+		}
+	}
+	t.Fatalf("user %s not found in %+v", userID, users)
+	return webauth.CurrentUser{}
 }
