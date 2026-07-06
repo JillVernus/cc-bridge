@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"embed"
+	"html"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -9,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func ServeFrontend(r *gin.Engine, frontendFS embed.FS) {
+func ServeFrontend(r *gin.Engine, frontendFS embed.FS, webUITitle string) {
 	distFS, err := fs.Sub(frontendFS, "frontend/dist")
 	if err != nil {
 		r.GET("/", func(c *gin.Context) {
@@ -26,6 +27,7 @@ func ServeFrontend(r *gin.Engine, frontendFS embed.FS) {
 			c.Data(503, "text/html; charset=utf-8", []byte(getErrorPage()))
 			return
 		}
+		indexContent = withWebUITitle(indexContent, webUITitle)
 		c.Data(200, "text/html; charset=utf-8", indexContent)
 	})
 
@@ -57,8 +59,26 @@ func ServeFrontend(r *gin.Engine, frontendFS embed.FS) {
 			c.Data(503, "text/html; charset=utf-8", []byte(getErrorPage()))
 			return
 		}
+		indexContent = withWebUITitle(indexContent, webUITitle)
 		c.Data(200, "text/html; charset=utf-8", indexContent)
 	})
+}
+
+func withWebUITitle(indexContent []byte, webUITitle string) []byte {
+	webUITitle = strings.TrimSpace(webUITitle)
+	if webUITitle == "" {
+		webUITitle = "CC-Bridge"
+	}
+
+	content := string(indexContent)
+	start := strings.Index(content, "<title>")
+	end := strings.Index(content, "</title>")
+	if start == -1 || end == -1 || end < start {
+		return indexContent
+	}
+
+	titleStart := start + len("<title>")
+	return []byte(content[:titleStart] + html.EscapeString(webUITitle) + content[end:])
 }
 
 func isAPIPath(path string) bool {

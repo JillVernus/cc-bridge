@@ -20,6 +20,26 @@ func TestNewEnvConfigParsesAdminBootstrapEnv(t *testing.T) {
 	}
 }
 
+func TestNewEnvConfigParsesWebUITitleEnv(t *testing.T) {
+	t.Setenv("WEB_UI_TITLE", "Customer Bridge")
+
+	cfg := NewEnvConfig()
+
+	if cfg.WebUITitle != "Customer Bridge" {
+		t.Fatalf("Expected WebUITitle to come from WEB_UI_TITLE, got %q", cfg.WebUITitle)
+	}
+}
+
+func TestNewEnvConfigDefaultsWebUITitle(t *testing.T) {
+	t.Setenv("WEB_UI_TITLE", "")
+
+	cfg := NewEnvConfig()
+
+	if cfg.WebUITitle != "CC-Bridge" {
+		t.Fatalf("Expected default WebUITitle to be CC-Bridge, got %q", cfg.WebUITitle)
+	}
+}
+
 func TestValidateProductionSafetyRejectsWebUIOutsideProduction(t *testing.T) {
 	cfg := &EnvConfig{
 		Env:         "development",

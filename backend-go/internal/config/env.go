@@ -11,6 +11,7 @@ type EnvConfig struct {
 	Port                 int
 	Env                  string
 	EnableWebUI          bool
+	WebUITitle           string
 	ProxyAccessKey       string
 	LoadBalanceStrategy  string
 	LogLevel             string
@@ -63,6 +64,7 @@ func NewEnvConfig() *EnvConfig {
 		Port:                 getEnvAsInt("PORT", 3000),
 		Env:                  env,
 		EnableWebUI:          getEnv("ENABLE_WEB_UI", "true") != "false",
+		WebUITitle:           getEnv("WEB_UI_TITLE", "CC-Bridge"),
 		ProxyAccessKey:       getEnv("PROXY_ACCESS_KEY", "your-proxy-access-key"),
 		LoadBalanceStrategy:  getEnv("LOAD_BALANCE_STRATEGY", "failover"),
 		LogLevel:             getEnv("LOG_LEVEL", "info"),

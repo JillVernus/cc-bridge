@@ -896,7 +896,7 @@ func main() {
 	}
 
 	if envCfg.EnableWebUI {
-		handlers.ServeFrontend(r, frontendFS)
+		handlers.ServeFrontend(r, frontendFS, envCfg.WebUITitle)
 	} else {
 		r.GET("/", func(c *gin.Context) {
 			c.JSON(200, gin.H{

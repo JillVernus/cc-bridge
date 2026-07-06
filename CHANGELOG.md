@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- feat: allow the web UI browser title to be customized with WEB_UI_TITLE.
 - feat: add user credit balances with admin grants and request-cost debit history
 - feat: add web portal user authentication and scoped API-key pools.
 - Removed non-English UI language support and kept the frontend English-only.
