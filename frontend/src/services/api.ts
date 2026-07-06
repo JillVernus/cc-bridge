@@ -1971,15 +1971,20 @@ export interface OutboundHeaderPolicyConfig {
 // Debug Log Entry
 export interface DebugLogEntry {
   requestId: string
-  requestHeaders: Record<string, string>
+  requestMethod?: string
+  requestPath?: string
+  requestHeaders?: Record<string, string>
   requestHeadersRaw?: Record<string, string>
   requestRemovedHeaders?: Record<string, string>
   requestModifiedHeaders?: Record<string, string>
   requestBody: string
-  responseHeaders: Record<string, string>
+  requestBodySize?: number
+  responseStatus?: number
+  responseHeaders?: Record<string, string>
   responseHeadersRaw?: Record<string, string>
   responseBody: string
-  createdAt: string
+  responseBodySize?: number
+  createdAt?: string
 }
 
 export interface ActiveSession {

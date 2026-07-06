@@ -349,11 +349,12 @@ func handleMultiChannelProxy(
 						}
 						_ = reqLogManager.Update(requestLogID, record)
 					}
-					errJSON := fmt.Sprintf(`{"error":"channel not allowed","details":"%s","code":"CHANNEL_NOT_ALLOWED"}`, errMsg)
+					clientErrMsg := channelNotAllowedClientDetail(c, errMsg)
+					errJSON := fmt.Sprintf(`{"error":"channel not allowed","details":"%s","code":"CHANNEL_NOT_ALLOWED"}`, clientErrMsg)
 					SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, httpStatus, []byte(errJSON))
 					c.JSON(httpStatus, gin.H{
 						"error":   "channel not allowed",
-						"details": errMsg,
+						"details": clientErrMsg,
 						"code":    "CHANNEL_NOT_ALLOWED",
 					})
 					return
@@ -402,17 +403,11 @@ func handleMultiChannelProxy(
 					if status == 0 {
 						status = 503
 					}
-					SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, status, lastFailoverError.Body)
-					var errBody map[string]interface{}
-					if jsonErr := json.Unmarshal(lastFailoverError.Body, &errBody); jsonErr == nil {
-						c.JSON(status, errBody)
-					} else {
-						c.JSON(status, gin.H{"error": string(lastFailoverError.Body)})
-					}
+					WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, status, lastFailoverError.Body)
 				} else {
 					errMsg := fmt.Sprintf("composite channel '%s' failover chain exhausted", currentSelection.CompositeUpstream.Name)
-					SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, 503, []byte(errMsg))
-					c.JSON(503, gin.H{"type": "error", "error": gin.H{"type": "overloaded_error", "message": errMsg}})
+					clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
+					WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 503, gin.H{"type": "error", "error": gin.H{"type": "overloaded_error", "message": clientErrMsg}})
 				}
 				return
 			}
@@ -779,31 +774,27 @@ func handleMultiChannelProxy(
 		if status == 0 {
 			status = 503
 		}
-		SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, status, lastFailoverError.Body)
-		var errBody map[string]interface{}
-		if err := json.Unmarshal(lastFailoverError.Body, &errBody); err == nil {
-			c.JSON(status, errBody)
-		} else {
-			c.JSON(status, gin.H{"error": string(lastFailoverError.Body)})
-		}
+		WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, status, lastFailoverError.Body)
 	} else {
 		// Check if this is a permission error (no allowed channels)
 		if lastResolvedTargetPermissionErr != nil && lastFailoverError == nil && !sawNonPermissionFailure {
 			errMsg := lastResolvedTargetPermissionErr.Error()
-			errJSON := fmt.Sprintf(`{"error":"channel not allowed","details":"%s","code":"CHANNEL_NOT_ALLOWED"}`, errMsg)
+			clientErrMsg := channelNotAllowedClientDetail(c, errMsg)
+			errJSON := fmt.Sprintf(`{"error":"channel not allowed","details":"%s","code":"CHANNEL_NOT_ALLOWED"}`, clientErrMsg)
 			SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, 403, []byte(errJSON))
 			c.JSON(403, gin.H{
 				"error":   "channel not allowed",
-				"details": errMsg,
+				"details": clientErrMsg,
 				"code":    "CHANNEL_NOT_ALLOWED",
 			})
 		} else if lastError != nil && errors.Is(lastError, scheduler.ErrNoAllowedChannels) {
 			errMsg := lastError.Error()
-			errJSON := fmt.Sprintf(`{"error":"channel not allowed","details":"%s","code":"CHANNEL_NOT_ALLOWED"}`, errMsg)
+			clientErrMsg := channelNotAllowedClientDetail(c, errMsg)
+			errJSON := fmt.Sprintf(`{"error":"channel not allowed","details":"%s","code":"CHANNEL_NOT_ALLOWED"}`, clientErrMsg)
 			SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, 403, []byte(errJSON))
 			c.JSON(403, gin.H{
 				"error":   "channel not allowed",
-				"details": errMsg,
+				"details": clientErrMsg,
 				"code":    "CHANNEL_NOT_ALLOWED",
 			})
 		} else {
@@ -811,11 +802,12 @@ func handleMultiChannelProxy(
 			if lastError != nil {
 				errMsg = lastError.Error()
 			}
-			errJSON := fmt.Sprintf(`{"error":"all channels unavailable","details":"%s"}`, errMsg)
+			clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
+			errJSON := fmt.Sprintf(`{"error":"all channels unavailable","details":"%s"}`, clientErrMsg)
 			SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, 503, []byte(errJSON))
 			c.JSON(503, gin.H{
 				"error":   "all channels unavailable",
-				"details": errMsg,
+				"details": clientErrMsg,
 			})
 		}
 	}
@@ -1630,8 +1622,9 @@ func handleSingleChannelProxy(
 	if !isChannelAllowed(strings.TrimSpace(upstream.ID), allowedChannelsMsg) {
 		channelIndex := upstream.Index
 		finalizePendingWithError(403, fmt.Sprintf("Channel %s not allowed for this API key", upstream.Name), upstream, &channelIndex, upstream.Name)
+		errMsg := channelNotAllowedClientDetail(c, fmt.Sprintf("Channel %s not allowed for this API key", upstream.Name))
 		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 403, gin.H{
-			"error": fmt.Sprintf("Channel %s not allowed for this API key", upstream.Name),
+			"error": errMsg,
 			"code":  "CHANNEL_NOT_ALLOWED",
 		})
 		return
@@ -1641,9 +1634,11 @@ func handleSingleChannelProxy(
 	// openai-oauth channels use OAuth tokens instead of API keys.
 	if len(upstream.APIKeys) == 0 && !config.IsCompositeChannel(upstream) && upstream.ServiceType != "openai-oauth" {
 		channelIndex := upstream.Index
-		finalizePendingWithError(503, fmt.Sprintf("Current channel \"%s\" has no API keys configured", upstream.Name), upstream, &channelIndex, upstream.Name)
+		errMsg := fmt.Sprintf("Current channel \"%s\" has no API keys configured", upstream.Name)
+		finalizePendingWithError(503, errMsg, upstream, &channelIndex, upstream.Name)
+		clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
 		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 503, gin.H{
-			"error": fmt.Sprintf("Current channel \"%s\" has no API keys configured", upstream.Name),
+			"error": clientErrMsg,
 			"code":  "NO_API_KEYS",
 		})
 		return
@@ -1662,9 +1657,11 @@ func handleSingleChannelProxy(
 		resolved, found := config.ResolveCompositeMappingWithPools(upstream, claudeReq.Model, cfg.Upstream, cfg.ResponsesUpstream)
 		if !found {
 			channelIndex := upstream.Index
-			finalizePendingWithError(400, fmt.Sprintf("Composite channel '%s' has no mapping for model '%s'", upstream.Name, claudeReq.Model), upstream, &channelIndex, upstream.Name)
+			errMsg := fmt.Sprintf("Composite channel '%s' has no mapping for model '%s'", upstream.Name, claudeReq.Model)
+			finalizePendingWithError(400, errMsg, upstream, &channelIndex, upstream.Name)
+			clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
 			WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 400, gin.H{
-				"error": fmt.Sprintf("Composite channel '%s' has no mapping for model '%s'", upstream.Name, claudeReq.Model),
+				"error": clientErrMsg,
 				"code":  "NO_COMPOSITE_MAPPING",
 			})
 			return
@@ -1677,9 +1674,11 @@ func handleSingleChannelProxy(
 		case config.CompositeTargetPoolResponses:
 			if targetIndex < 0 || targetIndex >= len(cfg.ResponsesUpstream) {
 				channelIndex := upstream.Index
-				finalizePendingWithError(503, fmt.Sprintf("Composite channel '%s' target channel ID '%s' not found", upstream.Name, resolved.TargetChannelID), upstream, &channelIndex, upstream.Name)
+				errMsg := fmt.Sprintf("Composite channel '%s' target channel ID '%s' not found", upstream.Name, resolved.TargetChannelID)
+				finalizePendingWithError(503, errMsg, upstream, &channelIndex, upstream.Name)
+				clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
 				WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 503, gin.H{
-					"error": fmt.Sprintf("Composite channel '%s' target channel ID '%s' not found", upstream.Name, resolved.TargetChannelID),
+					"error": clientErrMsg,
 					"code":  "COMPOSITE_TARGET_NOT_FOUND",
 				})
 				return
@@ -1688,9 +1687,11 @@ func handleSingleChannelProxy(
 		default:
 			if targetIndex < 0 || targetIndex >= len(cfg.Upstream) {
 				channelIndex := upstream.Index
-				finalizePendingWithError(503, fmt.Sprintf("Composite channel '%s' target channel ID '%s' not found", upstream.Name, resolved.TargetChannelID), upstream, &channelIndex, upstream.Name)
+				errMsg := fmt.Sprintf("Composite channel '%s' target channel ID '%s' not found", upstream.Name, resolved.TargetChannelID)
+				finalizePendingWithError(503, errMsg, upstream, &channelIndex, upstream.Name)
+				clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
 				WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 503, gin.H{
-					"error": fmt.Sprintf("Composite channel '%s' target channel ID '%s' not found", upstream.Name, resolved.TargetChannelID),
+					"error": clientErrMsg,
 					"code":  "COMPOSITE_TARGET_NOT_FOUND",
 				})
 				return
@@ -1701,8 +1702,9 @@ func handleSingleChannelProxy(
 		if !isResolvedTargetAllowedForPool(strings.TrimSpace(targetUpstream.ID), resolvedTargetPool, allowedChannelsMsg, allowedChannelsResp) {
 			channelIndex := upstream.Index
 			finalizePendingWithError(403, fmt.Sprintf("Composite target channel %s not allowed for this API key", targetUpstream.Name), upstream, &channelIndex, upstream.Name)
+			errMsg := channelNotAllowedClientDetail(c, fmt.Sprintf("Composite target channel %s not allowed for this API key", targetUpstream.Name))
 			WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 403, gin.H{
-				"error": fmt.Sprintf("Composite target channel %s not allowed for this API key", targetUpstream.Name),
+				"error": errMsg,
 				"code":  "CHANNEL_NOT_ALLOWED",
 			})
 			return
@@ -1782,13 +1784,7 @@ func handleSingleChannelProxy(
 			}
 			finalizePendingWithError(status, errMsg, upstream, &channelIndex, logChannelName)
 			recordSingleFailure(status)
-			SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, status, failoverErr.Body)
-			var errBody map[string]interface{}
-			if err := json.Unmarshal(failoverErr.Body, &errBody); err == nil {
-				c.JSON(status, errBody)
-			} else {
-				c.JSON(status, gin.H{"error": string(failoverErr.Body)})
-			}
+			WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, status, failoverErr.Body)
 		} else if success {
 			handledStatus := c.Writer.Status()
 			if handledStatus <= 0 {
@@ -2420,24 +2416,19 @@ func handleSingleChannelProxy(
 			status = 500
 		}
 		recordSingleFailure(status)
-		SaveErrorDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, status, lastFailoverError.Body)
-		var errBody map[string]interface{}
-		if err := json.Unmarshal(lastFailoverError.Body, &errBody); err == nil {
-			c.JSON(status, errBody)
-		} else {
-			c.JSON(status, gin.H{"error": string(lastFailoverError.Body)})
-		}
+		WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, status, lastFailoverError.Body)
 	} else {
 		recordSingleFailure(500)
 		errMsg := "unknown error"
 		if lastError != nil {
 			errMsg = lastError.Error()
 		}
-		errJSON := fmt.Sprintf(`{"error":"all upstream API keys are unavailable","details":"%s"}`, errMsg)
+		clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
+		errJSON := fmt.Sprintf(`{"error":"all upstream API keys are unavailable","details":"%s"}`, clientErrMsg)
 		SaveErrorDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, 500, []byte(errJSON))
 		c.JSON(500, gin.H{
 			"error":   "all upstream API keys are unavailable",
-			"details": errMsg,
+			"details": clientErrMsg,
 		})
 	}
 }

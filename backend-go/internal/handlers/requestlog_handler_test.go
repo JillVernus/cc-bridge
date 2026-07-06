@@ -264,15 +264,18 @@ func TestRequestLogHandlerUserStreamReceivesOnlyOwnRedactedEvents(t *testing.T) 
 	userKey := int64(101)
 	otherKey := int64(202)
 	mgr.GetBroadcaster().Broadcast(requestlog.NewLogCreatedEvent(&requestlog.RequestLog{
-		ID:           "stream-owned",
-		APIKeyID:     &userKey,
-		Type:         "claude",
-		ProviderName: "secret-channel",
-		ChannelID:    7,
-		ChannelUID:   "secret-uid",
-		ChannelName:  "secret-channel",
-		Domain:       "secret-domain.example.com",
-		Endpoint:     "/v1/messages",
+		ID:            "stream-owned",
+		APIKeyID:      &userKey,
+		Type:          "claude",
+		ProviderName:  "secret-channel",
+		ChannelID:     7,
+		ChannelUID:    "secret-uid",
+		ChannelName:   "secret-channel",
+		Domain:        "secret-domain.example.com",
+		Endpoint:      "/v1/messages",
+		Error:         "500 timeout from secret-channel",
+		UpstreamError: `{"error":"secret-channel upstream timed out"}`,
+		FailoverInfo:  "500:TIMEOUT > return_error > secret-channel",
 	}))
 	mgr.GetBroadcaster().Broadcast(requestlog.NewLogCreatedEvent(&requestlog.RequestLog{
 		ID:           "stream-other",
@@ -355,12 +358,15 @@ func TestRequestLogHandlerUserSeesOnlyOwnLogsWithChannelAndDomainRedacted(t *tes
 	otherKey := int64(202)
 	now := time.Now().UTC()
 	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
-		ID:           "owned",
-		InitialTime:  now,
-		APIKeyID:     &userKey,
-		ProviderName: "messages-primary",
-		ChannelName:  "messages-primary",
-		Domain:       "secret-user.example.com",
+		ID:            "owned",
+		InitialTime:   now,
+		APIKeyID:      &userKey,
+		ProviderName:  "messages-primary",
+		ChannelName:   "messages-primary",
+		Domain:        "secret-user.example.com",
+		Error:         "500 timeout from messages-primary",
+		UpstreamError: `{"error":"messages-primary upstream timed out"}`,
+		FailoverInfo:  "500:TIMEOUT > return_error > messages-primary",
 	})
 	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "other", InitialTime: now.Add(time.Second), APIKeyID: &otherKey})
 
@@ -395,6 +401,11 @@ func TestRequestLogHandlerUserSeesOnlyOwnLogsWithChannelAndDomainRedacted(t *tes
 	if request["providerName"] == "messages-primary" {
 		t.Fatalf("expected providerName to be neutralized for user, got %#v", request)
 	}
+	for _, leaked := range []string{"messages-primary", "secret-user.example.com"} {
+		if strings.Contains(rec.Body.String(), leaked) {
+			t.Fatalf("expected user response not to leak %q in error text, body=%s", leaked, rec.Body.String())
+		}
+	}
 }
 
 func TestRequestLogHandlerUserCannotFetchOtherUsersLog(t *testing.T) {
@@ -407,6 +418,74 @@ func TestRequestLogHandlerUserCannotFetchOtherUsersLog(t *testing.T) {
 	rec := performRequestLogHandlerRequest(handler, webauth.CurrentUser{ID: "user-1", Username: "user", Role: webauth.RoleUser}, http.MethodGet, "/api/logs/other", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for out-of-scope log, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRequestLogHandlerUserCanFetchOwnDebugBodyOnly(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, mgr := newRequestLogHandlerScopeTest(t)
+
+	userKey := int64(101)
+	otherKey := int64(202)
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "owned-debug", APIKeyID: &userKey})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "other-debug", APIKeyID: &otherKey})
+
+	if err := mgr.AddDebugLog(&requestlog.DebugLogEntry{
+		RequestID:       "owned-debug",
+		RequestMethod:   http.MethodPost,
+		RequestPath:     "/v1/messages",
+		RequestHeaders:  map[string]string{"Authorization": "Bearer secret", "Content-Type": "application/json"},
+		RequestBody:     `{"messages":[{"role":"user","content":"hello"}]}`,
+		ResponseStatus:  http.StatusOK,
+		ResponseHeaders: map[string]string{"X-Upstream": "secret-channel", "Content-Type": "application/json"},
+		ResponseBody:    `{"error":"500 timeout from messages-primary"}`,
+		CreatedAt:       time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("failed to add owned debug log: %v", err)
+	}
+	if err := mgr.AddDebugLog(&requestlog.DebugLogEntry{
+		RequestID:       "other-debug",
+		RequestHeaders:  map[string]string{"Authorization": "Bearer other"},
+		RequestBody:     `{"secret":"other"}`,
+		ResponseStatus:  http.StatusOK,
+		ResponseHeaders: map[string]string{"X-Upstream": "other-secret"},
+		ResponseBody:    `{"secret":"other-response"}`,
+		CreatedAt:       time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("failed to add other debug log: %v", err)
+	}
+
+	user := webauth.CurrentUser{ID: "user-1", Username: "user", Role: webauth.RoleUser}
+	rec := performRequestLogHandlerRequest(handler, user, http.MethodGet, "/api/logs/owned-debug/debug", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload["requestId"] != "owned-debug" {
+		t.Fatalf("unexpected requestId: %#v", payload)
+	}
+	if payload["requestBody"] == "" || payload["responseBody"] == "" {
+		t.Fatalf("expected request and response bodies, got %#v", payload)
+	}
+	for _, hidden := range []string{"requestHeaders", "requestHeadersRaw", "requestRemovedHeaders", "requestModifiedHeaders", "responseHeaders", "responseHeadersRaw"} {
+		if _, exists := payload[hidden]; exists {
+			t.Fatalf("expected %s to be hidden for regular user, got %#v", hidden, payload)
+		}
+	}
+	if strings.Contains(rec.Body.String(), "secret-channel") || strings.Contains(rec.Body.String(), "Bearer secret") {
+		t.Fatalf("debug response leaked headers: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "messages-primary") {
+		t.Fatalf("debug response leaked channel name from stored body: %s", rec.Body.String())
+	}
+
+	otherRec := performRequestLogHandlerRequest(handler, user, http.MethodGet, "/api/logs/other-debug/debug", nil)
+	if otherRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for out-of-scope debug log, got %d body=%s", otherRec.Code, otherRec.Body.String())
 	}
 }
 
@@ -736,7 +815,6 @@ func TestRequestLogHandlerUserForbiddenEndpoints(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/logs/providers/stats/history"},
 		{http.MethodGet, "/api/logs/channels/1/stats/history"},
-		{http.MethodGet, "/api/logs/owned/debug"},
 		{http.MethodDelete, "/api/logs"},
 		{http.MethodPost, "/api/logs/cleanup?days=30"},
 		{http.MethodDelete, "/api/logs/debug"},

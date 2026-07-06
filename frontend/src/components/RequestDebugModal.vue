@@ -13,7 +13,7 @@
       <v-card-text class="pa-0">
         <!-- Tabs: Metadata is always available, Request/Response only when debug data exists -->
         <v-tabs v-model="activeTab" bg-color="transparent" density="compact">
-          <v-tab value="metadata">
+          <v-tab v-if="canViewDebugMetadata" value="metadata">
             <v-icon start size="small">mdi-tag-text-outline</v-icon>
             {{ t('debugModal.metadata') }}
           </v-tab>
@@ -185,86 +185,88 @@
               </div>
               <div v-else-if="debugData">
                 <!-- Request Headers -->
-                <div class="section-title mb-2">
-                  <v-icon size="small" class="mr-1">mdi-format-list-bulleted</v-icon>
-                  {{ t('debugModal.headers') }}
-                  <v-chip size="x-small" class="ml-2">{{ Object.keys(displayedRequestHeaders).length }}</v-chip>
-                  <v-chip
-                    v-if="removedRequestHeaderCount > 0"
-                    size="x-small"
-                    class="ml-2"
-                    color="warning"
-                    variant="tonal"
-                  >
-                    {{ t('debugModal.removedHeadersSummary', { count: removedRequestHeaderCount }) }}
-                  </v-chip>
-                  <v-chip
-                    v-if="modifiedRequestHeaderCount > 0"
-                    size="x-small"
-                    class="ml-2"
-                    color="info"
-                    variant="tonal"
-                  >
-                    {{ t('debugModal.modifiedHeadersSummary', { count: modifiedRequestHeaderCount }) }}
-                  </v-chip>
-                  <v-btn
-                    v-if="canRevealRequestHeaders"
-                    icon
-                    variant="text"
-                    size="x-small"
-                    class="ml-2"
-                    @click="requestHeadersRevealed = !requestHeadersRevealed"
-                    :title="
-                      requestHeadersRevealed
-                        ? t('debugModal.hideSensitiveHeaders')
-                        : t('debugModal.showSensitiveHeaders')
-                    "
-                  >
-                    <v-icon size="small">{{ requestHeadersRevealed ? 'mdi-eye-off' : 'mdi-eye' }}</v-icon>
-                  </v-btn>
-                </div>
-                <div v-if="removedRequestHeaderCount > 0" class="text-caption text-medium-emphasis mb-2">
-                  {{ t('debugModal.removedHeadersHint') }}
-                </div>
-                <div v-if="modifiedRequestHeaderCount > 0" class="text-caption text-medium-emphasis mb-2">
-                  {{ t('debugModal.modifiedHeadersHint') }}
-                </div>
-                <v-card variant="outlined" class="mb-4">
-                  <div class="headers-container">
-                    <table class="headers-table">
-                      <tbody>
-                        <tr v-for="entry in requestHeaderEntries" :key="entry.key">
-                          <td class="header-key">{{ entry.key }}</td>
-                          <td class="header-value">
-                            <div>{{ entry.value }}</div>
-                            <div v-if="entry.removedRule" class="mt-1">
-                              <v-chip size="x-small" color="warning" variant="tonal">
-                                {{ t('debugModal.removedBeforeUpstream') }}
-                              </v-chip>
-                              <span class="text-caption text-medium-emphasis ml-2">
-                                {{ t('debugModal.removedByRule', { rule: entry.removedRule }) }}
-                              </span>
-                            </div>
-                            <div v-if="entry.modifiedValue" class="mt-1">
-                              <v-chip size="x-small" color="info" variant="tonal">
-                                {{ t('debugModal.modifiedBeforeUpstream') }}
-                              </v-chip>
-                              <span class="text-caption text-medium-emphasis ml-2">
-                                {{ t('debugModal.modifiedTo', { value: entry.modifiedValue }) }}
-                              </span>
-                            </div>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                    <div
-                      v-if="Object.keys(displayedRequestHeaders).length === 0"
-                      class="pa-4 text-center text-medium-emphasis"
+                <template v-if="canViewDebugHeaders">
+                  <div class="section-title mb-2">
+                    <v-icon size="small" class="mr-1">mdi-format-list-bulleted</v-icon>
+                    {{ t('debugModal.headers') }}
+                    <v-chip size="x-small" class="ml-2">{{ Object.keys(displayedRequestHeaders).length }}</v-chip>
+                    <v-chip
+                      v-if="removedRequestHeaderCount > 0"
+                      size="x-small"
+                      class="ml-2"
+                      color="warning"
+                      variant="tonal"
                     >
-                      {{ t('debugModal.noHeaders') }}
-                    </div>
+                      {{ t('debugModal.removedHeadersSummary', { count: removedRequestHeaderCount }) }}
+                    </v-chip>
+                    <v-chip
+                      v-if="modifiedRequestHeaderCount > 0"
+                      size="x-small"
+                      class="ml-2"
+                      color="info"
+                      variant="tonal"
+                    >
+                      {{ t('debugModal.modifiedHeadersSummary', { count: modifiedRequestHeaderCount }) }}
+                    </v-chip>
+                    <v-btn
+                      v-if="canRevealRequestHeaders"
+                      icon
+                      variant="text"
+                      size="x-small"
+                      class="ml-2"
+                      @click="requestHeadersRevealed = !requestHeadersRevealed"
+                      :title="
+                        requestHeadersRevealed
+                          ? t('debugModal.hideSensitiveHeaders')
+                          : t('debugModal.showSensitiveHeaders')
+                      "
+                    >
+                      <v-icon size="small">{{ requestHeadersRevealed ? 'mdi-eye-off' : 'mdi-eye' }}</v-icon>
+                    </v-btn>
                   </div>
-                </v-card>
+                  <div v-if="removedRequestHeaderCount > 0" class="text-caption text-medium-emphasis mb-2">
+                    {{ t('debugModal.removedHeadersHint') }}
+                  </div>
+                  <div v-if="modifiedRequestHeaderCount > 0" class="text-caption text-medium-emphasis mb-2">
+                    {{ t('debugModal.modifiedHeadersHint') }}
+                  </div>
+                  <v-card variant="outlined" class="mb-4">
+                    <div class="headers-container">
+                      <table class="headers-table">
+                        <tbody>
+                          <tr v-for="entry in requestHeaderEntries" :key="entry.key">
+                            <td class="header-key">{{ entry.key }}</td>
+                            <td class="header-value">
+                              <div>{{ entry.value }}</div>
+                              <div v-if="entry.removedRule" class="mt-1">
+                                <v-chip size="x-small" color="warning" variant="tonal">
+                                  {{ t('debugModal.removedBeforeUpstream') }}
+                                </v-chip>
+                                <span class="text-caption text-medium-emphasis ml-2">
+                                  {{ t('debugModal.removedByRule', { rule: entry.removedRule }) }}
+                                </span>
+                              </div>
+                              <div v-if="entry.modifiedValue" class="mt-1">
+                                <v-chip size="x-small" color="info" variant="tonal">
+                                  {{ t('debugModal.modifiedBeforeUpstream') }}
+                                </v-chip>
+                                <span class="text-caption text-medium-emphasis ml-2">
+                                  {{ t('debugModal.modifiedTo', { value: entry.modifiedValue }) }}
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <div
+                        v-if="Object.keys(displayedRequestHeaders).length === 0"
+                        class="pa-4 text-center text-medium-emphasis"
+                      >
+                        {{ t('debugModal.noHeaders') }}
+                      </div>
+                    </div>
+                  </v-card>
+                </template>
 
                 <!-- Request Body -->
                 <div class="section-title mb-2">
@@ -323,29 +325,33 @@
               </div>
               <div v-else-if="debugData">
                 <!-- Response Headers -->
-                <div class="section-title mb-2">
-                  <v-icon size="small" class="mr-1">mdi-format-list-bulleted</v-icon>
-                  {{ t('debugModal.headers') }}
-                  <v-chip size="x-small" class="ml-2">{{ Object.keys(debugData.responseHeaders || {}).length }}</v-chip>
-                </div>
-                <v-card variant="outlined" class="mb-4">
-                  <div class="headers-container">
-                    <table class="headers-table">
-                      <tbody>
-                        <tr v-for="(value, key) in debugData.responseHeaders" :key="key">
-                          <td class="header-key">{{ key }}</td>
-                          <td class="header-value">{{ value }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                    <div
-                      v-if="!debugData.responseHeaders || Object.keys(debugData.responseHeaders).length === 0"
-                      class="pa-4 text-center text-medium-emphasis"
-                    >
-                      {{ t('debugModal.noHeaders') }}
-                    </div>
+                <template v-if="canViewDebugHeaders">
+                  <div class="section-title mb-2">
+                    <v-icon size="small" class="mr-1">mdi-format-list-bulleted</v-icon>
+                    {{ t('debugModal.headers') }}
+                    <v-chip size="x-small" class="ml-2">{{
+                      Object.keys(debugData.responseHeaders || {}).length
+                    }}</v-chip>
                   </div>
-                </v-card>
+                  <v-card variant="outlined" class="mb-4">
+                    <div class="headers-container">
+                      <table class="headers-table">
+                        <tbody>
+                          <tr v-for="(value, key) in debugData.responseHeaders" :key="key">
+                            <td class="header-key">{{ key }}</td>
+                            <td class="header-value">{{ value }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <div
+                        v-if="!debugData.responseHeaders || Object.keys(debugData.responseHeaders).length === 0"
+                        class="pa-4 text-center text-medium-emphasis"
+                      >
+                        {{ t('debugModal.noHeaders') }}
+                      </div>
+                    </div>
+                  </v-card>
+                </template>
 
                 <!-- Response Body -->
                 <div class="section-title mb-2">
@@ -419,6 +425,7 @@ const props = defineProps<{
   modelValue: boolean
   requestId: string | null
   logItem: RequestLog | null
+  currentUserRole?: 'admin' | 'user'
 }>()
 
 defineEmits<{
@@ -427,7 +434,8 @@ defineEmits<{
 
 const loading = ref(false)
 const debugData = ref<DebugLogEntry | null>(null)
-const activeTab = ref('metadata')
+const defaultDebugTab = () => (props.currentUserRole === 'user' ? 'request' : 'metadata')
+const activeTab = ref(defaultDebugTab())
 const showCopySnackbar = ref(false)
 const requestParsed = ref(false)
 const responseParsed = ref(false)
@@ -436,6 +444,9 @@ const debugLogRetryTimer = ref<number | null>(null)
 
 const MAX_DEBUG_LOG_RETRIES = 5
 const DEBUG_LOG_RETRY_DELAY_MS = 400
+
+const canViewDebugMetadata = computed(() => props.currentUserRole !== 'user')
+const canViewDebugHeaders = computed(() => props.currentUserRole !== 'user')
 
 const clearDebugLogRetryTimer = () => {
   if (debugLogRetryTimer.value !== null) {
@@ -449,13 +460,14 @@ watch(
   () => props.modelValue,
   newVal => {
     if (newVal && props.requestId) {
+      activeTab.value = defaultDebugTab()
       loadDebugData(props.requestId)
     } else if (!newVal) {
       clearDebugLogRetryTimer()
       // Reset state when dialog closes
       debugData.value = null
       loading.value = false
-      activeTab.value = 'metadata'
+      activeTab.value = defaultDebugTab()
       requestParsed.value = false
       responseParsed.value = false
       requestHeadersRevealed.value = false
@@ -467,6 +479,7 @@ watch(
   () => props.requestId,
   newRequestId => {
     if (props.modelValue && newRequestId) {
+      activeTab.value = defaultDebugTab()
       loadDebugData(newRequestId)
     }
   }

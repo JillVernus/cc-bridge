@@ -6,9 +6,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/middleware"
+	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -78,6 +81,59 @@ func TestGetCurrentMessagesChannel_NormalChannel(t *testing.T) {
 
 	if resp.ChannelName != "Claude-Normal" {
 		t.Fatalf("expected channelName=Claude-Normal, got %q", resp.ChannelName)
+	}
+}
+
+func TestGetCurrentMessagesChannel_UserOwnedKeyGetsGenericChannelName(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cfg := config.Config{
+		Upstream: []config.UpstreamConfig{
+			{
+				ID:          "ch-normal",
+				Name:        "Secret-Messages-Channel",
+				ServiceType: "claude",
+				Status:      "active",
+				APIKeys:     []string{"key-1"},
+			},
+		},
+		LoadBalance:              "failover",
+		ResponsesUpstream:        []config.UpstreamConfig{},
+		ResponsesLoadBalance:     "failover",
+		GeminiUpstream:           []config.UpstreamConfig{},
+		GeminiLoadBalance:        "failover",
+		CurrentUpstream:          0,
+		CurrentResponsesUpstream: 0,
+	}
+	cfgManager := createTestConfigManager(t, cfg)
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextKeyAPIKeyOwnerRole, webauth.RoleUser)
+		c.Next()
+	})
+	r.GET("/api/messages/channels/current", GetCurrentMessagesChannel(cfgManager))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/messages/channels/current", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d, body=%s", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		ChannelName string `json:"channelName"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+
+	if resp.ChannelName != "Messages API" {
+		t.Fatalf("expected generic channelName=Messages API, got %q", resp.ChannelName)
+	}
+	if strings.Contains(w.Body.String(), "Secret-Messages-Channel") {
+		t.Fatalf("response leaked channel name: %s", w.Body.String())
 	}
 }
 

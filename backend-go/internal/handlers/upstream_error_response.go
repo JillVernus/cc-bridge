@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
@@ -13,17 +15,42 @@ import (
 const upstreamErrorUserMessage = "Please try again later or contact support if the problem keeps persisting."
 
 func writeUpstreamErrorResponse(c *gin.Context, statusCode int, upstreamBody []byte) {
+	status, body := upstreamErrorResponseBody(c, statusCode, upstreamBody)
+	c.Data(status, "application/json; charset=utf-8", body)
+}
+
+func WriteUpstreamErrorWithOptionalDebugLog(
+	c *gin.Context,
+	cfgManager *config.ConfigManager,
+	reqLogManager *requestlog.Manager,
+	requestLogID string,
+	statusCode int,
+	upstreamBody []byte,
+) {
+	status := normalizeUpstreamErrorStatus(statusCode)
+	body := upstreamBody
+	if shouldSanitizeUpstreamError(c) {
+		_, body = upstreamErrorResponseBody(c, status, upstreamBody)
+	} else if !json.Valid(body) {
+		body, _ = json.Marshal(gin.H{"error": string(upstreamBody)})
+	}
+	SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, status, body)
+	c.Data(status, "application/json; charset=utf-8", body)
+}
+
+func upstreamErrorResponseBody(c *gin.Context, statusCode int, upstreamBody []byte) (int, []byte) {
+	statusCode = normalizeUpstreamErrorStatus(statusCode)
 	if !shouldSanitizeUpstreamError(c) {
-		c.Data(normalizeUpstreamErrorStatus(statusCode), "application/json", upstreamBody)
-		return
+		return statusCode, upstreamBody
 	}
 
-	c.JSON(normalizeUpstreamErrorStatus(statusCode), gin.H{
+	body, _ := json.Marshal(gin.H{
 		"error": gin.H{
 			"message": upstreamErrorUserMessage,
 			"code":    upstreamErrorCode(statusCode),
 		},
 	})
+	return statusCode, body
 }
 
 func upstreamErrorWebSocketMessage(c *gin.Context, statusCode int, fallbackMessage string) []byte {
@@ -63,4 +90,18 @@ func normalizeUpstreamErrorStatus(statusCode int) int {
 
 func upstreamErrorCode(statusCode int) string {
 	return fmt.Sprintf("upstream_%d", normalizeUpstreamErrorStatus(statusCode))
+}
+
+func channelNotAllowedClientDetail(c *gin.Context, detail string) string {
+	if shouldSanitizeUpstreamError(c) {
+		return "channel not allowed for this API key"
+	}
+	return detail
+}
+
+func channelsUnavailableClientDetail(c *gin.Context, detail string) string {
+	if shouldSanitizeUpstreamError(c) {
+		return "upstream unavailable"
+	}
+	return detail
 }

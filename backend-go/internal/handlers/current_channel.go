@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/gin-gonic/gin"
 )
 
@@ -31,7 +32,7 @@ func GetCurrentMessagesChannel(cfgManager *config.ConfigManager) gin.HandlerFunc
 		// Normal channel: return current channel name directly.
 		if !config.IsCompositeChannel(upstream) {
 			c.JSON(http.StatusOK, gin.H{
-				"channelName": upstream.Name,
+				"channelName": currentChannelDisplayName(c, upstream),
 			})
 			return
 		}
@@ -40,8 +41,9 @@ func GetCurrentMessagesChannel(cfgManager *config.ConfigManager) gin.HandlerFunc
 		cfg := cfgManager.GetConfig()
 		resolved, found := config.ResolveCompositeMappingWithPools(upstream, "opus", cfg.Upstream, cfg.ResponsesUpstream)
 		if !found {
+			errMsg := fmt.Sprintf("Composite channel '%s' has no valid opus mapping target", upstream.Name)
 			c.JSON(http.StatusServiceUnavailable, gin.H{
-				"error": fmt.Sprintf("Composite channel '%s' has no valid opus mapping target", upstream.Name),
+				"error": channelsUnavailableClientDetail(c, errMsg),
 				"code":  "NO_OPUS_MAPPING_TARGET",
 			})
 			return
@@ -55,15 +57,26 @@ func GetCurrentMessagesChannel(cfgManager *config.ConfigManager) gin.HandlerFunc
 			targetChannels = cfg.Upstream
 		}
 		if resolved.TargetIndex < 0 || resolved.TargetIndex >= len(targetChannels) {
+			errMsg := fmt.Sprintf("Composite channel '%s' has no valid opus mapping target", upstream.Name)
 			c.JSON(http.StatusServiceUnavailable, gin.H{
-				"error": fmt.Sprintf("Composite channel '%s' has no valid opus mapping target", upstream.Name),
+				"error": channelsUnavailableClientDetail(c, errMsg),
 				"code":  "NO_OPUS_MAPPING_TARGET",
 			})
 			return
 		}
 
 		c.JSON(http.StatusOK, gin.H{
-			"channelName": targetChannels[resolved.TargetIndex].Name,
+			"channelName": currentChannelDisplayName(c, &targetChannels[resolved.TargetIndex]),
 		})
 	}
+}
+
+func currentChannelDisplayName(c *gin.Context, upstream *config.UpstreamConfig) string {
+	if upstream == nil {
+		return requestlog.GenericProviderLabel("", "/v1/messages")
+	}
+	if shouldSanitizeUpstreamError(c) {
+		return requestlog.GenericProviderLabel(upstream.ServiceType, "/v1/messages")
+	}
+	return upstream.Name
 }

@@ -1030,12 +1030,38 @@ func (h *RequestLogHandler) GetChannelStatsHistory(c *gin.Context) {
 }
 
 func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
-	if !h.requireLogAdmin(c) {
-		return
-	}
 	requestID := c.Param("id")
 	if requestID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Request ID is required"})
+		return
+	}
+
+	userBodyOnly := false
+	var scopedRecord *requestlog.RequestLog
+	switch requestLogCurrentRole(c) {
+	case webauth.RoleAdmin:
+	case webauth.RoleUser:
+		filter, ok := h.resolveLogScope(c)
+		if !ok {
+			return
+		}
+		record, err := h.manager.GetByIDScoped(requestID, filter)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if record == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Debug log not found"})
+			return
+		}
+		scopedRecord, err = h.manager.GetByID(requestID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		userBodyOnly = true
+	default:
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
 
@@ -1047,6 +1073,19 @@ func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
 
 	if entry == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Debug log not found"})
+		return
+	}
+
+	if userBodyOnly {
+		responseBody := entry.ResponseBody
+		if scopedRecord != nil {
+			responseBody = requestlog.RedactDebugBodyForRecord(responseBody, scopedRecord)
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"requestId":    entry.RequestID,
+			"requestBody":  entry.RequestBody,
+			"responseBody": responseBody,
+		})
 		return
 	}
 

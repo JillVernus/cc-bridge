@@ -76,6 +76,20 @@ describe('RequestLogTable log admin controls', () => {
     expect(source).toContain('if (canManageLogAdminSettings.value) {')
     expect(source).toContain('loadUserAliases()')
   })
+
+  test('allows regular users to open request body details without enabling admin controls', async () => {
+    const source = await readRequestLogTableSource()
+
+    expect(source).toContain('@click="openDebugModal(item)"')
+    expect(source).toContain(
+      "const canOpenDebugDetails = computed(() => props.currentUserRole === 'admin' || props.currentUserRole === 'user')"
+    )
+    expect(source).toContain("const classes = [animationClass, canOpenDebugDetails.value ? 'clickable-row' : '']")
+    expect(source).toContain('if (canOpenDebugDetails.value) openDebugModal(item)')
+    expect(source).toContain('if (!canOpenDebugDetails.value) return')
+    expect(source).toContain(':current-user-role="currentUserRole"')
+    expect(source).toContain('canManageLogAdminSettings && openAliasDialog(item.clientId)')
+  })
 })
 
 describe('RequestLogTable user log scope', () => {

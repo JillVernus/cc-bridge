@@ -136,11 +136,54 @@ func redactLogForScope(record *RequestLog, filter *RequestLogFilter) {
 	if record == nil || filter == nil || !filter.RedactChannel {
 		return
 	}
+	redactRequestLogTextFields(record)
 	record.ChannelID = 0
 	record.ChannelUID = ""
 	record.ChannelName = ""
 	record.Domain = ""
 	record.ProviderName = GenericProviderLabel(record.Type, record.Endpoint)
+}
+
+func redactRequestLogTextFields(record *RequestLog) {
+	replacements := requestLogSensitiveTextReplacements(record)
+	record.Error = replaceSensitiveTextValues(record.Error, replacements)
+	record.UpstreamError = replaceSensitiveTextValues(record.UpstreamError, replacements)
+	record.FailoverInfo = replaceSensitiveTextValues(record.FailoverInfo, replacements)
+}
+
+func requestLogSensitiveTextReplacements(record *RequestLog) map[string]string {
+	replacements := make(map[string]string)
+	addRequestLogSensitiveTextReplacement(replacements, record.ProviderName, "API provider")
+	addRequestLogSensitiveTextReplacement(replacements, record.ChannelName, "API provider")
+	addRequestLogSensitiveTextReplacement(replacements, record.ChannelUID, "API provider")
+	addRequestLogSensitiveTextReplacement(replacements, record.Domain, "upstream")
+	return replacements
+}
+
+func addRequestLogSensitiveTextReplacement(replacements map[string]string, value string, replacement string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return
+	}
+	replacements[value] = replacement
+}
+
+func replaceSensitiveTextValues(text string, replacements map[string]string) string {
+	if text == "" || len(replacements) == 0 {
+		return text
+	}
+	result := text
+	for sensitive, replacement := range replacements {
+		result = strings.ReplaceAll(result, sensitive, replacement)
+	}
+	return result
+}
+
+func RedactDebugBodyForRecord(body string, record *RequestLog) string {
+	if record == nil {
+		return body
+	}
+	return replaceSensitiveTextValues(body, requestLogSensitiveTextReplacements(record))
 }
 
 func GenericProviderLabel(serviceType, endpoint string) string {

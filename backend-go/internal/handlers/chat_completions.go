@@ -881,8 +881,7 @@ func respondChatExecutionErrorWithFallback(
 	}
 
 	if shouldSanitizeUpstreamError(c) {
-		SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, statusCode, body)
-		writeUpstreamErrorResponse(c, statusCode, body)
+		WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, statusCode, body)
 		return
 	}
 

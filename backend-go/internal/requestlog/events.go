@@ -312,6 +312,7 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 	redacted := *event
 	switch payload := event.Data.(type) {
 	case LogCreatedPayload:
+		redactLogCreatedPayloadTextFields(&payload)
 		payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
 		payload.ChannelID = 0
 		payload.ChannelUID = ""
@@ -320,6 +321,7 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 		redacted.Data = payload
 	case *LogCreatedPayload:
 		cloned := *payload
+		redactLogCreatedPayloadTextFields(&cloned)
 		cloned.ProviderName = GenericProviderLabel(cloned.Type, cloned.Endpoint)
 		cloned.ChannelID = 0
 		cloned.ChannelUID = ""
@@ -327,6 +329,7 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 		cloned.Domain = ""
 		redacted.Data = &cloned
 	case LogUpdatedPayload:
+		redactLogUpdatedPayloadTextFields(&payload)
 		payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
 		payload.ChannelID = 0
 		payload.ChannelUID = ""
@@ -335,6 +338,7 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 		redacted.Data = payload
 	case *LogUpdatedPayload:
 		cloned := *payload
+		redactLogUpdatedPayloadTextFields(&cloned)
 		cloned.ProviderName = GenericProviderLabel(cloned.Type, cloned.Endpoint)
 		cloned.ChannelID = 0
 		cloned.ChannelUID = ""
@@ -350,6 +354,36 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 		redacted.Data = &cloned
 	}
 	return &redacted
+}
+
+func redactLogCreatedPayloadTextFields(payload *LogCreatedPayload) {
+	if payload == nil {
+		return
+	}
+	replacements := requestLogSensitiveTextReplacements(&RequestLog{
+		ProviderName: payload.ProviderName,
+		ChannelUID:   payload.ChannelUID,
+		ChannelName:  payload.ChannelName,
+		Domain:       payload.Domain,
+	})
+	payload.Error = replaceSensitiveTextValues(payload.Error, replacements)
+	payload.UpstreamError = replaceSensitiveTextValues(payload.UpstreamError, replacements)
+	payload.FailoverInfo = replaceSensitiveTextValues(payload.FailoverInfo, replacements)
+}
+
+func redactLogUpdatedPayloadTextFields(payload *LogUpdatedPayload) {
+	if payload == nil {
+		return
+	}
+	replacements := requestLogSensitiveTextReplacements(&RequestLog{
+		ProviderName: payload.ProviderName,
+		ChannelUID:   payload.ChannelUID,
+		ChannelName:  payload.ChannelName,
+		Domain:       payload.Domain,
+	})
+	payload.Error = replaceSensitiveTextValues(payload.Error, replacements)
+	payload.UpstreamError = replaceSensitiveTextValues(payload.UpstreamError, replacements)
+	payload.FailoverInfo = replaceSensitiveTextValues(payload.FailoverInfo, replacements)
 }
 
 // ToSSE formats the event as an SSE message

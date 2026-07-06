@@ -3,7 +3,6 @@ package handlers
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -444,21 +443,16 @@ func handleMultiChannelGemini(
 		if status == 0 {
 			status = 503
 		}
-		SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, status, lastFailoverError.Body)
-		var errBody map[string]interface{}
-		if err := json.Unmarshal(lastFailoverError.Body, &errBody); err == nil {
-			c.JSON(status, errBody)
-		} else {
-			c.JSON(status, gin.H{"error": gin.H{"message": string(lastFailoverError.Body)}})
-		}
+		WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, status, lastFailoverError.Body)
 	} else {
 		// Check if this is a permission error (no allowed channels)
 		if lastError != nil && errors.Is(lastError, scheduler.ErrNoAllowedChannels) {
 			errMsg := lastError.Error()
+			clientErrMsg := channelNotAllowedClientDetail(c, errMsg)
 			c.JSON(403, gin.H{
 				"error": gin.H{
 					"code":    403,
-					"message": errMsg,
+					"message": clientErrMsg,
 					"status":  "PERMISSION_DENIED",
 				},
 			})
@@ -467,10 +461,11 @@ func handleMultiChannelGemini(
 			if lastError != nil {
 				errMsg = lastError.Error()
 			}
+			clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
 			c.JSON(503, gin.H{
 				"error": gin.H{
 					"code":    503,
-					"message": errMsg,
+					"message": clientErrMsg,
 					"status":  "UNAVAILABLE",
 				},
 			})
@@ -551,10 +546,11 @@ func handleSingleChannelGemini(
 		if !allowed {
 			channelIndex := upstream.Index
 			finalizePendingWithError(403, fmt.Sprintf("Channel %s not allowed for this API key", upstream.Name), upstream, &channelIndex, upstream.Name)
+			errMsg := channelNotAllowedClientDetail(c, fmt.Sprintf("Channel %s not allowed for this API key", upstream.Name))
 			WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 403, gin.H{
 				"error": gin.H{
 					"code":    403,
-					"message": fmt.Sprintf("Channel %s not allowed for this API key", upstream.Name),
+					"message": errMsg,
 					"status":  "PERMISSION_DENIED",
 				},
 			})
@@ -601,11 +597,13 @@ func handleSingleChannelGemini(
 
 	if len(upstream.APIKeys) == 0 {
 		channelIndex := upstream.Index
-		finalizePendingWithError(503, fmt.Sprintf("Gemini channel \"%s\" has no API keys configured", upstream.Name), upstream, &channelIndex, upstream.Name)
+		errMsg := fmt.Sprintf("Gemini channel \"%s\" has no API keys configured", upstream.Name)
+		finalizePendingWithError(503, errMsg, upstream, &channelIndex, upstream.Name)
+		clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
 		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 503, gin.H{
 			"error": gin.H{
 				"code":    503,
-				"message": fmt.Sprintf("Gemini channel \"%s\" has no API keys configured", upstream.Name),
+				"message": clientErrMsg,
 				"status":  "UNAVAILABLE",
 			},
 		})
@@ -676,13 +674,7 @@ func handleSingleChannelGemini(
 				}
 				_ = reqLogManager.Update(requestLogID, record)
 			}
-			SaveErrorDebugLog(c, cfgManager, reqLogManager, requestLogID, status, failoverErr.Body)
-			var errBody map[string]interface{}
-			if err := json.Unmarshal(failoverErr.Body, &errBody); err == nil {
-				c.JSON(status, errBody)
-			} else {
-				c.JSON(status, gin.H{"error": gin.H{"message": string(failoverErr.Body)}})
-			}
+			WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, status, failoverErr.Body)
 		} else {
 			// No failover error but still failed (e.g., no API keys available)
 			if reqLogManager != nil && requestLogID != "" {
