@@ -110,6 +110,7 @@ func TestCreditHandlerMeReturnsAccountAndRecentTransactions(t *testing.T) {
 	if body.Total != 1 || len(body.Transactions) != 1 || body.HasMore {
 		t.Fatalf("unexpected summary: total=%d len=%d hasMore=%v", body.Total, len(body.Transactions), body.HasMore)
 	}
+	assertGrantActorRedactedForUser(t, body.Transactions[0], "seed balance")
 }
 
 func TestCreditHandlerUserListsOnlyOwnTransactions(t *testing.T) {
@@ -134,6 +135,7 @@ func TestCreditHandlerUserListsOnlyOwnTransactions(t *testing.T) {
 	if transactions[0].UserID != fixture.userID {
 		t.Fatalf("listed transaction for user %s, want %s", transactions[0].UserID, fixture.userID)
 	}
+	assertGrantActorRedactedForUser(t, transactions[0], "user grant")
 
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/credits/transactions?userId="+other.ID, nil, userCookie, "")
 	if w.Code != http.StatusOK {
@@ -147,6 +149,7 @@ func TestCreditHandlerUserListsOnlyOwnTransactions(t *testing.T) {
 	if transactions[0].UserID != fixture.userID {
 		t.Fatalf("userId override listed transaction for user %s, want %s", transactions[0].UserID, fixture.userID)
 	}
+	assertGrantActorRedactedForUser(t, transactions[0], "user grant")
 }
 
 func TestCreditHandlerAdminListsAllTransactions(t *testing.T) {
@@ -258,6 +261,20 @@ func hasCreditTransactionForUser(transactions []credit.Transaction, userID strin
 		}
 	}
 	return false
+}
+
+func assertGrantActorRedactedForUser(t *testing.T, transaction credit.Transaction, wantRemark string) {
+	t.Helper()
+
+	if transaction.Type != credit.TransactionTypeGrant {
+		t.Fatalf("transaction type = %q, want grant: %+v", transaction.Type, transaction)
+	}
+	if transaction.Remark != wantRemark {
+		t.Fatalf("grant remark = %q, want %q", transaction.Remark, wantRemark)
+	}
+	if transaction.ActorUserID != "" || transaction.ActorUsername != "" {
+		t.Fatalf("grant actor metadata exposed to user: actorUserId=%q actorUsername=%q", transaction.ActorUserID, transaction.ActorUsername)
+	}
 }
 
 func findCreditTransactionByType(t *testing.T, transactions []credit.Transaction, typ string) credit.Transaction {

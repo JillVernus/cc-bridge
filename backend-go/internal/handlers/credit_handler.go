@@ -46,7 +46,7 @@ func (h *CreditHandler) Me(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"account":      summary.Account,
-		"transactions": summary.Transactions,
+		"transactions": redactGrantActorMetadata(summary.Transactions),
 		"total":        summary.Total,
 		"hasMore":      summary.HasMore,
 	})
@@ -82,6 +82,9 @@ func (h *CreditHandler) ListTransactions(c *gin.Context) {
 	if err != nil {
 		writeCreditError(c, err)
 		return
+	}
+	if current.Role != webauth.RoleAdmin {
+		transactions = redactGrantActorMetadata(transactions)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -162,6 +165,22 @@ func parseOptionalNonNegativeInt(value string) (int, error) {
 		return 0, errors.New("invalid non-negative integer")
 	}
 	return parsed, nil
+}
+
+func redactGrantActorMetadata(transactions []credit.Transaction) []credit.Transaction {
+	if len(transactions) == 0 {
+		return transactions
+	}
+
+	redacted := make([]credit.Transaction, len(transactions))
+	copy(redacted, transactions)
+	for i := range redacted {
+		if redacted[i].Type == credit.TransactionTypeGrant {
+			redacted[i].ActorUserID = ""
+			redacted[i].ActorUsername = ""
+		}
+	}
+	return redacted
 }
 
 func writeCreditError(c *gin.Context, err error) {

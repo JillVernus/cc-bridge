@@ -121,7 +121,7 @@ describe('CreditHistory component', () => {
     expect(resolveCreditTransactionTimestamp(transaction)).toBe(transaction.createdAt)
   })
 
-  test('renders credit history with spend columns and no channel details', async () => {
+  test('renders credit history with spend columns and no hidden details', async () => {
     const source = await readComponentSource()
 
     expect(source).toContain('mdi-cash-plus')
@@ -141,8 +141,10 @@ describe('CreditHistory component', () => {
     expect(source).toContain('hasCreditCostBreakdown(item)')
     expect(source).toContain('item.model')
     expect(source).toContain('item.sourceRequestLogId')
-    expect(source).toContain('item.actorUsername')
     expect(source).toContain('item.remark')
+    expect(source).not.toContain('Admin:')
+    expect(source).not.toContain('item.actorUsername')
+    expect(source).not.toContain('item.actorUserId')
     expect(source).not.toContain('item.endpoint')
     expect(source).not.toContain('item.providerName')
   })

@@ -60,10 +60,7 @@
         density="compact"
       >
         <template #item.type="{ item }">
-          <v-tooltip
-            v-if="item.type === 'grant' && (item.actorUsername || item.actorUserId || item.remark)"
-            location="top"
-          >
+          <v-tooltip v-if="item.type === 'grant' && item.remark" location="top">
             <template #activator="{ props: tooltipProps }">
               <v-chip v-bind="tooltipProps" color="success" size="small" variant="tonal">
                 <v-icon start size="14">mdi-cash-plus</v-icon>
@@ -71,10 +68,7 @@
               </v-chip>
             </template>
             <div class="grant-tooltip">
-              <div v-if="item.actorUsername || item.actorUserId">
-                Admin: {{ item.actorUsername || item.actorUserId }}
-              </div>
-              <div v-if="item.remark">Remark: {{ item.remark }}</div>
+              <div>{{ item.remark }}</div>
             </div>
           </v-tooltip>
           <v-chip v-else :color="item.type === 'grant' ? 'success' : 'error'" size="small" variant="tonal">
