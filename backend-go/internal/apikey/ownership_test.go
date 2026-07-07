@@ -347,6 +347,48 @@ func TestAPIKeyOwnershipDisabledOwnerValidationRecoversWhenReenabled(t *testing.
 	}
 }
 
+func TestAPIKeyOwnershipPolicyResolverAppliesToCachedKeys(t *testing.T) {
+	manager := newOwnershipTestManager(t)
+	allowedEndpoints := []string{"messages"}
+	allowedModels := []string{"gpt-*"}
+	manager.SetOwnerPolicyResolver(func(ownerUserID string) ([]string, []string, error) {
+		if ownerUserID != "user-1" {
+			t.Fatalf("expected owner user-1, got %q", ownerUserID)
+		}
+		return allowedEndpoints, allowedModels, nil
+	})
+
+	created, err := manager.Create(&CreateAPIKeyRequest{Name: "owned", OwnerUserID: "user-1"})
+	if err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+
+	validated := manager.Validate(created.Key)
+	if validated == nil {
+		t.Fatal("expected key to validate")
+	}
+	if !validated.CheckEndpointPermission("messages") || validated.CheckEndpointPermission("responses") {
+		t.Fatalf("expected owner endpoint policy to apply, got %#v", validated.OwnerAllowedEndpoints)
+	}
+	if !validated.CheckModelPermission("gpt-5.2") || validated.CheckModelPermission("claude-sonnet-4-5-20250514") {
+		t.Fatalf("expected owner model policy to apply, got %#v", validated.OwnerAllowedModels)
+	}
+
+	allowedEndpoints = []string{"responses"}
+	allowedModels = []string{"claude-*"}
+
+	validated = manager.Validate(created.Key)
+	if validated == nil {
+		t.Fatal("expected cached key to validate after owner policy change")
+	}
+	if validated.CheckEndpointPermission("messages") || !validated.CheckEndpointPermission("responses") {
+		t.Fatalf("expected updated owner endpoint policy to apply, got %#v", validated.OwnerAllowedEndpoints)
+	}
+	if validated.CheckModelPermission("gpt-5.2") || !validated.CheckModelPermission("claude-sonnet-4-5-20250514") {
+		t.Fatalf("expected updated owner model policy to apply, got %#v", validated.OwnerAllowedModels)
+	}
+}
+
 func TestAPIKeyOwnershipSettingOwnerResolverRefreshesBackfilledOwners(t *testing.T) {
 	manager := newOwnershipTestManager(t)
 

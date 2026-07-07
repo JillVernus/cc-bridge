@@ -127,7 +127,7 @@ func TestAPIKeyHandlerUserListsOwnKeysOnly(t *testing.T) {
 	}
 }
 
-func TestAPIKeyHandlerUserCreateForcesOwnerNonAdminAndDefaults(t *testing.T) {
+func TestAPIKeyHandlerUserCreateForcesOwnerNonAdminAndDefaultsToProxyAccess(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	manager := newAPIKeyHandlerTestManager(t)
 	handler := NewAPIKeyHandlerWithOwnerResolver(manager, testOwnerResolver())
@@ -151,16 +151,20 @@ func TestAPIKeyHandlerUserCreateForcesOwnerNonAdminAndDefaults(t *testing.T) {
 	if response.OwnerUserID != "user-1" || response.IsAdmin || response.RateLimitRPM != 0 {
 		t.Fatalf("expected forced user owner/non-admin/default rate limit, got %#v", response.APIKey)
 	}
-	wantEndpoints := []string{middleware.EndpointPermissionMessagesChannelCurrent}
-	if !sameStrings(response.AllowedEndpoints, wantEndpoints) {
-		t.Fatalf("expected default endpoints %v, got %v", wantEndpoints, response.AllowedEndpoints)
+	if len(response.AllowedEndpoints) != 0 {
+		t.Fatalf("expected unrestricted default endpoints, got %v", response.AllowedEndpoints)
 	}
 	validated := manager.Validate(response.Key)
 	if validated == nil {
 		t.Fatal("expected created API key to validate")
 	}
-	if validated.CheckEndpointPermission("messages") || validated.CheckEndpointPermission("responses") || validated.CheckEndpointPermission("gemini") || validated.CheckEndpointPermission("chat") {
-		t.Fatalf("expected user-created key to deny proxy endpoints by default, got %v", validated.AllowedEndpoints)
+	for _, endpoint := range []string{"messages", "responses", "gemini", "chat"} {
+		if !validated.CheckEndpointPermission(endpoint) {
+			t.Fatalf("expected user-created key to allow endpoint %q by default, got %v", endpoint, validated.AllowedEndpoints)
+		}
+	}
+	if !validated.CheckModelPermission("claude-sonnet-4-5-20250514") || !validated.CheckModelPermission("gpt-5.2") {
+		t.Fatalf("expected user-created key to allow all models by default, got %v", validated.AllowedModels)
 	}
 }
 

@@ -62,6 +62,8 @@ export interface CurrentUser {
   username: string
   role: 'admin' | 'user'
   status: 'active' | 'disabled'
+  allowedEndpoints?: string[]
+  allowedModels?: string[]
   creditBalance?: number
   creditUnlimited?: boolean
 }
@@ -72,6 +74,11 @@ export interface CreatePortalUserRequest {
   username: string
   password: string
   role: CurrentUser['role']
+}
+
+export interface UpdateUserPermissionsRequest {
+  allowedEndpoints?: string[]
+  allowedModels?: string[]
 }
 
 export interface UserListResponse {
@@ -686,6 +693,14 @@ class ApiService {
     const data = await this.request(`/users/${encodeURIComponent(id)}/role`, {
       method: 'PUT',
       body: JSON.stringify({ role })
+    })
+    return data.user
+  }
+
+  async setUserPermissions(id: string, req: UpdateUserPermissionsRequest): Promise<PortalUser> {
+    const data = await this.request(`/users/${encodeURIComponent(id)}/permissions`, {
+      method: 'PUT',
+      body: JSON.stringify(req)
     })
     return data.user
   }

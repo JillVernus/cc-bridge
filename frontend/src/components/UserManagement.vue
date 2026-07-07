@@ -27,6 +27,17 @@
         <span v-else>{{ formatCredit(item.creditBalance ?? 0) }}</span>
       </template>
 
+      <template v-slot:item.accessPolicy="{ item }">
+        <div class="d-flex flex-wrap gap-1">
+          <v-chip size="x-small" variant="tonal" color="primary">
+            {{ permissionSummary(item.allowedEndpoints, t('users.allEndpoints'), t('users.restrictedEndpoints')) }}
+          </v-chip>
+          <v-chip size="x-small" variant="tonal" color="secondary">
+            {{ permissionSummary(item.allowedModels, t('users.allModels'), t('users.restrictedModels')) }}
+          </v-chip>
+        </div>
+      </template>
+
       <template v-slot:item.actions="{ item }">
         <div class="d-flex gap-1 justify-end">
           <v-tooltip v-if="canGrantCredit(item)" :text="t('credits.addCredit')" location="top">
@@ -38,6 +49,19 @@
                 variant="text"
                 color="success"
                 @click="openCreditDialog(item)"
+              />
+            </template>
+          </v-tooltip>
+
+          <v-tooltip :text="t('users.permissions')" location="top">
+            <template v-slot:activator="{ props }">
+              <v-btn
+                v-bind="props"
+                icon="mdi-key-chain"
+                size="small"
+                variant="text"
+                color="primary"
+                @click="openPermissionsDialog(item)"
               />
             </template>
           </v-tooltip>
@@ -175,6 +199,56 @@
       </v-card>
     </v-dialog>
 
+    <v-dialog v-model="permissionsDialogOpen" max-width="520">
+      <v-card class="modal-card">
+        <v-card-title class="d-flex align-center modal-header pa-4">
+          {{ t('users.permissions') }}
+          <v-spacer />
+          <v-btn icon variant="text" size="small" @click="permissionsDialogOpen = false" class="modal-action-btn">
+            <v-icon>mdi-close</v-icon>
+          </v-btn>
+          <v-btn
+            icon
+            variant="flat"
+            size="small"
+            color="primary"
+            :loading="saving"
+            :disabled="!permissionsFormValid"
+            @click="savePermissions"
+            class="modal-action-btn"
+          >
+            <v-icon>mdi-check</v-icon>
+          </v-btn>
+        </v-card-title>
+        <v-card-text class="modal-content">
+          <v-form v-model="permissionsFormValid">
+            <v-text-field :model-value="selectedUser?.username" :label="t('auth.username')" readonly />
+            <v-select
+              v-model="permissionsForm.allowedEndpoints"
+              :items="endpointOptions"
+              item-title="title"
+              item-value="value"
+              :label="t('users.allowedEndpoints')"
+              :hint="t('users.allowedEndpointsHint')"
+              multiple
+              chips
+              closable-chips
+              clearable
+              persistent-hint
+            />
+            <v-textarea
+              v-model="permissionsModelsText"
+              :label="t('users.allowedModels')"
+              :hint="t('users.allowedModelsHint')"
+              persistent-hint
+              rows="4"
+              class="mt-3"
+            />
+          </v-form>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="resetDialogOpen" max-width="460">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4">
@@ -230,9 +304,11 @@ const loading = ref(false)
 const saving = ref(false)
 const createDialogOpen = ref(false)
 const creditDialogOpen = ref(false)
+const permissionsDialogOpen = ref(false)
 const resetDialogOpen = ref(false)
 const createFormValid = ref(false)
 const creditFormValid = ref(false)
+const permissionsFormValid = ref(false)
 const resetFormValid = ref(false)
 const selectedUser = ref<PortalUser | null>(null)
 const resetPasswordValue = ref('')
@@ -245,6 +321,10 @@ const creditForm = ref<GrantCreditRequest>({
   amount: 0,
   remark: ''
 })
+const permissionsForm = ref({
+  allowedEndpoints: [] as string[]
+})
+const permissionsModelsText = ref('')
 const snackbar = ref({ show: false, text: '', color: 'success' })
 
 const headers = computed(() => [
@@ -252,12 +332,20 @@ const headers = computed(() => [
   { title: t('users.role'), key: 'role', sortable: true },
   { title: t('users.status.label'), key: 'status', sortable: true },
   { title: t('credits.balance'), key: 'creditBalance', sortable: true },
+  { title: t('users.accessPolicy'), key: 'accessPolicy', sortable: false },
   { title: t('common.actions'), key: 'actions', sortable: false, align: 'end' as const }
 ])
 
 const roleOptions = computed(() => [
   { title: t('auth.roleUser'), value: 'user' },
   { title: t('auth.roleAdmin'), value: 'admin' }
+])
+
+const endpointOptions = computed(() => [
+  { title: t('apiKeys.endpointMessages'), value: 'messages' },
+  { title: t('apiKeys.endpointResponses'), value: 'responses' },
+  { title: t('apiKeys.endpointGemini'), value: 'gemini' },
+  { title: t('apiKeys.endpointChat'), value: 'chat' }
 ])
 
 const requiredRule = (value: unknown) =>
@@ -276,6 +364,8 @@ const creditFormatter = new Intl.NumberFormat(undefined, {
 const formatCredit = (value: number) => creditFormatter.format(value)
 
 const canGrantCredit = (user: PortalUser | null) => !!user && user.role === 'user' && user.status === 'active'
+const permissionSummary = (values: string[] | undefined, allLabel: string, restrictedLabel: string) =>
+  values?.length ? restrictedLabel.replace('{count}', String(values.length)) : allLabel
 const hasPositiveCreditAmount = computed(() => {
   const amount = Number(creditForm.value.amount)
   return Number.isFinite(amount) && amount > 0
@@ -309,6 +399,16 @@ const openCreditDialog = (user: PortalUser) => {
   creditDialogOpen.value = true
 }
 
+const openPermissionsDialog = (user: PortalUser) => {
+  selectedUser.value = user
+  permissionsForm.value = {
+    allowedEndpoints: [...(user.allowedEndpoints || [])]
+  }
+  permissionsModelsText.value = (user.allowedModels || []).join('\n')
+  permissionsFormValid.value = true
+  permissionsDialogOpen.value = true
+}
+
 const resetCreditForm = () => {
   selectedUser.value = null
   creditForm.value = { amount: 0, remark: '' }
@@ -327,6 +427,12 @@ const setCreditDialogOpen = (open: boolean) => {
   }
   closeCreditDialog()
 }
+
+const parsePermissionModels = () =>
+  permissionsModelsText.value
+    .split('\n')
+    .map(model => model.trim())
+    .filter(Boolean)
 
 const createUser = async () => {
   if (!createFormValid.value) return
@@ -360,6 +466,24 @@ const grantCredit = async () => {
     await loadUsers()
   } catch (error: any) {
     showSnackbar(error.message || t('credits.grantError'), 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
+const savePermissions = async () => {
+  if (!selectedUser.value || !permissionsFormValid.value) return
+  saving.value = true
+  try {
+    await api.setUserPermissions(selectedUser.value.id, {
+      allowedEndpoints: permissionsForm.value.allowedEndpoints,
+      allowedModels: parsePermissionModels()
+    })
+    permissionsDialogOpen.value = false
+    showSnackbar(t('users.updateSuccess'), 'success')
+    await loadUsers()
+  } catch (error: any) {
+    showSnackbar(error.message || t('users.saveError'), 'error')
   } finally {
     saving.value = false
   }

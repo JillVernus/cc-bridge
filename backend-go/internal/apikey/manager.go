@@ -34,6 +34,9 @@ type ChannelIDResolver func(endpointType string, index int) string
 // OwnerStatusResolver resolves a portal user owner for API key validation.
 type OwnerStatusResolver func(ownerUserID string) (active bool, role string, err error)
 
+// OwnerPolicyResolver resolves account-level API key permission ceilings.
+type OwnerPolicyResolver func(ownerUserID string) (allowedEndpoints []string, allowedModels []string, err error)
+
 type apiKeyExecutor interface {
 	ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error)
 	QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row
@@ -47,6 +50,7 @@ type Manager struct {
 	dialect             database.Dialect
 	channelIDResolver   ChannelIDResolver   // optional resolver for migrating int indices to string IDs
 	ownerStatusResolver OwnerStatusResolver // optional resolver for enforcing owner status/role
+	ownerPolicyResolver OwnerPolicyResolver // optional resolver for enforcing owner endpoint/model policy
 }
 
 // NewManager creates a new API key manager with SQLite storage
@@ -142,6 +146,13 @@ func (m *Manager) SetOwnerStatusResolver(resolver OwnerStatusResolver) {
 	if err := m.refreshCache(); err != nil {
 		log.Printf("Warning: failed to refresh API key cache after setting owner resolver: %v", err)
 	}
+}
+
+// SetOwnerPolicyResolver configures optional owner endpoint/model policy validation.
+func (m *Manager) SetOwnerPolicyResolver(resolver OwnerPolicyResolver) {
+	m.mu.Lock()
+	m.ownerPolicyResolver = resolver
+	m.mu.Unlock()
 }
 
 // RefreshCache reloads active keys from storage into the validation cache.
@@ -880,6 +891,10 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 		if !m.ownerAllowsValidation(vk.OwnerUserID, vk.IsAdmin) {
 			return nil
 		}
+		vk = m.withOwnerPolicy(vk)
+		if vk == nil {
+			return nil
+		}
 		// Update last_used_at asynchronously
 		go m.updateLastUsed(vk.ID)
 		return vk
@@ -923,10 +938,17 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 		AllowedChannelsChat:   m.unmarshalChannelIDs(allowedChannelsChat, "chat"),
 		AllowedModels:         unmarshalStringSlice(allowedModels),
 	}
+	vk = m.withOwnerPolicy(vk)
+	if vk == nil {
+		return nil
+	}
 
 	// Add to cache
 	m.mu.Lock()
-	m.cache[keyHash] = vk
+	cached := *vk
+	cached.OwnerAllowedEndpoints = nil
+	cached.OwnerAllowedModels = nil
+	m.cache[keyHash] = &cached
 	m.mu.Unlock()
 
 	// Update last_used_at asynchronously
@@ -1025,6 +1047,27 @@ func (m *Manager) ownerAllowsValidation(ownerUserID string, isAdmin bool) bool {
 		return false
 	}
 	return !isAdmin || role == "admin"
+}
+
+func (m *Manager) withOwnerPolicy(vk *ValidatedKey) *ValidatedKey {
+	if vk == nil || strings.TrimSpace(vk.OwnerUserID) == "" {
+		return vk
+	}
+	m.mu.RLock()
+	resolver := m.ownerPolicyResolver
+	m.mu.RUnlock()
+	if resolver == nil {
+		return vk
+	}
+
+	allowedEndpoints, allowedModels, err := resolver(vk.OwnerUserID)
+	if err != nil {
+		return nil
+	}
+	withPolicy := *vk
+	withPolicy.OwnerAllowedEndpoints = append([]string(nil), allowedEndpoints...)
+	withPolicy.OwnerAllowedModels = append([]string(nil), allowedModels...)
+	return &withPolicy
 }
 
 func (m *Manager) validateOwnerForAdminKey(ownerUserID string, isAdmin bool) error {

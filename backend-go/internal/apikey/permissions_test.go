@@ -51,3 +51,28 @@ func TestValidatedKey_CheckModelPermission_ThinkingSuffixCompatibility(t *testin
 		})
 	}
 }
+
+func TestValidatedKey_ChecksOwnerPolicyBeforeKeyPolicy(t *testing.T) {
+	vk := &ValidatedKey{
+		AllowedEndpoints:      []string{"messages", "responses"},
+		AllowedModels:         []string{"gpt-5*"},
+		OwnerAllowedEndpoints: []string{"messages"},
+		OwnerAllowedModels:    []string{"gpt-*"},
+	}
+
+	if !vk.CheckEndpointPermission("messages") {
+		t.Fatal("expected endpoint allowed by both owner and key policy")
+	}
+	if vk.CheckEndpointPermission("responses") {
+		t.Fatal("expected endpoint denied by owner policy even though key allows it")
+	}
+	if !vk.CheckModelPermission("gpt-5.2") {
+		t.Fatal("expected model allowed by both owner and key policy")
+	}
+	if vk.CheckModelPermission("gpt-4o") {
+		t.Fatal("expected model denied by key policy even though owner allows it")
+	}
+	if vk.CheckModelPermission("claude-sonnet-4-5-20250514") {
+		t.Fatal("expected model denied by owner policy")
+	}
+}

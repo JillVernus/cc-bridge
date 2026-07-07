@@ -109,4 +109,9 @@ type ValidatedKey struct {
 	AllowedChannelsGemini []string
 	AllowedChannelsChat   []string
 	AllowedModels         []string
+
+	// Owner policy fields. These are an account-level ceiling applied before
+	// per-key endpoint/model restrictions.
+	OwnerAllowedEndpoints []string
+	OwnerAllowedModels    []string
 }

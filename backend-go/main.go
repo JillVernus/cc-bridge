@@ -702,6 +702,7 @@ func main() {
 		apiGroup.POST("/users/:id/disable", userHandler.DisableUser)
 		apiGroup.POST("/users/:id/enable", userHandler.EnableUser)
 		apiGroup.PUT("/users/:id/role", userHandler.SetRole)
+		apiGroup.PUT("/users/:id/permissions", userHandler.SetPermissions)
 		apiGroup.POST("/users/:id/reset-password", userHandler.ResetPassword)
 		apiGroup.POST("/users/:id/revoke-sessions", userHandler.RevokeSessions)
 		handlers.RegisterPortalCreditRoutes(webGroup, apiGroup, creditHandler)

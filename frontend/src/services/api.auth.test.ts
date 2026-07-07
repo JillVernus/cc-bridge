@@ -190,6 +190,18 @@ describe('portal auth API service', () => {
       if (String(input).endsWith('/users/user-1/role')) {
         return jsonResponse({ user: { id: 'user-1', username: 'user', role: 'admin', status: 'active' } })
       }
+      if (String(input).endsWith('/users/user-1/permissions')) {
+        return jsonResponse({
+          user: {
+            id: 'user-1',
+            username: 'user',
+            role: 'user',
+            status: 'active',
+            allowedEndpoints: ['messages'],
+            allowedModels: ['gpt-*']
+          }
+        })
+      }
       if (String(input).endsWith('/users/user-1/reset-password')) {
         return jsonResponse({ user: { id: 'user-1', username: 'user', role: 'user', status: 'active' } })
       }
@@ -203,6 +215,7 @@ describe('portal auth API service', () => {
     await api.listUsers()
     await api.createUser({ username: 'new-user', password: 'secret123', role: 'user' })
     await api.setUserRole('user-1', 'admin')
+    await api.setUserPermissions('user-1', { allowedEndpoints: ['messages'], allowedModels: ['gpt-*'] })
     await api.disableUser('user-1')
     await api.enableUser('user-1')
     await api.resetUserPassword('user-1', 'new-secret')
@@ -213,6 +226,7 @@ describe('portal auth API service', () => {
       '/api/users',
       '/api/users',
       '/api/users/user-1/role',
+      '/api/users/user-1/permissions',
       '/api/users/user-1/disable',
       '/api/users/user-1/enable',
       '/api/users/user-1/reset-password',
@@ -221,8 +235,13 @@ describe('portal auth API service', () => {
     expect(calls[2].init?.method).toBe('POST')
     expect(calls[3].init?.method).toBe('PUT')
     expect(JSON.parse(String(calls[3].init?.body))).toEqual({ role: 'admin' })
-    expect(JSON.parse(String(calls[6].init?.body))).toEqual({ password: 'new-secret' })
-    expect((calls[7].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-users')
+    expect(calls[4].init?.method).toBe('PUT')
+    expect(JSON.parse(String(calls[4].init?.body))).toEqual({
+      allowedEndpoints: ['messages'],
+      allowedModels: ['gpt-*']
+    })
+    expect(JSON.parse(String(calls[7].init?.body))).toEqual({ password: 'new-secret' })
+    expect((calls[8].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-users')
   })
 
   test('credit API methods call the expected routes with query params and CSRF body', async () => {
@@ -287,6 +306,8 @@ describe('portal auth API service', () => {
     expect(source).toContain("type: 'grant' | 'debit'")
     expect(source).toContain('export interface CreditSummary')
     expect(source).toContain('export interface GrantCreditRequest')
+    expect(source).toContain('allowedEndpoints?: string[]')
+    expect(source).toContain('allowedModels?: string[]')
     expect(source).toContain('creditBalance?: number')
     expect(source).toContain('creditUnlimited?: boolean')
   })

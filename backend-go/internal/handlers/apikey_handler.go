@@ -15,8 +15,6 @@ import (
 
 const maxKeysPerUser = 20
 
-var defaultUserAllowedEndpoints = []string{middleware.EndpointPermissionMessagesChannelCurrent}
-
 // APIKeyOwnerResolver resolves portal users for API key ownership checks.
 type APIKeyOwnerResolver func(ctx context.Context, userID string) (*webauth.User, error)
 
@@ -40,6 +38,13 @@ func NewAPIKeyHandlerWithOwnerResolver(manager *apikey.Manager, ownerResolver AP
 				return false, "", err
 			}
 			return user.Status == webauth.UserStatusActive, user.Role, nil
+		})
+		manager.SetOwnerPolicyResolver(func(ownerUserID string) ([]string, []string, error) {
+			user, err := ownerResolver(context.Background(), ownerUserID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return user.AllowedEndpoints, user.AllowedModels, nil
 		})
 	}
 	return &APIKeyHandler{manager: manager, ownerResolver: ownerResolver}
@@ -112,7 +117,7 @@ func (h *APIKeyHandler) CreateKey(c *gin.Context) {
 			req.OwnerUserID = current.ID
 			req.IsAdmin = false
 			req.RateLimitRPM = 0
-			req.AllowedEndpoints = append([]string(nil), defaultUserAllowedEndpoints...)
+			req.AllowedEndpoints = nil
 			req.AllowedChannelsMsg = nil
 			req.AllowedChannelsResp = nil
 			req.AllowedChannelsGemini = nil

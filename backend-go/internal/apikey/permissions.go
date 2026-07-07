@@ -11,10 +11,30 @@ import (
 // endpoint: "messages" or "responses"
 // Returns true if allowed, false if denied
 func (vk *ValidatedKey) CheckEndpointPermission(endpoint string) bool {
-	if vk == nil || len(vk.AllowedEndpoints) == 0 {
+	if vk == nil {
 		return true // nil = all allowed
 	}
-	for _, e := range vk.AllowedEndpoints {
+	if !endpointAllowed(vk.OwnerAllowedEndpoints, endpoint) {
+		return false
+	}
+	return endpointAllowed(vk.AllowedEndpoints, endpoint)
+}
+
+// CheckModelPermission checks if the API key can use the given model
+// Uses glob pattern matching (e.g., "claude-sonnet-*" matches "claude-sonnet-4-5-20250514")
+// Returns true if allowed, false if denied
+func (vk *ValidatedKey) CheckModelPermission(model string) bool {
+	if vk == nil {
+		return true // nil = all allowed
+	}
+	return modelAllowed(vk.OwnerAllowedModels, model) && modelAllowed(vk.AllowedModels, model)
+}
+
+func endpointAllowed(allowed []string, endpoint string) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	for _, e := range allowed {
 		if strings.EqualFold(e, endpoint) {
 			return true
 		}
@@ -22,12 +42,9 @@ func (vk *ValidatedKey) CheckEndpointPermission(endpoint string) bool {
 	return false
 }
 
-// CheckModelPermission checks if the API key can use the given model
-// Uses glob pattern matching (e.g., "claude-sonnet-*" matches "claude-sonnet-4-5-20250514")
-// Returns true if allowed, false if denied
-func (vk *ValidatedKey) CheckModelPermission(model string) bool {
-	if vk == nil || len(vk.AllowedModels) == 0 {
-		return true // nil = all allowed
+func modelAllowed(allowed []string, model string) bool {
+	if len(allowed) == 0 {
+		return true
 	}
 
 	// Support optional "thinking suffix" appended as "(...)" at the end of the model string.
@@ -35,7 +52,7 @@ func (vk *ValidatedKey) CheckModelPermission(model string) bool {
 	baseModel, _, hasSuffix := utils.SplitModelSuffix(model)
 
 	modelLower := strings.ToLower(model)
-	for _, pattern := range vk.AllowedModels {
+	for _, pattern := range allowed {
 		patternLower := strings.ToLower(pattern)
 
 		// Try exact match first
@@ -61,7 +78,7 @@ func (vk *ValidatedKey) CheckModelPermission(model string) bool {
 		// Retry permission check against the base model (without suffix), to avoid breaking
 		// existing allow-lists that were configured with base model IDs.
 		baseLower := strings.ToLower(baseModel)
-		for _, pattern := range vk.AllowedModels {
+		for _, pattern := range allowed {
 			patternLower := strings.ToLower(pattern)
 			if patternLower == baseLower {
 				return true

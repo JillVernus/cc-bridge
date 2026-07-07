@@ -36,6 +36,8 @@ type User struct {
 	PasswordHash       string     `json:"-"`
 	Role               string     `json:"role"`
 	Status             string     `json:"status"`
+	AllowedEndpoints   []string   `json:"allowedEndpoints,omitempty"`
+	AllowedModels      []string   `json:"allowedModels,omitempty"`
 	CreatedAt          time.Time  `json:"createdAt"`
 	UpdatedAt          time.Time  `json:"updatedAt"`
 	LastLoginAt        *time.Time `json:"lastLoginAt,omitempty"`
@@ -52,10 +54,12 @@ type Session struct {
 }
 
 type CurrentUser struct {
-	ID              string   `json:"id"`
-	Username        string   `json:"username"`
-	Role            string   `json:"role"`
-	Status          string   `json:"status"`
-	CreditBalance   *float64 `json:"creditBalance,omitempty"`
-	CreditUnlimited bool     `json:"creditUnlimited,omitempty"`
+	ID               string   `json:"id"`
+	Username         string   `json:"username"`
+	Role             string   `json:"role"`
+	Status           string   `json:"status"`
+	AllowedEndpoints []string `json:"allowedEndpoints,omitempty"`
+	AllowedModels    []string `json:"allowedModels,omitempty"`
+	CreditBalance    *float64 `json:"creditBalance,omitempty"`
+	CreditUnlimited  bool     `json:"creditUnlimited,omitempty"`
 }

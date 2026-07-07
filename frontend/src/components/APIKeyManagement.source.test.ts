@@ -42,6 +42,7 @@ describe('UserManagement admin UI', () => {
     expect(source).toContain('api.setUserRole(')
     expect(source).toContain('api.disableUser(')
     expect(source).toContain('api.enableUser(')
+    expect(source).toContain('api.setUserPermissions(')
     expect(source).toContain('api.resetUserPassword(')
     expect(source).toContain('api.revokeUserSessions(')
     expect(source).toContain("defineEmits<{ (e: 'users-updated'): void }>()")

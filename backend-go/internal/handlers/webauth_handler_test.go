@@ -85,6 +85,7 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 	adminGroup.POST("/users/:id/disable", middleware.RequireCSRF(svc), userHandler.DisableUser)
 	adminGroup.POST("/users/:id/enable", middleware.RequireCSRF(svc), userHandler.EnableUser)
 	adminGroup.PUT("/users/:id/role", middleware.RequireCSRF(svc), userHandler.SetRole)
+	adminGroup.PUT("/users/:id/permissions", middleware.RequireCSRF(svc), userHandler.SetPermissions)
 	adminGroup.POST("/users/:id/reset-password", middleware.RequireCSRF(svc), userHandler.ResetPassword)
 	adminGroup.POST("/users/:id/revoke-sessions", middleware.RequireCSRF(svc), userHandler.RevokeSessions)
 
@@ -441,6 +442,7 @@ func TestWebAuthMutatingRoutesRequireValidCSRFToken(t *testing.T) {
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/disable"},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/enable"},
 		{method: http.MethodPut, path: "/api/users/" + fixture.userID + "/role", body: gin.H{"role": webauth.RoleAdmin}},
+		{method: http.MethodPut, path: "/api/users/" + fixture.userID + "/permissions", body: gin.H{"allowedEndpoints": []string{"messages"}, "allowedModels": []string{"gpt-*"}}},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/reset-password", body: gin.H{"password": "reset-password"}},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/revoke-sessions"},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/credits", body: gin.H{"amount": 10, "remark": "csrf check"}},
@@ -559,6 +561,47 @@ func TestUserManagementAdminLifecycle(t *testing.T) {
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/auth/me", nil, managedCookie, "")
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("revoked session status = %d, want %d", w.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestUserManagementCanUpdateUserPermissionPolicy(t *testing.T) {
+	fixture := setupWebAuthHandlerFixture(t, "development")
+	cookie, csrfToken, _ := loginViaHandler(t, fixture, "admin", "admin-password")
+
+	w := performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/users/"+fixture.userID+"/permissions", gin.H{
+		"allowedEndpoints": []string{"messages", "responses"},
+		"allowedModels":    []string{"gpt-*"},
+	}, cookie, csrfToken)
+	if w.Code != http.StatusOK {
+		t.Fatalf("set permissions status = %d, body=%s", w.Code, w.Body.String())
+	}
+
+	var body struct {
+		User webauth.CurrentUser `json:"user"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode permissions response: %v", err)
+	}
+	if !sameStrings(body.User.AllowedEndpoints, []string{"messages", "responses"}) {
+		t.Fatalf("allowed endpoints = %#v", body.User.AllowedEndpoints)
+	}
+	if !sameStrings(body.User.AllowedModels, []string{"gpt-*"}) {
+		t.Fatalf("allowed models = %#v", body.User.AllowedModels)
+	}
+
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/users", nil, cookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list users status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var listBody struct {
+		Users []webauth.CurrentUser `json:"users"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listBody); err != nil {
+		t.Fatalf("decode users response: %v", err)
+	}
+	user := findCurrentUserByID(t, listBody.Users, fixture.userID)
+	if !sameStrings(user.AllowedEndpoints, []string{"messages", "responses"}) || !sameStrings(user.AllowedModels, []string{"gpt-*"}) {
+		t.Fatalf("listed user permissions endpoints=%#v models=%#v", user.AllowedEndpoints, user.AllowedModels)
 	}
 }
 

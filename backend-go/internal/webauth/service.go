@@ -201,6 +201,13 @@ func (s *Service) ResetPassword(ctx context.Context, targetID, newPassword strin
 	return s.store.DeleteSessionsForUser(ctx, targetID)
 }
 
+func (s *Service) SetPermissions(ctx context.Context, targetID string, allowedEndpoints, allowedModels []string) error {
+	if _, err := s.store.GetUserByID(ctx, targetID); err != nil {
+		return err
+	}
+	return s.store.SetUserPermissions(ctx, targetID, allowedEndpoints, allowedModels)
+}
+
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	return s.store.ListUsers(ctx)
 }

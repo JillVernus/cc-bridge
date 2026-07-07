@@ -127,6 +127,42 @@ func TestUserLifecycleAndAdminCount(t *testing.T) {
 	}
 }
 
+func TestUserPermissionPolicyPersists(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newTestStore(t)
+
+	user, err := store.CreateUser(ctx, "User", "hash", RoleUser)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	if err := store.SetUserPermissions(ctx, user.ID, []string{"messages", "responses"}, []string{"gpt-*"}); err != nil {
+		t.Fatalf("set user permissions: %v", err)
+	}
+
+	got, err := store.GetUserByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get user: %v", err)
+	}
+	if !sameStringSlice(got.AllowedEndpoints, []string{"messages", "responses"}) {
+		t.Fatalf("allowed endpoints = %#v", got.AllowedEndpoints)
+	}
+	if !sameStringSlice(got.AllowedModels, []string{"gpt-*"}) {
+		t.Fatalf("allowed models = %#v", got.AllowedModels)
+	}
+
+	if err := store.SetUserPermissions(ctx, user.ID, nil, nil); err != nil {
+		t.Fatalf("clear user permissions: %v", err)
+	}
+	got, err = store.GetUserByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get cleared user: %v", err)
+	}
+	if len(got.AllowedEndpoints) != 0 || len(got.AllowedModels) != 0 {
+		t.Fatalf("expected cleared permissions, got endpoints=%#v models=%#v", got.AllowedEndpoints, got.AllowedModels)
+	}
+}
+
 func TestSessionsByTokenHash(t *testing.T) {
 	ctx := context.Background()
 	store, _ := newTestStore(t)
@@ -182,6 +218,18 @@ func TestSessionsByTokenHash(t *testing.T) {
 	if _, _, err := store.GetSessionByTokenHash(ctx, "token-hash"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after delete, got %v", err)
 	}
+}
+
+func sameStringSlice(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func TestAppendCSRFHashKeepsRecentUniqueHashes(t *testing.T) {

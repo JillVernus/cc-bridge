@@ -3,6 +3,7 @@ package webauth
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -61,21 +62,21 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role str
 
 func (s *Store) GetUserByID(ctx context.Context, id string) (*User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
-		SELECT id, username, username_normalized, password_hash, role, status, created_at, updated_at, last_login_at
+		SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
 		FROM users
 		WHERE id = ?`, id))
 }
 
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
-		SELECT id, username, username_normalized, password_hash, role, status, created_at, updated_at, last_login_at
+		SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
 		FROM users
 		WHERE username_normalized = ?`, NormalizeUsername(username)))
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, username, username_normalized, password_hash, role, status, created_at, updated_at, last_login_at
+		SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
 		FROM users
 		ORDER BY username_normalized ASC`)
 	if err != nil {
@@ -118,7 +119,7 @@ func (s *Store) SetUserStatusGuardingLastAdmin(ctx context.Context, id, status s
 		}
 
 		user, err := scanUser(tx.QueryRowContext(ctx, `
-			SELECT id, username, username_normalized, password_hash, role, status, created_at, updated_at, last_login_at
+			SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
 			FROM users
 			WHERE id = ?`, id))
 		if err != nil {
@@ -166,7 +167,7 @@ func (s *Store) SetUserRoleGuardingLastAdmin(ctx context.Context, id, role strin
 		}
 
 		user, err := scanUser(tx.QueryRowContext(ctx, `
-			SELECT id, username, username_normalized, password_hash, role, status, created_at, updated_at, last_login_at
+			SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
 			FROM users
 			WHERE id = ?`, id))
 		if err != nil {
@@ -198,6 +199,13 @@ func (s *Store) SetPasswordHash(ctx context.Context, id, hash string) error {
 		UPDATE users
 		SET password_hash = ?, updated_at = ?
 		WHERE id = ?`, hash, time.Now().UTC(), id)
+}
+
+func (s *Store) SetUserPermissions(ctx context.Context, id string, allowedEndpoints, allowedModels []string) error {
+	return s.execUserUpdate(ctx, `
+		UPDATE users
+		SET allowed_endpoints = ?, allowed_models = ?, updated_at = ?
+		WHERE id = ?`, marshalStringSliceNullable(allowedEndpoints), marshalStringSliceNullable(allowedModels), time.Now().UTC(), id)
 }
 
 func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
@@ -239,7 +247,7 @@ func (s *Store) GetSessionByTokenHash(ctx context.Context, tokenHash string) (*S
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
 			ws.id, ws.user_id, ws.token_hash, ws.csrf_token_hash, ws.expires_at, ws.created_at, ws.last_seen_at,
-			u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status, u.created_at, u.updated_at, u.last_login_at
+			u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status, u.allowed_endpoints, u.allowed_models, u.created_at, u.updated_at, u.last_login_at
 		FROM web_sessions ws
 		JOIN users u ON u.id = ws.user_id
 		WHERE ws.token_hash = ? AND ws.expires_at > ?`,
@@ -257,7 +265,7 @@ func (s *Store) GetSessionByID(ctx context.Context, sessionID string) (*Session,
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
 			ws.id, ws.user_id, ws.token_hash, ws.csrf_token_hash, ws.expires_at, ws.created_at, ws.last_seen_at,
-			u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status, u.created_at, u.updated_at, u.last_login_at
+			u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status, u.allowed_endpoints, u.allowed_models, u.created_at, u.updated_at, u.last_login_at
 		FROM web_sessions ws
 		JOIN users u ON u.id = ws.user_id
 		WHERE ws.id = ? AND ws.expires_at > ?`,
@@ -421,6 +429,7 @@ func countActiveAdminsTx(ctx context.Context, tx *database.Tx) (int, error) {
 
 func scanUser(row *sql.Row) (*User, error) {
 	var user User
+	var allowedEndpoints, allowedModels sql.NullString
 	var lastLogin sql.NullTime
 	err := row.Scan(
 		&user.ID,
@@ -429,6 +438,8 @@ func scanUser(row *sql.Row) (*User, error) {
 		&user.PasswordHash,
 		&user.Role,
 		&user.Status,
+		&allowedEndpoints,
+		&allowedModels,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&lastLogin,
@@ -442,11 +453,14 @@ func scanUser(row *sql.Row) (*User, error) {
 	if lastLogin.Valid {
 		user.LastLoginAt = &lastLogin.Time
 	}
+	user.AllowedEndpoints = unmarshalStringSlice(allowedEndpoints)
+	user.AllowedModels = unmarshalStringSlice(allowedModels)
 	return &user, nil
 }
 
 func scanUserRows(rows *sql.Rows) (*User, error) {
 	var user User
+	var allowedEndpoints, allowedModels sql.NullString
 	var lastLogin sql.NullTime
 	err := rows.Scan(
 		&user.ID,
@@ -455,6 +469,8 @@ func scanUserRows(rows *sql.Rows) (*User, error) {
 		&user.PasswordHash,
 		&user.Role,
 		&user.Status,
+		&allowedEndpoints,
+		&allowedModels,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&lastLogin,
@@ -465,6 +481,8 @@ func scanUserRows(rows *sql.Rows) (*User, error) {
 	if lastLogin.Valid {
 		user.LastLoginAt = &lastLogin.Time
 	}
+	user.AllowedEndpoints = unmarshalStringSlice(allowedEndpoints)
+	user.AllowedModels = unmarshalStringSlice(allowedModels)
 	return &user, nil
 }
 
@@ -472,6 +490,7 @@ func scanSessionAndUser(row *sql.Row) (*Session, *User, error) {
 	var session Session
 	var user User
 	var lastSeen sql.NullTime
+	var allowedEndpoints, allowedModels sql.NullString
 	var lastLogin sql.NullTime
 	err := row.Scan(
 		&session.ID,
@@ -487,6 +506,8 @@ func scanSessionAndUser(row *sql.Row) (*Session, *User, error) {
 		&user.PasswordHash,
 		&user.Role,
 		&user.Status,
+		&allowedEndpoints,
+		&allowedModels,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&lastLogin,
@@ -503,7 +524,40 @@ func scanSessionAndUser(row *sql.Row) (*Session, *User, error) {
 	if lastLogin.Valid {
 		user.LastLoginAt = &lastLogin.Time
 	}
+	user.AllowedEndpoints = unmarshalStringSlice(allowedEndpoints)
+	user.AllowedModels = unmarshalStringSlice(allowedModels)
 	return &session, &user, nil
+}
+
+func marshalStringSliceNullable(values []string) interface{} {
+	if len(values) == 0 {
+		return nil
+	}
+	cleaned := make([]string, 0, len(values))
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(cleaned)
+	if err != nil {
+		return nil
+	}
+	return string(data)
+}
+
+func unmarshalStringSlice(value sql.NullString) []string {
+	if !value.Valid || strings.TrimSpace(value.String) == "" {
+		return nil
+	}
+	var values []string
+	if err := json.Unmarshal([]byte(value.String), &values); err != nil {
+		return nil
+	}
+	return values
 }
 
 func validRole(role string) bool {

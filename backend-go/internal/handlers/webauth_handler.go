@@ -257,6 +257,24 @@ func (h *UserHandler) SetRole(c *gin.Context) {
 	h.writeUser(c, c.Param("id"))
 }
 
+func (h *UserHandler) SetPermissions(c *gin.Context) {
+	var req struct {
+		AllowedEndpoints []string `json:"allowedEndpoints"`
+		AllowedModels    []string `json:"allowedModels"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Bad Request", "message": "Invalid JSON body"})
+		return
+	}
+
+	if err := h.service.SetPermissions(c.Request.Context(), c.Param("id"), req.AllowedEndpoints, req.AllowedModels); err != nil {
+		writeWebAuthError(c, err)
+		return
+	}
+
+	h.writeUser(c, c.Param("id"))
+}
+
 func (h *UserHandler) ResetPassword(c *gin.Context) {
 	var req struct {
 		Password string `json:"password"`
@@ -322,10 +340,12 @@ func currentUserResponse(user *webauth.User) webauth.CurrentUser {
 		return webauth.CurrentUser{}
 	}
 	return webauth.CurrentUser{
-		ID:       user.ID,
-		Username: user.Username,
-		Role:     user.Role,
-		Status:   user.Status,
+		ID:               user.ID,
+		Username:         user.Username,
+		Role:             user.Role,
+		Status:           user.Status,
+		AllowedEndpoints: user.AllowedEndpoints,
+		AllowedModels:    user.AllowedModels,
 	}
 }
 
