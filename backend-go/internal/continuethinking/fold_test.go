@@ -117,7 +117,7 @@ func TestCleanFinish_PreservesTerminalCompletedAt(t *testing.T) {
 
 	out := FoldStream(context.Background(), deps)
 	s := string(out)
-	terminalStart := strings.LastIndex(s, `"type":"response.completed"`)
+	terminalStart := strings.LastIndex(s, `data: {"type":"response.completed"`)
 	if terminalStart < 0 {
 		t.Fatalf("missing response.completed terminal, got: %s", s)
 	}
@@ -333,6 +333,39 @@ func TestSingleFold_CompactsFinalMessageTextDelta(t *testing.T) {
 	}
 	if strings.Contains(string(out), "BAD_TRUNCATED_ANSWER") {
 		t.Fatalf("round-1 tentative output should still be discarded, got %s", string(out))
+	}
+}
+
+func TestSingleFold_UsesFinalRoundResponseID(t *testing.T) {
+	round1 := sseStream(
+		`{"type":"response.created","response":{"id":"resp_1","created_at":1000,"status":"in_progress"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_1","encrypted_content":"ENC1"}}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1","encrypted_content":"ENC1"}}`,
+		`{"type":"response.completed","response":{"id":"resp_1","created_at":1000,"completed_at":1100,"status":"completed","output":[],"usage":{"input_tokens":100,"output_tokens":516,"total_tokens":616,"output_tokens_details":{"reasoning_tokens":516}}}}`,
+	)
+	round2 := sseStream(
+		`{"type":"response.created","response":{"id":"resp_2","created_at":2000,"status":"in_progress"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"exec_command","arguments":"{}"}}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"exec_command","arguments":"{}"}}`,
+		`{"type":"response.completed","response":{"id":"resp_2","created_at":2000,"completed_at":2100,"status":"completed","output":[],"usage":{"input_tokens":120,"output_tokens":5,"total_tokens":125,"output_tokens_details":{"reasoning_tokens":0}}}}`,
+	)
+	deps := Deps{
+		Round1Body:       round1,
+		Round1StatusCode: 200,
+		BaseBody:         map[string]any{"model": "gpt-5"},
+		OrigInput:        []any{"orig"},
+		OpenRound: func(ctx context.Context, payload map[string]any) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: round2}, nil
+		},
+	}
+
+	out := FoldStream(context.Background(), deps)
+	s := string(out)
+	if !strings.Contains(s, `"id":"resp_2"`) {
+		t.Fatalf("folded terminal should use final upstream response id, got: %s", s)
+	}
+	if strings.Contains(s, `"completed_at":2100,"created_at":1000,"id":"resp_1"`) {
+		t.Fatalf("folded terminal should not combine held round-1 id with final-round completion, got: %s", s)
 	}
 }
 

@@ -300,16 +300,17 @@ func (st *foldState) agentUsage(flushedFinal bool, finalRound *RoundUsage) map[s
 	return usage
 }
 
-// reconstructTerminal builds the final downstream terminal event: keep round-1's
-// response identity (id/created_at), take status from the upstream terminal, and
-// supply the reconstructed output + single-response usage + proxy metadata.
+// reconstructTerminal builds the final downstream terminal event: preserve
+// round-1 fields as fallbacks, but let the terminal round's response identity
+// win so the client's next previous_response_id chains to the real upstream
+// response that produced the returned output.
 func (st *foldState) reconstructTerminal(terminal map[string]any, status string, flushedFinal bool, stoppedReason string) map[string]any {
 	tresp, _ := terminal["response"].(map[string]any)
 	resp := map[string]any{}
-	switch {
-	case st.baseResponse != nil:
+	if st.baseResponse != nil {
 		maps.Copy(resp, st.baseResponse)
-	case tresp != nil:
+	}
+	if tresp != nil {
 		maps.Copy(resp, tresp)
 	}
 	resp["output"] = st.finalOutput
