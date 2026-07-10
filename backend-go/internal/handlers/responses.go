@@ -1643,9 +1643,13 @@ func sanitizeCodexOAuthEncryptedReasoningValue(value interface{}) {
 			}
 		}
 
-		if input, ok := v["input"].([]interface{}); ok {
-			filtered := make([]interface{}, 0, len(input))
-			for _, item := range input {
+		for _, key := range []string{"input", "content"} {
+			items, ok := v[key].([]interface{})
+			if !ok {
+				continue
+			}
+			filtered := make([]interface{}, 0, len(items))
+			for _, item := range items {
 				itemMap, ok := item.(map[string]interface{})
 				if !ok {
 					filtered = append(filtered, item)
@@ -1658,7 +1662,7 @@ func sanitizeCodexOAuthEncryptedReasoningValue(value interface{}) {
 				sanitizeCodexOAuthEncryptedReasoningValue(itemMap)
 				filtered = append(filtered, itemMap)
 			}
-			v["input"] = filtered
+			v[key] = filtered
 		}
 
 		for key, item := range v {
@@ -1685,7 +1689,7 @@ func sanitizeCodexOAuthEncryptedReasoningValueForKey(parent map[string]interface
 		}
 		sanitizeCodexOAuthEncryptedReasoningValue(typed)
 	case []interface{}:
-		if key == "include" || key == "input" {
+		if key == "include" || key == "input" || key == "content" {
 			return
 		}
 		sanitizeCodexOAuthEncryptedReasoningValue(typed)
