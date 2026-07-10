@@ -1655,7 +1655,7 @@ func sanitizeCodexOAuthEncryptedReasoningValue(value interface{}) {
 					filtered = append(filtered, item)
 					continue
 				}
-				if hasEncryptedContent(itemMap) && strings.EqualFold(strings.TrimSpace(getItemType(itemMap)), "reasoning") {
+				if hasEncryptedContent(itemMap) && (key == "content" || strings.EqualFold(strings.TrimSpace(getItemType(itemMap)), "reasoning")) {
 					continue
 				}
 				delete(itemMap, "encrypted_content")

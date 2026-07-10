@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Prevent Codex OAuth from receiving nested reasoning content whose required `encrypted_content` field was removed.
+**Goal:** Prevent Codex OAuth from receiving nested provider-specific content whose required `encrypted_content` field was removed.
 
-**Architecture:** Extend the existing shared OAuth sanitizer to treat `content` arrays like `input` arrays: discard complete encrypted reasoning items, sanitize and retain ordinary items. The WebSocket wrapper already calls this shared function, so no transport-specific production code is needed.
+**Architecture:** Extend the existing shared OAuth sanitizer to filter both `input` and `content` arrays. Top-level `input` removes encrypted reasoning items; nested `content` removes any encrypted item because providers use different type names for that state. The WebSocket wrapper already calls this shared function, so no transport-specific production code is needed.
 
 **Tech Stack:** Go 1.25, standard library JSON handling, existing Go test suite.
 
@@ -28,12 +28,12 @@
 
 - [x] **Step 1: Write the failing regression test**
 
-Add a nested reasoning item beside ordinary input text in `TestSanitizeCodexOAuthWebSocketClientPayload_StripsEncryptedReasoning`:
+Add a provider-specific encrypted item beside ordinary input text in `TestSanitizeCodexOAuthWebSocketClientPayload_StripsEncryptedReasoning`:
 
 ```go
 {"type":"message","role":"user","content":[
-    {"type":"input_text","text":"hello","encrypted_content":"nested"},
-    {"type":"reasoning","encrypted_content":"nested-reasoning"}
+    {"type":"input_text","text":"hello"},
+    {"type":"thinking","encrypted_content":"nested-reasoning"}
 ]}
 ```
 
@@ -66,7 +66,7 @@ for _, key := range []string{"input", "content"} {
             filtered = append(filtered, item)
             continue
         }
-        if hasEncryptedContent(itemMap) && strings.EqualFold(strings.TrimSpace(getItemType(itemMap)), "reasoning") {
+        if hasEncryptedContent(itemMap) && (key == "content" || strings.EqualFold(strings.TrimSpace(getItemType(itemMap)), "reasoning")) {
             continue
         }
         delete(itemMap, "encrypted_content")

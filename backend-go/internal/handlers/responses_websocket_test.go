@@ -648,8 +648,8 @@ func TestSanitizeCodexOAuthWebSocketClientPayload_StripsEncryptedReasoning(t *te
 		"input":[
 			{"type":"reasoning","encrypted_content":"QVhO...fQ=="},
 			{"type":"message","role":"user","content":[
-				{"type":"input_text","text":"hello","encrypted_content":"nested"},
-				{"type":"reasoning","encrypted_content":"nested-reasoning"}
+				{"type":"input_text","text":"hello"},
+				{"type":"thinking","encrypted_content":"nested-reasoning"}
 			]}
 		]
 	}`)
@@ -680,8 +680,8 @@ func TestSanitizeCodexOAuthWebSocketClientPayload_StripsEncryptedReasoning(t *te
 	if contentPart["type"] != "input_text" {
 		t.Fatalf("remaining content type = %#v, want input_text", contentPart["type"])
 	}
-	if _, exists := contentPart["encrypted_content"]; exists {
-		t.Fatalf("nested encrypted_content was not stripped: %#v", contentPart)
+	if contentPart["text"] != "hello" {
+		t.Fatalf("remaining content text = %#v, want hello", contentPart["text"])
 	}
 }
 

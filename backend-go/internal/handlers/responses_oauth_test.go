@@ -515,8 +515,11 @@ func TestSanitizeCodexOAuthEncryptedReasoningState_StripsNestedEncryptedContent(
 					"type": "message",
 					"content": []interface{}{
 						map[string]interface{}{
-							"type":              "input_text",
-							"text":              "hello",
+							"type": "input_text",
+							"text": "hello",
+						},
+						map[string]interface{}{
+							"type":              "thinking",
 							"encrypted_content": "nested-secret",
 						},
 					},
@@ -538,9 +541,12 @@ func TestSanitizeCodexOAuthEncryptedReasoningState_StripsNestedEncryptedContent(
 	}
 	message := input[0].(map[string]interface{})
 	content := message["content"].([]interface{})
+	if len(content) != 1 {
+		t.Fatalf("content length = %d, want encrypted content item removed: %#v", len(content), content)
+	}
 	contentPart := content[0].(map[string]interface{})
-	if _, exists := contentPart["encrypted_content"]; exists {
-		t.Fatalf("nested encrypted_content was not stripped: %#v", contentPart)
+	if contentPart["type"] != "input_text" || contentPart["text"] != "hello" {
+		t.Fatalf("remaining content = %#v, want hello input_text", contentPart)
 	}
 }
 

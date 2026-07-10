@@ -9,11 +9,11 @@ with `missing_required_parameter`.
 
 ## Design
 
-For OAuth requests, remove an entire nested content item when it is a
-`reasoning` item carrying non-empty `encrypted_content`. Continue stripping an
-incidental `encrypted_content` field from ordinary content items so text,
-images, and tool content remain intact. Use the existing shared sanitizer so
-HTTP and WebSocket requests receive the same behavior.
+For OAuth requests, remove an entire nested `content` item when it carries
+non-empty `encrypted_content`, regardless of the provider-specific item type.
+For top-level `input`, continue removing only encrypted `reasoning` items. Use
+the existing shared sanitizer so HTTP and WebSocket requests receive the same
+behavior while ordinary text, image, and tool content remain intact.
 
 Alternatives rejected:
 
