@@ -222,3 +222,38 @@ describe('RequestLogTable continue-thinking indicators', () => {
     expectSourceOrder(clientSlot, ['{{ getContinueThinkingIcon(item) }}', '{{ getContinueThinkingLabel(item) }}'])
   })
 })
+
+describe('RequestLogTable reasoning effort badges', () => {
+  test('renders lowercase text badges in compact and expanded model layouts', async () => {
+    const source = await readRequestLogTableSource()
+
+    expect(source.match(/class="reasoning-effort-badge"/g)?.length).toBe(3)
+    expect(source).toContain(':class="getReasoningEffortClass(item.reasoningEffort)"')
+    expect(source).toContain('{{ getReasoningEffortLabel(item.reasoningEffort) }}')
+    expect(source).not.toContain('getReasoningEffortIcon')
+    expect(source).not.toContain('getReasoningEffortColor')
+    expect(source).not.toContain("t('logs.reasoningEffort')")
+    expect(source).toContain("t('requestLog.reasoningEffort')")
+    expect(source).toContain('flex-wrap: wrap')
+
+    const mobileModelSection = source.slice(
+      source.indexOf('<!-- Model & Channel -->'),
+      source.indexOf('<!-- Session & Client -->')
+    )
+    expect(mobileModelSection).toContain('class="reasoning-effort-badge"')
+  })
+
+  test('supports all known efforts and a neutral fallback with stable badge sizing', async () => {
+    const source = await readRequestLogTableSource()
+
+    expect(source).toContain("new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])")
+    expect(source).toContain("return reasoningEffortLevels.has(normalized) ? `effort-${normalized}` : 'effort-neutral'")
+    expect(source).toContain('min-width: 38px')
+    expect(source).toContain('max-width: 64px')
+    expect(source).toContain('height: 20px')
+    expect(source).toContain('letter-spacing: 0')
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'neutral']) {
+      expect(source).toContain(`.effort-${effort}`)
+    }
+  })
+})

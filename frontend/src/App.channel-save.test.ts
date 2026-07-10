@@ -79,3 +79,14 @@ describe('channel save sequencing', () => {
     expect(removeLoopIndex).toBeGreaterThan(addLoopIndex)
   })
 })
+
+describe('channel reasoning suffixes', () => {
+  test('offers max and ultra and documents the complete API effort contract', async () => {
+    const [modalSource, apiSource] = await Promise.all([readSource(modalSourcePath), readSource(apiSourcePath)])
+
+    expect(modalSource).toContain(
+      "const thinkingSuffixLevels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const"
+    )
+    expect(apiSource).toContain('Codex reasoning effort (low/medium/high/xhigh/max/ultra)')
+  })
+})

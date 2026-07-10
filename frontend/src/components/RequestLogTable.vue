@@ -1004,6 +1004,22 @@
               <div class="text-body-2">
                 <v-icon size="16" class="mr-1">mdi-head-snowflake-outline</v-icon>
                 {{ getLogDisplayModel(item) || t('requestLog.unknown') }}
+                <v-tooltip v-if="item.reasoningEffort" location="top">
+                  <template v-slot:activator="{ props }">
+                    <span
+                      v-bind="props"
+                      class="reasoning-effort-badge"
+                      :class="getReasoningEffortClass(item.reasoningEffort)"
+                      >{{ getReasoningEffortLabel(item.reasoningEffort) }}</span
+                    >
+                  </template>
+                  <div class="reasoning-effort-tooltip">
+                    <span class="effort-label">{{ t('requestLog.reasoningEffort') }}</span>
+                    <span class="effort-value" :class="getReasoningEffortClass(item.reasoningEffort)">
+                      {{ getReasoningEffortLabel(item.reasoningEffort) }}
+                    </span>
+                  </div>
+                </v-tooltip>
               </div>
               <div v-if="canManageLogAdminSettings" class="text-caption text-grey">
                 <v-icon size="14" class="mr-1">mdi-cloud-outline</v-icon>
@@ -1307,12 +1323,11 @@
                 </v-chip>
                 <span v-if="item.model || item.responseModel" class="stacked-secondary">
                   {{ getLogDisplayModel(item) }}
-                  <v-icon
+                  <span
                     v-if="item.reasoningEffort"
-                    size="12"
-                    class="ml-1"
-                    :color="getReasoningEffortColor(item.reasoningEffort)"
-                    >{{ getReasoningEffortIcon(item.reasoningEffort) }}</v-icon
+                    class="reasoning-effort-badge"
+                    :class="getReasoningEffortClass(item.reasoningEffort)"
+                    >{{ getReasoningEffortLabel(item.reasoningEffort) }}</span
                   >
                   <v-icon v-else-if="hasModelMapping(item)" size="10" class="ml-1">mdi-swap-horizontal</v-icon>
                   <v-icon v-if="isPriorityServiceTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
@@ -1390,14 +1405,14 @@
         </template>
 
         <template v-slot:item.model="{ item }">
-          <!-- Model with reasoning effort icon -->
-          <v-tooltip v-if="item.reasoningEffort" location="top" max-width="300">
+          <!-- Model with reasoning effort badge -->
+          <v-tooltip v-if="item.reasoningEffort" location="top" max-width="480">
             <template v-slot:activator="{ props }">
               <span v-bind="props" class="text-caption font-weight-medium model-with-effort">
                 {{ getLogDisplayModel(item) }}
-                <v-icon size="20" class="ml-1" :color="getReasoningEffortColor(item.reasoningEffort)">
-                  {{ getReasoningEffortIcon(item.reasoningEffort) }}
-                </v-icon>
+                <span class="reasoning-effort-badge" :class="getReasoningEffortClass(item.reasoningEffort)">{{
+                  getReasoningEffortLabel(item.reasoningEffort)
+                }}</span>
                 <v-icon v-if="hasModelMapping(item)" size="12" class="ml-1">mdi-swap-horizontal</v-icon>
                 <v-icon v-if="isPriorityServiceTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
                 <v-icon v-if="item.serviceTierOverridden" size="12" class="ml-1" color="info">mdi-auto-fix</v-icon>
@@ -1412,9 +1427,9 @@
               </span>
             </template>
             <div class="reasoning-effort-tooltip">
-              <span class="effort-label">{{ t('logs.reasoningEffort') }}</span>
-              <span class="effort-value" :class="'effort-' + item.reasoningEffort.toLowerCase()">
-                {{ item.reasoningEffort }}
+              <span class="effort-label">{{ t('requestLog.reasoningEffort') }}</span>
+              <span class="effort-value" :class="getReasoningEffortClass(item.reasoningEffort)">
+                {{ getReasoningEffortLabel(item.reasoningEffort) }}
               </span>
               <template v-if="hasModelMapping(item)">
                 <span class="ml-2 effort-label">{{ t('requestLog.requestedModel') }}</span>
@@ -2628,38 +2643,13 @@ const getDisplayUserId = (userId: string): string => {
   return formatUserId(userId)
 }
 
-// Reasoning effort icon mapping (gauge icons)
-const getReasoningEffortIcon = (effort: string): string => {
-  const effortLower = effort.toLowerCase()
-  switch (effortLower) {
-    case 'low':
-      return 'mdi-gauge-empty'
-    case 'medium':
-      return 'mdi-gauge-low'
-    case 'high':
-      return 'mdi-gauge'
-    case 'xhigh':
-      return 'mdi-gauge-full'
-    default:
-      return 'mdi-gauge-low'
-  }
-}
+const reasoningEffortLevels = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
 
-// Reasoning effort color mapping
-const getReasoningEffortColor = (effort: string): string => {
-  const effortLower = effort.toLowerCase()
-  switch (effortLower) {
-    case 'low':
-      return 'success'
-    case 'medium':
-      return 'info'
-    case 'high':
-      return 'warning'
-    case 'xhigh':
-      return 'error'
-    default:
-      return 'grey'
-  }
+const getReasoningEffortLabel = (effort: string): string => effort.trim().toLowerCase()
+
+const getReasoningEffortClass = (effort: string): string => {
+  const normalized = getReasoningEffortLabel(effort)
+  return reasoningEffortLevels.has(normalized) ? `effort-${normalized}` : 'effort-neutral'
 }
 
 const hasModelMapping = (item: RequestLog): boolean => !!item.responseModel && item.responseModel !== item.model
@@ -5948,8 +5938,66 @@ const silentRefresh = async () => {
 }
 
 /* Reasoning effort tooltip styles */
+.reasoning-effort-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  max-width: 64px;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 6px;
+  overflow: hidden;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: lowercase;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.reasoning-effort-badge.effort-low {
+  color: #2e7d32;
+  background: rgba(46, 125, 50, 0.1);
+}
+
+.reasoning-effort-badge.effort-medium {
+  color: #0277bd;
+  background: rgba(2, 119, 189, 0.1);
+}
+
+.reasoning-effort-badge.effort-high {
+  color: #a65f00;
+  background: rgba(166, 95, 0, 0.1);
+}
+
+.reasoning-effort-badge.effort-xhigh {
+  color: #c62828;
+  background: rgba(198, 40, 40, 0.1);
+}
+
+.reasoning-effort-badge.effort-max {
+  color: #ad1457;
+  background: rgba(173, 20, 87, 0.1);
+}
+
+.reasoning-effort-badge.effort-ultra {
+  color: #6a1b9a;
+  background: rgba(106, 27, 154, 0.1);
+}
+
+.reasoning-effort-badge.effort-neutral {
+  color: #616161;
+  background: rgba(97, 97, 97, 0.1);
+}
+
 .reasoning-effort-tooltip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-family: 'Courier New', monospace;
@@ -5963,7 +6011,8 @@ const silentRefresh = async () => {
 
 .reasoning-effort-tooltip .effort-value {
   font-weight: 600;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: lowercase;
 }
 
 .reasoning-effort-tooltip .effort-value.effort-low {
@@ -5980,6 +6029,18 @@ const silentRefresh = async () => {
 
 .reasoning-effort-tooltip .effort-value.effort-xhigh {
   color: #ef5350;
+}
+
+.reasoning-effort-tooltip .effort-value.effort-max {
+  color: #ec407a;
+}
+
+.reasoning-effort-tooltip .effort-value.effort-ultra {
+  color: #ce93d8;
+}
+
+.reasoning-effort-tooltip .effort-value.effort-neutral {
+  color: #bdbdbd;
 }
 
 .settings-card {
