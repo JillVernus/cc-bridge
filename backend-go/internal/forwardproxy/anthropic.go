@@ -24,17 +24,17 @@ type StreamParserWriter struct {
 
 // NewStreamParserWriter creates a parser that delegates to StreamSynthesizer.
 func NewStreamParserWriter() *StreamParserWriter {
-	return NewTypedStreamParserWriter("claude", utils.FirstTokenProtocolClaudeSSE)
+	return NewTypedStreamParserWriter("claude", utils.FirstTokenProtocolClaudeSSE, "")
 }
 
 // NewTypedStreamParserWriter creates a parser for the given stream format.
-func NewTypedStreamParserWriter(serviceType string, protocol utils.FirstTokenProtocol) *StreamParserWriter {
+func NewTypedStreamParserWriter(serviceType string, protocol utils.FirstTokenProtocol, requestModel string) *StreamParserWriter {
 	var detector *utils.FirstTokenDetector
 	if protocol != "" {
 		detector = utils.NewFirstTokenDetector(protocol)
 	}
 	return &StreamParserWriter{
-		synthesizer: utils.NewStreamSynthesizer(serviceType),
+		synthesizer: utils.NewStreamSynthesizerForModel(serviceType, requestModel),
 		detector:    detector,
 	}
 }

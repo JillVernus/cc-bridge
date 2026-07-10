@@ -17,7 +17,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type ResponsesUpstreamProvider struct{}
+type ResponsesUpstreamProvider struct {
+	requestModel string
+}
 
 // responsesOptionalFields captures optional/raw request shapes that are needed by
 // higher-fidelity Claude -> Responses mapping, while keeping backward compatibility.
@@ -49,6 +51,9 @@ func (p *ResponsesUpstreamProvider) ConvertToProviderRequest(c *gin.Context, ups
 	}
 
 	responsesReq := p.convertToResponsesRequest(&claudeReq, upstream, rawRequest)
+	if model, ok := responsesReq["model"].(string); ok {
+		p.requestModel = strings.TrimSpace(model)
+	}
 	if promptCacheKey := extractPromptCacheKeyForResponsesBridge(c, rawRequest); promptCacheKey != "" {
 		if existing, _ := responsesReq["prompt_cache_key"].(string); strings.TrimSpace(existing) == "" {
 			responsesReq["prompt_cache_key"] = promptCacheKey
@@ -651,7 +656,7 @@ func (p *ResponsesUpstreamProvider) convertThinkingToReasoning(thinking *types.C
 	}, true
 }
 
-func convertResponsesUsageToClaudeUsage(usageMap map[string]interface{}) *types.Usage {
+func convertResponsesUsageToClaudeUsage(usageMap map[string]interface{}, responseModel, requestModel string) *types.Usage {
 	usage := &types.Usage{}
 	hasUsage := false
 
@@ -667,22 +672,32 @@ func convertResponsesUsageToClaudeUsage(usageMap map[string]interface{}) *types.
 
 	cacheCreation, hasCacheCreation := parseJSONInt(usageMap["cache_creation_input_tokens"])
 	cacheRead, hasCacheRead := parseJSONInt(usageMap["cache_read_input_tokens"])
+	cacheWrite := 0
 
 	if details, ok := usageMap["input_tokens_details"].(map[string]interface{}); ok {
 		if cachedTokens, ok := parseJSONInt(details["cached_tokens"]); ok {
 			cacheRead = cachedTokens
 			hasCacheRead = true
 		}
+		if cacheWriteTokens, ok := parseJSONInt(details["cache_write_tokens"]); ok {
+			cacheWrite = cacheWriteTokens
+		}
+	}
+	if details, ok := usageMap["prompt_tokens_details"].(map[string]interface{}); ok {
+		if cachedTokens, ok := parseJSONInt(details["cached_tokens"]); ok {
+			cacheRead = cachedTokens
+			hasCacheRead = true
+		}
+		if cacheWriteTokens, ok := parseJSONInt(details["cache_write_tokens"]); ok {
+			cacheWrite = cacheWriteTokens
+		}
 	}
 
 	if hasInput {
-		usage.InputTokens = rawInput
-		if hasCacheRead && cacheRead > 0 {
-			usage.InputTokens = rawInput - cacheRead
-			if usage.InputTokens < 0 {
-				usage.InputTokens = 0
-			}
-		}
+		tokens := utils.NormalizeOpenAIInputTokens(rawInput, cacheRead, cacheWrite, responseModel, requestModel)
+		usage.InputTokens = tokens.InputTokens
+		usage.CacheCreationInputTokens = tokens.CacheCreationInputTokens
+		usage.CacheReadInputTokens = tokens.CacheReadInputTokens
 		hasUsage = true
 	}
 
@@ -695,7 +710,7 @@ func convertResponsesUsageToClaudeUsage(usageMap map[string]interface{}) *types.
 		usage.CacheCreationInputTokens = cacheCreation
 		hasUsage = true
 	}
-	if hasCacheRead && cacheRead > 0 {
+	if !hasInput && hasCacheRead && cacheRead > 0 {
 		usage.CacheReadInputTokens = cacheRead
 		hasUsage = true
 	}
@@ -816,7 +831,8 @@ func (p *ResponsesUpstreamProvider) ConvertToClaudeResponse(providerResp *types.
 	}
 
 	if usageMap, ok := responsesResp["usage"].(map[string]interface{}); ok {
-		if usage := convertResponsesUsageToClaudeUsage(usageMap); usage != nil {
+		responseModel, _ := responsesResp["model"].(string)
+		if usage := convertResponsesUsageToClaudeUsage(usageMap, responseModel, p.requestModel); usage != nil {
 			claudeResp.Usage = usage
 		}
 	}
@@ -1074,7 +1090,7 @@ func (p *ResponsesUpstreamProvider) HandleStreamResponse(body io.ReadCloser) (<-
 					reasoningEffort = effort
 				}
 				if usageMap, ok := responseObj["usage"].(map[string]interface{}); ok {
-					usage = convertResponsesUsageToClaudeUsage(usageMap)
+					usage = convertResponsesUsageToClaudeUsage(usageMap, model, p.requestModel)
 				}
 
 				if output, ok := responseObj["output"].([]interface{}); ok {
@@ -1090,7 +1106,7 @@ func (p *ResponsesUpstreamProvider) HandleStreamResponse(body io.ReadCloser) (<-
 					}
 				}
 			} else if usageMap, ok := chunk["usage"].(map[string]interface{}); ok {
-				usage = convertResponsesUsageToClaudeUsage(usageMap)
+				usage = convertResponsesUsageToClaudeUsage(usageMap, model, p.requestModel)
 			}
 
 			return model, usage, stopReason, reasoningEffort

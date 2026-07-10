@@ -470,7 +470,7 @@ func handleChatUpstreamResponse(
 		if err != nil {
 			return resp.StatusCode, firstTokenTime, firstTokenBase, nil, &chatExecuteError{StatusCode: http.StatusInternalServerError, FirstTokenTime: firstTokenTime, FirstTokenBase: firstTokenBase, Err: err}
 		}
-		return resp.StatusCode, firstTokenTime, firstTokenBase, extractChatUsageFromSSE(capture.Bytes()), nil
+		return resp.StatusCode, firstTokenTime, firstTokenBase, extractChatUsageFromSSE(capture.Bytes(), req.Model), nil
 	}
 
 	bodyBytes, err := io.ReadAll(resp.Body)
@@ -513,7 +513,7 @@ func handleChatUpstreamResponse(
 	c.Data(resp.StatusCode, contentType, outBytes)
 	SaveDebugLog(c, cfgManager, reqLogManager, requestLogID, resp.StatusCode, resp.Header, outBytes)
 
-	return resp.StatusCode, nil, firstTokenBase, extractChatUsageFromJSON(outBytes), nil
+	return resp.StatusCode, nil, firstTokenBase, extractChatUsageFromJSON(outBytes, req.Model), nil
 }
 
 func buildClaudeRequestForChat(c *gin.Context, upstream *config.UpstreamConfig, apiKey string, req *types.ChatCompletionsRequest) (*http.Request, error) {
@@ -768,7 +768,7 @@ func applyChatPricing(record *requestlog.RequestLog, requestModel string, upstre
 	record.PricedByTargetModel = pricingModel == usage.ResponseModel && usage.ResponseModel != "" && usage.ResponseModel != requestModel
 }
 
-func extractChatUsageFromJSON(body []byte) *chatUsageMetrics {
+func extractChatUsageFromJSON(body []byte, requestModel string) *chatUsageMetrics {
 	var resp struct {
 		Model string `json:"model"`
 		Usage *struct {
@@ -776,7 +776,8 @@ func extractChatUsageFromJSON(body []byte) *chatUsageMetrics {
 			CompletionTokens    int `json:"completion_tokens"`
 			TotalTokens         int `json:"total_tokens"`
 			PromptTokensDetails struct {
-				CachedTokens int `json:"cached_tokens"`
+				CachedTokens     int `json:"cached_tokens"`
+				CacheWriteTokens int `json:"cache_write_tokens"`
 			} `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
@@ -784,25 +785,25 @@ func extractChatUsageFromJSON(body []byte) *chatUsageMetrics {
 		return nil
 	}
 
-	inputTokens := resp.Usage.PromptTokens
-	cacheReadTokens := resp.Usage.PromptTokensDetails.CachedTokens
-	if cacheReadTokens > 0 {
-		inputTokens -= cacheReadTokens
-		if inputTokens < 0 {
-			inputTokens = 0
-		}
-	}
+	tokens := utils.NormalizeOpenAIInputTokens(
+		resp.Usage.PromptTokens,
+		resp.Usage.PromptTokensDetails.CachedTokens,
+		resp.Usage.PromptTokensDetails.CacheWriteTokens,
+		resp.Model,
+		requestModel,
+	)
 
 	return &chatUsageMetrics{
-		InputTokens:          inputTokens,
-		OutputTokens:         resp.Usage.CompletionTokens,
-		CacheReadInputTokens: cacheReadTokens,
-		TotalTokens:          resp.Usage.TotalTokens,
-		ResponseModel:        resp.Model,
+		InputTokens:              tokens.InputTokens,
+		OutputTokens:             resp.Usage.CompletionTokens,
+		CacheCreationInputTokens: tokens.CacheCreationInputTokens,
+		CacheReadInputTokens:     tokens.CacheReadInputTokens,
+		TotalTokens:              resp.Usage.TotalTokens,
+		ResponseModel:            resp.Model,
 	}
 }
 
-func extractChatUsageFromSSE(body []byte) *chatUsageMetrics {
+func extractChatUsageFromSSE(body []byte, requestModel string) *chatUsageMetrics {
 	scanner := bufio.NewScanner(bytes.NewReader(body))
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 
@@ -816,7 +817,7 @@ func extractChatUsageFromSSE(body []byte) *chatUsageMetrics {
 		if data == "" || data == "[DONE]" {
 			continue
 		}
-		if parsed := extractChatUsageFromJSON([]byte(data)); parsed != nil {
+		if parsed := extractChatUsageFromJSON([]byte(data), requestModel); parsed != nil {
 			usage = parsed
 		}
 	}

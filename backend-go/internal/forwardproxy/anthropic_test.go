@@ -3,6 +3,8 @@ package forwardproxy
 import (
 	"strings"
 	"testing"
+
+	"github.com/JillVernus/cc-bridge/internal/utils"
 )
 
 func TestStreamParserWriter_SSEParsing(t *testing.T) {
@@ -193,6 +195,19 @@ func TestStreamUsage_FieldMapping(t *testing.T) {
 		usage.CacheCreationInputTokens + usage.CacheReadInputTokens
 	if totalTokens != 360 {
 		t.Errorf("TotalTokens = %d, want %d", totalTokens, 360)
+	}
+}
+
+func TestStreamParserWriter_CacheWriteRequestModelFallback(t *testing.T) {
+	parser := NewTypedStreamParserWriter("responses", utils.FirstTokenProtocolResponsesSSE, "gpt-5.6")
+	sseData := `data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":20,"cache_write_tokens":30},"output_tokens":10,"total_tokens":110}}}` + "\n\n"
+	if _, err := parser.Write([]byte(sseData)); err != nil {
+		t.Fatalf("Write failed: %v", err)
+	}
+
+	usage := parser.GetUsage()
+	if usage.InputTokens != 50 || usage.CacheCreationInputTokens != 30 || usage.CacheReadInputTokens != 20 {
+		t.Fatalf("usage = %+v", usage)
 	}
 }
 

@@ -435,7 +435,9 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 	const maxCapture = 10 * 1024 * 1024
 
 	if isSSE {
-		parser := newInterceptedStreamParser(r.URL.Path)
+		kind := detectInterceptedRequestKind(r.URL.Path)
+		requestModel, _ := extractInterceptedRequestMeta(kind.logType, r.URL.Path, reqBody)
+		parser := newInterceptedStreamParser(r.URL.Path, requestModel)
 		resp.Body = wrapTerminalSSEResponseBody(r.URL.Path, resp.Body)
 
 		w.WriteHeader(resp.StatusCode)
@@ -491,7 +493,9 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		io.Copy(w, tee)
 
 		endTime := time.Now()
-		usage := parseInterceptedJSONResponse(r.URL.Path, respCapture.Bytes())
+		kind := detectInterceptedRequestKind(r.URL.Path)
+		requestModel, _ := extractInterceptedRequestMeta(kind.logType, r.URL.Path, reqBody)
+		usage := parseInterceptedJSONResponse(r.URL.Path, requestModel, respCapture.Bytes())
 
 		record := createInterceptedCompletionRecord(r.URL.Path, usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), nil)
 		record.Stream = false

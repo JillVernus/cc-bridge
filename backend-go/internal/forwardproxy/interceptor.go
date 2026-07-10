@@ -212,7 +212,9 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 // proxySSEResponse tees an SSE response through a best-effort parser while forwarding to the client.
 // Uses resp.Write() to preserve correct HTTP transfer framing (chunked encoding, etc.).
 func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req *http.Request, hostOnly string, windowedCostWindow xInitiatorCostWindowRef, startTime time.Time, reqBody []byte, pendingLogID string) {
-	parser := newInterceptedStreamParser(req.URL.Path)
+	kind := detectInterceptedRequestKind(req.URL.Path)
+	requestModel, _ := extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
+	parser := newInterceptedStreamParser(req.URL.Path, requestModel)
 	resp.Body = wrapTerminalSSEResponseBody(req.URL.Path, resp.Body)
 
 	// Tee the response body: resp.Write reads and forwards to client,
@@ -265,7 +267,9 @@ func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, re
 	}
 
 	endTime := time.Now()
-	usage := parseInterceptedJSONResponse(req.URL.Path, captureBuf.Bytes())
+	kind := detectInterceptedRequestKind(req.URL.Path)
+	requestModel, _ := extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
+	usage := parseInterceptedJSONResponse(req.URL.Path, requestModel, captureBuf.Bytes())
 
 	record := createInterceptedCompletionRecord(req.URL.Path, usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), nil)
 	record.Stream = false

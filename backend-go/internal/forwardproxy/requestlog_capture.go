@@ -174,7 +174,7 @@ func (s *Server) finalizeInterceptedCompletionRecord(pendingLogID, hostOnly stri
 	s.applyWindowedCostCompletion(hostOnly, window, record.CompleteTime, record.Price)
 }
 
-func parseInterceptedJSONResponse(path string, body []byte) *utils.StreamUsage {
+func parseInterceptedJSONResponse(path, requestModel string, body []byte) *utils.StreamUsage {
 	kind := detectInterceptedRequestKind(path)
 
 	switch kind.logType {
@@ -182,9 +182,9 @@ func parseInterceptedJSONResponse(path string, body []byte) *utils.StreamUsage {
 		_, usage := parseJSONResponse(body)
 		return usage
 	case "responses":
-		return parseResponsesJSONUsage(body)
+		return parseResponsesJSONUsage(body, requestModel)
 	case "openai":
-		return parseOpenAIChatJSONUsage(body)
+		return parseOpenAIChatJSONUsage(body, requestModel)
 	case "gemini":
 		return parseGeminiJSONUsage(body)
 	default:
@@ -192,12 +192,12 @@ func parseInterceptedJSONResponse(path string, body []byte) *utils.StreamUsage {
 	}
 }
 
-func newInterceptedStreamParser(path string) *StreamParserWriter {
+func newInterceptedStreamParser(path, requestModel string) *StreamParserWriter {
 	kind := detectInterceptedRequestKind(path)
 	if kind.streamServiceType == "" {
-		return NewTypedStreamParserWriter("auto", "")
+		return NewTypedStreamParserWriter("auto", "", requestModel)
 	}
-	return NewTypedStreamParserWriter(kind.streamServiceType, kind.firstTokenProtocol)
+	return NewTypedStreamParserWriter(kind.streamServiceType, kind.firstTokenProtocol, requestModel)
 }
 
 func extractInterceptedClientSession(logType string, body []byte) (clientID, sessionID string) {
@@ -244,7 +244,7 @@ func extractGeminiModelFromPath(path string) string {
 	return strings.TrimSpace(matches[1])
 }
 
-func parseResponsesJSONUsage(body []byte) *utils.StreamUsage {
+func parseResponsesJSONUsage(body []byte, requestModel string) *utils.StreamUsage {
 	usage := &utils.StreamUsage{
 		Model: firstNonEmptyString(
 			strings.TrimSpace(gjson.GetBytes(body, "model").String()),
@@ -267,38 +267,35 @@ func parseResponsesJSONUsage(body []byte) *utils.StreamUsage {
 	if cacheReadTokens == 0 {
 		cacheReadTokens = int(gjson.GetBytes(body, "usage.prompt_tokens_details.cached_tokens").Int())
 	}
-
-	usage.InputTokens = rawInputTokens
-	if cacheReadTokens > 0 {
-		usage.InputTokens -= cacheReadTokens
-		if usage.InputTokens < 0 {
-			usage.InputTokens = 0
-		}
-		usage.CacheReadInputTokens = cacheReadTokens
+	cacheWriteTokens := int(gjson.GetBytes(body, "usage.input_tokens_details.cache_write_tokens").Int())
+	if cacheWriteTokens == 0 {
+		cacheWriteTokens = int(gjson.GetBytes(body, "usage.prompt_tokens_details.cache_write_tokens").Int())
 	}
+
+	tokens := utils.NormalizeOpenAIInputTokens(rawInputTokens, cacheReadTokens, cacheWriteTokens, usage.Model, requestModel)
+	usage.InputTokens = tokens.InputTokens
+	usage.CacheCreationInputTokens = tokens.CacheCreationInputTokens
+	usage.CacheReadInputTokens = tokens.CacheReadInputTokens
 
 	usage.OutputTokens = outputTokens
 	usage.TotalTokens = int(gjson.GetBytes(body, "usage.total_tokens").Int())
 	return usage
 }
 
-func parseOpenAIChatJSONUsage(body []byte) *utils.StreamUsage {
+func parseOpenAIChatJSONUsage(body []byte, requestModel string) *utils.StreamUsage {
+	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	rawInputTokens := int(gjson.GetBytes(body, "usage.prompt_tokens").Int())
 	cacheReadTokens := int(gjson.GetBytes(body, "usage.prompt_tokens_details.cached_tokens").Int())
-	inputTokens := rawInputTokens
-	if cacheReadTokens > 0 {
-		inputTokens -= cacheReadTokens
-		if inputTokens < 0 {
-			inputTokens = 0
-		}
-	}
+	cacheWriteTokens := int(gjson.GetBytes(body, "usage.prompt_tokens_details.cache_write_tokens").Int())
+	tokens := utils.NormalizeOpenAIInputTokens(rawInputTokens, cacheReadTokens, cacheWriteTokens, model, requestModel)
 
 	return &utils.StreamUsage{
-		Model:                strings.TrimSpace(gjson.GetBytes(body, "model").String()),
-		InputTokens:          inputTokens,
-		OutputTokens:         int(gjson.GetBytes(body, "usage.completion_tokens").Int()),
-		CacheReadInputTokens: cacheReadTokens,
-		TotalTokens:          int(gjson.GetBytes(body, "usage.total_tokens").Int()),
+		Model:                    model,
+		InputTokens:              tokens.InputTokens,
+		OutputTokens:             int(gjson.GetBytes(body, "usage.completion_tokens").Int()),
+		CacheCreationInputTokens: tokens.CacheCreationInputTokens,
+		CacheReadInputTokens:     tokens.CacheReadInputTokens,
+		TotalTokens:              int(gjson.GetBytes(body, "usage.total_tokens").Int()),
 	}
 }
 

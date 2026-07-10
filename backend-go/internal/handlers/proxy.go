@@ -2779,7 +2779,7 @@ func handleStreamResponse(
 	debugLogEnabled := cfgManager.GetDebugLogConfig().Enabled
 
 	if streamLoggingEnabled || needsSynthesizer {
-		synthesizer = utils.NewStreamSynthesizer(upstream.ServiceType)
+		synthesizer = utils.NewStreamSynthesizerForModel(upstream.ServiceType, requestModel)
 	}
 
 	w := c.Writer

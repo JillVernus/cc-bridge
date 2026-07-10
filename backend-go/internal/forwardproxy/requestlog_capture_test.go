@@ -164,7 +164,7 @@ func TestHandleHTTPForward_InterceptedResponsesJSONParsesUsage(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, `{"id":"resp_123","model":"gpt-5","status":"completed","usage":{"input_tokens":12,"output_tokens":7,"total_tokens":19},"output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}]}`)
+		_, _ = io.WriteString(w, `{"id":"resp_123","model":"gpt-5.6-sol","status":"completed","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":20,"cache_write_tokens":30},"output_tokens":10,"total_tokens":110},"output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}]}`)
 	}))
 	defer upstream.Close()
 
@@ -183,7 +183,7 @@ func TestHandleHTTPForward_InterceptedResponsesJSONParsesUsage(t *testing.T) {
 		},
 	}
 
-	req := httptest.NewRequest(http.MethodPost, upstream.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-5","stream":false,"user":"user-1","prompt_cache_key":"sess-1","input":"hello"}`))
+	req := httptest.NewRequest(http.MethodPost, upstream.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-5.6","stream":false,"user":"user-1","prompt_cache_key":"sess-1","input":"hello"}`))
 	req.Header.Set("Content-Type", "application/json")
 
 	rec := httptest.NewRecorder()
@@ -208,11 +208,14 @@ func TestHandleHTTPForward_InterceptedResponsesJSONParsesUsage(t *testing.T) {
 	if got.Status != requestlog.StatusCompleted {
 		t.Fatalf("expected completed status, got %s", got.Status)
 	}
-	if got.InputTokens != 12 || got.OutputTokens != 7 {
-		t.Fatalf("expected usage 12/7, got %d/%d", got.InputTokens, got.OutputTokens)
+	if got.InputTokens != 50 || got.OutputTokens != 10 {
+		t.Fatalf("expected usage 50/10, got %d/%d", got.InputTokens, got.OutputTokens)
 	}
-	if got.ResponseModel != "gpt-5" {
-		t.Fatalf("expected responseModel gpt-5, got %q", got.ResponseModel)
+	if got.CacheCreationInputTokens != 30 || got.CacheReadInputTokens != 20 {
+		t.Fatalf("expected cache usage 30/20, got %d/%d", got.CacheCreationInputTokens, got.CacheReadInputTokens)
+	}
+	if got.ResponseModel != "gpt-5.6-sol" {
+		t.Fatalf("expected responseModel gpt-5.6-sol, got %q", got.ResponseModel)
 	}
 	if got.ClientID != "user-1" {
 		t.Fatalf("expected clientID user-1, got %q", got.ClientID)
@@ -792,7 +795,7 @@ func TestHandleHTTPForward_InterceptedOpenAIChatSSEParsesFinalUsageAndModel(t *t
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, `data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"}}]}`+"\n\n")
-		_, _ = io.WriteString(w, `data: {"id":"chatcmpl-1","choices":[{"finish_reason":"tool_calls","index":0,"delta":{"content":null}}],"usage":{"completion_tokens":279,"prompt_tokens":15666,"prompt_tokens_details":{"cached_tokens":15466},"total_tokens":15945},"model":"claude-haiku-4.5"}`+"\n\n")
+		_, _ = io.WriteString(w, `data: {"id":"chatcmpl-1","choices":[{"finish_reason":"stop","index":0,"delta":{"content":null}}],"usage":{"completion_tokens":10,"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":20,"cache_write_tokens":30},"total_tokens":110},"model":"gpt-5.6-sol"}`+"\n\n")
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer upstream.Close()
@@ -812,7 +815,7 @@ func TestHandleHTTPForward_InterceptedOpenAIChatSSEParsesFinalUsageAndModel(t *t
 		},
 	}
 
-	req := httptest.NewRequest(http.MethodPost, upstream.URL+"/chat/completions", strings.NewReader(`{"model":"claude-haiku-4.5","stream":true}`))
+	req := httptest.NewRequest(http.MethodPost, upstream.URL+"/chat/completions", strings.NewReader(`{"model":"gpt-5.6","stream":true}`))
 	req.Header.Set("Content-Type", "application/json")
 
 	rec := httptest.NewRecorder()
@@ -837,17 +840,51 @@ func TestHandleHTTPForward_InterceptedOpenAIChatSSEParsesFinalUsageAndModel(t *t
 	if got.Status != requestlog.StatusCompleted {
 		t.Fatalf("expected completed status, got %s", got.Status)
 	}
-	if got.InputTokens != 200 {
-		t.Fatalf("expected normalized input tokens 200, got %d", got.InputTokens)
+	if got.InputTokens != 50 {
+		t.Fatalf("expected normalized input tokens 50, got %d", got.InputTokens)
 	}
-	if got.CacheReadInputTokens != 15466 {
-		t.Fatalf("expected cache read tokens 15466, got %d", got.CacheReadInputTokens)
+	if got.CacheCreationInputTokens != 30 {
+		t.Fatalf("expected cache creation tokens 30, got %d", got.CacheCreationInputTokens)
 	}
-	if got.OutputTokens != 279 {
-		t.Fatalf("expected output tokens 279, got %d", got.OutputTokens)
+	if got.CacheReadInputTokens != 20 {
+		t.Fatalf("expected cache read tokens 20, got %d", got.CacheReadInputTokens)
 	}
-	if got.ResponseModel != "claude-haiku-4.5" {
-		t.Fatalf("expected responseModel claude-haiku-4.5, got %q", got.ResponseModel)
+	if got.OutputTokens != 10 {
+		t.Fatalf("expected output tokens 10, got %d", got.OutputTokens)
+	}
+	if got.ResponseModel != "gpt-5.6-sol" {
+		t.Fatalf("expected responseModel gpt-5.6-sol, got %q", got.ResponseModel)
+	}
+}
+
+func TestParseResponsesJSONUsage_CacheWriteModelGate(t *testing.T) {
+	testInterceptedJSONCacheWriteModelGate(t, "/v1/responses", "input_tokens", "input_tokens_details")
+}
+
+func TestParseOpenAIChatJSONUsage_CacheWriteModelGate(t *testing.T) {
+	testInterceptedJSONCacheWriteModelGate(t, "/v1/chat/completions", "prompt_tokens", "prompt_tokens_details")
+}
+
+func testInterceptedJSONCacheWriteModelGate(t *testing.T, path, inputField, detailsField string) {
+	t.Helper()
+	tests := []struct {
+		name, responseModel, requestModel string
+		wantInput, wantCreate, wantRead   int
+	}{
+		{name: "gpt56", responseModel: "gpt-5.6-sol", requestModel: "gpt-5.6", wantInput: 50, wantCreate: 30, wantRead: 20},
+		{name: "older", responseModel: "gpt-5.5", requestModel: "gpt-5.5", wantInput: 80, wantCreate: 0, wantRead: 20},
+		{name: "request fallback", requestModel: "gpt-5.6", wantInput: 50, wantCreate: 30, wantRead: 20},
+		{name: "response precedence", responseModel: "gpt-5.5", requestModel: "gpt-5.6", wantInput: 80, wantCreate: 0, wantRead: 20},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(`{"model":%q,"usage":{"%s":100,"%s":{"cached_tokens":20,"cache_write_tokens":30},"output_tokens":10,"completion_tokens":10,"total_tokens":110}}`, tt.responseModel, inputField, detailsField))
+			usage := parseInterceptedJSONResponse(path, tt.requestModel, body)
+			if usage.InputTokens != tt.wantInput || usage.CacheCreationInputTokens != tt.wantCreate || usage.CacheReadInputTokens != tt.wantRead {
+				t.Fatalf("usage = %+v", usage)
+			}
+		})
 	}
 }
 
