@@ -524,14 +524,14 @@ func TestHandleResponsesSuccess_CompletesAfterResponsesTerminalEventWithoutEOF(t
 	reqLogManager := newTestRequestLogManager(t)
 
 	startTime := time.Now().Add(-150 * time.Millisecond)
-	requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/responses", "responses", "gpt-5", true, 2, "responses-2")
+	requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/responses", "responses", "gpt-5.6", true, 2, "responses-2")
 
 	body := newBlockingHandlerReadCloser(strings.Join([]string{
 		`event: response.output_text.delta`,
 		`data: {"type":"response.output_text.delta","delta":"Hi"}`,
 		``,
 		`event: response.completed`,
-		`data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5-codex","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Hi"}]}],"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":3},"output_tokens":2,"total_tokens":12}}}`,
+		`data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Hi"}]}],"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":3,"cache_write_tokens":2},"output_tokens":2,"total_tokens":12}}}`,
 		``,
 	}, "\n"))
 	t.Cleanup(func() {
@@ -568,8 +568,8 @@ func TestHandleResponsesSuccess_CompletesAfterResponsesTerminalEventWithoutEOF(t
 			cfgManager,
 			nil,
 			startTime,
-			&types.ResponsesRequest{Model: "gpt-5", Stream: true},
-			[]byte(`{"model":"gpt-5","stream":true}`),
+			&types.ResponsesRequest{Model: "gpt-5.6", Stream: true},
+			[]byte(`{"model":"gpt-5.6","stream":true}`),
 			reqLogManager,
 			requestLogID,
 			nil,
@@ -594,11 +594,11 @@ func TestHandleResponsesSuccess_CompletesAfterResponsesTerminalEventWithoutEOF(t
 	if got.Status != requestlog.StatusCompleted {
 		t.Fatalf("expected completed status, got %s", got.Status)
 	}
-	if got.InputTokens != 7 || got.CacheReadInputTokens != 3 || got.OutputTokens != 2 {
-		t.Fatalf("expected usage input/cache/output 7/3/2, got %d/%d/%d", got.InputTokens, got.CacheReadInputTokens, got.OutputTokens)
+	if got.InputTokens != 5 || got.CacheCreationInputTokens != 2 || got.CacheReadInputTokens != 3 || got.OutputTokens != 2 {
+		t.Fatalf("expected usage input/create/read/output 5/2/3/2, got %d/%d/%d/%d", got.InputTokens, got.CacheCreationInputTokens, got.CacheReadInputTokens, got.OutputTokens)
 	}
-	if got.ResponseModel != "gpt-5-codex" {
-		t.Fatalf("expected responseModel gpt-5-codex, got %q", got.ResponseModel)
+	if got.ResponseModel != "gpt-5.6-sol" {
+		t.Fatalf("expected responseModel gpt-5.6-sol, got %q", got.ResponseModel)
 	}
 
 	responseBody := rec.Body.String()

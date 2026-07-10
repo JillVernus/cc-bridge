@@ -2726,7 +2726,7 @@ func handleResponsesSuccess(
 
 		needsSynthesizer := (upstreamType == "responses" || upstreamType == "openai-oauth") && reqLogManager != nil
 		if streamLoggingEnabled || needsSynthesizer {
-			synthesizer = utils.NewStreamSynthesizer(upstreamType)
+			synthesizer = utils.NewStreamSynthesizerForModel(upstreamType, originalReq.Model)
 		}
 
 		needConvert := upstreamType != "responses" && upstreamType != "openai-oauth"
@@ -2908,14 +2908,11 @@ func handleResponsesSuccess(
 			applyResponsesServiceTierMetadata(record, effectiveServiceTier, serviceTierOverridden)
 
 			if codexUsage != nil {
-				actualInput := codexUsage.InputTokens - codexUsage.CachedTokens
-				if actualInput < 0 {
-					actualInput = 0
-				}
-				record.InputTokens = actualInput
+				tokens := utils.NormalizeOpenAIInputTokens(codexUsage.InputTokens, codexUsage.CachedTokens, codexUsage.CacheWriteTokens, responseModel, originalReq.Model)
+				record.InputTokens = tokens.InputTokens
 				record.OutputTokens = codexUsage.OutputTokens
-				record.CacheReadInputTokens = codexUsage.CachedTokens
-				record.CacheCreationInputTokens = 0
+				record.CacheCreationInputTokens = tokens.CacheCreationInputTokens
+				record.CacheReadInputTokens = tokens.CacheReadInputTokens
 
 				if pm := pricing.GetManager(); pm != nil {
 					var multipliers *pricing.PriceMultipliers
@@ -2930,16 +2927,16 @@ func handleResponsesSuccess(
 					multipliers = pricing.ApplyFastModeMultiplier(multipliers, isFastMode)
 					breakdown := pm.CalculateCostWithBreakdown(
 						pricingModel,
-						actualInput,
+						tokens.InputTokens,
 						codexUsage.OutputTokens,
-						0,
-						codexUsage.CachedTokens,
+						tokens.CacheCreationInputTokens,
+						tokens.CacheReadInputTokens,
 						multipliers,
 					)
 					record.Price = breakdown.TotalCost
 					record.InputCost = breakdown.InputCost
 					record.OutputCost = breakdown.OutputCost
-					record.CacheCreationCost = 0
+					record.CacheCreationCost = breakdown.CacheCreationCost
 					record.CacheReadCost = breakdown.CacheReadCost
 				}
 			}
@@ -3024,14 +3021,11 @@ func handleResponsesSuccess(
 		applyResponsesServiceTierMetadata(record, effectiveServiceTier, serviceTierOverridden)
 
 		if codexUsage != nil {
-			actualInput := codexUsage.InputTokens - codexUsage.CachedTokens
-			if actualInput < 0 {
-				actualInput = 0
-			}
-			record.InputTokens = actualInput
+			tokens := utils.NormalizeOpenAIInputTokens(codexUsage.InputTokens, codexUsage.CachedTokens, codexUsage.CacheWriteTokens, responseModel, originalReq.Model)
+			record.InputTokens = tokens.InputTokens
 			record.OutputTokens = codexUsage.OutputTokens
-			record.CacheReadInputTokens = codexUsage.CachedTokens
-			record.CacheCreationInputTokens = 0
+			record.CacheCreationInputTokens = tokens.CacheCreationInputTokens
+			record.CacheReadInputTokens = tokens.CacheReadInputTokens
 
 			if pm := pricing.GetManager(); pm != nil {
 				var multipliers *pricing.PriceMultipliers
@@ -3046,16 +3040,16 @@ func handleResponsesSuccess(
 				multipliers = pricing.ApplyFastModeMultiplier(multipliers, isFastMode)
 				breakdown := pm.CalculateCostWithBreakdown(
 					pricingModel,
-					actualInput,
+					tokens.InputTokens,
 					codexUsage.OutputTokens,
-					0,
-					codexUsage.CachedTokens,
+					tokens.CacheCreationInputTokens,
+					tokens.CacheReadInputTokens,
 					multipliers,
 				)
 				record.Price = breakdown.TotalCost
 				record.InputCost = breakdown.InputCost
 				record.OutputCost = breakdown.OutputCost
-				record.CacheCreationCost = 0
+				record.CacheCreationCost = breakdown.CacheCreationCost
 				record.CacheReadCost = breakdown.CacheReadCost
 			}
 		}
@@ -3106,10 +3100,11 @@ func handleResponsesSuccess(
 }
 
 type CodexUsage struct {
-	InputTokens  int
-	OutputTokens int
-	CachedTokens int
-	TotalTokens  int
+	InputTokens      int
+	OutputTokens     int
+	CachedTokens     int
+	CacheWriteTokens int
+	TotalTokens      int
 }
 
 type responsesTerminalSSEState struct {
@@ -3201,7 +3196,8 @@ func extractCodexUsageFromSSE(line string) (*CodexUsage, string) {
 			Usage struct {
 				InputTokens        int `json:"input_tokens"`
 				InputTokensDetails struct {
-					CachedTokens int `json:"cached_tokens"`
+					CachedTokens     int `json:"cached_tokens"`
+					CacheWriteTokens int `json:"cache_write_tokens"`
 				} `json:"input_tokens_details"`
 				OutputTokens int `json:"output_tokens"`
 				TotalTokens  int `json:"total_tokens"`
@@ -3218,10 +3214,11 @@ func extractCodexUsageFromSSE(line string) (*CodexUsage, string) {
 	}
 
 	return &CodexUsage{
-		InputTokens:  event.Response.Usage.InputTokens,
-		OutputTokens: event.Response.Usage.OutputTokens,
-		CachedTokens: event.Response.Usage.InputTokensDetails.CachedTokens,
-		TotalTokens:  event.Response.Usage.TotalTokens,
+		InputTokens:      event.Response.Usage.InputTokens,
+		OutputTokens:     event.Response.Usage.OutputTokens,
+		CachedTokens:     event.Response.Usage.InputTokensDetails.CachedTokens,
+		CacheWriteTokens: event.Response.Usage.InputTokensDetails.CacheWriteTokens,
+		TotalTokens:      event.Response.Usage.TotalTokens,
 	}, event.Response.Model
 }
 
@@ -3231,7 +3228,8 @@ func extractCodexUsageFromJSON(body []byte) (*CodexUsage, string) {
 		Usage struct {
 			InputTokens        int `json:"input_tokens"`
 			InputTokensDetails struct {
-				CachedTokens int `json:"cached_tokens"`
+				CachedTokens     int `json:"cached_tokens"`
+				CacheWriteTokens int `json:"cache_write_tokens"`
 			} `json:"input_tokens_details"`
 			OutputTokens int `json:"output_tokens"`
 			TotalTokens  int `json:"total_tokens"`
@@ -3243,10 +3241,11 @@ func extractCodexUsageFromJSON(body []byte) (*CodexUsage, string) {
 	}
 
 	return &CodexUsage{
-		InputTokens:  resp.Usage.InputTokens,
-		OutputTokens: resp.Usage.OutputTokens,
-		CachedTokens: resp.Usage.InputTokensDetails.CachedTokens,
-		TotalTokens:  resp.Usage.TotalTokens,
+		InputTokens:      resp.Usage.InputTokens,
+		OutputTokens:     resp.Usage.OutputTokens,
+		CachedTokens:     resp.Usage.InputTokensDetails.CachedTokens,
+		CacheWriteTokens: resp.Usage.InputTokensDetails.CacheWriteTokens,
+		TotalTokens:      resp.Usage.TotalTokens,
 	}, resp.Model
 }
 

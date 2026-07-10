@@ -628,13 +628,11 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 		ChannelName:          t.channelName,
 	}
 	if usage != nil {
-		actualInput := usage.InputTokens - usage.CachedTokens
-		if actualInput < 0 {
-			actualInput = 0
-		}
-		record.InputTokens = actualInput
+		tokens := utils.NormalizeOpenAIInputTokens(usage.InputTokens, usage.CachedTokens, usage.CacheWriteTokens, responseModel, t.model)
+		record.InputTokens = tokens.InputTokens
 		record.OutputTokens = usage.OutputTokens
-		record.CacheReadInputTokens = usage.CachedTokens
+		record.CacheCreationInputTokens = tokens.CacheCreationInputTokens
+		record.CacheReadInputTokens = tokens.CacheReadInputTokens
 
 		pricingModel := responseModel
 		if pricingModel == "" {

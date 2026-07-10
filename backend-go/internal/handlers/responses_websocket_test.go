@@ -402,7 +402,7 @@ func TestResponsesWebSocketHandlerProxiesOpenAIOAuthWebSocket(t *testing.T) {
 			t.Errorf("upstream delta write failed: %v", err)
 			return
 		}
-		completed := `{"type":"response.completed","response":{"id":"resp_test","model":"gpt-5","output":[],"usage":{"input_tokens":12,"input_tokens_details":{"cached_tokens":4},"output_tokens":7,"total_tokens":19}}}`
+		completed := `{"type":"response.completed","response":{"id":"resp_test","model":"gpt-5.6-sol","output":[],"usage":{"input_tokens":12,"input_tokens_details":{"cached_tokens":4,"cache_write_tokens":3},"output_tokens":7,"total_tokens":19}}}`
 		if err := conn.WriteMessage(websocket.TextMessage, []byte(completed)); err != nil {
 			t.Errorf("upstream write failed: %v", err)
 		}
@@ -509,7 +509,7 @@ func TestResponsesWebSocketHandlerProxiesOpenAIOAuthWebSocket(t *testing.T) {
 	}
 	defer conn.Close()
 
-	clientPayload := []byte(`{"type":"response.create","model":"gpt-5","input":[]}`)
+	clientPayload := []byte(`{"type":"response.create","model":"gpt-5.6","input":[]}`)
 	if err := conn.WriteMessage(websocket.TextMessage, clientPayload); err != nil {
 		t.Fatalf("client write failed: %v", err)
 	}
@@ -524,7 +524,7 @@ func TestResponsesWebSocketHandlerProxiesOpenAIOAuthWebSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client read completed failed: %v", err)
 	}
-	if string(responsePayload) != `{"type":"response.completed","response":{"id":"resp_test","model":"gpt-5","output":[],"usage":{"input_tokens":12,"input_tokens_details":{"cached_tokens":4},"output_tokens":7,"total_tokens":19}}}` {
+	if string(responsePayload) != `{"type":"response.completed","response":{"id":"resp_test","model":"gpt-5.6-sol","output":[],"usage":{"input_tokens":12,"input_tokens_details":{"cached_tokens":4,"cache_write_tokens":3},"output_tokens":7,"total_tokens":19}}}` {
 		t.Fatalf("response payload = %s", responsePayload)
 	}
 	_ = conn.Close()
@@ -574,7 +574,7 @@ func TestResponsesWebSocketHandlerProxiesOpenAIOAuthWebSocket(t *testing.T) {
 	if logRecord.ProviderName != "oauth-ws" {
 		t.Fatalf("request log provider = %q", logRecord.ProviderName)
 	}
-	if logRecord.Model != "gpt-5" {
+	if logRecord.Model != "gpt-5.6" {
 		t.Fatalf("request log model = %q", logRecord.Model)
 	}
 	if logRecord.HTTPStatus != http.StatusOK {
@@ -586,8 +586,8 @@ func TestResponsesWebSocketHandlerProxiesOpenAIOAuthWebSocket(t *testing.T) {
 	if logRecord.FirstTokenDurationMs <= 0 {
 		t.Fatalf("request log firstTokenDurationMs = %d, want > 0", logRecord.FirstTokenDurationMs)
 	}
-	if logRecord.InputTokens != 8 || logRecord.CacheReadInputTokens != 4 || logRecord.OutputTokens != 7 {
-		t.Fatalf("request log usage = input:%d cached:%d output:%d", logRecord.InputTokens, logRecord.CacheReadInputTokens, logRecord.OutputTokens)
+	if logRecord.InputTokens != 5 || logRecord.CacheCreationInputTokens != 3 || logRecord.CacheReadInputTokens != 4 || logRecord.OutputTokens != 7 {
+		t.Fatalf("request log usage = input:%d create:%d read:%d output:%d", logRecord.InputTokens, logRecord.CacheCreationInputTokens, logRecord.CacheReadInputTokens, logRecord.OutputTokens)
 	}
 	debugEntry, err := reqLogManager.GetDebugLog(logRecord.ID)
 	if err != nil {
