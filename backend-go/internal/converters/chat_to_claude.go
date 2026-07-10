@@ -53,7 +53,8 @@ func ConvertChatToClaudeRequest(req *types.ChatCompletionsRequest) (*types.Claud
 
 // convertReasoningEffortToThinking converts OpenAI reasoning_effort to Claude thinking config
 func convertReasoningEffortToThinking(effort string) *types.ClaudeThinking {
-	switch strings.ToLower(effort) {
+	normalizedEffort := strings.ToLower(strings.TrimSpace(effort))
+	switch normalizedEffort {
 	case "none":
 		return &types.ClaudeThinking{Type: "disabled"}
 	case "low":
@@ -62,6 +63,12 @@ func convertReasoningEffortToThinking(effort string) *types.ClaudeThinking {
 		return &types.ClaudeThinking{Type: "enabled", BudgetTokens: 10000}
 	case "high":
 		return &types.ClaudeThinking{Type: "enabled", BudgetTokens: 20000}
+	case "xhigh", "max", "ultra":
+		return &types.ClaudeThinking{
+			Type:         "enabled",
+			BudgetTokens: 20000,
+			Effort:       normalizedEffort,
+		}
 	default:
 		return nil
 	}

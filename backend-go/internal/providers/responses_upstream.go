@@ -315,7 +315,7 @@ func parseJSONInt(v interface{}) (int, bool) {
 
 func normalizeReasoningEffort(effort string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "none", "minimal", "low", "medium", "high", "xhigh":
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 		return strings.ToLower(strings.TrimSpace(effort)), true
 	default:
 		return "", false

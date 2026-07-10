@@ -278,6 +278,21 @@ func TestConvertReasoningEffortToThinking(t *testing.T) {
 			expected: &types.ClaudeThinking{Type: "enabled", BudgetTokens: 20000},
 		},
 		{
+			name:     "xhigh",
+			effort:   "xhigh",
+			expected: &types.ClaudeThinking{Type: "enabled", BudgetTokens: 20000, Effort: "xhigh"},
+		},
+		{
+			name:     "max",
+			effort:   "max",
+			expected: &types.ClaudeThinking{Type: "enabled", BudgetTokens: 20000, Effort: "max"},
+		},
+		{
+			name:     "ultra",
+			effort:   "ultra",
+			expected: &types.ClaudeThinking{Type: "enabled", BudgetTokens: 20000, Effort: "ultra"},
+		},
+		{
 			name:     "unknown",
 			effort:   "unknown",
 			expected: nil,
@@ -310,6 +325,10 @@ func TestConvertReasoningEffortToThinking(t *testing.T) {
 
 			if result.BudgetTokens != tt.expected.BudgetTokens {
 				t.Errorf("expected budget tokens %d, got %d", tt.expected.BudgetTokens, result.BudgetTokens)
+			}
+
+			if result.Effort != tt.expected.Effort {
+				t.Errorf("expected effort '%s', got '%s'", tt.expected.Effort, result.Effort)
 			}
 		})
 	}

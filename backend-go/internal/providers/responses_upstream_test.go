@@ -443,6 +443,20 @@ func TestConvertToResponsesRequest_ModelSuffixToReasoning(t *testing.T) {
 	}
 }
 
+func TestConvertToResponsesRequest_ModelSuffixToReasoning_PreservesGPT56Efforts(t *testing.T) {
+	for _, effort := range []string{"max", "ultra"} {
+		t.Run(effort, func(t *testing.T) {
+			upstream := &config.UpstreamConfig{
+				ModelMapping: map[string]string{"claude-test": "gpt-5.6(" + effort + ")"},
+			}
+			out := (&ResponsesUpstreamProvider{}).convertToResponsesRequest(&types.ClaudeRequest{Model: "claude-test"}, upstream, nil)
+			if out["model"] != "gpt-5.6" || out["reasoning"].(map[string]interface{})["effort"] != effort {
+				t.Fatalf("converted request = %#v", out)
+			}
+		})
+	}
+}
+
 func TestConvertToResponsesRequest_ModelSuffixOverridesThinkingReasoning(t *testing.T) {
 	p := &ResponsesUpstreamProvider{}
 	upstream := &config.UpstreamConfig{

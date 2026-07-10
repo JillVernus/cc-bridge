@@ -54,7 +54,7 @@ type RequestLog struct {
 	ProviderName             string     `json:"providerName"` // actual provider/channel name
 	Model                    string     `json:"model"`
 	ResponseModel            string     `json:"responseModel"`
-	ReasoningEffort          string     `json:"reasoningEffort,omitempty"` // Codex reasoning effort (low/medium/high/xhigh)
+	ReasoningEffort          string     `json:"reasoningEffort,omitempty"` // Codex reasoning effort (low/medium/high/xhigh/max/ultra)
 	ServiceTier              string     `json:"serviceTier,omitempty"`     // Codex service tier (e.g. "priority" for fast mode)
 	ServiceTierOverridden    bool       `json:"serviceTierOverridden,omitempty"`
 	OriginalXInitiator       string     `json:"originalXInitiator,omitempty"`

@@ -74,8 +74,8 @@ func ConvertResponsesToOpenAIChatRequest(modelName string, inputRawJSON []byte, 
 			out, _ = sjson.Set(out, "reasoning_effort", "medium")
 		case "high":
 			out, _ = sjson.Set(out, "reasoning_effort", "high")
-		case "xhigh":
-			out, _ = sjson.Set(out, "reasoning_effort", "xhigh")
+		case "xhigh", "max", "ultra":
+			out, _ = sjson.Set(out, "reasoning_effort", effort)
 		default:
 			out, _ = sjson.Set(out, "reasoning_effort", "auto")
 		}
