@@ -1079,6 +1079,16 @@
                 {{ formatPriceDetailed(item.price) }}
               </span>
             </div>
+            <div class="d-flex justify-space-between text-caption mt-1">
+              <span class="cache-create-color">
+                <v-icon size="14" class="mr-1">mdi-database-plus</v-icon>
+                {{ t('requestLog.cacheCreation') }}: {{ formatNumber(item.cacheCreationInputTokens) }}
+              </span>
+              <span class="cache-hit-color">
+                <v-icon size="14" class="mr-1">mdi-database-check</v-icon>
+                {{ t('requestLog.cacheHit') }}: {{ formatNumber(item.cacheReadInputTokens) }}
+              </span>
+            </div>
           </div>
         </v-card>
 
@@ -1678,18 +1688,14 @@
                   ><span class="token-num">{{ formatTokensCompact(item.outputTokens) }}</span
                   ><span class="token-sym">↓</span></span
                 >
-                <template v-if="item.cacheCreationInputTokens || item.cacheReadInputTokens">
-                  <span v-if="item.cacheCreationInputTokens" class="token-cell cache-create-color cache-cell"
-                    ><span class="token-num">{{ formatTokensCompact(item.cacheCreationInputTokens) }}</span
-                    ><span class="token-sym">+</span></span
-                  >
-                  <span v-else class="token-cell cache-cell"></span>
-                  <span v-if="item.cacheReadInputTokens" class="token-cell cache-hit-color cache-cell"
-                    ><span class="token-num">{{ formatTokensCompact(item.cacheReadInputTokens) }}</span
-                    ><span class="token-sym">⚡</span></span
-                  >
-                  <span v-else class="token-cell cache-cell"></span>
-                </template>
+                <span class="token-cell cache-create-color cache-cell"
+                  ><span class="token-num">{{ formatTokensCompact(item.cacheCreationInputTokens) }}</span
+                  ><span class="token-sym">+</span></span
+                >
+                <span class="token-cell cache-hit-color cache-cell"
+                  ><span class="token-num">{{ formatTokensCompact(item.cacheReadInputTokens) }}</span
+                  ><span class="token-sym">⚡</span></span
+                >
               </div>
             </template>
             <div class="tokens-tooltip">
@@ -1701,11 +1707,11 @@
                 <span class="tooltip-label">{{ t('requestLog.output') }}:</span>
                 <span class="output-color">{{ formatNumber(item.outputTokens) }}</span>
               </div>
-              <div v-if="item.cacheCreationInputTokens" class="tooltip-row">
+              <div class="tooltip-row">
                 <span class="tooltip-label">{{ t('requestLog.cacheCreation') }}:</span>
                 <span class="cache-create-color">{{ formatNumber(item.cacheCreationInputTokens) }}</span>
               </div>
-              <div v-if="item.cacheReadInputTokens" class="tooltip-row">
+              <div class="tooltip-row">
                 <span class="tooltip-label">{{ t('requestLog.cacheHit') }}:</span>
                 <span class="cache-hit-color">{{ formatNumber(item.cacheReadInputTokens) }}</span>
               </div>

@@ -257,3 +257,25 @@ describe('RequestLogTable reasoning effort badges', () => {
     }
   })
 })
+
+describe('RequestLogTable token metrics', () => {
+  test('always renders cache creation and cache read in desktop and mobile logs', async () => {
+    const source = await readRequestLogTableSource()
+    const mobileLogStart = source.indexOf('<!-- Session & Client -->')
+    const mobileMetricsStart = source.indexOf('<!-- Metrics -->', mobileLogStart)
+    const mobileMetrics = source.slice(mobileMetricsStart, source.indexOf('</v-card>', mobileMetricsStart))
+    const desktopTokens = source.slice(
+      source.indexOf('<template v-slot:item.tokens="{ item }">'),
+      source.indexOf('<template v-slot:item.price="{ item }">')
+    )
+
+    expect(mobileMetrics).toContain(
+      "{{ t('requestLog.cacheCreation') }}: {{ formatNumber(item.cacheCreationInputTokens) }}"
+    )
+    expect(mobileMetrics).toContain("{{ t('requestLog.cacheHit') }}: {{ formatNumber(item.cacheReadInputTokens) }}")
+    expect(desktopTokens).toContain('formatTokensCompact(item.cacheCreationInputTokens)')
+    expect(desktopTokens).toContain('formatTokensCompact(item.cacheReadInputTokens)')
+    expect(desktopTokens).not.toContain('v-if="item.cacheCreationInputTokens')
+    expect(desktopTokens).not.toContain('v-if="item.cacheReadInputTokens')
+  })
+})
