@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/JillVernus/cc-bridge/internal/utils"
 )
 
 // ReasoningTokensInclude is the include-array entry that asks the upstream to
@@ -16,6 +18,7 @@ type RoundUsage struct {
 	InputTokens          int
 	OutputTokens         int
 	CachedTokens         int
+	CacheWriteTokens     int
 	TotalTokens          int
 	ReasoningTokens      int // 0 if absent
 	ResponseModel        string
@@ -51,18 +54,19 @@ type RoundTrace struct {
 // (the decoded payload of a `response.completed`/`response.failed`/
 // `response.incomplete` event). It reads
 // response.usage.{input_tokens,output_tokens,total_tokens,
-// input_tokens_details.cached_tokens,
+// input_tokens_details.{cached_tokens,cache_write_tokens},
 // output_tokens_details.reasoning_tokens} and response.model.
 //
 // Returns (usage, responseModel, ok). ok is false when there is no usage block.
-func extractUsage(event map[string]any) (RoundUsage, string, bool) {
+func extractUsage(event map[string]any, requestModel string) (RoundUsage, string, bool) {
 	resp, _ := event["response"].(map[string]any)
 	if resp == nil {
 		return RoundUsage{}, "", false
 	}
+	responseModel := asString(resp["model"])
 	usage, _ := resp["usage"].(map[string]any)
 	if usage == nil {
-		return RoundUsage{}, asString(resp["model"]), false
+		return RoundUsage{}, responseModel, false
 	}
 	u := RoundUsage{
 		InputTokens:  asInt(usage["input_tokens"]),
@@ -71,13 +75,15 @@ func extractUsage(event map[string]any) (RoundUsage, string, bool) {
 	}
 	if itd, ok := usage["input_tokens_details"].(map[string]any); ok {
 		u.CachedTokens = asInt(itd["cached_tokens"])
+		writeTokens := asInt(itd["cache_write_tokens"])
+		u.CacheWriteTokens = utils.NormalizeOpenAIInputTokens(u.InputTokens, u.CachedTokens, writeTokens, responseModel, requestModel).CacheCreationInputTokens
 	}
 	if otd, ok := usage["output_tokens_details"].(map[string]any); ok {
 		u.ReasoningTokens = asInt(otd["reasoning_tokens"])
 	}
 	u.Truncated = IsTruncationPattern(u.ReasoningTokens)
 	u.N = TierN(u.ReasoningTokens)
-	return u, asString(resp["model"]), true
+	return u, responseModel, true
 }
 
 // reasoningTokensFromItem returns the encrypted_content of a reasoning output

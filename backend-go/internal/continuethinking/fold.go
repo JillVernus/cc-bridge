@@ -29,13 +29,14 @@ type seqCounter struct{ n int }
 func (s *seqCounter) next() int { v := s.n; s.n++; return v }
 
 type totalUsage struct {
-	InputTokens, OutputTokens, CachedTokens, TotalTokens, ReasoningTokens int
+	InputTokens, OutputTokens, CachedTokens, CacheWriteTokens, TotalTokens, ReasoningTokens int
 }
 
 func (t *totalUsage) add(u RoundUsage) {
 	t.InputTokens += u.InputTokens
 	t.OutputTokens += u.OutputTokens
 	t.CachedTokens += u.CachedTokens
+	t.CacheWriteTokens += u.CacheWriteTokens
 	t.TotalTokens += u.TotalTokens
 	t.ReasoningTokens += u.ReasoningTokens
 }
@@ -97,7 +98,7 @@ func (st *foldState) run() FoldResult {
 				sawErrorEvent = true
 				errorStatus = errorStatusFromEvent(obj, statusCode)
 				st.driver.Emit(obj)
-				u, model, _ := extractUsage(obj)
+				u, model, _ := extractUsage(obj, asString(st.cfg.BaseBody["model"]))
 				u.Round = round
 				u.Status = "error"
 				u.HTTPStatus = errorStatus
@@ -132,7 +133,7 @@ func (st *foldState) run() FoldResult {
 
 			if isTerminal(t) {
 				terminal = obj
-				u, model, _ := extractUsage(obj)
+				u, model, _ := extractUsage(obj, asString(st.cfg.BaseBody["model"]))
 				u.Round = round
 				if statusCode >= 400 {
 					u.Status = "error"

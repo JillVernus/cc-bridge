@@ -20,7 +20,7 @@ func TestExtractUsage(t *testing.T) {
 			},
 		},
 	}
-	u, model, ok := extractUsage(ev)
+	u, model, ok := extractUsage(ev, "")
 	if !ok {
 		t.Fatal("expected ok")
 	}
@@ -43,7 +43,7 @@ func TestExtractUsage(t *testing.T) {
 
 func TestExtractUsage_NoUsageBlock(t *testing.T) {
 	ev := map[string]any{"type": "response.completed", "response": map[string]any{"model": "x"}}
-	_, model, ok := extractUsage(ev)
+	_, model, ok := extractUsage(ev, "")
 	if ok {
 		t.Error("expected ok=false when no usage")
 	}
@@ -60,7 +60,7 @@ func TestExtractUsage_CleanFinishNotTruncated(t *testing.T) {
 			},
 		},
 	}
-	u, _, ok := extractUsage(ev)
+	u, _, ok := extractUsage(ev, "")
 	if !ok {
 		t.Fatal("expected ok")
 	}

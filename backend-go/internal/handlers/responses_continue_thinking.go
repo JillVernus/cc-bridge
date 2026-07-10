@@ -552,8 +552,8 @@ func finalizeContinueThinkingRoundLog(
 	client clientAttribution,
 ) string {
 	completeTime := time.Now()
-	actualInput := max0(u.InputTokens - u.CachedTokens)
-	costBreakdown := computeContinueThinkingCost(upstream, originalReq, u, actualInput, isFastMode)
+	tokens := utils.NormalizeOpenAIInputTokens(u.InputTokens, u.CachedTokens, u.CacheWriteTokens, u.ResponseModel, modelOf(originalReq))
+	costBreakdown := computeContinueThinkingCost(upstream, originalReq, u, tokens, isFastMode)
 
 	// Per-round timing: TTFT = first upstream payload − request dispatch;
 	// duration = request dispatch → round complete. Round 1's dispatch base is
@@ -593,31 +593,33 @@ func finalizeContinueThinkingRoundLog(
 	}
 
 	record := &requestlog.RequestLog{
-		Status:               orLogStatus(u.Status, requestlog.StatusCompleted),
-		CompleteTime:         completeTime,
-		DurationMs:           durationMs,
-		FirstTokenTime:       firstTokenTime,
-		FirstTokenDurationMs: firstTokenDurationMs,
-		Type:                 upstream.ServiceType,
-		ProviderName:         upstream.Name,
-		Model:                modelOf(originalReq),
-		ResponseModel:        u.ResponseModel,
-		HTTPStatus:           u.HTTPStatus,
-		ReasoningEffort:      u.Trace.ReasoningEffort,
-		Transport:            transport,
-		Stream:               true,
-		ChannelID:            logChannelIndex,
-		ChannelName:          logChannelName,
-		Endpoint:             "/v1/responses",
-		InputTokens:          actualInput,
-		OutputTokens:         u.OutputTokens,
-		CacheReadInputTokens: u.CachedTokens,
-		FailoverInfo:         failoverInfo,
+		Status:                   orLogStatus(u.Status, requestlog.StatusCompleted),
+		CompleteTime:             completeTime,
+		DurationMs:               durationMs,
+		FirstTokenTime:           firstTokenTime,
+		FirstTokenDurationMs:     firstTokenDurationMs,
+		Type:                     upstream.ServiceType,
+		ProviderName:             upstream.Name,
+		Model:                    modelOf(originalReq),
+		ResponseModel:            u.ResponseModel,
+		HTTPStatus:               u.HTTPStatus,
+		ReasoningEffort:          u.Trace.ReasoningEffort,
+		Transport:                transport,
+		Stream:                   true,
+		ChannelID:                logChannelIndex,
+		ChannelName:              logChannelName,
+		Endpoint:                 "/v1/responses",
+		InputTokens:              tokens.InputTokens,
+		OutputTokens:             u.OutputTokens,
+		CacheCreationInputTokens: tokens.CacheCreationInputTokens,
+		CacheReadInputTokens:     tokens.CacheReadInputTokens,
+		FailoverInfo:             failoverInfo,
 	}
 	if costBreakdown != nil {
 		record.Price = costBreakdown.TotalCost
 		record.InputCost = costBreakdown.InputCost
 		record.OutputCost = costBreakdown.OutputCost
+		record.CacheCreationCost = costBreakdown.CacheCreationCost
 		record.CacheReadCost = costBreakdown.CacheReadCost
 	}
 	applyResponsesServiceTierMetadata(record, effectiveServiceTier, serviceTierOverridden)
@@ -646,31 +648,33 @@ func finalizeContinueThinkingRoundLog(
 		initialTime = completeTime
 	}
 	pending := &requestlog.RequestLog{
-		Status:               record.Status,
-		InitialTime:          initialTime,
-		CompleteTime:         completeTime,
-		DurationMs:           record.DurationMs,
-		FirstTokenTime:       record.FirstTokenTime,
-		FirstTokenDurationMs: record.FirstTokenDurationMs,
-		Type:                 record.Type,
-		ProviderName:         record.ProviderName,
-		Model:                record.Model,
-		ResponseModel:        record.ResponseModel,
-		HTTPStatus:           record.HTTPStatus,
-		ReasoningEffort:      record.ReasoningEffort,
-		Stream:               true,
-		Transport:            transport,
-		ChannelID:            record.ChannelID,
-		ChannelName:          record.ChannelName,
-		Endpoint:             "/v1/responses",
-		InputTokens:          record.InputTokens,
-		OutputTokens:         record.OutputTokens,
-		CacheReadInputTokens: record.CacheReadInputTokens,
-		Price:                record.Price,
-		InputCost:            record.InputCost,
-		OutputCost:           record.OutputCost,
-		CacheReadCost:        record.CacheReadCost,
-		FailoverInfo:         failoverInfo,
+		Status:                   record.Status,
+		InitialTime:              initialTime,
+		CompleteTime:             completeTime,
+		DurationMs:               record.DurationMs,
+		FirstTokenTime:           record.FirstTokenTime,
+		FirstTokenDurationMs:     record.FirstTokenDurationMs,
+		Type:                     record.Type,
+		ProviderName:             record.ProviderName,
+		Model:                    record.Model,
+		ResponseModel:            record.ResponseModel,
+		HTTPStatus:               record.HTTPStatus,
+		ReasoningEffort:          record.ReasoningEffort,
+		Stream:                   true,
+		Transport:                transport,
+		ChannelID:                record.ChannelID,
+		ChannelName:              record.ChannelName,
+		Endpoint:                 "/v1/responses",
+		InputTokens:              record.InputTokens,
+		OutputTokens:             record.OutputTokens,
+		CacheCreationInputTokens: record.CacheCreationInputTokens,
+		CacheReadInputTokens:     record.CacheReadInputTokens,
+		Price:                    record.Price,
+		InputCost:                record.InputCost,
+		OutputCost:               record.OutputCost,
+		CacheCreationCost:        record.CacheCreationCost,
+		CacheReadCost:            record.CacheReadCost,
+		FailoverInfo:             failoverInfo,
 		// Carry the original request's client identity so Add-path rows (WS turns
 		// and SSE continuation rounds) are attributed to the same client as the
 		// original request. The main log aggregates request count and cost per
@@ -778,7 +782,7 @@ func computeContinueThinkingCost(
 	upstream *config.UpstreamConfig,
 	originalReq *types.ResponsesRequest,
 	u continuethinking.RoundUsage,
-	actualInput int,
+	tokens utils.OpenAIInputTokenBreakdown,
 	isFastMode bool,
 ) *pricing.CostBreakdown {
 	pm := pricing.GetManager()
@@ -805,7 +809,7 @@ func computeContinueThinkingCost(
 		}
 	}
 	multipliers = pricing.ApplyFastModeMultiplier(multipliers, isFastMode)
-	b := pm.CalculateCostWithBreakdown(pricingModel, actualInput, u.OutputTokens, 0, u.CachedTokens, multipliers)
+	b := pm.CalculateCostWithBreakdown(pricingModel, tokens.InputTokens, u.OutputTokens, tokens.CacheCreationInputTokens, tokens.CacheReadInputTokens, multipliers)
 	return &b
 }
 
@@ -821,13 +825,6 @@ func orLogStatus(s, def string) string {
 		return def
 	}
 	return s
-}
-
-func max0(i int) int {
-	if i < 0 {
-		return 0
-	}
-	return i
 }
 
 func itoaInt(i int) string {

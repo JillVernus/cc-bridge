@@ -273,10 +273,13 @@ func cloneMap(in map[string]any) map[string]any {
 //   - total = input + output
 func (st *foldState) agentUsage(flushedFinal bool, finalRound *RoundUsage) map[string]any {
 	inTok := 0
-	cached := -1
+	var inputDetails map[string]any
 	if st.firstUsage != nil {
 		inTok = st.firstUsage.InputTokens
-		cached = st.firstUsage.CachedTokens
+		inputDetails = map[string]any{"cached_tokens": st.firstUsage.CachedTokens}
+		if st.firstUsage.CacheWriteTokens > 0 {
+			inputDetails["cache_write_tokens"] = st.firstUsage.CacheWriteTokens
+		}
 	}
 	reasoning := st.totalUsage.ReasoningTokens
 
@@ -294,8 +297,8 @@ func (st *foldState) agentUsage(flushedFinal bool, finalRound *RoundUsage) map[s
 			"reasoning_tokens": reasoning,
 		},
 	}
-	if cached >= 0 {
-		usage["input_tokens_details"] = map[string]any{"cached_tokens": cached}
+	if inputDetails != nil {
+		usage["input_tokens_details"] = inputDetails
 	}
 	return usage
 }
@@ -364,6 +367,10 @@ func (st *foldState) billedUsage() map[string]any {
 		"input_tokens":  st.totalUsage.InputTokens,
 		"output_tokens": st.totalUsage.OutputTokens,
 		"total_tokens":  st.totalUsage.TotalTokens,
+		"input_tokens_details": map[string]any{
+			"cached_tokens":      st.totalUsage.CachedTokens,
+			"cache_write_tokens": st.totalUsage.CacheWriteTokens,
+		},
 		"output_tokens_details": map[string]any{
 			"reasoning_tokens": st.totalUsage.ReasoningTokens,
 		},
