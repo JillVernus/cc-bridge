@@ -25,6 +25,28 @@ func TestStreamSynthesizer_ResponsesUsageFromResponseCompleted(t *testing.T) {
 	}
 }
 
+func TestStreamSynthesizer_ResponsesCacheWriteGPT56(t *testing.T) {
+	synth := NewStreamSynthesizerForModel("responses", "gpt-5.6")
+
+	synth.ProcessLine(`data: {"type":"response.completed","response":{"model":"gpt-5.6-sol","usage":{"input_tokens":120,"input_tokens_details":{"cached_tokens":20,"cache_write_tokens":30},"output_tokens":10,"total_tokens":130}}}`)
+
+	usage := synth.GetUsage()
+	if usage.InputTokens != 70 || usage.CacheCreationInputTokens != 30 || usage.CacheReadInputTokens != 20 {
+		t.Fatalf("usage = %+v", usage)
+	}
+}
+
+func TestStreamSynthesizer_ResponsesCacheWriteIgnoredBeforeGPT56(t *testing.T) {
+	synth := NewStreamSynthesizerForModel("responses", "gpt-5.5")
+
+	synth.ProcessLine(`data: {"type":"response.completed","response":{"model":"gpt-5.5","usage":{"input_tokens":120,"input_tokens_details":{"cached_tokens":20,"cache_write_tokens":30},"output_tokens":10,"total_tokens":130}}}`)
+
+	usage := synth.GetUsage()
+	if usage.InputTokens != 100 || usage.CacheCreationInputTokens != 0 || usage.CacheReadInputTokens != 20 {
+		t.Fatalf("usage = %+v", usage)
+	}
+}
+
 func TestStreamSynthesizer_OpenAIOAuthUsesResponsesParser(t *testing.T) {
 	synth := NewStreamSynthesizer("openai-oauth")
 

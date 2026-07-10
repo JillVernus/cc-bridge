@@ -9,6 +9,7 @@ import (
 
 type StreamSynthesizer struct {
 	serviceType         string
+	requestModel        string
 	synthesizedContent  strings.Builder
 	toolCallAccumulator map[int]*ToolCall
 	parseFailed         bool
@@ -46,6 +47,12 @@ func NewStreamSynthesizer(serviceType string) *StreamSynthesizer {
 		toolCallAccumulator: make(map[int]*ToolCall),
 		responsesText:       make(map[int]*strings.Builder),
 	}
+}
+
+func NewStreamSynthesizerForModel(serviceType, requestModel string) *StreamSynthesizer {
+	s := NewStreamSynthesizer(serviceType)
+	s.requestModel = strings.TrimSpace(requestModel)
+	return s
 }
 
 func (s *StreamSynthesizer) ProcessLine(line string) {
@@ -472,8 +479,7 @@ func parseIntFromAny(v interface{}) (int, bool) {
 }
 
 // extractResponsesUsage extracts usage from Responses/OpenAI-OAuth stream payloads.
-// input_tokens in Responses includes cached tokens, so we normalize to:
-// InputTokens = input_tokens - cached_tokens, CacheReadInputTokens = cached_tokens.
+// input_tokens in Responses includes cache reads and GPT-5.6 cache writes.
 func (s *StreamSynthesizer) extractResponsesUsage(usage map[string]interface{}) {
 	rawInputTokens, hasInput := parseIntFromAny(usage["input_tokens"])
 	if !hasInput {
@@ -486,10 +492,16 @@ func (s *StreamSynthesizer) extractResponsesUsage(usage map[string]interface{}) 
 	}
 
 	cacheReadTokens, hasCacheRead := parseIntFromAny(usage["cache_read_input_tokens"])
+	cacheWriteTokens := 0
+	hasCacheWrite := false
 	if details, ok := usage["input_tokens_details"].(map[string]interface{}); ok {
 		if cachedTokens, ok := parseIntFromAny(details["cached_tokens"]); ok {
 			cacheReadTokens = cachedTokens
 			hasCacheRead = true
+		}
+		if writtenTokens, ok := parseIntFromAny(details["cache_write_tokens"]); ok {
+			cacheWriteTokens = writtenTokens
+			hasCacheWrite = true
 		}
 	}
 	if details, ok := usage["prompt_tokens_details"].(map[string]interface{}); ok {
@@ -497,19 +509,17 @@ func (s *StreamSynthesizer) extractResponsesUsage(usage map[string]interface{}) 
 			cacheReadTokens = cachedTokens
 			hasCacheRead = true
 		}
+		if writtenTokens, ok := parseIntFromAny(details["cache_write_tokens"]); ok {
+			cacheWriteTokens = writtenTokens
+			hasCacheWrite = true
+		}
 	}
 
 	cacheCreationTokens, hasCacheCreation := parseIntFromAny(usage["cache_creation_input_tokens"])
+	tokens := NormalizeOpenAIInputTokens(rawInputTokens, cacheReadTokens, cacheWriteTokens, s.model, s.requestModel)
 
 	if hasInput {
-		actualInput := rawInputTokens
-		if hasCacheRead && cacheReadTokens > 0 {
-			actualInput = rawInputTokens - cacheReadTokens
-			if actualInput < 0 {
-				actualInput = 0
-			}
-		}
-		s.inputTokens = actualInput
+		s.inputTokens = tokens.InputTokens
 	}
 
 	if hasOutput {
@@ -518,8 +528,11 @@ func (s *StreamSynthesizer) extractResponsesUsage(usage map[string]interface{}) 
 	if hasCacheCreation && cacheCreationTokens > 0 {
 		s.cacheCreationInputTokens = cacheCreationTokens
 	}
-	if hasCacheRead && cacheReadTokens > 0 {
-		s.cacheReadInputTokens = cacheReadTokens
+	if hasCacheWrite {
+		s.cacheCreationInputTokens = tokens.CacheCreationInputTokens
+	}
+	if hasCacheRead && tokens.CacheReadInputTokens > 0 {
+		s.cacheReadInputTokens = tokens.CacheReadInputTokens
 	}
 
 	if totalTokens, ok := parseIntFromAny(usage["total_tokens"]); ok {
