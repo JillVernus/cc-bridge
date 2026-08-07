@@ -360,30 +360,14 @@ func redactLogCreatedPayloadTextFields(payload *LogCreatedPayload) {
 	if payload == nil {
 		return
 	}
-	replacements := requestLogSensitiveTextReplacements(&RequestLog{
-		ProviderName: payload.ProviderName,
-		ChannelUID:   payload.ChannelUID,
-		ChannelName:  payload.ChannelName,
-		Domain:       payload.Domain,
-	})
-	payload.Error = replaceSensitiveTextValues(payload.Error, replacements)
-	payload.UpstreamError = replaceSensitiveTextValues(payload.UpstreamError, replacements)
-	payload.FailoverInfo = replaceSensitiveTextValues(payload.FailoverInfo, replacements)
+	redactErrorDetails(payload.HTTPStatus, &payload.Error, &payload.UpstreamError, &payload.FailoverInfo)
 }
 
 func redactLogUpdatedPayloadTextFields(payload *LogUpdatedPayload) {
 	if payload == nil {
 		return
 	}
-	replacements := requestLogSensitiveTextReplacements(&RequestLog{
-		ProviderName: payload.ProviderName,
-		ChannelUID:   payload.ChannelUID,
-		ChannelName:  payload.ChannelName,
-		Domain:       payload.Domain,
-	})
-	payload.Error = replaceSensitiveTextValues(payload.Error, replacements)
-	payload.UpstreamError = replaceSensitiveTextValues(payload.UpstreamError, replacements)
-	payload.FailoverInfo = replaceSensitiveTextValues(payload.FailoverInfo, replacements)
+	redactErrorDetails(payload.HTTPStatus, &payload.Error, &payload.UpstreamError, &payload.FailoverInfo)
 }
 
 // ToSSE formats the event as an SSE message

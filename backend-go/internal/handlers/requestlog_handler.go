@@ -1079,7 +1079,19 @@ func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
 	if userBodyOnly {
 		responseBody := entry.ResponseBody
 		if scopedRecord != nil {
-			responseBody = requestlog.RedactDebugBodyForRecord(responseBody, scopedRecord)
+			status := scopedRecord.HTTPStatus
+			if status <= 0 {
+				status = entry.ResponseStatus
+			}
+			if status >= http.StatusBadRequest || scopedRecord.Error != "" || scopedRecord.UpstreamError != "" || scopedRecord.FailoverInfo != "" {
+				code := "upstream_error"
+				if status >= http.StatusBadRequest {
+					code = upstreamErrorCode(status)
+				}
+				responseBody = fmt.Sprintf(`{"error":{"code":%q}}`, code)
+			} else {
+				responseBody = requestlog.RedactDebugBodyForRecord(responseBody, scopedRecord)
+			}
 		}
 		c.JSON(http.StatusOK, gin.H{
 			"requestId":    entry.RequestID,

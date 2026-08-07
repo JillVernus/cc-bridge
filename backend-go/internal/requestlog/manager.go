@@ -145,10 +145,20 @@ func redactLogForScope(record *RequestLog, filter *RequestLogFilter) {
 }
 
 func redactRequestLogTextFields(record *RequestLog) {
-	replacements := requestLogSensitiveTextReplacements(record)
-	record.Error = replaceSensitiveTextValues(record.Error, replacements)
-	record.UpstreamError = replaceSensitiveTextValues(record.UpstreamError, replacements)
-	record.FailoverInfo = replaceSensitiveTextValues(record.FailoverInfo, replacements)
+	redactErrorDetails(record.HTTPStatus, &record.Error, &record.UpstreamError, &record.FailoverInfo)
+}
+
+func redactErrorDetails(httpStatus int, errorText, upstreamError, failoverInfo *string) {
+	if *errorText == "" && *upstreamError == "" && *failoverInfo == "" {
+		return
+	}
+	if httpStatus >= 400 {
+		*errorText = fmt.Sprintf("upstream_%d", httpStatus)
+	} else {
+		*errorText = "upstream_error"
+	}
+	*upstreamError = ""
+	*failoverInfo = ""
 }
 
 func requestLogSensitiveTextReplacements(record *RequestLog) map[string]string {

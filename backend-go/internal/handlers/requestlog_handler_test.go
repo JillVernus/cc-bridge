@@ -265,6 +265,7 @@ func TestRequestLogHandlerUserStreamReceivesOnlyOwnRedactedEvents(t *testing.T) 
 	otherKey := int64(202)
 	mgr.GetBroadcaster().Broadcast(requestlog.NewLogCreatedEvent(&requestlog.RequestLog{
 		ID:            "stream-owned",
+		HTTPStatus:    http.StatusInternalServerError,
 		APIKeyID:      &userKey,
 		Type:          "claude",
 		ProviderName:  "secret-channel",
@@ -274,7 +275,7 @@ func TestRequestLogHandlerUserStreamReceivesOnlyOwnRedactedEvents(t *testing.T) 
 		Domain:        "secret-domain.example.com",
 		Endpoint:      "/v1/messages",
 		Error:         "500 timeout from secret-channel",
-		UpstreamError: `{"error":"secret-channel upstream timed out"}`,
+		UpstreamError: `{"error":"contact vendor-support@secret.example.com"}`,
 		FailoverInfo:  "500:TIMEOUT > return_error > secret-channel",
 	}))
 	mgr.GetBroadcaster().Broadcast(requestlog.NewLogCreatedEvent(&requestlog.RequestLog{
@@ -303,6 +304,9 @@ func TestRequestLogHandlerUserStreamReceivesOnlyOwnRedactedEvents(t *testing.T) 
 	}
 	if !strings.Contains(body, `"channelId":0`) {
 		t.Fatalf("expected stream event channelId to be redacted, body=%s", body)
+	}
+	if !strings.Contains(body, `"error":"upstream_500"`) || strings.Contains(body, "vendor-support") || strings.Contains(body, "return_error") {
+		t.Fatalf("expected stream event to expose only the upstream error code, body=%s", body)
 	}
 }
 
@@ -360,12 +364,13 @@ func TestRequestLogHandlerUserSeesOnlyOwnLogsWithChannelAndDomainRedacted(t *tes
 	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{
 		ID:            "owned",
 		InitialTime:   now,
+		HTTPStatus:    http.StatusInternalServerError,
 		APIKeyID:      &userKey,
 		ProviderName:  "messages-primary",
 		ChannelName:   "messages-primary",
 		Domain:        "secret-user.example.com",
 		Error:         "500 timeout from messages-primary",
-		UpstreamError: `{"error":"messages-primary upstream timed out"}`,
+		UpstreamError: `{"error":"contact vendor-support@secret.example.com"}`,
 		FailoverInfo:  "500:TIMEOUT > return_error > messages-primary",
 	})
 	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "other", InitialTime: now.Add(time.Second), APIKeyID: &otherKey})
@@ -398,10 +403,19 @@ func TestRequestLogHandlerUserSeesOnlyOwnLogsWithChannelAndDomainRedacted(t *tes
 	if request["channelId"] != float64(0) {
 		t.Fatalf("expected channelId to be redacted to 0 for user, got %#v", request)
 	}
+	if request["error"] != "upstream_500" {
+		t.Fatalf("expected only upstream error code for user, got %#v", request)
+	}
+	if _, exists := request["upstreamError"]; exists {
+		t.Fatalf("expected upstreamError details to be hidden for user, got %#v", request)
+	}
+	if _, exists := request["failoverInfo"]; exists {
+		t.Fatalf("expected failoverInfo details to be hidden for user, got %#v", request)
+	}
 	if request["providerName"] == "messages-primary" {
 		t.Fatalf("expected providerName to be neutralized for user, got %#v", request)
 	}
-	for _, leaked := range []string{"messages-primary", "secret-user.example.com"} {
+	for _, leaked := range []string{"messages-primary", "secret-user.example.com", "vendor-support@secret.example.com"} {
 		if strings.Contains(rec.Body.String(), leaked) {
 			t.Fatalf("expected user response not to leak %q in error text, body=%s", leaked, rec.Body.String())
 		}
@@ -427,7 +441,7 @@ func TestRequestLogHandlerUserCanFetchOwnDebugBodyOnly(t *testing.T) {
 
 	userKey := int64(101)
 	otherKey := int64(202)
-	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "owned-debug", APIKeyID: &userKey})
+	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "owned-debug", HTTPStatus: http.StatusInternalServerError, APIKeyID: &userKey})
 	addRequestLogHandlerTestLog(t, mgr, &requestlog.RequestLog{ID: "other-debug", APIKeyID: &otherKey})
 
 	if err := mgr.AddDebugLog(&requestlog.DebugLogEntry{
@@ -438,7 +452,7 @@ func TestRequestLogHandlerUserCanFetchOwnDebugBodyOnly(t *testing.T) {
 		RequestBody:     `{"messages":[{"role":"user","content":"hello"}]}`,
 		ResponseStatus:  http.StatusOK,
 		ResponseHeaders: map[string]string{"X-Upstream": "secret-channel", "Content-Type": "application/json"},
-		ResponseBody:    `{"error":"500 timeout from messages-primary"}`,
+		ResponseBody:    `{"error":"contact vendor-support@secret.example.com"}`,
 		CreatedAt:       time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("failed to add owned debug log: %v", err)
@@ -481,6 +495,9 @@ func TestRequestLogHandlerUserCanFetchOwnDebugBodyOnly(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "messages-primary") {
 		t.Fatalf("debug response leaked channel name from stored body: %s", rec.Body.String())
+	}
+	if payload["responseBody"] != `{"error":{"code":"upstream_500"}}` {
+		t.Fatalf("expected debug response to expose only the upstream error code, got %#v", payload)
 	}
 
 	otherRec := performRequestLogHandlerRequest(handler, user, http.MethodGet, "/api/logs/other-debug/debug", nil)
