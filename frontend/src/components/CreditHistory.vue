@@ -11,10 +11,99 @@
             <div class="text-h5 font-weight-semibold">{{ balanceText }}</div>
           </div>
         </div>
-        <v-btn variant="tonal" color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="loadData">
-          {{ t('common.refresh') }}
-        </v-btn>
       </div>
+    </v-card>
+
+    <div v-if="!isAdminUser">
+      <v-btn color="primary" prepend-icon="mdi-file-document-plus-outline" @click="openInvoiceDialog">
+        Issue invoice
+      </v-btn>
+      <v-alert v-if="issuedInvoiceNumber" type="success" variant="tonal" density="compact" class="mt-3">
+        Invoice {{ issuedInvoiceNumber }} was created. Open it from the invoice records below to print or save as PDF.
+      </v-alert>
+    </div>
+
+    <v-dialog v-model="showInvoiceDialog" max-width="500">
+      <v-card>
+        <v-card-title class="d-flex align-center pa-4">
+          <v-icon class="mr-2">mdi-file-document-plus-outline</v-icon>
+          Issue top-up invoice
+          <v-spacer />
+          <v-btn icon variant="text" size="small" :disabled="issuingInvoice" @click="closeInvoiceDialog">
+            <v-icon>mdi-close</v-icon>
+          </v-btn>
+        </v-card-title>
+        <v-divider />
+        <v-card-text class="pa-4">
+          <div class="text-body-2 text-medium-emphasis mb-4">
+            Enter the credit amount required. The invoice total will use the same amount in HKD.
+          </div>
+          <v-text-field
+            v-model="invoiceAmount"
+            label="Credit amount"
+            prefix="HK$"
+            type="number"
+            min="1"
+            step="1"
+            variant="outlined"
+            autofocus
+            :disabled="issuingInvoice"
+            @keyup.enter="issueInvoice"
+          />
+          <v-alert v-if="invoiceError" type="error" variant="tonal" density="compact">
+            {{ invoiceError }}
+          </v-alert>
+        </v-card-text>
+        <v-divider />
+        <v-card-actions class="pa-4">
+          <v-spacer />
+          <v-btn variant="text" :disabled="issuingInvoice" @click="closeInvoiceDialog">Cancel</v-btn>
+          <v-btn color="primary" :loading="issuingInvoice" :disabled="!canIssueInvoice" @click="issueInvoice">
+            Issue invoice
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-card variant="outlined">
+      <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-2 px-4 pt-4">
+        <span class="text-h6">Invoice records</span>
+        <span class="text-caption text-medium-emphasis">Generated invoices are retained by the system.</span>
+      </v-card-title>
+      <v-data-table
+        :headers="invoiceHeaders"
+        :items="invoices"
+        :loading="loadingInvoices"
+        :items-per-page="10"
+        item-value="invoiceNumber"
+        density="compact"
+      >
+        <template #item.invoiceNumber="{ item }">
+          <span class="invoice-number">{{ item.invoiceNumber }}</span>
+        </template>
+        <template #item.user="{ item }">
+          {{ item.username || item.userId }}
+        </template>
+        <template #item.issuedAt="{ item }">
+          {{ formatDate(item.issuedAt) }}
+        </template>
+        <template #item.creditAmount="{ item }"> HK${{ item.creditAmount }} </template>
+        <template #item.actions="{ item }">
+          <v-btn
+            :href="api.invoicePrintURL(item.invoiceNumber)"
+            target="_blank"
+            rel="noopener"
+            size="small"
+            variant="tonal"
+            prepend-icon="mdi-printer-outline"
+          >
+            Open / Print
+          </v-btn>
+        </template>
+        <template #no-data>
+          <div class="pa-6 text-center text-medium-emphasis">No invoices issued</div>
+        </template>
+      </v-data-table>
     </v-card>
 
     <v-card variant="outlined" class="pa-3">
@@ -43,6 +132,12 @@
           hide-details
           class="user-filter"
         />
+
+        <v-spacer />
+
+        <v-btn variant="tonal" color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="loadData">
+          {{ t('common.refresh') }}
+        </v-btn>
       </div>
     </v-card>
 
@@ -268,7 +363,14 @@ export const hasCreditCostBreakdown = (item: CreditHistorySpendFields) =>
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, type CreditSummary, type CreditTransaction, type CurrentUser, type PortalUser } from '../services/api'
+import {
+  api,
+  type CreditSummary,
+  type CreditTransaction,
+  type CurrentUser,
+  type InvoiceRecord,
+  type PortalUser
+} from '../services/api'
 
 const props = defineProps<{ currentUser: CurrentUser | null }>()
 
@@ -279,8 +381,15 @@ const error = ref('')
 const summary = ref<CreditSummary | null>(null)
 const transactions = ref<CreditTransaction[]>([])
 const users = ref<PortalUser[]>([])
+const invoices = ref<InvoiceRecord[]>([])
 const selectedType = ref<TransactionTypeFilter>('all')
 const selectedUserId = ref('all')
+const invoiceAmount = ref('')
+const invoiceError = ref('')
+const issuedInvoiceNumber = ref('')
+const issuingInvoice = ref(false)
+const loadingInvoices = ref(false)
+const showInvoiceDialog = ref(false)
 let transactionLoadGeneration = 0
 
 const isAdminUser = computed(() => props.currentUser?.role === 'admin')
@@ -300,6 +409,19 @@ const headers = computed(() => [
   { title: 'Amount', key: 'amount', sortable: true },
   { title: 'Remain Balance', key: 'balanceAfter', sortable: true }
 ])
+
+const invoiceHeaders = computed(() => [
+  { title: 'Invoice #', key: 'invoiceNumber', sortable: true },
+  ...(isAdminUser.value ? [{ title: 'User', key: 'user', sortable: true }] : []),
+  { title: 'Date', key: 'issuedAt', sortable: true },
+  { title: 'Credit amount', key: 'creditAmount', sortable: true },
+  { title: '', key: 'actions', sortable: false, align: 'end' as const }
+])
+
+const canIssueInvoice = computed(() => {
+  const amount = Number(invoiceAmount.value)
+  return !issuingInvoice.value && invoiceAmount.value.trim() !== '' && Number.isInteger(amount) && amount > 0
+})
 
 const userOptions = computed(() => [
   { title: 'All users', value: 'all' },
@@ -366,6 +488,49 @@ const loadTransactions = async () => {
   transactions.value = response.transactions || []
 }
 
+const loadInvoices = async () => {
+  loadingInvoices.value = true
+  try {
+    const response = await api.listInvoices()
+    invoices.value = response.invoices || []
+  } finally {
+    loadingInvoices.value = false
+  }
+}
+
+const openInvoiceDialog = () => {
+  invoiceAmount.value = ''
+  invoiceError.value = ''
+  issuedInvoiceNumber.value = ''
+  showInvoiceDialog.value = true
+}
+
+const closeInvoiceDialog = () => {
+  if (issuingInvoice.value) return
+  showInvoiceDialog.value = false
+}
+
+const issueInvoice = async () => {
+  if (!canIssueInvoice.value) return
+  issuingInvoice.value = true
+  invoiceError.value = ''
+  issuedInvoiceNumber.value = ''
+  try {
+    const response = await api.issueInvoice(invoiceAmount.value.trim())
+    invoices.value = [
+      response.invoice,
+      ...invoices.value.filter(item => item.invoiceNumber !== response.invoice.invoiceNumber)
+    ]
+    issuedInvoiceNumber.value = response.invoice.invoiceNumber
+    invoiceAmount.value = ''
+    showInvoiceDialog.value = false
+  } catch (err) {
+    invoiceError.value = err instanceof Error ? err.message : 'Unable to issue invoice'
+  } finally {
+    issuingInvoice.value = false
+  }
+}
+
 const loadData = async () => {
   loading.value = true
   error.value = ''
@@ -375,7 +540,7 @@ const loadData = async () => {
     } else {
       await loadSummary()
     }
-    await loadTransactions()
+    await Promise.all([loadTransactions(), loadInvoices()])
   } catch (err) {
     error.value = err instanceof Error ? err.message : t('credits.loadError')
   } finally {
@@ -411,6 +576,11 @@ onMounted(() => {
 <style scoped>
 .user-filter {
   max-width: 260px;
+}
+
+.invoice-number {
+  font-family: monospace;
+  font-weight: 600;
 }
 
 .request-id,

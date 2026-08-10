@@ -145,6 +145,22 @@ export interface CreditTransactionFilter {
   offset?: number
 }
 
+export interface InvoiceRecord {
+  invoiceNumber: string
+  userId: string
+  username?: string
+  creditAmount: string
+  issuedAt: string
+}
+
+export interface InvoiceListResponse {
+  invoices: InvoiceRecord[]
+}
+
+export interface IssueInvoiceResponse {
+  invoice: InvoiceRecord
+}
+
 interface AuthResponse {
   user: CurrentUser
   csrfToken: string
@@ -738,6 +754,21 @@ class ApiService {
       method: 'POST',
       body: JSON.stringify(req)
     })
+  }
+
+  async listInvoices(): Promise<InvoiceListResponse> {
+    return this.request('/invoices')
+  }
+
+  async issueInvoice(creditAmount: string): Promise<IssueInvoiceResponse> {
+    return this.request('/invoices', {
+      method: 'POST',
+      body: JSON.stringify({ creditAmount })
+    })
+  }
+
+  invoicePrintURL(invoiceNumber: string): string {
+    return `${API_BASE}/invoices/${encodeURIComponent(invoiceNumber)}`
   }
 
   async getChannels(): Promise<ChannelsResponse> {

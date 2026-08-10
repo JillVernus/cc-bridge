@@ -14,6 +14,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/credit"
 	"github.com/JillVernus/cc-bridge/internal/database"
+	"github.com/JillVernus/cc-bridge/internal/invoice"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/ratelimit"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
@@ -67,6 +68,11 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 	authHandler := NewAuthHandler(svc, &config.EnvConfig{Env: env})
 	userHandler := NewUserHandler(svc, creditSvc)
 	creditHandler := NewCreditHandler(creditSvc, svc)
+	invoiceSvc, err := invoice.NewService(db)
+	if err != nil {
+		t.Fatalf("create invoice service: %v", err)
+	}
+	invoiceHandler := NewInvoiceHandler(invoiceSvc)
 
 	r := gin.New()
 	apiGroup := r.Group("/api")
@@ -77,6 +83,7 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 	webGroup.GET("/auth/me", authHandler.Me)
 	webGroup.POST("/auth/logout", middleware.RequireCSRF(svc), authHandler.Logout)
 	webGroup.POST("/auth/change-password", middleware.RequireCSRF(svc), authHandler.ChangePassword)
+	RegisterPortalInvoiceRoutes(webGroup, invoiceHandler, svc)
 
 	adminGroup := apiGroup.Group("/")
 	adminGroup.Use(middleware.RequireAdminWebAuth(svc))

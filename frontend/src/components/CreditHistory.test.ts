@@ -174,4 +174,19 @@ describe('CreditHistory component', () => {
     expect(source).toContain('density="compact"')
     expect(source).toContain('defineProps<{ currentUser: CurrentUser | null }>()')
   })
+
+  test('issues and retains printable invoices from the credits page', async () => {
+    const source = await readComponentSource()
+
+    expect(source).toContain('Issue top-up invoice')
+    expect(source).toContain('<v-dialog v-model="showInvoiceDialog" max-width="500">')
+    expect(source).toContain('@click="openInvoiceDialog"')
+    expect(source).toContain('api.issueInvoice(invoiceAmount.value.trim())')
+    expect(source).toContain('api.listInvoices()')
+    expect(source).toContain('api.invoicePrintURL(item.invoiceNumber)')
+    expect(source).toContain('Open / Print')
+    expect(source).toContain(':disabled="!canIssueInvoice"')
+    expect(source).toContain('Number.isInteger(amount)')
+    expect(source).toContain('step="1"')
+  })
 })

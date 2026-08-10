@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Invoice {{.InvoiceNumber}}</title>
+    <style>
+      :root {
+        --navy: #14233f;
+        --gold: #c99d2e;
+        --ink: #202633;
+        --muted: #626b78;
+        --line: #d8dde5;
+        --paper: #ffffff;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        background: #eef0f3;
+        color: var(--ink);
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 10pt;
+        line-height: 1.45;
+      }
+
+      .print-toolbar {
+        position: sticky;
+        z-index: 1;
+        top: 0;
+        display: flex;
+        justify-content: center;
+        padding: 4mm;
+        background: rgb(238 240 243 / 92%);
+      }
+
+      .print-button {
+        padding: 2.5mm 5mm;
+        border: 0;
+        border-radius: 2mm;
+        background: var(--navy);
+        color: #fff;
+        cursor: pointer;
+        font: inherit;
+        font-weight: 700;
+      }
+
+      .invoice-page {
+        position: relative;
+        width: 210mm;
+        min-height: 297mm;
+        margin: 10mm auto;
+        padding: 14mm 16mm 18mm;
+        overflow: hidden;
+        background: var(--paper);
+        box-shadow: 0 3mm 10mm rgb(20 35 63 / 12%);
+      }
+
+      .invoice-page + .invoice-page {
+        break-before: page;
+      }
+
+      .invoice-header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 12mm;
+        padding-bottom: 5mm;
+        border-bottom: 1.2mm solid var(--gold);
+      }
+
+      .company-logo {
+        width: 92mm;
+        height: 25mm;
+        object-fit: cover;
+        object-position: center;
+      }
+
+      .sample-company-name {
+        color: var(--navy);
+        font-size: 16pt;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+
+      .invoice-heading {
+        padding-bottom: 1mm;
+        color: var(--navy);
+        font-size: 25pt;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        line-height: 1;
+        text-transform: uppercase;
+      }
+
+      .invoice-meta {
+        display: grid;
+        grid-template-columns: 1fr 68mm;
+        gap: 8mm;
+        padding: 7mm 0 6mm;
+        border-bottom: 1px dotted var(--muted);
+      }
+
+      .meta-block {
+        display: grid;
+        grid-template-columns: 22mm 1fr;
+        gap: 1.5mm 3mm;
+        margin: 0;
+      }
+
+      .meta-block dt {
+        color: var(--muted);
+        font-weight: 700;
+      }
+
+      .meta-block dd {
+        margin: 0;
+      }
+
+      .invoice-meta .meta-block:last-child {
+        align-content: space-between;
+      }
+
+      .client-name,
+      .invoice-number {
+        color: var(--navy);
+        font-weight: 700;
+      }
+
+      .section {
+        margin-top: 5mm;
+      }
+
+      .section-title {
+        margin: 0 0 2.5mm;
+        color: var(--navy);
+        font-size: 11pt;
+        font-weight: 700;
+      }
+
+      .service-list,
+      .terms-list {
+        margin: 0;
+        padding-left: 5mm;
+      }
+
+      .service-list li,
+      .terms-list li {
+        margin-bottom: 1mm;
+        padding-left: 1.5mm;
+      }
+
+      .line-items {
+        width: 100%;
+        margin-top: 1mm;
+        border-collapse: collapse;
+        table-layout: fixed;
+      }
+
+      .table-currency {
+        margin-top: 5mm;
+        color: var(--muted);
+        font-size: 9pt;
+        font-weight: 700;
+        text-align: right;
+      }
+
+      .line-items th {
+        padding: 3mm;
+        border: 1px solid var(--navy);
+        background: var(--navy);
+        color: #fff;
+        font-size: 9pt;
+        letter-spacing: 0.04em;
+        text-align: left;
+        text-transform: uppercase;
+      }
+
+      .line-items th:nth-child(2),
+      .line-items td:nth-child(2) {
+        width: 25mm;
+        text-align: center;
+      }
+
+      .line-items th:last-child,
+      .line-items td:last-child {
+        width: 43mm;
+        text-align: right;
+      }
+
+      .line-items td {
+        padding: 3.5mm 3mm;
+        border: 1px solid var(--navy);
+        vertical-align: top;
+      }
+
+      .line-items .waived {
+        color: var(--muted);
+      }
+
+      .line-items .total-label,
+      .line-items .total-value {
+        border-color: var(--navy);
+        background: #f5f7fa;
+        color: var(--navy);
+        font-size: 11pt;
+        font-weight: 700;
+      }
+
+      .bank-panel {
+        margin-top: 7mm;
+        padding: 5mm 6mm;
+        border-left: 1.2mm solid var(--gold);
+        background: #f7f7f5;
+        break-inside: avoid;
+      }
+
+      .bank-details {
+        display: grid;
+        grid-template-columns: 38mm 1fr;
+        gap: 1.2mm 4mm;
+        margin: 3mm 0 0;
+      }
+
+      .bank-details dt {
+        color: var(--muted);
+      }
+
+      .bank-details dd {
+        margin: 0;
+        font-weight: 600;
+      }
+
+      .terms {
+        margin-top: 7mm;
+        font-size: 9.2pt;
+      }
+
+      .terms h2 {
+        margin: 5mm 0 2mm;
+        color: var(--navy);
+        font-size: 10pt;
+      }
+
+      .terms p {
+        margin: 0 0 2mm;
+      }
+
+      .signature {
+        position: relative;
+        margin-top: 9mm;
+        width: 72mm;
+        padding-top: 29mm;
+        color: var(--navy);
+        font-weight: 700;
+      }
+
+      .signature::before {
+        position: absolute;
+        top: 25mm;
+        right: 0;
+        left: 0;
+        border-top: 1px solid var(--line);
+        content: '';
+      }
+
+      .company-stamp {
+        position: absolute;
+        top: 0;
+        left: 25mm;
+        width: 22mm;
+        height: 22mm;
+        object-fit: contain;
+        transform: rotate(-6deg);
+      }
+
+      .generated-note {
+        margin: 3mm 0 0;
+        color: var(--muted);
+        font-family: "Courier New", Courier, monospace;
+        font-size: 8pt;
+        font-weight: 400;
+      }
+
+      .page-footer {
+        position: absolute;
+        right: 16mm;
+        bottom: 8mm;
+        left: 16mm;
+        display: flex;
+        justify-content: space-between;
+        padding-top: 2mm;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 8pt;
+      }
+
+      @page {
+        size: A4;
+        margin: 0;
+      }
+
+      @media print {
+        html,
+        body {
+          background: #fff;
+          print-color-adjust: exact;
+          -webkit-print-color-adjust: exact;
+        }
+
+        .invoice-page {
+          width: 210mm;
+          height: 297mm;
+          min-height: 0;
+          margin: 0;
+          box-shadow: none;
+          break-after: page;
+        }
+
+        .invoice-page:last-child {
+          break-after: auto;
+        }
+
+        .no-print {
+          display: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      Go html/template variables:
+      .InvoiceNumber  I + YYYYMMDD + two-digit daily sequence, e.g. I2026081001
+      .InvoiceDate    display-ready date, e.g. 10 Aug 2026
+      .CreditQuantity whole-number credit quantity, e.g. 1,000
+      .CreditAmount  display-ready HKD amount without the currency prefix, e.g. 1,000.00
+    -->
+    <div class="print-toolbar no-print">
+      <button class="print-button" type="button" onclick="window.print()">Print / Save as PDF</button>
+    </div>
+    <main>
+      <section class="invoice-page">
+        <header class="invoice-header">
+          <div class="sample-company-name">[Your company name]</div>
+          <div class="invoice-heading">Invoice</div>
+        </header>
+
+        <div class="invoice-meta">
+          <dl class="meta-block">
+            <dt>To</dt>
+            <dd>
+              <span class="client-name">[Client legal name]</span><br />
+              [Client billing address]
+            </dd>
+            <dt>Attn</dt>
+            <dd>[Contact name]</dd>
+          </dl>
+
+          <dl class="meta-block">
+            <dt>Invoice #</dt>
+            <dd class="invoice-number">{{.InvoiceNumber}}</dd>
+            <dt>Date</dt>
+            <dd>{{.InvoiceDate}}</dd>
+          </dl>
+        </div>
+
+        <section class="section">
+          <h2 class="section-title">Credit top-up for the following project</h2>
+          <ul class="service-list">
+            <li>Dedicated proxy server for AI token usage</li>
+            <li>Available models subject to request</li>
+            <li>Traffic routed through Singapore</li>
+            <li>Exclusive management portal and access control</li>
+            <li>Seven-day log retention policy</li>
+            <li>Model pricing will be displayed by email or through the management portal at a later stage</li>
+            <li>One credit is equivalent to HKD 1 at the time of top-up</li>
+          </ul>
+        </section>
+
+        <div class="table-currency">Currency: HKD</div>
+        <table class="line-items">
+          <thead>
+            <tr>
+              <th>Description</th>
+              <th>Qty</th>
+              <th>Subtotal (HKD)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="waived">
+              <td>Server setup, configuration, hosting and traffic fees (waived)</td>
+              <td>1</td>
+              <td>HK$0.00</td>
+            </tr>
+            <tr>
+              <td><strong>Credit top-up</strong></td>
+              <td>{{.CreditQuantity}}</td>
+              <td>HK${{.CreditAmount}}</td>
+            </tr>
+            <tr>
+              <td class="total-label" colspan="2">Total</td>
+              <td class="total-value">HK${{.CreditAmount}}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <section class="bank-panel">
+          <h2 class="section-title">Payment instructions</h2>
+          <p>Please make payment to the following bank account:</p>
+          <dl class="bank-details">
+            <dt>Bank name</dt>
+            <dd>[Bank name]</dd>
+            <dt>Bank code</dt>
+            <dd>[Bank code]</dd>
+            <dt>Branch code</dt>
+            <dd>[Branch code]</dd>
+            <dt>Account number</dt>
+            <dd>[Account number]</dd>
+            <dt>Account holder</dt>
+            <dd>[Account holder name]</dd>
+          </dl>
+        </section>
+
+        <footer class="page-footer">
+          <span>[Your company name]</span>
+          <span>Invoice {{.InvoiceNumber}} · Page 1 of 2</span>
+        </footer>
+      </section>
+
+      <section class="invoice-page">
+        <header class="invoice-header">
+          <div class="sample-company-name">[Your company name]</div>
+          <div class="invoice-heading">Invoice</div>
+        </header>
+
+        <section class="terms">
+          <h2>Payment Terms &amp; Notes</h2>
+          <ul class="terms-list">
+            <li>Payment is due within seven days from the invoice date.</li>
+            <li>
+              All payments are final and non-refundable, except as expressly permitted under the Credit Refund Policy
+              or Termination provisions below.
+            </li>
+            <li>Any bank charges or remittance fees shall be borne by the client.</li>
+          </ul>
+
+          <h2>Credit Refund Policy</h2>
+          <p>Credits are non-refundable unless service availability under the applicable Service Level Agreement falls below 90%.</p>
+
+          <h2>Limitation of Liability</h2>
+          <p>
+            To the maximum extent permitted by applicable law, we shall not be responsible for any loss, damage, cost or
+            liability arising from or related to the use of this service, including, but not limited to:
+          </p>
+          <ul class="terms-list">
+            <li>Losses or damages caused by AI-generated content, responses, recommendations or decisions;</li>
+            <li>Service interruptions, delays, errors or data loss; and</li>
+            <li>Indirect, incidental, consequential or financial losses.</li>
+          </ul>
+          <p>Users remain responsible for reviewing and validating all AI-generated outputs before using or relying on them.</p>
+
+          <h2>Termination</h2>
+          <p>Either party may terminate the service by providing at least seven days’ written notice.</p>
+          <p>
+            If the service provider terminates the service, all remaining unused credits will be refunded
+            within 30 days after the effective termination date.
+          </p>
+          <p>
+            If the client terminates the service, all remaining unused credits will be forfeited and will
+            not be refunded.
+          </p>
+        </section>
+
+        <div class="signature">
+          For and on behalf of<br />
+          [Your company name]
+        </div>
+        <p class="generated-note">This invoice is computer-generated and no signature is required.</p>
+
+        <footer class="page-footer">
+          <span>[Your company name]</span>
+          <span>Invoice {{.InvoiceNumber}} · Page 2 of 2</span>
+        </footer>
+      </section>
+    </main>
+  </body>
+</html>

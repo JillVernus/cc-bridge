@@ -18,6 +18,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/database"
 	"github.com/JillVernus/cc-bridge/internal/forwardproxy"
 	"github.com/JillVernus/cc-bridge/internal/handlers"
+	"github.com/JillVernus/cc-bridge/internal/invoice"
 	"github.com/JillVernus/cc-bridge/internal/logger"
 	"github.com/JillVernus/cc-bridge/internal/metrics"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
@@ -152,9 +153,14 @@ func main() {
 	}
 
 	var creditService *credit.Service
+	var invoiceService *invoice.Service
 	if envCfg.EnableWebUI && webAuthService != nil && webAuthDB != nil {
 		creditStore := credit.NewStore(webAuthDB)
 		creditService = credit.NewService(creditStore, webAuthService.GetUserByID)
+		invoiceService, err = invoice.NewServiceWithTemplateDir(webAuthDB, os.Getenv("INVOICE_TEMPLATE_DIR"))
+		if err != nil {
+			log.Fatalf("failed to initialize invoice service: %v", err)
+		}
 	}
 	var creditChecker middleware.CreditChecker
 	if creditService != nil {
@@ -666,6 +672,10 @@ func main() {
 		if creditService != nil {
 			creditHandler = handlers.NewCreditHandler(creditService, webAuthService)
 		}
+		var invoiceHandler *handlers.InvoiceHandler
+		if invoiceService != nil {
+			invoiceHandler = handlers.NewInvoiceHandler(invoiceService)
+		}
 
 		portalAPIGroup.POST("/auth/login", authHandler.Login)
 
@@ -675,6 +685,7 @@ func main() {
 		webGroup.POST("/auth/logout", middleware.RequireCSRF(webAuthService), authHandler.Logout)
 		webGroup.POST("/auth/change-password", middleware.RequireCSRF(webAuthService), authHandler.ChangePassword)
 		registerPortalAPIKeyRoutes(webGroup, apiKeyManager, webAuthService)
+		handlers.RegisterPortalInvoiceRoutes(webGroup, invoiceHandler, webAuthService)
 
 		if reqLogManager != nil {
 			webGroup.GET("/logs", reqLogHandler.GetLogs)
