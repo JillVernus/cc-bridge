@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- fix: complete OpenAI-to-Claude streaming lifecycle and parallel tool-call conversion.
 - feat: let portal users issue, retain, reopen, and print credit top-up invoices.
 - fix: drop provider-specific encrypted content blocks when switching to Codex OAuth.
 - feat: support GPT-5.6 max/ultra reasoning and cache-write accounting.
