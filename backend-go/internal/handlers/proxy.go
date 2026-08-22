@@ -3014,16 +3014,20 @@ func handleStreamResponse(
 				}
 			}
 
-			if upstream.ServiceType == "claude" {
-				if errorMsg, ok := claudeSSEErrorMessage(event); ok {
-					if streamStarted {
-						writeStreamEvent(event)
-						finalizeStreamError(errors.New(errorMsg))
-					} else {
-						finalizeEarlyClaudeSSEError(errorMsg)
-					}
-					return
+			// Every provider's stream is Claude-style SSE after conversion, so
+			// in-band Anthropic error events (emitted by converted providers
+			// on upstream failure or truncated streams) are recognized for all
+			// service types, not just "claude" passthrough.
+			if errorMsg, ok := claudeSSEErrorMessage(event); ok {
+				if streamStarted {
+					writeStreamEvent(event)
+					finalizeStreamError(errors.New(errorMsg))
+				} else {
+					finalizeEarlyClaudeSSEError(errorMsg)
 				}
+				return
+			}
+			if upstream.ServiceType == "claude" {
 				if !streamStarted && shouldBufferInitialClaudeSSEEvent(event) {
 					pendingInitialEvents = append(pendingInitialEvents, event)
 					continue

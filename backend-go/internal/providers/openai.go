@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -312,6 +313,397 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 	return claudeResp, nil
 }
 
+// openAIStreamToolBlock tracks one upstream tool call during streaming conversion.
+// Block start is deferred until both id and name are known; argument deltas that
+// arrive earlier are buffered in pendingArgs.
+type openAIStreamToolBlock struct {
+	anthropicIndex int
+	indexAssigned  bool
+	id             string
+	name           string
+	started        bool
+	pendingArgs    strings.Builder
+}
+
+// openAIStreamConverter converts upstream OpenAI Chat Completions SSE chunks into
+// Anthropic Messages SSE events with a complete lifecycle:
+// message_start → content_block_* → message_delta → message_stop.
+//
+// The message_delta is deferred until stream end ([DONE] or EOF) so that usage
+// chunks arriving after finish_reason are included, and duplicate finish_reason
+// chunks (sent by some providers) only produce one message_delta.
+type openAIStreamConverter struct {
+	eventChan chan string
+
+	messageID string
+	model     string
+
+	nextContentIndex int
+	hasSentStart     bool
+
+	nonToolOpen  bool
+	nonToolType  string // "text" | "thinking"
+	nonToolIndex int
+
+	toolBlocks     map[int]*openAIStreamToolBlock
+	openToolBlocks []int
+
+	hasFinish   bool
+	stopReason  string
+	latestUsage map[string]interface{}
+}
+
+func newOpenAIStreamConverter(eventChan chan string) *openAIStreamConverter {
+	return &openAIStreamConverter{
+		eventChan:  eventChan,
+		toolBlocks: make(map[int]*openAIStreamToolBlock),
+	}
+}
+
+func (c *openAIStreamConverter) send(event string, payload interface{}) {
+	b, _ := json.Marshal(payload)
+	c.eventChan <- fmt.Sprintf("event: %s\ndata: %s\n\n", event, b)
+}
+
+// EmitError emits an Anthropic-style terminal error event. Success terminal
+// events (message_delta/message_stop) must not follow it. The handler's SSE
+// error recognition (claudeSSEErrorMessage) treats this as terminal: it
+// forwards the event to the client and tears down, so no separate errChan
+// signal is needed on these paths.
+func (c *openAIStreamConverter) EmitError(message string) {
+	c.send("error", map[string]interface{}{
+		"type": "error",
+		"error": map[string]string{
+			"type":    "api_error",
+			"message": message,
+		},
+	})
+}
+
+func (c *openAIStreamConverter) observeUsage(usage map[string]interface{}) {
+	if usage != nil {
+		c.latestUsage = usage
+	}
+}
+
+func (c *openAIStreamConverter) ensureMessageStart() {
+	if c.hasSentStart {
+		return
+	}
+	c.hasSentStart = true
+
+	usage := map[string]int{"input_tokens": 0, "output_tokens": 0}
+	if c.latestUsage != nil {
+		if v, ok := c.latestUsage["input_tokens"].(int); ok {
+			usage["input_tokens"] = v
+		}
+	}
+	message := map[string]interface{}{
+		"id":      c.messageID,
+		"type":    "message",
+		"role":    "assistant",
+		"model":   c.model,
+		"content": []interface{}{},
+		"usage":   usage,
+	}
+	c.send("message_start", map[string]interface{}{"type": "message_start", "message": message})
+}
+
+func (c *openAIStreamConverter) closeNonToolBlock() {
+	if !c.nonToolOpen {
+		return
+	}
+	c.send("content_block_stop", map[string]interface{}{"type": "content_block_stop", "index": c.nonToolIndex})
+	c.nonToolOpen = false
+}
+
+func (c *openAIStreamConverter) ensureNonToolBlock(blockType string) {
+	if c.nonToolOpen && c.nonToolType == blockType {
+		return
+	}
+	c.closeNonToolBlock()
+
+	c.nonToolIndex = c.nextContentIndex
+	c.nextContentIndex++
+	block := map[string]interface{}{"type": blockType}
+	if blockType == "text" {
+		block["text"] = ""
+	} else {
+		block["thinking"] = ""
+	}
+	c.send("content_block_start", map[string]interface{}{
+		"type":          "content_block_start",
+		"index":         c.nonToolIndex,
+		"content_block": block,
+	})
+	c.nonToolOpen = true
+	c.nonToolType = blockType
+}
+
+func (c *openAIStreamConverter) emitThinking(text string) {
+	if text == "" {
+		return
+	}
+	c.ensureNonToolBlock("thinking")
+	c.send("content_block_delta", map[string]interface{}{
+		"type":  "content_block_delta",
+		"index": c.nonToolIndex,
+		"delta": map[string]string{"type": "thinking_delta", "thinking": text},
+	})
+}
+
+func (c *openAIStreamConverter) emitText(text string) {
+	if text == "" {
+		return
+	}
+	c.ensureNonToolBlock("text")
+	c.send("content_block_delta", map[string]interface{}{
+		"type":  "content_block_delta",
+		"index": c.nonToolIndex,
+		"delta": map[string]string{"type": "text_delta", "text": text},
+	})
+}
+
+func (c *openAIStreamConverter) toolBlock(index int) *openAIStreamToolBlock {
+	if state, ok := c.toolBlocks[index]; ok {
+		return state
+	}
+	c.toolBlocks[index] = &openAIStreamToolBlock{}
+	return c.toolBlocks[index]
+}
+
+func (c *openAIStreamConverter) startToolBlock(state *openAIStreamToolBlock) {
+	// Assign the Anthropic index at emission time so content_block_start
+	// events are strictly ascending regardless of upstream arrival order.
+	if !state.indexAssigned {
+		state.anthropicIndex = c.nextContentIndex
+		c.nextContentIndex++
+		state.indexAssigned = true
+	}
+	state.started = true
+	c.send("content_block_start", map[string]interface{}{
+		"type":  "content_block_start",
+		"index": state.anthropicIndex,
+		"content_block": map[string]interface{}{
+			"type": "tool_use",
+			"id":   state.id,
+			"name": state.name,
+		},
+	})
+	c.openToolBlocks = append(c.openToolBlocks, state.anthropicIndex)
+}
+
+func (c *openAIStreamConverter) emitInputJSONDelta(index int, partialJSON string) {
+	c.send("content_block_delta", map[string]interface{}{
+		"type":  "content_block_delta",
+		"index": index,
+		"delta": map[string]string{"type": "input_json_delta", "partial_json": partialJSON},
+	})
+}
+
+func (c *openAIStreamConverter) handleDelta(delta map[string]interface{}) {
+	// Reasoning models expose thinking as delta.reasoning (OpenRouter/o-series
+	// compatible) or delta.reasoning_content (DeepSeek style).
+	for _, key := range []string{"reasoning", "reasoning_content"} {
+		if s, ok := delta[key].(string); ok {
+			c.emitThinking(s)
+		}
+	}
+
+	if content, ok := delta["content"].(string); ok {
+		c.emitText(content)
+	} else if parts, ok := delta["content"].([]interface{}); ok {
+		for _, part := range parts {
+			if m, ok := part.(map[string]interface{}); ok {
+				if t, ok := m["text"].(string); ok {
+					c.emitText(t)
+				}
+			}
+		}
+	}
+
+	toolCalls, ok := delta["tool_calls"].([]interface{})
+	if !ok || len(toolCalls) == 0 {
+		return
+	}
+	c.closeNonToolBlock()
+
+	for _, tc := range toolCalls {
+		call, ok := tc.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		index := 0
+		if f, ok := call["index"].(float64); ok {
+			index = int(f)
+		}
+		state := c.toolBlock(index)
+
+		if id, ok := call["id"].(string); ok && id != "" {
+			state.id = id
+		}
+		function, _ := call["function"].(map[string]interface{})
+		if function != nil {
+			if name, ok := function["name"].(string); ok && name != "" {
+				state.name = name
+			}
+			if args, ok := function["arguments"].(string); ok && args != "" {
+				if !state.started && state.id != "" && state.name != "" {
+					c.startToolBlock(state)
+				}
+				if state.started {
+					if state.pendingArgs.Len() > 0 {
+						args = state.pendingArgs.String() + args
+						state.pendingArgs.Reset()
+					}
+					c.emitInputJSONDelta(state.anthropicIndex, args)
+				} else {
+					state.pendingArgs.WriteString(args)
+				}
+			}
+		}
+	}
+}
+
+func mapOpenAIFinishReason(finishReason string) string {
+	switch finishReason {
+	case "tool_calls", "function_call":
+		return "tool_use"
+	case "length":
+		return "max_tokens"
+	default:
+		// "stop", "content_filter", and unknown reasons all map to end_turn.
+		return "end_turn"
+	}
+}
+
+func (c *openAIStreamConverter) handleFinishReason(finishReason string) {
+	if c.hasFinish {
+		// Some providers send multiple finish_reason chunks; only the first counts.
+		return
+	}
+	c.hasFinish = true
+	c.stopReason = mapOpenAIFinishReason(finishReason)
+
+	c.closeNonToolBlock()
+
+	// Late-start tool blocks that accumulated arguments before id/name arrived.
+	// Collect them in upstream tool-index order, then start each one —
+	// startToolBlock assigns Anthropic indexes lazily, so emission order is
+	// strictly ascending regardless of upstream arrival order.
+	toolIndexes := make([]int, 0, len(c.toolBlocks))
+	for index := range c.toolBlocks {
+		toolIndexes = append(toolIndexes, index)
+	}
+	sort.Ints(toolIndexes)
+	for _, index := range toolIndexes {
+		state := c.toolBlocks[index]
+		if state.started {
+			continue
+		}
+		if state.pendingArgs.Len() == 0 && state.id == "" && state.name == "" {
+			continue
+		}
+		if state.id == "" {
+			state.id = fmt.Sprintf("tool_call_%d", index)
+		}
+		if state.name == "" {
+			state.name = "unknown_tool"
+		}
+		c.startToolBlock(state)
+		if state.pendingArgs.Len() > 0 {
+			c.emitInputJSONDelta(state.anthropicIndex, state.pendingArgs.String())
+			state.pendingArgs.Reset()
+		}
+	}
+
+	if len(c.openToolBlocks) > 0 {
+		sort.Ints(c.openToolBlocks)
+		for _, index := range c.openToolBlocks {
+			c.send("content_block_stop", map[string]interface{}{"type": "content_block_stop", "index": index})
+		}
+		c.openToolBlocks = nil
+	}
+}
+
+// Finish flushes the deferred message_delta (with the latest usage) and
+// message_stop. If no finish_reason was ever seen, the stream is left
+// unterminated rather than fabricated as a successful completion.
+func (c *openAIStreamConverter) Finish() {
+	if !c.hasFinish {
+		return
+	}
+
+	usage := c.latestUsage
+	if usage == nil {
+		usage = map[string]interface{}{"input_tokens": 0, "output_tokens": 0}
+	}
+	c.send("message_delta", map[string]interface{}{
+		"type":  "message_delta",
+		"delta": map[string]interface{}{"stop_reason": c.stopReason, "stop_sequence": nil},
+		"usage": usage,
+	})
+	c.send("message_stop", map[string]interface{}{"type": "message_stop"})
+}
+
+// buildAnthropicUsageJSON maps an OpenAI usage object to Anthropic token buckets.
+// OpenAI prompt_tokens includes cached tokens; Anthropic input_tokens excludes
+// them, so cache_read/cache_creation are subtracted from the fresh-input count.
+func buildAnthropicUsageJSON(usageMap map[string]interface{}) map[string]interface{} {
+	if usageMap == nil {
+		return nil
+	}
+	promptTokens := getIntFromAny(usageMap["prompt_tokens"])
+	completionTokens := getIntFromAny(usageMap["completion_tokens"])
+
+	cached := getIntFromAny(usageMap["cache_read_input_tokens"])
+	cacheCreation := getIntFromAny(usageMap["cache_creation_input_tokens"])
+	if details, ok := usageMap["prompt_tokens_details"].(map[string]interface{}); ok {
+		if cached == 0 {
+			cached = getIntFromAny(details["cached_tokens"])
+		}
+		if cacheCreation == 0 {
+			cacheCreation = getIntFromAny(details["cache_write_tokens"])
+		}
+	}
+
+	inputTokens := promptTokens - cached - cacheCreation
+	if inputTokens < 0 {
+		inputTokens = 0
+	}
+
+	usage := map[string]interface{}{
+		"input_tokens":  inputTokens,
+		"output_tokens": completionTokens,
+	}
+	if cached > 0 {
+		usage["cache_read_input_tokens"] = cached
+	}
+	if cacheCreation > 0 {
+		usage["cache_creation_input_tokens"] = cacheCreation
+	}
+	return usage
+}
+
+// formatUpstreamError extracts a human-readable message from an OpenAI-style
+// error payload: {"error": {"message": "...", "type": "..."}} or a plain string.
+func formatUpstreamError(errObj interface{}) string {
+	switch v := errObj.(type) {
+	case map[string]interface{}:
+		if msg, ok := v["message"].(string); ok && msg != "" {
+			return msg
+		}
+		if typ, ok := v["type"].(string); ok && typ != "" {
+			return typ
+		}
+	case string:
+		if v != "" {
+			return v
+		}
+	}
+	return fmt.Sprintf("upstream error: %v", errObj)
+}
+
 func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string, <-chan error, error) {
 	eventChan := make(chan string, 100)
 	errChan := make(chan error, 1)
@@ -321,191 +713,84 @@ func (p *OpenAIProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 		defer close(errChan)
 		defer body.Close()
 
+		converter := newOpenAIStreamConverter(eventChan)
+
 		scanner := bufio.NewScanner(body)
 		// Increase max line size to avoid breaking on large SSE chunks (default is ~64KB).
 		const maxCapacity = 4 * 1024 * 1024 // 4MB
 		buf := make([]byte, 0, 64*1024)     // initial 64KB
 		scanner.Buffer(buf, maxCapacity)
-		toolUseBlockIndex := 0
-		toolCallAccumulator := make(map[int]*ToolCallAccumulator)
-		toolUseStopEmitted := false
-
-		textBlockStarted := false
-		textBlockIndex := 0
 
 		for scanner.Scan() {
-			line := scanner.Text()
-			line = strings.TrimSpace(line)
-
-			if line == "" || line == "data: [DONE]" {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" || !strings.HasPrefix(line, "data:") {
 				continue
 			}
-
-			if !strings.HasPrefix(line, "data: ") {
-				continue
+			payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if payload == "[DONE]" {
+				break
 			}
-
-			jsonStr := strings.TrimPrefix(line, "data: ")
 
 			var chunk map[string]interface{}
-			if err := json.Unmarshal([]byte(jsonStr), &chunk); err != nil {
+			if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 				continue
 			}
 
-			if errObj, ok := chunk["error"]; ok {
-				errChan <- fmt.Errorf("upstream error: %v", errObj)
+			if errObjAny, ok := chunk["error"]; ok {
+				// Emit only the in-band Anthropic error event; the handler
+				// recognizes it, forwards it to the client, and tears down.
+				converter.EmitError(formatUpstreamError(errObjAny))
 				return
+			}
+
+			if id, ok := chunk["id"].(string); ok && id != "" && converter.messageID == "" {
+				converter.messageID = id
+			}
+			if model, ok := chunk["model"].(string); ok && model != "" && converter.model == "" {
+				converter.model = model
+			}
+			if usageMap, ok := chunk["usage"].(map[string]interface{}); ok {
+				converter.observeUsage(buildAnthropicUsageJSON(usageMap))
 			}
 
 			choices, ok := chunk["choices"].([]interface{})
 			if !ok || len(choices) == 0 {
 				continue
 			}
-
 			choice, ok := choices[0].(map[string]interface{})
 			if !ok {
 				continue
 			}
 
-			delta, ok := choice["delta"].(map[string]interface{})
-			if !ok {
-				continue
+			converter.ensureMessageStart()
+
+			if delta, ok := choice["delta"].(map[string]interface{}); ok {
+				converter.handleDelta(delta)
 			}
 
-			if content, ok := delta["content"].(string); ok && content != "" {
-				if !textBlockStarted {
-					startEvent := map[string]interface{}{
-						"type":  "content_block_start",
-						"index": textBlockIndex,
-						"content_block": map[string]string{
-							"type": "text",
-							"text": "",
-						},
-					}
-					startJSON, _ := json.Marshal(startEvent)
-					eventChan <- fmt.Sprintf("event: content_block_start\ndata: %s\n\n", startJSON)
-					textBlockStarted = true
-				}
-
-				deltaEvent := map[string]interface{}{
-					"type":  "content_block_delta",
-					"index": textBlockIndex,
-					"delta": map[string]string{
-						"type": "text_delta",
-						"text": content,
-					},
-				}
-				deltaJSON, _ := json.Marshal(deltaEvent)
-				eventChan <- fmt.Sprintf("event: content_block_delta\ndata: %s\n\n", deltaJSON)
+			if finishReason, ok := choice["finish_reason"].(string); ok && finishReason != "" {
+				converter.handleFinishReason(finishReason)
 			}
-
-			if toolCalls, ok := delta["tool_calls"].([]interface{}); ok {
-				if textBlockStarted {
-					stopEvent := map[string]interface{}{
-						"type":  "content_block_stop",
-						"index": textBlockIndex,
-					}
-					stopJSON, _ := json.Marshal(stopEvent)
-					eventChan <- fmt.Sprintf("event: content_block_stop\ndata: %s\n\n", stopJSON)
-					textBlockStarted = false
-					textBlockIndex++
-				}
-
-				for _, tc := range toolCalls {
-					toolCall, ok := tc.(map[string]interface{})
-					if !ok {
-						continue
-					}
-
-					index := 0
-					if idx, ok := toolCall["index"].(float64); ok {
-						index = int(idx)
-					}
-
-					if _, exists := toolCallAccumulator[index]; !exists {
-						toolCallAccumulator[index] = &ToolCallAccumulator{}
-					}
-					acc := toolCallAccumulator[index]
-
-					if id, ok := toolCall["id"].(string); ok {
-						acc.ID = id
-					}
-
-					if function, ok := toolCall["function"].(map[string]interface{}); ok {
-						if name, ok := function["name"].(string); ok {
-							acc.Name = name
-						}
-						if args, ok := function["arguments"].(string); ok {
-							acc.Arguments += args
-						}
-					}
-
-					if acc.ID != "" && acc.Name != "" && acc.Arguments != "" {
-						var args interface{}
-						if err := json.Unmarshal([]byte(acc.Arguments), &args); err == nil {
-							events := processToolUsePart(acc.ID, acc.Name, args, toolUseBlockIndex)
-							for _, event := range events {
-								eventChan <- event
-							}
-							toolUseBlockIndex++
-							delete(toolCallAccumulator, index)
-						}
-					}
-				}
-			}
-
-			if finishReason, ok := choice["finish_reason"].(string); ok {
-				if textBlockStarted {
-					stopEvent := map[string]interface{}{
-						"type":  "content_block_stop",
-						"index": textBlockIndex,
-					}
-					stopJSON, _ := json.Marshal(stopEvent)
-					eventChan <- fmt.Sprintf("event: content_block_stop\ndata: %s\n\n", stopJSON)
-					textBlockStarted = false
-				}
-
-				if !toolUseStopEmitted && (finishReason == "tool_calls" || finishReason == "function_call") {
-					event := map[string]interface{}{
-						"type": "message_delta",
-						"delta": map[string]string{
-							"stop_reason": "tool_use",
-						},
-					}
-					eventJSON, _ := json.Marshal(event)
-					eventChan <- fmt.Sprintf("event: message_delta\ndata: %s\n\n", eventJSON)
-					toolUseStopEmitted = true
-				}
-			}
-		}
-
-		if textBlockStarted {
-			stopEvent := map[string]interface{}{
-				"type":  "content_block_stop",
-				"index": textBlockIndex,
-			}
-			stopJSON, _ := json.Marshal(stopEvent)
-			eventChan <- fmt.Sprintf("event: content_block_stop\ndata: %s\n\n", stopJSON)
 		}
 
 		if err := scanner.Err(); err != nil {
-			errMsg := err.Error()
-			if toolUseStopEmitted && (strings.Contains(errMsg, "broken pipe") ||
-				strings.Contains(errMsg, "connection reset") ||
-				strings.Contains(errMsg, "EOF")) {
-				return
-			}
-			errChan <- err
+			// In-band error event drives teardown, matching the upstream-error
+			// and truncated-EOF paths; no separate errChan signal.
+			converter.EmitError(fmt.Sprintf("stream error: %v", err))
+			return
 		}
+
+		// EOF without finish_reason: the upstream stream was truncated. Do not
+		// fabricate success terminals; surface the incompleteness in-band.
+		if !converter.hasFinish {
+			converter.EmitError("upstream stream ended without finish_reason")
+			return
+		}
+
+		converter.Finish()
 	}()
 
 	return eventChan, errChan, nil
-}
-
-type ToolCallAccumulator struct {
-	ID        string
-	Name      string
-	Arguments string
 }
 
 func processToolUsePart(id, name string, input interface{}, index int) []string {

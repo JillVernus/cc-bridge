@@ -232,9 +232,6 @@ func (p *OpenAIChatProvider) ConvertToClaudeResponse(providerResp *types.Provide
 				Input: ev.Call.Arguments,
 			})
 		}
-		if hasToolUse {
-			break
-		}
 	}
 
 	if hasToolUse {
@@ -281,6 +278,10 @@ func (p *OpenAIChatProvider) HandleStreamResponse(body io.ReadCloser) (<-chan st
 		scanner.Buffer(buf, maxCapacity)
 
 		finishReason := ""
+		hasToolUse := false
+		// Real usage from upstream chunks; falls back to estimation when absent.
+		usageInputTokens := -1
+		usageOutputTokens := -1
 
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -294,16 +295,24 @@ func (p *OpenAIChatProvider) HandleStreamResponse(body io.ReadCloser) (<-chan st
 			if payload == "[DONE]" {
 				break
 			}
-			jsonStr := payload
 
 			var chunk map[string]interface{}
-			if err := json.Unmarshal([]byte(jsonStr), &chunk); err != nil {
+			if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 				continue
 			}
 
 			if errObj, ok := chunk["error"]; ok {
 				errChan <- fmt.Errorf("upstream error: %v", errObj)
 				return
+			}
+
+			if usageMap, ok := chunk["usage"].(map[string]interface{}); ok {
+				if v := getIntFromAny(usageMap["prompt_tokens"]); v > 0 {
+					usageInputTokens = v
+				}
+				if v := getIntFromAny(usageMap["completion_tokens"]); v > 0 {
+					usageOutputTokens = v
+				}
 			}
 
 			choices, ok := chunk["choices"].([]interface{})
@@ -344,10 +353,11 @@ func (p *OpenAIChatProvider) HandleStreamResponse(body io.ReadCloser) (<-chan st
 					if ev.Call == nil {
 						continue
 					}
+					// Emit every tool call without closing the message so that
+					// parallel tool calls all reach the client.
+					hasToolUse = true
 					flushText(true)
 					emitter.EmitToolUse(ev.Call.Name, ev.Call.Arguments)
-					emitter.Close("tool_use", p.estimatedInputTokens, estimateTokensFromRunes(outputRuneCount))
-					return
 				}
 			}
 		}
@@ -367,19 +377,30 @@ func (p *OpenAIChatProvider) HandleStreamResponse(body io.ReadCloser) (<-chan st
 				if ev.Call == nil {
 					continue
 				}
+				hasToolUse = true
 				flushText(true)
 				emitter.EmitToolUse(ev.Call.Name, ev.Call.Arguments)
-				emitter.Close("tool_use", p.estimatedInputTokens, estimateTokensFromRunes(outputRuneCount))
-				return
 			}
 		}
 
 		flushText(true)
+
+		inputTokens := p.estimatedInputTokens
+		if usageInputTokens > 0 {
+			inputTokens = usageInputTokens
+		}
+		outputTokens := estimateTokensFromRunes(outputRuneCount)
+		if usageOutputTokens > 0 {
+			outputTokens = usageOutputTokens
+		}
+
 		stopReason := "end_turn"
-		if finishReason == "length" {
+		if hasToolUse {
+			stopReason = "tool_use"
+		} else if finishReason == "length" {
 			stopReason = "max_tokens"
 		}
-		emitter.Close(stopReason, p.estimatedInputTokens, estimateTokensFromRunes(outputRuneCount))
+		emitter.Close(stopReason, inputTokens, outputTokens)
 	}()
 
 	return eventChan, errChan, nil

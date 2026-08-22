@@ -551,3 +551,171 @@ func TestConvertChatToClaudeRequest_MultiTurnConversation(t *testing.T) {
 		}
 	}
 }
+
+// ============================================================================
+// Robustness Tests: role merging, system concat, tool_choice, tool_result arrays
+// ============================================================================
+
+func TestConvertChatToClaudeRequest_MergesConsecutiveUserMessages(t *testing.T) {
+	req := &types.ChatCompletionsRequest{
+		Model: "claude-3-5-sonnet",
+		Messages: []types.ChatCompletionsMessage{
+			{Role: "user", Content: "first"},
+			{Role: "user", Content: "second"},
+			{Role: "assistant", Content: "ok"},
+			// Parallel tool results arrive as consecutive user messages.
+			{Role: "tool", ToolCallID: "call_1", Content: "result one"},
+			{Role: "tool", ToolCallID: "call_2", Content: "result two"},
+		},
+	}
+
+	result, err := ConvertChatToClaudeRequest(req)
+	if err != nil {
+		t.Fatalf("conversion failed: %v", err)
+	}
+
+	expectedRoles := []string{"user", "assistant", "user"}
+	if len(result.Messages) != len(expectedRoles) {
+		t.Fatalf("expected %d messages after merge, got %d: %+v", len(expectedRoles), len(result.Messages), result.Messages)
+	}
+	for i, msg := range result.Messages {
+		if msg.Role != expectedRoles[i] {
+			t.Errorf("message %d: expected role %q, got %q", i, expectedRoles[i], msg.Role)
+		}
+	}
+
+	// Adjacent user texts merged into one turn; adjacent tool results merged
+	// into another (the assistant turn separates them).
+	first := result.Messages[0].Content.([]types.ClaudeContent)
+	if len(first) != 2 || first[0].Text != "first" || first[1].Text != "second" {
+		t.Errorf("messages[0] should merge both user texts, got %+v", first)
+	}
+
+	last := result.Messages[2].Content.([]types.ClaudeContent)
+	if len(last) != 2 {
+		t.Fatalf("expected merged user message with 2 tool_result blocks, got %d", len(last))
+	}
+	if last[0].Type != "tool_result" || last[0].ToolUseID != "call_1" {
+		t.Errorf("block 0 should be tool_result for call_1, got %+v", last[0])
+	}
+	if last[1].Type != "tool_result" || last[1].ToolUseID != "call_2" {
+		t.Errorf("block 1 should be tool_result for call_2, got %+v", last[1])
+	}
+}
+
+func TestConvertChatToClaudeRequest_ConcatenatesSystemMessages(t *testing.T) {
+	req := &types.ChatCompletionsRequest{
+		Model: "claude-3-5-sonnet",
+		Messages: []types.ChatCompletionsMessage{
+			{Role: "system", Content: "first rule"},
+			{Role: "system", Content: "second rule"},
+			{Role: "user", Content: "hi"},
+		},
+	}
+
+	result, err := ConvertChatToClaudeRequest(req)
+	if err != nil {
+		t.Fatalf("conversion failed: %v", err)
+	}
+
+	system, ok := result.System.(string)
+	if !ok {
+		t.Fatalf("system should be a string, got %T: %+v", result.System, result.System)
+	}
+	if system != "first rule\nsecond rule" {
+		t.Errorf("system messages should concatenate with newline, got %q", system)
+	}
+}
+
+func TestConvertChatToClaudeRequest_WiresToolChoice(t *testing.T) {
+	req := &types.ChatCompletionsRequest{
+		Model: "claude-3-5-sonnet",
+		Messages: []types.ChatCompletionsMessage{
+			{Role: "user", Content: "weather?"},
+		},
+		Tools: []types.ChatCompletionsTool{
+			{
+				Type: "function",
+				Function: types.ChatCompletionsToolFunction{
+					Name:        "get_weather",
+					Description: "Get weather",
+				},
+			},
+		},
+		ToolChoice: map[string]interface{}{
+			"type":     "function",
+			"function": map[string]interface{}{"name": "get_weather"},
+		},
+	}
+
+	result, err := ConvertChatToClaudeRequest(req)
+	if err != nil {
+		t.Fatalf("conversion failed: %v", err)
+	}
+
+	tc, ok := result.ToolChoice.(map[string]interface{})
+	if !ok {
+		t.Fatalf("tool_choice should be wired through, got %#v", result.ToolChoice)
+	}
+	if tc["type"] != "tool" || tc["name"] != "get_weather" {
+		t.Errorf("tool_choice mismatch: %+v", tc)
+	}
+}
+
+func TestConvertChatToClaudeRequest_ToolResultArrayContent(t *testing.T) {
+	req := &types.ChatCompletionsRequest{
+		Model: "claude-3-5-sonnet",
+		Messages: []types.ChatCompletionsMessage{
+			{Role: "user", Content: "run it"},
+			{Role: "assistant", Content: "", ToolCalls: []types.ChatCompletionsToolCall{
+				{ID: "call_x", Type: "function", Function: types.ChatCompletionsToolCallFunction{Name: "run", Arguments: "{}"}},
+			}},
+			{Role: "tool", ToolCallID: "call_x", Content: []interface{}{
+				map[string]interface{}{"type": "text", "text": "line one"},
+				map[string]interface{}{"type": "text", "text": "line two"},
+			}},
+		},
+	}
+
+	result, err := ConvertChatToClaudeRequest(req)
+	if err != nil {
+		t.Fatalf("conversion failed: %v", err)
+	}
+
+	var found bool
+	for _, msg := range result.Messages {
+		blocks, ok := msg.Content.([]types.ClaudeContent)
+		if !ok {
+			continue
+		}
+		for _, b := range blocks {
+			if b.Type == "tool_result" && b.ToolUseID == "call_x" {
+				found = true
+				if b.Text != "line one\nline two" {
+					t.Errorf("array tool_result content should flatten to text parts, got %q", b.Text)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("expected a tool_result block for call_x")
+	}
+}
+
+func TestConvertChatToClaudeRequest_TopPPassthrough(t *testing.T) {
+	topP := 0.7
+	req := &types.ChatCompletionsRequest{
+		Model:       "claude-3-5-sonnet",
+		Messages:    []types.ChatCompletionsMessage{{Role: "user", Content: "hi"}},
+		Temperature: &topP,
+		TopP:        &topP,
+	}
+
+	result, err := ConvertChatToClaudeRequest(req)
+	if err != nil {
+		t.Fatalf("conversion failed: %v", err)
+	}
+	if result.TopP != topP {
+		t.Errorf("top_p should pass through, got %v", result.TopP)
+	}
+}

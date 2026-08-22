@@ -27,6 +27,10 @@ type openAIChatToolifyParser struct {
 	thinkingEnabled bool
 
 	triggerRunes []rune
+	// triggerSeen records that the secret trigger was observed in this stream.
+	// Adjacent-invoke re-entry is only allowed once it is set, so unprompted
+	// <invoke> output cannot bypass the trigger guard.
+	triggerSeen bool
 
 	buffer        []rune
 	captureBuffer []rune
@@ -115,12 +119,67 @@ func (p *openAIChatToolifyParser) FeedRune(r rune) {
 		}
 		p.buffer = p.buffer[:0]
 		p.capturing = true
+		p.triggerSeen = true
 		p.captureBuffer = p.captureBuffer[:0]
 		return
 	}
 
+	if p.triggerSeen {
+		// Eligibility for re-entry survives only while whitespace follows the
+		// authenticated invoke sequence (i.e. a directly adjacent <invoke>,
+		// possibly separated by newlines/indentation). Ordinary output clears
+		// it so later bare <invoke> prose stays text.
+		if isWhitespaceRune(r) {
+			// Still potentially adjacent; keep eligibility.
+		} else if hasSuffixRunes(p.buffer, openAIChatInvokeOpenRunes) {
+			// Adjacent invoke opener (leading whitespace is part of the
+			// separator): re-enter capture starting at the opener itself.
+			start := leadingWhitespaceLen(p.buffer)
+			p.captureBuffer = append(p.captureBuffer[:0], p.buffer[start:]...)
+			p.buffer = p.buffer[:0]
+			p.capturing = true
+			return
+		} else if !isInvokeOpenerPrefix(trimLeadingWhitespace(p.buffer)) {
+			p.triggerSeen = false
+		}
+	}
+
 	p.flushTextBufferIfNeeded()
 }
+
+func isWhitespaceRune(r rune) bool {
+	switch r {
+	case ' ', '\t', '\r', '\n':
+		return true
+	}
+	return false
+}
+
+func leadingWhitespaceLen(buf []rune) int {
+	for i, r := range buf {
+		if !isWhitespaceRune(r) {
+			return i
+		}
+	}
+	return len(buf)
+}
+
+func trimLeadingWhitespace(buf []rune) []rune {
+	return buf[leadingWhitespaceLen(buf):]
+}
+
+// isInvokeOpenerPrefix reports whether buf is a proper prefix of "<invoke"
+// (a partial opener still streaming in).
+func isInvokeOpenerPrefix(buf []rune) bool {
+	opener := openAIChatInvokeOpenRunes
+	if len(buf) == 0 || len(buf) >= len(opener) {
+		return false
+	}
+	return string(buf) == string(opener[:len(buf)])
+}
+
+// openAIChatInvokeOpenRunes is the shortest unambiguous invoke-tag opener.
+var openAIChatInvokeOpenRunes = []rune("<invoke")
 
 func (p *openAIChatToolifyParser) Finish() {
 	if len(p.buffer) > 0 {
@@ -188,76 +247,81 @@ func (p *openAIChatToolifyParser) flushTextBufferIfNeeded() {
 }
 
 func (p *openAIChatToolifyParser) tryEmitInvokes(force bool) {
-	lower := strings.ToLower(string(p.captureBuffer))
+	captureStr := string(p.captureBuffer)
+	lower := strings.ToLower(captureStr)
 	startIdx := strings.Index(lower, "<invoke")
 	if startIdx == -1 {
 		if !force {
 			return
 		}
-		if len(p.captureBuffer) > 0 {
-			p.events = append(p.events, openAIChatParserEvent{Type: "text", Content: string(p.captureBuffer)})
+		if len(captureStr) > 0 {
+			p.events = append(p.events, openAIChatParserEvent{Type: "text", Content: captureStr})
 		}
-		p.captureBuffer = p.captureBuffer[:0]
-		p.capturing = false
+		p.resetCaptureState()
 		return
 	}
 
-	captureStr := string(p.captureBuffer)
-	endIdx := strings.Index(strings.ToLower(captureStr[startIdx:]), "</invoke>")
-	if endIdx == -1 {
+	before := strings.TrimLeft(captureStr[:startIdx], " \t\r\n")
+	rest := captureStr[startIdx:]
+
+	// Consume every complete <invoke>...</invoke> block so parallel tool
+	// calls all reach the client.
+	var calls []*openAIChatParsedInvokeCall
+	consumed := rest
+	for {
+		endRel := strings.Index(strings.ToLower(consumed), "</invoke>")
+		if endRel == -1 {
+			break
+		}
+		block := consumed[:endRel+len("</invoke>")]
+		call := parseOpenAIChatInvokeXML(block)
+		if call == nil {
+			break
+		}
+		calls = append(calls, call)
+		consumed = consumed[endRel+len("</invoke>"):]
+	}
+
+	if len(calls) == 0 {
+		// No complete invoke yet — keep buffering unless this is the final flush.
+		if force {
+			p.events = append(p.events, openAIChatParserEvent{Type: "text", Content: captureStr})
+			p.resetCaptureState()
+		}
 		return
 	}
-	endIdx = startIdx + endIdx
-	endPos := endIdx + len("</invoke>")
-	invokeXML := captureStr[startIdx:endPos]
-	afterInvoke := captureStr[endPos:]
-	afterTrimmed := strings.TrimLeft(afterInvoke, " \t\r\n")
 
-	if afterTrimmed != "" && !strings.HasPrefix(strings.ToLower(afterTrimmed), "<invoke") && !force {
-		// Not a tool call sequence; fall back to plain text.
-		p.events = append(p.events, openAIChatParserEvent{Type: "text", Content: captureStr})
-		p.captureBuffer = p.captureBuffer[:0]
-		p.capturing = false
+	remainder := consumed
+	trimmedRemainder := strings.TrimLeft(remainder, " \t\r\n")
+
+	// Legacy rule: during streaming, ordinary text following the invoke
+	// sequence suggests a false-positive trigger inside prose; defer the
+	// decision (and emit nothing) until the final flush decides.
+	if !force && trimmedRemainder != "" && !strings.HasPrefix(strings.ToLower(trimmedRemainder), "<invoke") {
 		return
 	}
 
-	before := captureStr[:startIdx]
-	// Trim leading whitespace after trigger signal
-	before = strings.TrimLeft(before, " \t\r\n")
 	if before != "" {
 		p.events = append(p.events, openAIChatParserEvent{Type: "text", Content: before})
 	}
-
-	call := parseOpenAIChatInvokeXML(invokeXML)
-	if call != nil {
+	for _, call := range calls {
 		p.events = append(p.events, openAIChatParserEvent{Type: "tool_call", Call: call})
-
-		// Filter out subsequent invoke tags; keep non-tool-call text.
-		remaining := afterInvoke
-		filtered := ""
-		for {
-			trimmed := strings.TrimLeft(remaining, " \t\r\n")
-			if trimmed == "" {
-				break
-			}
-			if strings.HasPrefix(strings.ToLower(trimmed), "<invoke") {
-				nextEnd := strings.Index(strings.ToLower(trimmed), "</invoke>")
-				if nextEnd != -1 {
-					remaining = trimmed[nextEnd+len("</invoke>"):]
-					continue
-				}
-			}
-			filtered = remaining
-			break
-		}
-
-		if strings.TrimSpace(filtered) != "" {
-			p.events = append(p.events, openAIChatParserEvent{Type: "text", Content: filtered})
-		}
-	} else {
-		p.events = append(p.events, openAIChatParserEvent{Type: "text", Content: captureStr})
 	}
 
+	switch {
+	case trimmedRemainder == "":
+		p.resetCaptureState()
+	case strings.HasPrefix(strings.ToLower(trimmedRemainder), "<invoke"):
+		// More invokes follow: keep capture mode alive with the remainder
+		// buffered so the next block emits as its own tool_call event.
+		p.captureBuffer = append(p.captureBuffer[:0], []rune(remainder)...)
+	default:
+		p.events = append(p.events, openAIChatParserEvent{Type: "text", Content: remainder})
+		p.resetCaptureState()
+	}
+}
+
+func (p *openAIChatToolifyParser) resetCaptureState() {
 	p.captureBuffer = p.captureBuffer[:0]
 	p.capturing = false
 }

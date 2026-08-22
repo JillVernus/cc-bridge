@@ -30,6 +30,11 @@ func ConvertChatToClaudeRequest(req *types.ChatCompletionsRequest) (*types.Claud
 		claudeReq.Temperature = *req.Temperature
 	}
 
+	// Set top_p
+	if topP := req.GetTopP(); topP > 0 {
+		claudeReq.TopP = topP
+	}
+
 	// Convert reasoning_effort to thinking
 	if req.ReasoningEffort != "" {
 		claudeReq.Thinking = convertReasoningEffortToThinking(req.ReasoningEffort)
@@ -46,6 +51,11 @@ func ConvertChatToClaudeRequest(req *types.ChatCompletionsRequest) (*types.Claud
 	// Convert tools
 	if len(req.Tools) > 0 {
 		claudeReq.Tools = convertChatToolsToClaude(req.Tools)
+	}
+
+	// Convert tool_choice
+	if toolChoice := ConvertToolChoice(req.ToolChoice); toolChoice != nil && len(req.Tools) > 0 {
+		claudeReq.ToolChoice = toolChoice
 	}
 
 	return claudeReq, nil
@@ -74,39 +84,77 @@ func convertReasoningEffortToThinking(effort string) *types.ClaudeThinking {
 	}
 }
 
-// convertChatMessagesToClaude extracts system message and converts chat messages to Claude format
+// convertChatMessagesToClaude extracts system message and converts chat messages to Claude format.
+// Consecutive messages with the same role are merged (the Claude Messages API requires
+// strictly alternating roles), and multiple system messages are concatenated.
 func convertChatMessagesToClaude(messages []types.ChatCompletionsMessage) (interface{}, []types.ClaudeMessage, error) {
-	var systemContent interface{}
+	var systemParts []string
 	var claudeMessages []types.ClaudeMessage
+
+	appendMessage := func(msg types.ClaudeMessage) {
+		// Merge into the previous message when roles match.
+		if n := len(claudeMessages); n > 0 && claudeMessages[n-1].Role == msg.Role {
+			claudeMessages[n-1] = mergeClaudeMessages(claudeMessages[n-1], msg)
+			return
+		}
+		claudeMessages = append(claudeMessages, msg)
+	}
 
 	for _, msg := range messages {
 		switch msg.Role {
 		case "system":
-			// Extract system message content
-			systemContent = extractTextContent(msg.Content)
+			if text := contentToText(msg.Content); text != "" {
+				systemParts = append(systemParts, text)
+			}
 
 		case "user":
-			claudeMsg := types.ClaudeMessage{
+			appendMessage(types.ClaudeMessage{
 				Role:    "user",
 				Content: extractTextContent(msg.Content),
-			}
-			claudeMessages = append(claudeMessages, claudeMsg)
+			})
 
 		case "assistant":
 			claudeMsg, err := convertAssistantMessageToClaude(msg)
 			if err != nil {
 				return nil, nil, err
 			}
-			claudeMessages = append(claudeMessages, claudeMsg)
+			appendMessage(claudeMsg)
 
 		case "tool":
 			// Tool results become user messages with tool_result content
-			claudeMsg := convertToolResultToClaude(msg)
-			claudeMessages = append(claudeMessages, claudeMsg)
+			appendMessage(convertToolResultToClaude(msg))
 		}
 	}
 
+	var systemContent interface{}
+	if len(systemParts) > 0 {
+		systemContent = strings.Join(systemParts, "\n")
+	}
+
 	return systemContent, claudeMessages, nil
+}
+
+// mergeClaudeMessages merges two same-role Claude messages. String content is
+// normalized to block arrays so mixed string/array content concatenates cleanly.
+func mergeClaudeMessages(a, b types.ClaudeMessage) types.ClaudeMessage {
+	blocksOf := func(m types.ClaudeMessage) []types.ClaudeContent {
+		switch c := m.Content.(type) {
+		case string:
+			if c == "" {
+				return nil
+			}
+			return []types.ClaudeContent{{Type: "text", Text: c}}
+		case []types.ClaudeContent:
+			return c
+		default:
+			return nil
+		}
+	}
+	merged := append(blocksOf(a), blocksOf(b)...)
+	if len(merged) == 0 {
+		merged = []types.ClaudeContent{{Type: "text", Text: ""}}
+	}
+	return types.ClaudeMessage{Role: a.Role, Content: merged}
 }
 
 // extractTextContent extracts text from content (handles string or array)
@@ -185,12 +233,24 @@ func convertAssistantMessageToClaude(msg types.ChatCompletionsMessage) (types.Cl
 	return claudeMsg, nil
 }
 
-// convertToolResultToClaude converts tool role message to Claude tool_result
+// contentToText renders any message content (string, array of parts) as plain text.
+func contentToText(content interface{}) string {
+	if s, ok := content.(string); ok {
+		return s
+	}
+	return extractTextContent(content).(string)
+}
+
+// convertToolResultToClaude converts tool role message to Claude tool_result.
+// Array content (e.g. [{type: "text", ...}]) is flattened to its text parts
+// instead of being dropped.
 func convertToolResultToClaude(msg types.ChatCompletionsMessage) types.ClaudeMessage {
-	// Get result content
 	resultContent := ""
-	if s, ok := msg.Content.(string); ok {
-		resultContent = s
+	switch v := msg.Content.(type) {
+	case string:
+		resultContent = v
+	default:
+		resultContent = contentToText(v)
 	}
 
 	return types.ClaudeMessage{
