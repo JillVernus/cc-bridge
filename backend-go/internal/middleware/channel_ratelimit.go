@@ -230,6 +230,20 @@ func (crl *ChannelRateLimiter) releaseLoop(channelKey string, channelName string
 				state.windowEnd = now.Add(time.Minute)
 			}
 
+			// Expire queued requests before checking capacity so a full window
+			// cannot postpone timeout handling until the next window reset.
+			for len(state.queue) > 0 {
+				req := state.queue[0]
+				if now.Sub(req.queuedAt) <= req.timeout {
+					break
+				}
+				state.queue = state.queue[1:]
+				req.err = fmt.Errorf("queue timeout exceeded (%v)", req.timeout)
+				close(req.done)
+				log.Printf("⏰ [Channel Rate Limit] Channel %s (%s): request timed out after %v",
+					channelKey, channelName, now.Sub(req.queuedAt))
+			}
+
 			// Check if we can release a request
 			if len(state.queue) == 0 {
 				state.releasing = false
@@ -245,18 +259,6 @@ func (crl *ChannelRateLimiter) releaseLoop(channelKey string, channelName string
 
 			// Get the first request (FIFO)
 			req := state.queue[0]
-
-			// Check if request has timed out
-			if now.Sub(req.queuedAt) > req.timeout {
-				// Remove from queue and signal timeout
-				state.queue = state.queue[1:]
-				req.err = fmt.Errorf("queue timeout exceeded (%v)", req.timeout)
-				close(req.done)
-				log.Printf("⏰ [Channel Rate Limit] Channel %s (%s): request timed out after %v",
-					channelKey, channelName, now.Sub(req.queuedAt))
-				state.mu.Unlock()
-				continue
-			}
 
 			// Release the request (removed client disconnect check - ctx is no longer stored)
 			state.queue = state.queue[1:]
