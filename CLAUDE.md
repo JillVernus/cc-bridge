@@ -52,16 +52,18 @@ Client ──▶ Router ──▶ Auth middleware ──▶ Handler ──▶ Sc
 
 **Four independent channel pools**, each with its own channel CRUD (`/api/{,responses/,gemini/,chat/}channels`), metrics, and load-balance settings:
 
-| Client endpoint | Pool | Handler |
-|---|---|---|
-| `POST /v1/messages` | Messages (Claude format) | `handlers/proxy.go` |
-| `POST /v1/responses` + `GET /v1/responses` (WebSocket) | Responses (Codex format) | `handlers/responses*.go` |
-| `POST /v1/gemini/*`, `/v1beta`, `/v1alpha` | Gemini passthrough | `handlers/gemini.go` |
-| `POST /v1/chat/completions` | Chat (OpenAI format) | `handlers/chat_completions.go` |
+
+| Client endpoint                                        | Pool                     | Handler                        |
+| ------------------------------------------------------ | ------------------------ | ------------------------------ |
+| `POST /v1/messages`                                    | Messages (Claude format) | `handlers/proxy.go`            |
+| `POST /v1/responses` + `GET /v1/responses` (WebSocket) | Responses (Codex format) | `handlers/responses*.go`       |
+| `POST /v1/gemini/*`, `/v1beta`, `/v1alpha`             | Gemini passthrough       | `handlers/gemini.go`           |
+| `POST /v1/chat/completions`                            | Chat (OpenAI format)     | `handlers/chat_completions.go` |
 
 Any pool can serve any upstream `serviceType`: `claude`, `openai`, `openaiold`, `gemini`, `responses` (factory in `providers/provider.go`; conversion matrix in `converters/factory.go`). Composite channels fan out to target channels at selection time (`resolveCompositeChannel` in the scheduler).
 
 **Two separate auth layers**:
+
 - *Proxy/integration endpoints* (`/v1*`, key-only integrations): `x-api-key` header matching `PROXY_ACCESS_KEY` or a per-user CC-Bridge API key (`internal/apikey/`).
 - *Web portal* (`/api/auth/*`, admin/config APIs): username/password session cookies (`internal/webauth/`), bootstrapped via `CC_BRIDGE_ADMIN_USERNAME`/`CC_BRIDGE_ADMIN_PASSWORD`; mutating portal routes require CSRF (`middleware.RequireCSRF`). Admins manage users/roles; normal users are scoped to their own key pool and their keys' logs/reports.
 
@@ -69,24 +71,25 @@ Any pool can serve any upstream `serviceType`: `claude`, `openai`, `openaiold`, 
 
 **Persistence** (`internal/database/`): all runtime state lives in the DB — SQLite by default, PostgreSQL via `DATABASE_TYPE=postgresql` + `DB_*`/`DATABASE_URL` env vars. Migrations apply automatically at startup; `cmd/dbmigrate` is a standalone migration CLI. Request logs, quotas, pricing, users, sessions, forward-proxy state are all DB-backed.
 
-**Config**: `.config/config.json` hot-reloads via fsnotify (`internal/config/`) without restart; `.env` changes require restart. Static JSON files (`config.json`, `model-aliases.json`, `ratelimit.json`) hold configuration, never runtime state.
+**Config**: `.config/config.json` hot-reloads via fsnotify (`internal/config/`) without restart; `ENV_FILE` changes require restart. Static JSON files (`config.json`, `model-aliases.json`, `ratelimit.json`) hold configuration, never runtime state.
 
 **Streaming**: SSE everywhere except the Responses WebSocket variant. Claude streams use `event:`/`data:` frames, OpenAI uses `data:` + `[DONE]`, Gemini is chunked JSON. Flush per chunk (`c.Writer.Flush()`).
 
 ## Key APIs
 
-| Endpoint | Purpose |
-|----------|---------|
-| `/v1/messages` | Claude Messages API proxy |
-| `/v1/responses` | Codex Responses API proxy (POST) + WebSocket (GET) |
-| `/v1/gemini/*`, `/v1beta/*`, `/v1alpha/*` | Gemini API proxy |
-| `/v1/chat/completions` | OpenAI Chat API proxy |
-| `/api/channels`, `/api/responses/channels`, `/api/gemini/channels`, `/api/chat/channels` | Per-pool channel CRUD |
-| `/api/ping/:id` | Channel health check |
-| `/api/users/*` | Portal user management |
-| `/api/auth/login` | Portal session login |
-| `/admin/config/reload` | Manual config reload (API-key auth) |
-| `/health` | Service health (public) |
+
+| Endpoint                                                                                 | Purpose                                            |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `/v1/messages`                                                                           | Claude Messages API proxy                          |
+| `/v1/responses`                                                                          | Codex Responses API proxy (POST) + WebSocket (GET) |
+| `/v1/gemini/*`, `/v1beta/*`, `/v1alpha/*`                                                | Gemini API proxy                                   |
+| `/v1/chat/completions`                                                                   | OpenAI Chat API proxy                              |
+| `/api/channels`, `/api/responses/channels`, `/api/gemini/channels`, `/api/chat/channels` | Per-pool channel CRUD                              |
+| `/api/ping/:id`                                                                          | Channel health check                               |
+| `/api/users/*`                                                                           | Portal user management                             |
+| `/api/auth/login`                                                                        | Portal session login                               |
+| `/admin/config/reload`                                                                   | Manual config reload (API-key auth)                |
+| `/health`                                                                                | Service health (public)                            |
 
 ## Important Rules
 
@@ -106,29 +109,33 @@ Any pool can serve any upstream `serviceType`: `claude`, `openai`, `openaiold`, 
 
 ## Debugging Guide
 
-| Issue | Check |
-|-------|-------|
-| Config not reloading | Check file watcher logs; manually POST `/admin/config/reload` |
-| Proxy auth failing | Verify `x-api-key` matches `PROXY_ACCESS_KEY` or a valid API key |
-| Portal login failing | Check portal credentials/user active state (separate from `PROXY_ACCESS_KEY`) |
+
+| Issue                | Check                                                                                                |
+| -------------------- | ---------------------------------------------------------------------------------------------------- |
+| Config not reloading | Check file watcher logs; manually POST`/admin/config/reload`                                         |
+| Proxy auth failing   | Verify`x-api-key` matches `PROXY_ACCESS_KEY` or a valid API key                                      |
+| Portal login failing | Check portal credentials/user active state (separate from`PROXY_ACCESS_KEY`)                         |
 | Channel not selected | Check channel status, promotion, suspension, circuit breaker state (`/api/channels/scheduler/stats`) |
-| Stream disconnects | Check upstream timeout settings and client keep-alive |
-| Protocol mismatch | Verify `serviceType` matches upstream API format |
-| DB issues | Check `DATABASE_TYPE`/`DB_*` env vars; test migrations on a disposable copy before prod upgrades |
+| Stream disconnects   | Check upstream timeout settings and client keep-alive                                                |
+| Protocol mismatch    | Verify`serviceType` matches upstream API format                                                      |
+| DB issues            | Check`DATABASE_TYPE`/`DB_*` env vars; test migrations on a disposable copy before prod upgrades      |
 
 ## Implementation Plan Workflow
 
 For non-trivial tasks, create a plan file before coding:
 
 ### File Naming Format
+
 ```
 docs/yyyyMMdd-NN - [plan name].md
 ```
+
 - `yyyyMMdd`: Date (e.g., 20260105)
 - `NN`: Daily sequence, zero-padded (01, 02, 03...)
 - Example: `docs/20260105-01 - Add quota management.md`
 
 ### Plan Template
+
 ```markdown
 # [Plan Name]
 
@@ -149,6 +156,7 @@ docs/yyyyMMdd-NN - [plan name].md
 ```
 
 ### Workflow
+
 1. **Create plan**: Before starting implementation
 2. **Update after each step**: Mark `[x]` immediately when step is done
 3. **Record commits**: Add commit hash after each commit
