@@ -27,6 +27,7 @@ func RegisterPortalInvoiceRoutes(group *gin.RouterGroup, handler *InvoiceHandler
 	group.POST("/invoices", middleware.RequireCSRF(authService), handler.Issue)
 	group.GET("/invoices/:invoiceNumber", handler.View)
 	group.GET("/invoice-assets/:name", handler.Asset)
+	group.GET("/invoices/assets/:name", handler.LegacyAsset)
 }
 
 func (h *InvoiceHandler) Issue(c *gin.Context) {
@@ -82,6 +83,16 @@ func (h *InvoiceHandler) View(c *gin.Context) {
 
 func (h *InvoiceHandler) Asset(c *gin.Context) {
 	data, ok := h.service.Asset(c.Param("name"))
+	h.writeAsset(c, data, ok)
+}
+
+func (h *InvoiceHandler) LegacyAsset(c *gin.Context) {
+	name := map[string]string{"image1.png": "stamp.png", "image2.png": "logo.png"}[c.Param("name")]
+	data, ok := h.service.Asset(name)
+	h.writeAsset(c, data, ok)
+}
+
+func (h *InvoiceHandler) writeAsset(c *gin.Context, data []byte, ok bool) {
 	if !ok {
 		c.Status(http.StatusNotFound)
 		return

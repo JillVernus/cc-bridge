@@ -82,3 +82,31 @@ func TestFetchChatUpstreamModels_UsesChatChannelPool(t *testing.T) {
 		t.Fatalf("expected chat-owned model, got %q", resp.Models[0].OwnedBy)
 	}
 }
+
+func TestFetchUpstreamModelsUsesStoredUserAgent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const expectedUA = "claude-cli/9.9.9 (external, cli)"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("User-Agent"); got != expectedUA {
+			t.Errorf("User-Agent = %q, want %q", got, expectedUA)
+		}
+		_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+	}))
+	defer server.Close()
+
+	userAgent := config.GetDefaultUserAgentConfig()
+	userAgent.Messages.Latest = expectedUA
+	cfgManager := createTestConfigManager(t, config.Config{
+		Upstream:  []config.UpstreamConfig{{BaseURL: server.URL, ServiceType: "claude", APIKeys: []string{"key"}}},
+		UserAgent: userAgent,
+	})
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/channels/0/models", nil)
+	r := gin.New()
+	r.GET("/api/channels/:id/models", FetchUpstreamModels(cfgManager))
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+	}
+}

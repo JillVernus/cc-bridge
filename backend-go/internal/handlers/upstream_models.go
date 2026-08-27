@@ -56,7 +56,7 @@ func FetchUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		channel := cfg.Upstream[id]
-		models, err := fetchModelsFromUpstream(&channel)
+		models, err := fetchModelsFromUpstream(&channel, cfgManager)
 		if err != nil {
 			c.JSON(http.StatusOK, UpstreamModelsResponse{
 				Success: false,
@@ -82,7 +82,7 @@ func FetchResponsesUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerF
 		}
 
 		channel := cfg.ResponsesUpstream[id]
-		models, err := fetchModelsFromUpstream(&channel)
+		models, err := fetchModelsFromUpstream(&channel, cfgManager)
 		if err != nil {
 			c.JSON(http.StatusOK, UpstreamModelsResponse{
 				Success: false,
@@ -108,7 +108,7 @@ func FetchGeminiUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc
 		}
 
 		channel := cfg.GeminiUpstream[id]
-		models, err := fetchModelsFromUpstream(&channel)
+		models, err := fetchModelsFromUpstream(&channel, cfgManager)
 		if err != nil {
 			c.JSON(http.StatusOK, UpstreamModelsResponse{
 				Success: false,
@@ -134,7 +134,7 @@ func FetchChatUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		channel := cfg.ChatUpstream[id]
-		models, err := fetchModelsFromUpstream(&channel)
+		models, err := fetchModelsFromUpstream(&channel, cfgManager)
 		if err != nil {
 			c.JSON(http.StatusOK, UpstreamModelsResponse{
 				Success: false,
@@ -151,7 +151,7 @@ func FetchChatUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 }
 
 // fetchModelsFromUpstream fetches models from an upstream provider
-func fetchModelsFromUpstream(channel *config.UpstreamConfig) ([]UpstreamModel, error) {
+func fetchModelsFromUpstream(channel *config.UpstreamConfig, cfgManager *config.ConfigManager) ([]UpstreamModel, error) {
 	// Check if channel has API keys
 	if len(channel.APIKeys) == 0 {
 		return nil, fmt.Errorf("no API key configured for this channel")
@@ -230,6 +230,15 @@ func fetchModelsFromUpstream(channel *config.UpstreamConfig) ([]UpstreamModel, e
 
 	if authHeader != "" {
 		req.Header.Set(authHeader, authValue)
+	}
+	if cfgManager != nil {
+		userAgent := cfgManager.GetUserAgentConfig()
+		switch serviceType {
+		case "claude":
+			req.Header.Set("User-Agent", userAgent.Messages.Latest)
+		case "responses", "openai-oauth":
+			req.Header.Set("User-Agent", userAgent.Responses.Latest)
+		}
 	}
 	req.Header.Set("Accept", "application/json")
 
