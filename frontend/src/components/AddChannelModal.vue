@@ -2866,6 +2866,12 @@ const handleSubmit = async () => {
 
   compositeMappingError.value = ''
 
+  // Commit a complete mapping even when the user uses the main save button
+  // instead of the inline ADD button.
+  if (!isCompositeChannel.value && String(newMapping.source || '').trim() && String(newMapping.target || '').trim()) {
+    addModelMapping()
+  }
+
   const serviceType = form.serviceType as Channel['serviceType']
   const isOAuth = serviceType === 'openai-oauth'
   const isComposite = serviceType === 'composite'
