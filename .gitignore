@@ -237,7 +237,5 @@ sample_request/
 # Reference material (CodexCont), not part of build
 sample_source/
 
-# Private invoice branding and customer details
+# Private invoice source material
 /invoice_template/
-/backend-go/internal/invoice/template.html
-/backend-go/internal/invoice/assets/

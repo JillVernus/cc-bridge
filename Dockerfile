@@ -35,10 +35,14 @@ RUN apk --no-cache add ca-certificates tzdata
 
 COPY --from=builder /src/dist/cc-bridge /app/cc-bridge
 COPY --from=builder /src/dist/dbmigrate /app/dbmigrate
+COPY backend-go/internal/invoice/template.html /app/invoice/invoice-template.html
+COPY backend-go/internal/invoice/assets/stamp.png /app/invoice/assets/image1.png
+COPY backend-go/internal/invoice/assets/logo.png /app/invoice/assets/image2.png
 
 RUN mkdir -p /app/.config/backups /app/logs
 
 ENV TZ=Asia/Shanghai
+ENV INVOICE_TEMPLATE_DIR=/app/invoice
 
 EXPOSE 3000
 

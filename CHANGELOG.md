@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- fix: bake the permanent invoice template, logo, and stamp into the Docker image.
 - fix: preserve a pending model redirection when saving a channel from the main save action.
 - fix: use the configured latest User-Agent when fetching upstream models.
 - fix: complete OpenAI-to-Claude streaming lifecycle and parallel tool-call conversion.
