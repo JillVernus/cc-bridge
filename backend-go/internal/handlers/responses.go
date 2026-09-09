@@ -29,6 +29,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 // codexTokenManager is a shared token manager for OAuth token refresh
@@ -227,21 +228,80 @@ func ResponsesHandlerWithAPIKey(
 
 		isMultiChannel := channelScheduler.IsMultiChannelMode(true) // true = isResponses
 
-		// Get allowed channels from API key permissions
-		var allowedChannels []string
-		if vk, exists := c.Get(middleware.ContextKeyValidatedKey); exists {
-			if validatedKey, ok := vk.(*apikey.ValidatedKey); ok && validatedKey != nil {
-				allowedChannels = validatedKey.GetAllowedChannels(true) // true = Responses API
-			}
-		}
+		// Get allowed channels from API key permissions. Composite targets are checked
+		// against the pool they live in, so both allow-lists are needed.
+		allowedChannelsMsg, allowedChannels := responsesAllowedChannels(c)
 
 		if isMultiChannel {
 			// Multi-channel mode: use scheduler with failover
-			handleMultiChannelResponses(c, envCfg, cfgManager, channelScheduler, sessionManager, bodyBytes, responsesReq, userID, sessionID, apiKeyID, reasoningEffort, serviceTier, isFastMode, startTime, reqLogManager, requestLogID, usageManager, allowedChannels, failoverTracker, channelRateLimiter)
+			handleMultiChannelResponses(c, envCfg, cfgManager, channelScheduler, sessionManager, bodyBytes, responsesReq, userID, sessionID, apiKeyID, reasoningEffort, serviceTier, isFastMode, startTime, reqLogManager, requestLogID, usageManager, allowedChannels, allowedChannelsMsg, failoverTracker, channelRateLimiter)
 		} else {
-			handleSingleChannelResponses(c, envCfg, cfgManager, channelScheduler, sessionManager, bodyBytes, responsesReq, startTime, reqLogManager, requestLogID, usageManager, allowedChannels, failoverTracker, userID, sessionID, apiKeyID, channelRateLimiter, serviceTier, isFastMode)
+			handleSingleChannelResponses(c, envCfg, cfgManager, channelScheduler, sessionManager, bodyBytes, responsesReq, startTime, reqLogManager, requestLogID, usageManager, allowedChannels, allowedChannelsMsg, failoverTracker, userID, sessionID, apiKeyID, channelRateLimiter, serviceTier, isFastMode)
 		}
 	})
+}
+
+// applyCompositeTargetModel rewrites the outgoing model when a composite routing rule
+// overrides it. It returns a copy; the caller's original body is left untouched so a
+// later attempt on another channel still sends the client's model.
+func applyCompositeTargetModel(bodyBytes []byte, requestedModel string, resolvedModel string) ([]byte, bool) {
+	resolved := strings.TrimSpace(resolvedModel)
+	if resolved == "" || resolved == strings.TrimSpace(requestedModel) {
+		return bodyBytes, false
+	}
+	rewritten, err := sjson.SetBytes(bodyBytes, "model", resolved)
+	if err != nil {
+		log.Printf("⚠️ [Composite/Responses] failed to apply target model '%s': %v", resolved, err)
+		return bodyBytes, false
+	}
+	return rewritten, true
+}
+
+// responsesCompositeACLFilter enforces the API key's per-pool channel permissions on a
+// composite's routing target. Being allowed to use a composite is not permission to reach
+// the channel it routes to, and a legacy composite may bridge into the Messages pool, so a
+// target is checked against the allow-list of its own pool.
+func responsesCompositeACLFilter(allowedMessages []string, allowedResponses []string) scheduler.CompositeTargetFilter {
+	if len(allowedMessages) == 0 && len(allowedResponses) == 0 {
+		return nil
+	}
+	return func(target *config.UpstreamConfig, targetPool string) bool {
+		if target == nil {
+			return false
+		}
+		return isResolvedTargetAllowedForPool(strings.TrimSpace(target.ID), targetPool, allowedMessages, allowedResponses)
+	}
+}
+
+// responsesAllowedChannels reads the validated API key's per-pool channel permissions.
+// Both pools are needed because a legacy Responses composite may target Messages
+// channels; a nil slice means "no restriction" for that pool.
+func responsesAllowedChannels(c *gin.Context) (allowedMessages []string, allowedResponses []string) {
+	if vk, exists := c.Get(middleware.ContextKeyValidatedKey); exists {
+		if validatedKey, ok := vk.(*apikey.ValidatedKey); ok && validatedKey != nil {
+			return validatedKey.GetAllowedChannelsByType("messages"), validatedKey.GetAllowedChannelsByType("responses")
+		}
+	}
+	return nil, nil
+}
+
+// writeCompositeNoRouteError rejects a request whose model matches no rule on the
+// selected Responses composite channel. The client-facing detail is sanitized for
+// portal users so composite internals stay private.
+func writeCompositeNoRouteError(
+	c *gin.Context,
+	cfgManager *config.ConfigManager,
+	reqLogManager *requestlog.Manager,
+	requestLogID string,
+	detail string,
+) {
+	clientErrMsg := channelsUnavailableClientDetail(c, detail)
+	body := gin.H{
+		"error":   "no composite route for model",
+		"details": clientErrMsg,
+		"code":    "NO_COMPOSITE_MAPPING",
+	}
+	WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, http.StatusBadRequest, body)
 }
 
 // handleMultiChannelResponses handles multi-channel Responses API requests with failover support.
@@ -266,6 +326,7 @@ func handleMultiChannelResponses(
 	requestLogID string,
 	usageManager *quota.UsageManager,
 	allowedChannels []string,
+	allowedChannelsMsg []string,
 	failoverTracker *config.FailoverTracker,
 	channelRateLimiter *middleware.ChannelRateLimiter,
 ) {
@@ -277,6 +338,7 @@ func handleMultiChannelResponses(
 		FailoverInfo string
 	}
 	var lastFailedUpstream *config.UpstreamConfig
+	var lastResolvedTargetPermissionErr error
 	lastFailedLogChannelIndex := -1
 	lastFailedLogChannelName := ""
 
@@ -364,7 +426,11 @@ func handleMultiChannelResponses(
 			}
 			selection, err = channelScheduler.SelectChannel(c.Request.Context(), clientID, failedChannels, true, allowedChannels, responsesReq.Model)
 			if err != nil {
-				lastError = err
+				if lastResolvedTargetPermissionErr != nil && !errors.Is(err, scheduler.ErrNoAllowedChannels) {
+					lastError = fmt.Errorf("%w: %s", scheduler.ErrNoAllowedChannels, lastResolvedTargetPermissionErr.Error())
+				} else {
+					lastError = err
+				}
 				break
 			}
 			channelAttempt++
@@ -373,10 +439,37 @@ func handleMultiChannelResponses(
 		currentSelection = selection
 
 		upstream := selection.Upstream
+		// Being allowed to use a composite is not permission to reach the channel it routes
+		// to. Re-check the resolved target against the allow-list of its own pool before
+		// forwarding. A denied target is recorded as failed; for an explicit Responses rule
+		// there is nothing else to try, so the request ends in a sanitized permission error
+		// rather than reaching a channel this key cannot use.
+		if !isResolvedTargetAllowedForPool(strings.TrimSpace(upstream.ID), selection.TargetPool, allowedChannelsMsg, allowedChannels) {
+			failedKey := selection.ChannelIndex
+			if selection.FailedChannelKey >= 0 {
+				failedKey = selection.FailedChannelKey
+			}
+			failedChannels[failedKey] = true
+			lastResolvedTargetPermissionErr = fmt.Errorf("resolved channel %s not allowed for this API key", strings.TrimSpace(upstream.Name))
+			lastError = fmt.Errorf("%w: %s", scheduler.ErrNoAllowedChannels, lastResolvedTargetPermissionErr.Error())
+			lastFailedUpstream = upstream
+			continue
+		}
 		channelIndex := selection.ChannelIndex
 		metricsModel := responsesReq.Model
 		if selection.ResolvedModel != "" {
 			metricsModel = selection.ResolvedModel
+		}
+
+		// Apply the composite rule's target model override for this attempt only, so a
+		// later attempt on a different channel still starts from the client's model.
+		attemptBodyBytes := bodyBytes
+		attemptReq := responsesReq
+		if selection.CompositeUpstream != nil {
+			if rewritten, applied := applyCompositeTargetModel(bodyBytes, responsesReq.Model, selection.ResolvedModel); applied {
+				attemptBodyBytes = rewritten
+				attemptReq.Model = selection.ResolvedModel
+			}
 		}
 		metricsChannelIndex := channelIndex
 		metricsChannelName := upstream.Name
@@ -436,7 +529,7 @@ func handleMultiChannelResponses(
 			}
 		}
 
-		success, failoverErr, updatedLogID := tryResponsesChannelWithAllKeys(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, &startTime, reqLogManager, requestLogID, usageManager, failoverTracker, clientID, sessionID, apiKeyID, logChannelIndex, logChannelName, isFastMode)
+		success, failoverErr, updatedLogID := tryResponsesChannelWithAllKeys(c, envCfg, cfgManager, sessionManager, upstream, attemptBodyBytes, attemptReq, &startTime, reqLogManager, requestLogID, usageManager, failoverTracker, clientID, sessionID, apiKeyID, logChannelIndex, logChannelName, isFastMode)
 		requestLogID = updatedLogID // Update requestLogID in case it was changed during retry_wait
 
 		if c.Request.Context().Err() != nil {
@@ -667,6 +760,12 @@ func handleMultiChannelResponses(
 		if lastError != nil && errors.Is(lastError, scheduler.ErrNoAllowedChannels) {
 			httpStatus = 403
 		}
+		if lastError != nil && errors.Is(lastError, scheduler.ErrCompositeNoRouteForModel) {
+			httpStatus = http.StatusBadRequest
+		}
+		if lastError != nil && errors.Is(lastError, scheduler.ErrCompositeTargetUnavailable) {
+			httpStatus = http.StatusServiceUnavailable
+		}
 		record := &requestlog.RequestLog{
 			Status:          requestlog.StatusError,
 			CompleteTime:    time.Now(),
@@ -694,7 +793,16 @@ func handleMultiChannelResponses(
 	}
 
 	// Return error response to client
-	if lastFailoverError != nil {
+	if lastError != nil && errors.Is(lastError, scheduler.ErrCompositeNoRouteForModel) {
+		writeCompositeNoRouteError(c, cfgManager, reqLogManager, requestLogID, lastError.Error())
+	} else if lastError != nil && errors.Is(lastError, scheduler.ErrCompositeTargetUnavailable) {
+		// The matched rule's one channel is unusable and nothing may be substituted for it.
+		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, http.StatusServiceUnavailable, gin.H{
+			"error":   "assigned channel unavailable",
+			"details": channelsUnavailableClientDetail(c, lastError.Error()),
+			"code":    "COMPOSITE_TARGET_UNAVAILABLE",
+		})
+	} else if lastFailoverError != nil {
 		status := lastFailoverError.Status
 		if status == 0 {
 			status = 503
@@ -1740,6 +1848,7 @@ func handleSingleChannelResponses(
 	requestLogID string,
 	usageManager *quota.UsageManager,
 	allowedChannels []string,
+	allowedChannelsMsg []string,
 	failoverTracker *config.FailoverTracker,
 	clientID string,
 	sessionID string,
@@ -1816,68 +1925,61 @@ func handleSingleChannelResponses(
 	logChannelIndex := upstream.Index
 	logChannelName := upstream.Name
 
-	// Check per-channel rate limit (if configured)
-	if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
-		result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "responses")
+	// acquireChannelRateLimit applies a channel's own RPM budget. It reports admission
+	// only; the caller decides whether to answer 429 or move to a composite backup, and
+	// it is applied to every target a composite resolves to, not just the channel the
+	// client selected.
+	acquireChannelRateLimit := func(target *config.UpstreamConfig) bool {
+		if channelRateLimiter == nil || target == nil || target.RateLimitRpm <= 0 {
+			return true
+		}
+		result := channelRateLimiter.Acquire(c.Request.Context(), target, "responses")
 		if !result.Allowed {
-			log.Printf("🚫 [Channel Rate Limit/Responses] Channel %d (%s): %v", upstream.Index, upstream.Name, result.Error)
-			channelScheduler.RecordFailureWithStatusDetail(metricsChannelIndex, true, 429, metricsModel, metricsChannelName, metricsRoutedChannelName)
-			if reqLogManager != nil && requestLogID != "" {
-				completeTime := time.Now()
-				record := &requestlog.RequestLog{
-					Status:       requestlog.StatusError,
-					CompleteTime: completeTime,
-					DurationMs:   completeTime.Sub(startTime).Milliseconds(),
-					Model:        responsesReq.Model,
-					Type:         upstream.ServiceType,
-					ProviderName: upstream.Name,
-					HTTPStatus:   429,
-					ChannelID:    logChannelIndex,
-					ChannelName:  logChannelName,
-					Endpoint:     "/v1/responses",
-					Error:        fmt.Sprintf("channel rate limit exceeded (%d RPM)", upstream.RateLimitRpm),
-				}
-				_ = reqLogManager.Update(requestLogID, record)
-			}
-			WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 429, gin.H{
-				"error":   "Too Many Requests",
-				"message": fmt.Sprintf("Channel rate limit exceeded (%d RPM)", upstream.RateLimitRpm),
-			})
-			return
+			log.Printf("🚫 [Channel Rate Limit/Responses] Channel %d (%s): %v", target.Index, target.Name, result.Error)
+			return false
 		}
 		if result.Queued {
 			log.Printf("✅ [Channel Rate Limit/Responses] Channel %d (%s): request released after %v queue wait",
-				upstream.Index, upstream.Name, result.WaitDuration)
+				target.Index, target.Name, result.WaitDuration)
 		}
+		return true
 	}
 
-	if upstream.ServiceType == "openai-oauth" {
-		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, startTime, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName, isFastMode)
-		if !success && failoverErr != nil {
-			status := failoverErr.Status
-			if status == 0 {
-				status = 500
+	writeChannelRateLimited := func(target *config.UpstreamConfig) {
+		channelScheduler.RecordFailureWithStatusDetail(metricsChannelIndex, true, 429, metricsModel, metricsChannelName, metricsRoutedChannelName)
+		if reqLogManager != nil && requestLogID != "" {
+			completeTime := time.Now()
+			record := &requestlog.RequestLog{
+				Status:       requestlog.StatusError,
+				CompleteTime: completeTime,
+				DurationMs:   completeTime.Sub(startTime).Milliseconds(),
+				Model:        responsesReq.Model,
+				Type:         target.ServiceType,
+				ProviderName: target.Name,
+				HTTPStatus:   429,
+				ChannelID:    logChannelIndex,
+				ChannelName:  logChannelName,
+				Endpoint:     "/v1/responses",
+				Error:        fmt.Sprintf("channel rate limit exceeded (%d RPM)", target.RateLimitRpm),
 			}
-			channelScheduler.RecordFailureWithStatusDetail(metricsChannelIndex, true, status, metricsModel, metricsChannelName, metricsRoutedChannelName)
-			WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, status, failoverErr.Body)
-		} else if success {
-			handledStatus := c.Writer.Status()
-			if handledStatus <= 0 {
-				handledStatus = http.StatusOK
-			}
-			if handledStatus >= http.StatusBadRequest {
-				channelScheduler.RecordFailureWithStatusDetail(metricsChannelIndex, true, handledStatus, metricsModel, metricsChannelName, metricsRoutedChannelName)
-			} else {
-				channelScheduler.RecordSuccessWithStatusDetail(metricsChannelIndex, true, handledStatus, metricsModel, metricsChannelName, metricsRoutedChannelName)
-			}
-		} else {
-			channelScheduler.RecordFailureWithStatusDetail(metricsChannelIndex, true, 500, metricsModel, metricsChannelName, metricsRoutedChannelName)
+			_ = reqLogManager.Update(requestLogID, record)
 		}
+		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 429, gin.H{
+			"error":   "Too Many Requests",
+			"message": fmt.Sprintf("Channel rate limit exceeded (%d RPM)", target.RateLimitRpm),
+		})
+	}
+
+	// The selected channel's own budget is charged before routing, exactly as before. A
+	// composite's resolved target is charged separately once routing has picked it.
+	if !acquireChannelRateLimit(upstream) {
+		writeChannelRateLimited(upstream)
 		return
 	}
 
-	// Composite channels don't have API keys - they route to other channels
-	if len(upstream.APIKeys) == 0 && !config.IsCompositeChannel(upstream) {
+	// Composite channels don't have API keys - they route to other channels.
+	// openai-oauth channels use OAuth tokens instead of API keys.
+	if len(upstream.APIKeys) == 0 && !config.IsCompositeChannel(upstream) && upstream.ServiceType != "openai-oauth" {
 		channelIndex := upstream.Index
 		errMsg := fmt.Sprintf("Current Responses channel \"%s\" has no API keys configured", upstream.Name)
 		finalizePendingWithError(503, errMsg, upstream, &channelIndex, upstream.Name)
@@ -1889,45 +1991,58 @@ func handleSingleChannelResponses(
 		return
 	}
 
-	// Resolve composite channel to target channel
+	// Resolve the composite channel to the one channel its matching rule assigns.
+	//
+	// Routing goes through the scheduler so single-active-channel mode uses exactly the
+	// same rule matching (explicit exact/prefix/fallback *and* legacy contains), pool
+	// handling and availability checks as multi-channel mode. The API key's per-pool
+	// permissions are applied to the target, because being allowed to use the composite is
+	// not permission to reach what it routes to.
+
 	if config.IsCompositeChannel(upstream) {
-		compositeName := upstream.Name
-		compositeIndex := upstream.Index
-		cfg := cfgManager.GetConfig()
-		targetChannelID, targetIndex, resolvedModel, found := config.ResolveCompositeMapping(upstream, responsesReq.Model, cfg.ResponsesUpstream)
-		if !found {
+		compositeTargetFilter := responsesCompositeACLFilter(allowedChannelsMsg, allowedChannels)
+		selection, err := channelScheduler.ResolveCompositeTarget(upstream, upstream.Index, responsesReq.Model, true, nil, compositeTargetFilter)
+		if err != nil {
 			channelIndex := upstream.Index
-			errMsg := fmt.Sprintf("Composite channel '%s' has no mapping for model '%s'", upstream.Name, responsesReq.Model)
-			finalizePendingWithError(400, errMsg, upstream, &channelIndex, upstream.Name)
-			clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
-			WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 400, gin.H{
-				"error": clientErrMsg,
-				"code":  "NO_COMPOSITE_MAPPING",
-			})
-			return
-		}
-		if targetIndex < 0 || targetIndex >= len(cfg.ResponsesUpstream) {
-			channelIndex := upstream.Index
-			errMsg := fmt.Sprintf("Composite channel '%s' target channel ID '%s' not found", upstream.Name, targetChannelID)
+			if errors.Is(err, scheduler.ErrCompositeNoRouteForModel) {
+				errMsg := fmt.Sprintf("Composite channel '%s' has no rule for model '%s'", upstream.Name, responsesReq.Model)
+				finalizePendingWithError(400, errMsg, upstream, &channelIndex, upstream.Name)
+				writeCompositeNoRouteError(c, cfgManager, reqLogManager, requestLogID, errMsg)
+				return
+			}
+			// The rule's assigned channel is unusable. There is deliberately nothing to
+			// fall back to.
+			errMsg := fmt.Sprintf("Composite channel '%s' assigned channel is unavailable for model '%s'", upstream.Name, responsesReq.Model)
 			finalizePendingWithError(503, errMsg, upstream, &channelIndex, upstream.Name)
 			clientErrMsg := channelsUnavailableClientDetail(c, errMsg)
 			WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 503, gin.H{
 				"error": clientErrMsg,
-				"code":  "COMPOSITE_TARGET_NOT_FOUND",
+				"code":  "COMPOSITE_TARGET_UNAVAILABLE",
 			})
 			return
 		}
-		targetUpstream := cfg.ResponsesUpstream[targetIndex]
 		log.Printf("🔀 [Single-Channel Composite] '%s' → target [%d] '%s' for model '%s' (resolved: '%s')",
-			upstream.Name, targetIndex, targetUpstream.Name, responsesReq.Model, resolvedModel)
-		metricsChannelIndex = compositeIndex
-		metricsChannelName = compositeName
-		metricsRoutedChannelName = targetUpstream.Name
-		logChannelIndex = compositeIndex
-		logChannelName = compositeName
-		upstream = &targetUpstream
-		if resolvedModel != "" {
-			metricsModel = resolvedModel
+			upstream.Name, selection.ChannelIndex, selection.Upstream.Name, responsesReq.Model, selection.ResolvedModel)
+
+		upstream = selection.Upstream
+		metricsChannelIndex = selection.CompositeChannelIndex
+		metricsChannelName = selection.CompositeUpstream.Name
+		metricsRoutedChannelName = selection.Upstream.Name
+		logChannelIndex = selection.CompositeChannelIndex
+		logChannelName = selection.CompositeUpstream.Name
+		if selection.ResolvedModel != "" {
+			metricsModel = selection.ResolvedModel
+		}
+		if rewritten, applied := applyCompositeTargetModel(bodyBytes, responsesReq.Model, selection.ResolvedModel); applied {
+			bodyBytes = rewritten
+			responsesReq.Model = selection.ResolvedModel
+		}
+
+		// The resolved target has its own RPM budget; the pre-routing acquisition only
+		// charged the composite the client selected.
+		if !acquireChannelRateLimit(upstream) {
+			writeChannelRateLimited(upstream)
+			return
 		}
 	}
 
@@ -1939,6 +2054,44 @@ func handleSingleChannelResponses(
 	}
 
 	provider := &providers.ResponsesProvider{SessionManager: sessionManager}
+
+	currentStartTime := startTime
+	currentRequestLogID := requestLogID
+
+	// OAuth targets authenticate with tokens instead of API keys, so they must go through
+	// the OAuth attempt path. Reached both for a directly selected openai-oauth channel and
+	// for one a composite rule resolved to — hence after routing, not before it.
+	if upstream.ServiceType == "openai-oauth" {
+		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, currentStartTime, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, isFastMode)
+		if success {
+			handledStatus := c.Writer.Status()
+			if handledStatus <= 0 {
+				handledStatus = http.StatusOK
+			}
+			if handledStatus >= http.StatusBadRequest {
+				recordSingleFailure(handledStatus)
+			} else {
+				recordSingleSuccess(handledStatus)
+			}
+			return
+		}
+
+		status := 500
+		if failoverErr != nil && failoverErr.Status != 0 {
+			status = failoverErr.Status
+		}
+		recordSingleFailure(status)
+		if failoverErr != nil {
+			WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, status, failoverErr.Body)
+		} else {
+			clientErrMsg := channelsUnavailableClientDetail(c, "OAuth channel request failed")
+			WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, currentRequestLogID, status, gin.H{
+				"error":   "upstream request failed",
+				"details": clientErrMsg,
+			})
+		}
+		return
+	}
 
 	maxRetries := len(upstream.APIKeys)
 	failedKeys := make(map[string]bool)
@@ -1952,8 +2105,6 @@ func handleSingleChannelResponses(
 	deprioritizeCandidates := make(map[string]bool)
 	var pinnedKey string      // For retry-same-key scenarios
 	var retryWaitPending bool // Allows loop to continue for one retry after wait
-	currentStartTime := startTime
-	currentRequestLogID := requestLogID
 
 	for attempt := 0; attempt < maxRetries || retryWaitPending; {
 		retryWaitPending = false // Clear at start of each iteration
@@ -2617,6 +2768,7 @@ func handleSingleChannelResponses(
 			"details": clientErrMsg,
 		})
 	}
+	return
 }
 
 func sendResponsesRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *config.EnvConfig, isStream bool) (*http.Response, error) {

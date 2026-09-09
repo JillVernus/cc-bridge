@@ -383,12 +383,22 @@
                   />
                 </v-col>
 
-                <v-col cols="12" v-if="isCompositeChannel">
+                <v-col cols="12" v-if="isCompositeChannel && !isResponsesComposite">
                   <CompositeChannelEditor
                     :key="compositeEditorKey"
                     v-model="form.compositeMappings"
                     :all-channels="allChannels"
                     :responses-channels="responsesChannels"
+                  />
+                </v-col>
+
+                <v-col cols="12" v-if="isResponsesComposite">
+                  <ResponsesCompositeRuleEditor
+                    :key="compositeEditorKey"
+                    v-model="form.compositeMappings"
+                    :responses-channels="responsesChannels"
+                    :model-suggestions="responsesModelSuggestions"
+                    :channel-index="editingChannelIndex"
                   />
                 </v-col>
 
@@ -1428,6 +1438,7 @@ import type {
 } from '../services/api'
 import { api } from '../services/api'
 import CompositeChannelEditor from './CompositeChannelEditor.vue'
+import ResponsesCompositeRuleEditor from './ResponsesCompositeRuleEditor.vue'
 
 // i18n
 const { t } = useI18n()
@@ -1624,7 +1635,8 @@ const serviceTypeOptions = computed(() => {
       { title: t('addChannel.serviceTypeOpenAI'), value: 'openai' },
       { title: t('addChannel.serviceTypeOpenAIOld'), value: 'openaiold' },
       { title: 'Claude', value: 'claude' },
-      { title: 'Gemini', value: 'gemini' }
+      { title: 'Gemini', value: 'gemini' },
+      { title: t('addChannel.serviceTypeComposite'), value: 'composite' }
     ]
   } else {
     return [
@@ -1918,6 +1930,18 @@ const isOAuthChannel = computed(() => form.serviceType === 'openai-oauth')
 
 const isCompositeChannel = computed(() => form.serviceType === 'composite')
 
+// Responses composites use explicit model rules; Messages composites keep the
+// haiku/sonnet/opus editor.
+const isResponsesComposite = computed(() => isCompositeChannel.value && props.channelType === 'responses')
+
+// The routing preview reads the saved backend configuration, so it needs the index of
+// an already-persisted channel.
+const editingChannelIndex = computed(() =>
+  isEditing.value && typeof props.channel?.index === 'number' ? props.channel.index : undefined
+)
+
+const responsesModelSuggestions = computed(() => allSourceModelOptions.value.map(option => option.value))
+
 const showCodexServiceTierOverride = computed(() => {
   return props.channelType === 'responses' && (form.serviceType === 'responses' || form.serviceType === 'openai-oauth')
 })
@@ -1926,8 +1950,10 @@ const showResponsesEncryptedReasoningMode = computed(() => {
   return props.channelType === 'responses' && form.serviceType === 'responses'
 })
 
+// Responses composites may opt into WebSocket transport: the session is routed from the
+// first model-bearing request and dialed against a WebSocket-enabled target channel.
 const showResponsesWebSocketToggle = computed(() => {
-  return props.channelType === 'responses' && !!form.serviceType && !isCompositeChannel.value
+  return props.channelType === 'responses' && !!form.serviceType
 })
 
 // Continue-thinking fold: eligible on native Responses-pool channels (responses + openai-oauth)
@@ -2136,14 +2162,17 @@ const getCompositeFailoverTargets = (mapping: CompositeMapping): CompositeTarget
 
 const normalizeCompositeMappings = (mappings: CompositeMapping[]): CompositeMapping[] => {
   return mappings.map(mapping => {
-    const pattern = String(mapping.pattern || '').trim()
-    const targetPool = normalizeCompositePool(mapping.targetPool)
+    const matchType = mapping.matchType
+    const pattern = matchType === 'fallback' ? '' : String(mapping.pattern || '').trim()
+    // Responses composite rules always target the Responses pool.
+    const targetPool = matchType ? 'responses' : normalizeCompositePool(mapping.targetPool)
     const targetChannelId = String(mapping.targetChannelId || '').trim()
-    const failoverTargets = getCompositeFailoverTargets(mapping).map(target =>
+    const failoverTargets = getCompositeFailoverTargets({ ...mapping, targetPool }).map(target =>
       normalizeCompositeTargetRef(target, targetPool)
     )
     return {
       pattern,
+      matchType,
       targetChannelId,
       targetPool,
       failoverTargets,
@@ -2232,9 +2261,76 @@ const validateCompositeMappings = (mappings: CompositeMapping[]): string => {
   return ''
 }
 
+// Responses composites: explicit exact/prefix/fallback rules inside the Responses pool.
+// Rule sets stored before match types existed stay legacy until fully converted.
+const validateResponsesCompositeMappings = (mappings: CompositeMapping[]): string => {
+  if (mappings.length === 0) return t('responsesComposite.errorNoRules')
+
+  const explicitCount = mappings.filter(mapping => !!mapping.matchType).length
+  if (explicitCount > 0 && explicitCount !== mappings.length) {
+    return t('responsesComposite.errorMixedLegacy')
+  }
+
+  const seen = new Set<string>()
+  let fallbackCount = 0
+
+  for (const mapping of mappings) {
+    const matchType = mapping.matchType
+    if (explicitCount > 0 && matchType !== 'exact' && matchType !== 'prefix' && matchType !== 'fallback') {
+      return t('responsesComposite.errorMatchTypeRequired')
+    }
+
+    const pattern = String(mapping.pattern || '').trim()
+    if (!matchType) {
+      if (!pattern) return t('responsesComposite.errorEmptyPattern')
+    } else if (matchType === 'fallback') {
+      fallbackCount += 1
+      if (fallbackCount > 1) return t('responsesComposite.errorMultipleFallback')
+    } else {
+      if (!pattern) return t('responsesComposite.errorEmptyPattern')
+      const key = `${matchType}:${pattern.toLowerCase()}`
+      if (seen.has(key)) return t('responsesComposite.errorDuplicateRule', { pattern })
+      seen.add(key)
+    }
+
+    const assigned = String(mapping.targetChannelId || '').trim()
+    if (!assigned) return t('responsesComposite.errorChannelRequired')
+
+    // An explicit rule routes to exactly one Responses channel. Reject backups outright
+    // rather than dropping them silently, so a stale payload cannot look accepted.
+    if (matchType && getCompositeFailoverTargets(mapping).length > 0) {
+      return t('responsesComposite.errorBackupsUnsupported')
+    }
+
+    // Explicit rules are Responses-pool only. Legacy rules are checked against the pool
+    // they were stored with, so an old cross-pool record stays editable instead of
+    // blocking every save on this channel.
+    const assignedPool: CompositeTargetPool = matchType ? 'responses' : normalizeCompositePool(mapping.targetPool)
+    const targets: Array<{ channelId: string; pool: CompositeTargetPool }> = [
+      { channelId: assigned, pool: assignedPool },
+      ...(matchType
+        ? []
+        : getCompositeFailoverTargets(mapping).map(target => ({
+            channelId: target.channelId,
+            pool: normalizeCompositePool(target.pool)
+          })))
+    ]
+    for (const entry of targets) {
+      const channel = getCompositeTargetChannel(entry.pool, entry.channelId)
+      if (!channel) return t('responsesComposite.errorMissingChannel')
+      if (!isCompositeTargetServiceTypeAllowed(entry.pool, channel.serviceType)) {
+        return t('addChannel.compositeInvalidServiceType', { channel: channel.name })
+      }
+    }
+  }
+
+  return ''
+}
+
 // Computed validation error for real-time feedback
 const compositeMappingsValidationError = computed(() => {
   if (form.serviceType !== 'composite') return ''
+  if (isResponsesComposite.value) return validateResponsesCompositeMappings(form.compositeMappings)
   return validateCompositeMappings(form.compositeMappings)
 })
 
@@ -2960,23 +3056,34 @@ const handleSubmit = async () => {
 
   if (isComposite) {
     const normalized = normalizeCompositeMappings(form.compositeMappings)
-    const validationError = validateCompositeMappings(normalized)
+    const validationError = isResponsesComposite.value
+      ? validateResponsesCompositeMappings(normalized)
+      : validateCompositeMappings(normalized)
     if (validationError) {
       compositeMappingError.value = validationError
       return
     }
 
-    channelData.compositeMappings = normalized.map(m => ({
-      pattern: m.pattern,
-      targetChannelId: m.targetChannelId,
-      targetPool: normalizeCompositePool(m.targetPool),
-      failoverTargets: getCompositeFailoverTargets(m).map(target => ({
-        pool: normalizeCompositePool(target.pool),
-        channelId: target.channelId
-      })),
-      failoverChain: m.failoverChain || [],
-      targetModel: m.targetModel || undefined
-    }))
+    channelData.compositeMappings = normalized.map(m => {
+      const base = {
+        pattern: m.pattern,
+        matchType: m.matchType,
+        targetChannelId: m.targetChannelId,
+        targetPool: normalizeCompositePool(m.targetPool),
+        targetModel: m.targetModel || undefined
+      }
+      // An explicit Responses rule routes to exactly one channel, so no failover fields
+      // are sent at all. Messages and legacy rules keep their chain.
+      if (m.matchType) return base
+      return {
+        ...base,
+        failoverTargets: getCompositeFailoverTargets(m).map(target => ({
+          pool: normalizeCompositePool(target.pool),
+          channelId: target.channelId
+        })),
+        failoverChain: m.failoverChain || []
+      }
+    })
   }
 
   const removeExistingKeyIndexes =

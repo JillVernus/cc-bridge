@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 const codexResponsesWebSocketBetaHeaderValue = "responses_websockets=2026-02-06"
@@ -87,6 +89,14 @@ func ResponsesWebSocketHandler(
 			})
 			return
 		}
+
+		// Composite channels route per model, which is only known once the client sends
+		// its first response.create frame. Upgrade first, then resolve and dial.
+		if config.IsCompositeChannel(upstream) {
+			serveCompositeResponsesWebSocket(c, envCfg, cfgManager, channelScheduler, reqLogManager, channelRateLimiter, selection)
+			return
+		}
+
 		if channelRateLimiter != nil {
 			result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "responses")
 			if !result.Allowed {
@@ -166,14 +176,14 @@ func ResponsesWebSocketHandler(
 		}
 
 		logTracker := newResponsesWebSocketLogTracker(c, cfgManager, reqLogManager, upstream, selection, channelScheduler)
-		err = proxyResponsesWebSocketFrames(clientConn, upstreamConn, logTracker)
+		err = proxyResponsesWebSocketFrames(clientConn, upstreamConn, logTracker, nil)
 		logTracker.finish(err)
 
 		// Record connection-level failures when no individual requests were made
 		// (e.g., connection failed before first request, auth failure, network error)
 		if err != nil && channelScheduler != nil && selection != nil {
 			if !logTracker.hadAnyRequests() {
-				channelScheduler.RecordFailure(selection.ChannelIndex, true)
+				channelScheduler.RecordFailure(responsesWebSocketMetricsIndex(selection), true)
 			}
 		}
 	}
@@ -187,35 +197,35 @@ func selectResponsesWebSocketUpstream(c *gin.Context, cfgManager *config.ConfigM
 		}
 	}
 
+	cfg := cfgManager.GetConfig()
+
 	if channelScheduler != nil {
-		excludedChannels := responsesWebSocketExcludedChannels(cfgManager.GetConfig())
-		selection, err := channelScheduler.SelectChannel(c.Request.Context(), "", excludedChannels, true, allowedChannels, "")
+		excludedChannels := responsesWebSocketExcludedChannels(cfg)
+		// Composite routing needs the model, which arrives after the upgrade, so the
+		// composite is returned unresolved and resolved by the caller.
+		selection, err := channelScheduler.SelectChannelDeferredComposite(c.Request.Context(), "", excludedChannels, true, allowedChannels)
 		if err != nil {
 			return nil, nil, err
 		}
 		if selection == nil || selection.Upstream == nil {
 			return nil, nil, fmt.Errorf("no Responses channel selected")
 		}
-		if selection.CompositeUpstream != nil {
-			return nil, nil, fmt.Errorf("Responses WebSocket does not support composite channels")
-		}
-		if !isResponsesWebSocketEligible(selection.Upstream) {
+		if !isResponsesWebSocketSelectable(cfg, selection.Upstream) {
 			return nil, nil, fmt.Errorf("no WebSocket-enabled Responses channels available")
 		}
 		return selection.Upstream, selection, nil
 	}
 
-	cfg := cfgManager.GetConfig()
 	for i := range cfg.ResponsesUpstream {
 		upstream := cfg.ResponsesUpstream[i]
-		if config.GetChannelStatus(&upstream) == "disabled" || !isResponsesWebSocketEligible(&upstream) {
+		if config.GetChannelStatus(&upstream) == "disabled" || !isResponsesWebSocketSelectable(cfg, &upstream) {
 			continue
 		}
 		if len(allowedChannels) > 0 && !channelIDAllowed(upstream.ID, allowedChannels) {
 			continue
 		}
 		upstream.Index = i
-		return &upstream, &scheduler.SelectionResult{Upstream: &upstream, ChannelIndex: i}, nil
+		return &upstream, &scheduler.SelectionResult{Upstream: &upstream, ChannelIndex: i, CompositeChannelIndex: -1}, nil
 	}
 	return nil, nil, fmt.Errorf("no WebSocket-enabled Responses channels available")
 }
@@ -223,11 +233,45 @@ func selectResponsesWebSocketUpstream(c *gin.Context, cfgManager *config.ConfigM
 func responsesWebSocketExcludedChannels(cfg config.Config) map[int]bool {
 	excluded := make(map[int]bool)
 	for i := range cfg.ResponsesUpstream {
-		if !isResponsesWebSocketEligible(&cfg.ResponsesUpstream[i]) {
+		if !isResponsesWebSocketSelectable(cfg, &cfg.ResponsesUpstream[i]) {
 			excluded[i] = true
 		}
 	}
 	return excluded
+}
+
+// isResponsesWebSocketSelectable reports whether a top-level Responses channel can
+// serve a WebSocket session: either a directly eligible channel, or a composite whose
+// routing rules can reach at least one eligible target.
+func isResponsesWebSocketSelectable(cfg config.Config, upstream *config.UpstreamConfig) bool {
+	if isResponsesWebSocketEligible(upstream) {
+		return true
+	}
+	return isResponsesWebSocketRoutableComposite(cfg, upstream)
+}
+
+// isResponsesWebSocketRoutableComposite reports whether a composite channel opted into
+// WebSocket transport and has at least one WebSocket-eligible target.
+func isResponsesWebSocketRoutableComposite(cfg config.Config, upstream *config.UpstreamConfig) bool {
+	if upstream == nil || !config.IsCompositeChannel(upstream) || !upstream.ResponsesWebSocketEnabled {
+		return false
+	}
+	for i := range upstream.CompositeMappings {
+		for _, target := range config.CompositeMappingChain(upstream, &upstream.CompositeMappings[i]) {
+			// Only Responses-pool targets can serve a Responses WebSocket; a legacy
+			// composite's Messages-pool targets never make it routable.
+			if config.NormalizeCompositeTargetPool(target.Pool) != config.CompositeTargetPoolResponses {
+				continue
+			}
+			for j := range cfg.ResponsesUpstream {
+				candidate := &cfg.ResponsesUpstream[j]
+				if strings.TrimSpace(candidate.ID) == target.ChannelID && isResponsesWebSocketEligible(candidate) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func isResponsesWebSocketEligible(upstream *config.UpstreamConfig) bool {
@@ -238,6 +282,272 @@ func isResponsesWebSocketEligible(upstream *config.UpstreamConfig) bool {
 		return false
 	}
 	return !strings.EqualFold(strings.TrimSpace(upstream.ServiceType), "composite")
+}
+
+// responsesWebSocketTargetFilter adapts isResponsesWebSocketEligible to the scheduler's
+// pool-aware filter. Only Responses-pool targets can serve a Responses WebSocket, so a
+// legacy composite's Messages-pool targets are never dialed.
+func responsesWebSocketTargetFilter(target *config.UpstreamConfig, targetPool string) bool {
+	if config.NormalizeCompositeTargetPool(targetPool) != config.CompositeTargetPoolResponses {
+		return false
+	}
+	return isResponsesWebSocketEligible(target)
+}
+
+// responsesWebSocketMetricsIndex returns the channel index metrics are attributed to.
+// Composite sessions are recorded against the composite, matching the HTTP path.
+func responsesWebSocketMetricsIndex(selection *scheduler.SelectionResult) int {
+	if selection == nil {
+		return -1
+	}
+	if selection.CompositeUpstream != nil && selection.CompositeChannelIndex >= 0 {
+		return selection.CompositeChannelIndex
+	}
+	return selection.ChannelIndex
+}
+
+// responsesWebSocketFirstFrameTimeout bounds how long a composite session waits for
+// the first model-bearing request before giving up on the deferred route.
+const responsesWebSocketFirstFrameTimeout = 60 * time.Second
+
+// maxResponsesWebSocketPendingFrames caps the frames buffered while waiting for the
+// first response.create on a composite session.
+const maxResponsesWebSocketPendingFrames = 8
+
+// serveCompositeResponsesWebSocket runs a WebSocket session for a composite channel.
+// The client is upgraded first, the route is resolved from the first model-bearing
+// request, and the resulting upstream connection owns the rest of the session.
+func serveCompositeResponsesWebSocket(
+	c *gin.Context,
+	envCfg *config.EnvConfig,
+	cfgManager *config.ConfigManager,
+	channelScheduler *scheduler.ChannelScheduler,
+	reqLogManager *requestlog.Manager,
+	channelRateLimiter *middleware.ChannelRateLimiter,
+	deferredSelection *scheduler.SelectionResult,
+) {
+	if channelScheduler == nil || deferredSelection == nil || deferredSelection.Upstream == nil {
+		c.JSON(http.StatusNotFound, gin.H{
+			"error":   "Responses WebSocket disabled",
+			"message": "composite Responses WebSocket routing is unavailable",
+			"path":    c.Request.URL.Path,
+		})
+		return
+	}
+
+	composite := deferredSelection.Upstream
+	compositeIndex := deferredSelection.ChannelIndex
+	sanitize := shouldSanitizeUpstreamError(c)
+
+	clientConn, err := responsesWebSocketUpgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return
+	}
+	defer clientConn.Close()
+
+	firstFrame, pendingFrames, err := readFirstResponsesCreateFrame(clientConn)
+	if err != nil {
+		_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, http.StatusBadRequest, "composite_route_unresolved", err.Error()))
+		return
+	}
+
+	model := strings.TrimSpace(gjson.GetBytes(firstFrame, "model").String())
+	// The composite passed the top-level ACL, which says nothing about the channel it
+	// routes to. The resolved target is re-checked against the allow-list of its own pool
+	// before it can be dialed.
+	allowedChannelsMsg, allowedChannelsResp := responsesAllowedChannels(c)
+	targetFilter := scheduler.CombineCompositeTargetFilters(
+		responsesWebSocketTargetFilter,
+		responsesCompositeACLFilter(allowedChannelsMsg, allowedChannelsResp),
+	)
+	selection, err := channelScheduler.ResolveCompositeForModel(deferredSelection, model, true, nil, targetFilter)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		code := "composite_target_unavailable"
+		if errors.Is(err, scheduler.ErrCompositeNoRouteForModel) {
+			status = http.StatusBadRequest
+			code = "composite_no_route"
+		}
+		log.Printf("⚠️ [Composite/Responses WS] '%s' could not route model '%s': %v", composite.Name, model, err)
+		_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, status, code, err.Error()))
+		return
+	}
+
+	// The rule assigns one channel, so there is exactly one dial attempt. A failure here
+	// is reported rather than redirected to some other channel.
+	upstream := selection.Upstream
+	if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
+		if result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "responses"); !result.Allowed {
+			errText := "channel rate limit exceeded"
+			if result.Error != nil {
+				errText = result.Error.Error()
+			}
+			_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, http.StatusTooManyRequests, "rate_limited", errText))
+			return
+		}
+	}
+
+	upstreamURL, upstreamHeaders, buildErr := buildResponsesWebSocketUpstream(c, cfgManager, upstream)
+	if buildErr != nil {
+		log.Printf("⚠️ [Composite/Responses WS] '%s' → target '%s' not connectable: %v", composite.Name, upstream.Name, buildErr)
+		channelScheduler.RecordFailure(compositeIndex, true)
+		_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, http.StatusBadGateway, "composite_target_unavailable",
+			fmt.Sprintf("composite channel '%s' could not connect its assigned channel for model '%s'", composite.Name, model)))
+		return
+	}
+	upstreamConn, dialResp, dialErr := dialResponsesWebSocket(c.Request.Context(), upstreamURL, upstreamHeaders, upstream)
+	if dialErr != nil {
+		status := http.StatusBadGateway
+		if dialResp != nil {
+			status = dialResp.StatusCode
+		}
+		log.Printf("⚠️ [Composite/Responses WS] '%s' → target '%s' dial failed (status %d): %v", composite.Name, upstream.Name, status, dialErr)
+		channelScheduler.RecordFailure(compositeIndex, true)
+		_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, status, "composite_target_unavailable",
+			fmt.Sprintf("composite channel '%s' could not reach its assigned channel for model '%s'", composite.Name, model)))
+		return
+	}
+	defer upstreamConn.Close()
+	log.Printf("🔀 [Composite/Responses WS] '%s' → target [%d] '%s' for model '%s' (resolved: '%s')",
+		composite.Name, selection.ChannelIndex, upstream.Name, model, selection.ResolvedModel)
+
+	unregisterWebSocket := activeResponsesWebSockets.Register(selection.ChannelIndex, strings.TrimSpace(upstream.ID), clientConn, upstreamConn)
+	defer unregisterWebSocket()
+
+	guard := &responsesWebSocketRouteGuard{
+		composite:       composite,
+		targetChannelID: strings.TrimSpace(upstream.ID),
+		sanitize:        sanitize,
+	}
+
+	logTracker := newResponsesWebSocketLogTracker(c, cfgManager, reqLogManager, upstream, selection, channelScheduler)
+
+	// Replay the frames consumed while resolving the route, in their original order.
+	replayed := append(append([][]byte{}, pendingFrames...), firstFrame)
+	for _, frame := range replayed {
+		payload := sanitizeCodexOAuthWebSocketClientPayload(upstream, frame)
+		if routed, errFrame, ok := guard.apply(payload); ok {
+			payload = routed
+		} else {
+			_ = clientConn.WriteMessage(websocket.TextMessage, errFrame)
+			return
+		}
+		logTracker.observeClientMessage(payload)
+		sentAt := time.Now()
+		if err := upstreamConn.WriteMessage(websocket.TextMessage, payload); err != nil {
+			logTracker.finish(err)
+			return
+		}
+		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
+			logTracker.markUpstreamRequestSent(sentAt)
+		}
+	}
+
+	if envCfg != nil && envCfg.ShouldLog("info") {
+		log.Printf("🎯 [Composite/Responses WS] session bound to '%s' for the rest of the connection", upstream.Name)
+	}
+
+	relayErr := proxyResponsesWebSocketFrames(clientConn, upstreamConn, logTracker, guard)
+	logTracker.finish(relayErr)
+
+	if relayErr != nil && !logTracker.hadAnyRequests() {
+		channelScheduler.RecordFailure(compositeIndex, true)
+	}
+}
+
+// readFirstResponsesCreateFrame reads client frames until the first response.create
+// arrives, buffering anything sent before it so nothing is lost.
+func readFirstResponsesCreateFrame(clientConn *websocket.Conn) ([]byte, [][]byte, error) {
+	_ = clientConn.SetReadDeadline(time.Now().Add(responsesWebSocketFirstFrameTimeout))
+	defer func() { _ = clientConn.SetReadDeadline(time.Time{}) }()
+
+	var pending [][]byte
+	for {
+		msgType, payload, err := clientConn.ReadMessage()
+		if err != nil {
+			return nil, nil, fmt.Errorf("no request received before routing timeout: %w", err)
+		}
+		if msgType != websocket.TextMessage && msgType != websocket.BinaryMessage {
+			continue
+		}
+		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
+			return append([]byte(nil), payload...), pending, nil
+		}
+		if len(pending) >= maxResponsesWebSocketPendingFrames {
+			return nil, nil, fmt.Errorf("too many frames before the first response.create request")
+		}
+		pending = append(pending, append([]byte(nil), payload...))
+	}
+}
+
+// responsesWebSocketRouteGuard keeps a composite WebSocket session on the upstream it
+// was bound to. A request whose model routes elsewhere is rejected with a reconnect
+// error instead of being silently moved: provider-owned response IDs, encrypted
+// reasoning state, and in-flight tool calls are not portable between channels.
+type responsesWebSocketRouteGuard struct {
+	composite       *config.UpstreamConfig
+	targetChannelID string
+	sanitize        bool
+}
+
+// apply validates and rewrites an outgoing client frame. It returns ok=false with an
+// error frame when the request must not be forwarded on this connection.
+func (g *responsesWebSocketRouteGuard) apply(payload []byte) ([]byte, []byte, bool) {
+	if g == nil || strings.TrimSpace(gjson.GetBytes(payload, "type").String()) != "response.create" {
+		return payload, nil, true
+	}
+
+	model := strings.TrimSpace(gjson.GetBytes(payload, "model").String())
+	if model == "" {
+		return payload, nil, true
+	}
+
+	// Uses the same legacy-aware matcher as the scheduler, so a stored rule set means the
+	// same thing here as it does on the HTTP path.
+	mapping, matched, _ := config.MatchCompositeMappingForModel(g.composite, model)
+	if !matched {
+		return nil, compositeWebSocketErrorFrame(g.sanitize, http.StatusBadRequest, "composite_no_route",
+			fmt.Sprintf("composite channel '%s' has no route for model '%s'", g.composite.Name, model)), false
+	}
+
+	routable := false
+	for _, target := range config.CompositeMappingChain(g.composite, mapping) {
+		if target.ChannelID == g.targetChannelID {
+			routable = true
+			break
+		}
+	}
+	if !routable {
+		return nil, compositeWebSocketErrorFrame(g.sanitize, http.StatusConflict, "composite_reconnect_required",
+			fmt.Sprintf("model '%s' routes to a different channel; reconnect to start a new session", model)), false
+	}
+
+	resolved := config.ResolveResponsesCompositeModel(mapping, model)
+	if resolved != model {
+		if rewritten, err := sjson.SetBytes(payload, "model", resolved); err == nil {
+			return rewritten, nil, true
+		}
+		log.Printf("⚠️ [Composite/Responses WS] failed to apply target model '%s'", resolved)
+	}
+	return payload, nil, true
+}
+
+// compositeWebSocketErrorFrame builds a protocol-compatible error frame. Details are
+// suppressed for portal users so composite internals stay private; the machine-readable
+// code is always preserved so clients can react (for example, reconnect).
+func compositeWebSocketErrorFrame(sanitize bool, status int, code string, message string) []byte {
+	if sanitize {
+		message = upstreamErrorUserMessage
+	}
+	body, _ := json.Marshal(gin.H{
+		"type":   "error",
+		"status": status,
+		"error": gin.H{
+			"message": message,
+			"code":    code,
+		},
+	})
+	return body
 }
 
 func channelIDAllowed(channelID string, allowedChannels []string) bool {
@@ -893,7 +1203,7 @@ func upstreamName(upstream *config.UpstreamConfig) string {
 	return upstream.Name
 }
 
-func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *websocket.Conn, logTracker *responsesWebSocketLogTracker) error {
+func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *websocket.Conn, logTracker *responsesWebSocketLogTracker, guard *responsesWebSocketRouteGuard) error {
 	errCh := make(chan error, 2)
 	closeOnce := sync.Once{}
 	closeBoth := func() {
@@ -901,6 +1211,18 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 			_ = clientConn.Close()
 			_ = upstreamConn.Close()
 		})
+	}
+
+	// Gorilla permits only one concurrent writer per connection. The upstream→client
+	// goroutine writes relayed frames while the client→upstream goroutine writes guard
+	// rejections, so every write to the client is serialized through this lock.
+	var clientWriteMu sync.Mutex
+	writeToConn := func(dst *websocket.Conn, msgType int, payload []byte) error {
+		if dst == clientConn {
+			clientWriteMu.Lock()
+			defer clientWriteMu.Unlock()
+		}
+		return dst.WriteMessage(msgType, payload)
 	}
 
 	copyFrames := func(dst *websocket.Conn, src *websocket.Conn) {
@@ -921,6 +1243,19 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 			if logTracker != nil && src == clientConn {
 				payload = sanitizeCodexOAuthWebSocketClientPayload(logTracker.upstream, payload)
 			}
+			if guard != nil && src == clientConn {
+				routed, errFrame, ok := guard.apply(payload)
+				if !ok {
+					// Reject without forwarding: this connection owns its upstream and
+					// must not carry a request that belongs to another channel.
+					if writeErr := writeToConn(clientConn, websocket.TextMessage, errFrame); writeErr != nil {
+						errCh <- writeErr
+						return
+					}
+					continue
+				}
+				payload = routed
+			}
 			if logTracker != nil {
 				if src == clientConn {
 					logTracker.observeClientMessage(payload)
@@ -929,7 +1264,7 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 				}
 			}
 			sentAt := time.Now()
-			if err := dst.WriteMessage(msgType, payload); err != nil {
+			if err := writeToConn(dst, msgType, payload); err != nil {
 				errCh <- err
 				return
 			}

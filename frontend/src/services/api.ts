@@ -332,13 +332,42 @@ export interface CompositeTargetRef {
   channelId: string
 }
 
+// Explicit match types for Responses composite rules. Messages composites leave the
+// match type unset and keep their historical "contains" matching.
+export type CompositeMatchType = 'exact' | 'prefix' | 'fallback'
+
 export interface CompositeMapping {
   pattern: string // Model pattern: "haiku", "sonnet", "opus" (mandatory, no wildcard)
+  matchType?: CompositeMatchType // Responses composites only
   targetChannelId: string // Primary target channel ID
   targetPool?: CompositeTargetPool // Primary target pool (default: messages)
-  failoverChain?: string[] // Ordered failover channel IDs (min 1 required)
-  failoverTargets?: CompositeTargetRef[] // Canonical failover targets (pool-aware)
+  failoverChain?: string[] // Messages/legacy composites only; explicit Responses rules must not set these
+  failoverTargets?: CompositeTargetRef[] // Messages/legacy composites only (pool-aware)
   targetModel?: string // Optional model name override
+}
+
+// Admin-only preview of Responses composite routing for a test model.
+export interface CompositeRoutingPreviewTarget {
+  channelId: string
+  // Pool the target lives in. Legacy composites may bridge into the Messages pool.
+  pool: CompositeTargetPool
+  found: boolean
+  index?: number
+  name?: string
+  serviceType?: string
+  status?: string
+}
+
+export interface CompositeRoutingPreview {
+  matched: boolean
+  model: string
+  message?: string
+  rejected?: boolean
+  // matchType is '' for legacy records, which behave as "contains".
+  rule?: { matchType: CompositeMatchType | ''; pattern: string } | null
+  resolvedModel?: string
+  // A rule routes to exactly one channel; null when nothing matched.
+  target?: CompositeRoutingPreviewTarget | null
 }
 
 export interface ContentFilter {
@@ -939,6 +968,15 @@ class ApiService {
         method: 'DELETE',
         headers: mutationHeaders(this.channelMutationOptions('responses', options))
       },
+      'responses'
+    )
+  }
+
+  // Admin-only: previews which rule and channel chain a model would use.
+  async testResponsesCompositeMapping(channelIndex: number, model: string): Promise<CompositeRoutingPreview> {
+    return this.request(
+      `/responses/channels/${channelIndex}/test-mapping?model=${encodeURIComponent(model)}`,
+      {},
       'responses'
     )
   }

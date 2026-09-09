@@ -184,6 +184,7 @@ func setupWebSessionAuthRouter(t *testing.T) testWebSessionAuthRouter {
 	}{
 		{http.MethodGet, "/channels"},
 		{http.MethodGet, "/responses/channels"},
+		{http.MethodGet, "/responses/channels/:id/test-mapping"},
 		{http.MethodGet, "/gemini/channels"},
 		{http.MethodGet, "/chat/channels"},
 		{http.MethodGet, "/pricing"},
@@ -690,6 +691,7 @@ func TestWebSessionMiddleware_RouteBoundaries(t *testing.T) {
 		}{
 			{name: "channels", method: http.MethodGet, path: "/api/channels"},
 			{name: "responses channels", method: http.MethodGet, path: "/api/responses/channels"},
+			{name: "responses composite routing preview", method: http.MethodGet, path: "/api/responses/channels/0/test-mapping?model=gpt-5.1"},
 			{name: "gemini channels", method: http.MethodGet, path: "/api/gemini/channels"},
 			{name: "chat channels", method: http.MethodGet, path: "/api/chat/channels"},
 			{name: "pricing", method: http.MethodGet, path: "/api/pricing"},

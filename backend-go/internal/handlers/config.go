@@ -1107,6 +1107,103 @@ func TestCompositeMapping(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
+// TestResponsesCompositeMapping previews which rule and channel a model would use on a
+// Responses composite channel.
+// GET /api/responses/channels/:id/test-mapping?model=xxx
+//
+// Admin-only: registered on the admin API group, since the response exposes internal
+// routing configuration and target channel identities.
+func TestResponsesCompositeMapping(cfgManager *config.ConfigManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.Atoi(c.Param("id"))
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid channel ID"})
+			return
+		}
+
+		model := strings.TrimSpace(c.Query("model"))
+		if model == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "model query parameter is required"})
+			return
+		}
+
+		cfg := cfgManager.GetConfig()
+		if id < 0 || id >= len(cfg.ResponsesUpstream) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Channel not found"})
+			return
+		}
+
+		upstream := &cfg.ResponsesUpstream[id]
+		if !config.IsCompositeChannel(upstream) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Channel is not a composite channel"})
+			return
+		}
+
+		// Uses the same legacy-aware matcher as the scheduler and the WebSocket guard, so
+		// the preview cannot claim a route the request would not actually take.
+		mapping, matched, explicit := config.MatchCompositeMappingForModel(upstream, model)
+		if !matched {
+			message := "No rule matches this model; the request would be rejected"
+			if !explicit {
+				message = "No rule matches this model; this channel still uses legacy rules, so the request would fall through to another channel"
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"matched":  false,
+				"model":    model,
+				"message":  message,
+				"rule":     nil,
+				"target":   nil,
+				"rejected": explicit,
+			})
+			return
+		}
+
+		// A rule routes to exactly one channel, so the preview describes one target.
+		// Legacy records may still carry a chain; only their first (primary) target is
+		// shown, which is the one a request would actually be sent to first.
+		var target gin.H
+		targets := config.CompositeMappingChain(upstream, mapping)
+		if len(targets) > 0 {
+			ref := targets[0]
+			targetPool := config.NormalizeCompositeTargetPool(ref.Pool)
+			target = gin.H{
+				"channelId": ref.ChannelID,
+				"pool":      targetPool,
+				"found":     false,
+			}
+			pool := cfg.ResponsesUpstream
+			if targetPool != config.CompositeTargetPoolResponses {
+				pool = cfg.Upstream
+			}
+			for i := range pool {
+				candidate := &pool[i]
+				if strings.TrimSpace(candidate.ID) != ref.ChannelID {
+					continue
+				}
+				target["found"] = true
+				target["index"] = i
+				target["name"] = candidate.Name
+				target["serviceType"] = candidate.ServiceType
+				target["status"] = config.GetChannelStatus(candidate)
+				break
+			}
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"matched": true,
+			"model":   model,
+			"rule": gin.H{
+				// Empty for legacy records, which behave as "contains" regardless of what
+				// the stored field says.
+				"matchType": config.EffectiveCompositeMatchType(upstream, mapping),
+				"pattern":   mapping.Pattern,
+			},
+			"resolvedModel": config.ResolveResponsesCompositeModel(mapping, model),
+			"target":        target,
+		})
+	}
+}
+
 func GetResponsesUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		refreshConfigIfNewer(cfgManager)
@@ -1154,6 +1251,8 @@ func GetResponsesUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				"keyLoadBalance": up.KeyLoadBalance,
 				// Content filter
 				"contentFilter": up.ContentFilter,
+				// Composite channel routing rules
+				"compositeMappings": up.CompositeMappings,
 			}
 		}
 

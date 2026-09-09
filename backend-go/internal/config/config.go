@@ -140,8 +140,9 @@ func normalizeUpstreamResponsesWebSocket(channelType string, upstream *UpstreamC
 	if upstream == nil {
 		return
 	}
-	if strings.ToLower(strings.TrimSpace(channelType)) != "responses" ||
-		strings.EqualFold(strings.TrimSpace(upstream.ServiceType), "composite") {
+	// Responses-pool composites may opt in: the session is routed from the first
+	// model-bearing request and dialed against a WebSocket-eligible target.
+	if strings.ToLower(strings.TrimSpace(channelType)) != "responses" {
 		upstream.ResponsesWebSocketEnabled = false
 	}
 }
@@ -279,7 +280,11 @@ const (
 )
 
 type CompositeMapping struct {
-	Pattern         string               `json:"pattern"`                   // Model pattern: "haiku", "sonnet", "opus" (mandatory, no wildcard)
+	Pattern string `json:"pattern"` // Model pattern: "haiku", "sonnet", "opus" (mandatory, no wildcard)
+	// MatchType is the explicit matching mode for Responses-pool composites:
+	// exact | prefix | fallback. Messages-pool composites leave it empty and keep
+	// their historical implicit "contains" matching.
+	MatchType       string               `json:"matchType,omitempty"`
 	TargetChannelID string               `json:"targetChannelId"`           // Primary target channel ID
 	TargetPool      string               `json:"targetPool,omitempty"`      // Primary target pool: messages | responses (default messages)
 	FailoverChain   []string             `json:"failoverChain,omitempty"`   // Ordered failover channel IDs (min 1 required)
@@ -1090,6 +1095,11 @@ func (cm *ConfigManager) validateChannelKeys() bool {
 			status = "active"
 		}
 
+		// Composite channels don't need API keys (they route to other channels)
+		if IsCompositeChannel(upstream) {
+			continue
+		}
+
 		if upstream.ServiceType == "openai-oauth" {
 			if status == "active" && (upstream.OAuthTokens == nil || upstream.OAuthTokens.AccessToken == "") {
 				upstream.Status = "suspended"
@@ -1697,6 +1707,12 @@ func ValidateCompositeChannel(upstream *UpstreamConfig, messagesUpstreams []Upst
 		mapping.Pattern = strings.TrimSpace(mapping.Pattern)
 		mapping.TargetModel = strings.TrimSpace(mapping.TargetModel)
 
+		// Explicit match types belong to Responses composites only; Messages
+		// composites keep their historical implicit "contains" matching.
+		if NormalizeCompositeMatchType(mapping.MatchType) != "" {
+			return fmt.Errorf("mapping %d: matchType is not supported for Messages composite channels", i)
+		}
+
 		// Pattern must be one of the required patterns (no wildcard)
 		if mapping.Pattern == "" {
 			return fmt.Errorf("mapping %d: pattern cannot be empty", i)
@@ -2015,8 +2031,15 @@ func (cm *ConfigManager) updateCompositeMappingsOnDelete(deletedID string, delet
 
 func updateCompositeMappingsOnDeleteInConfig(config *Config, deletedID string, deletedIndex int, deletedPool string) {
 	normalizedDeletedPool := NormalizeCompositeTargetPool(deletedPool)
-	for i := range config.Upstream {
-		upstream := &config.Upstream[i]
+	// Messages composites may hold legacy index-based targets; Responses composites
+	// are ID-only, so their legacy index handling is skipped.
+	pruneCompositeMappingsOnDelete(config.Upstream, deletedID, deletedIndex, normalizedDeletedPool, true)
+	pruneCompositeMappingsOnDelete(config.ResponsesUpstream, deletedID, deletedIndex, normalizedDeletedPool, false)
+}
+
+func pruneCompositeMappingsOnDelete(upstreams []UpstreamConfig, deletedID string, deletedIndex int, normalizedDeletedPool string, allowLegacyIndex bool) {
+	for i := range upstreams {
+		upstream := &upstreams[i]
 		if !IsCompositeChannel(upstream) || len(upstream.CompositeMappings) == 0 {
 			continue
 		}
@@ -2032,7 +2055,7 @@ func updateCompositeMappingsOnDeleteInConfig(config *Config, deletedID string, d
 			primary := getCompositePrimaryTargetRef(&mapping)
 			if primary.Pool == normalizedDeletedPool && primary.ChannelID == deletedID {
 				referencesDeleted = true
-			} else if normalizedDeletedPool == CompositeTargetPoolMessages && mapping.TargetChannelID == "" && mapping.TargetChannel == deletedIndex {
+			} else if allowLegacyIndex && normalizedDeletedPool == CompositeTargetPoolMessages && mapping.TargetChannelID == "" && mapping.TargetChannel == deletedIndex {
 				// Legacy index-based primary reference (messages-only)
 				referencesDeleted = true
 			}
@@ -2045,7 +2068,7 @@ func updateCompositeMappingsOnDeleteInConfig(config *Config, deletedID string, d
 			}
 
 			// For legacy index-based mappings, update indices > deleted
-			if normalizedDeletedPool == CompositeTargetPoolMessages && mapping.TargetChannelID == "" && mapping.TargetChannel > deletedIndex {
+			if allowLegacyIndex && normalizedDeletedPool == CompositeTargetPoolMessages && mapping.TargetChannelID == "" && mapping.TargetChannel > deletedIndex {
 				mapping.TargetChannel--
 				channelChanged = true
 			}
@@ -2653,6 +2676,13 @@ func (cm *ConfigManager) addResponsesUpstream(upstream UpstreamConfig, expectedR
 		return err
 	}
 
+	// Validate composite channel before adding
+	if IsCompositeChannel(&upstream) {
+		if err := ValidateResponsesCompositeChannel(&upstream, cm.config.ResponsesUpstream); err != nil {
+			return fmt.Errorf("invalid composite channel: %w", err)
+		}
+	}
+
 	if upstream.Status == "" {
 		upstream.Status = "active"
 	}
@@ -2817,6 +2847,17 @@ func (cm *ConfigManager) updateResponsesUpstream(index int, updates UpstreamUpda
 	// Per-channel API key load balancing strategy
 	if updates.KeyLoadBalance != nil {
 		upstream.KeyLoadBalance = *updates.KeyLoadBalance
+	}
+	// Composite channel routing rules
+	if updates.CompositeMappings != nil {
+		upstream.CompositeMappings = updates.CompositeMappings
+	}
+
+	// Validate composite channel after applying all updates
+	if IsCompositeChannel(upstream) {
+		if err := ValidateResponsesCompositeChannel(upstream, config.ResponsesUpstream); err != nil {
+			return false, fmt.Errorf("invalid composite channel: %w", err)
+		}
 	}
 
 	if err := cm.saveConfigLocked(config); err != nil {

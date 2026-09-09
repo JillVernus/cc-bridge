@@ -769,6 +769,7 @@ func main() {
 			apiGroup.POST("/responses/channels/:id/oauth/quota/refresh", handlers.RefreshResponsesChannelOAuthQuota(cfgManager))
 			apiGroup.POST("/responses/channels/:id/oauth/quota/reset-credit", handlers.ResetResponsesChannelOAuthQuota(cfgManager))
 			apiGroup.GET("/responses/channels/:id/models", handlers.FetchResponsesUpstreamModels(cfgManager))
+			apiGroup.GET("/responses/channels/:id/test-mapping", handlers.TestResponsesCompositeMapping(cfgManager))
 
 			apiGroup.GET("/gemini/channels", handlers.GetGeminiUpstreams(cfgManager))
 			apiGroup.POST("/gemini/channels", handlers.AddGeminiUpstream(cfgManager))

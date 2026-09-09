@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.79
+
+- feat: route Codex/Responses models to one assigned channel using exact, prefix, or default rules, without cross-channel failover.
+- feat: add an admin-only routing editor and saved-rule preview with optional model overrides.
+- fix: enforce resolved-channel permissions, OAuth authentication, and rate limits for Responses composites; serialize WebSocket client writes.
+- Known limitation: HTTP model switches or routing edits during a conversation can move provider-owned continuation state to a different channel. Browser validation remains pending.
+
+## Earlier changes
+
 - fix: bake the permanent invoice template, logo, and stamp into the Docker image.
 - fix: preserve a pending model redirection when saving a channel from the main save action.
 - fix: use the configured latest User-Agent when fetching upstream models.

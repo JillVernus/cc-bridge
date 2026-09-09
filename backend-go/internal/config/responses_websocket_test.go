@@ -142,15 +142,80 @@ func TestResponsesWebSocketFlagPersistsForNonOAuthResponsesChannel(t *testing.T)
 		t.Fatalf("responses channel responsesWebSocketEnabled = false, want true")
 	}
 
-	serviceType := "composite"
-	if _, err := cm.UpdateResponsesUpstream(0, UpstreamUpdate{ServiceType: &serviceType}); err != nil {
-		t.Fatalf("UpdateResponsesUpstream() failed: %v", err)
+	if err := cm.Close(); err != nil {
+		t.Fatalf("Close() failed: %v", err)
 	}
-	cfg = cm.GetConfig()
-	if cfg.ResponsesUpstream[0].ResponsesWebSocketEnabled {
-		t.Fatalf("composite channel responsesWebSocketEnabled = true, want false")
+}
+
+// Responses composites may opt into WebSocket transport: the session is routed from
+// the first model-bearing request. Other pools still have the flag cleared.
+func TestResponsesWebSocketFlagPersistsForResponsesCompositeChannel(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	cm, err := NewConfigManager(cfgPath)
+	if err != nil {
+		t.Fatalf("NewConfigManager() failed: %v", err)
+	}
+
+	if err := cm.AddResponsesUpstream(UpstreamConfig{
+		Name:                      "responses-target",
+		BaseURL:                   "https://api.example.com",
+		ServiceType:               "responses",
+		Status:                    "active",
+		APIKeys:                   []string{"key"},
+		ResponsesWebSocketEnabled: true,
+	}); err != nil {
+		t.Fatalf("AddResponsesUpstream(target) failed: %v", err)
+	}
+
+	targetID := cm.GetConfig().ResponsesUpstream[0].ID
+	if err := cm.AddResponsesUpstream(UpstreamConfig{
+		Name:                      "responses-composite",
+		ServiceType:               "composite",
+		Status:                    "active",
+		ResponsesWebSocketEnabled: true,
+		CompositeMappings: []CompositeMapping{{
+			MatchType:       CompositeMatchTypePrefix,
+			Pattern:         "gpt-5",
+			TargetPool:      CompositeTargetPoolResponses,
+			TargetChannelID: targetID,
+		}},
+	}); err != nil {
+		t.Fatalf("AddResponsesUpstream(composite) failed: %v", err)
 	}
 	if err := cm.Close(); err != nil {
 		t.Fatalf("Close() failed: %v", err)
+	}
+
+	reloaded, err := NewConfigManager(cfgPath)
+	if err != nil {
+		t.Fatalf("reload NewConfigManager() failed: %v", err)
+	}
+	t.Cleanup(func() { _ = reloaded.Close() })
+
+	if !reloaded.GetConfig().ResponsesUpstream[1].ResponsesWebSocketEnabled {
+		t.Fatal("composite channel responsesWebSocketEnabled = false, want true after reload")
+	}
+}
+
+func TestResponsesWebSocketFlagClearedForMessagesCompositeChannel(t *testing.T) {
+	cm, err := NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
+	if err != nil {
+		t.Fatalf("NewConfigManager() failed: %v", err)
+	}
+	t.Cleanup(func() { _ = cm.Close() })
+
+	if err := cm.AddUpstream(UpstreamConfig{
+		Name:                      "messages-claude",
+		BaseURL:                   "https://api.anthropic.com",
+		ServiceType:               "claude",
+		Status:                    "active",
+		APIKeys:                   []string{"key"},
+		ResponsesWebSocketEnabled: true,
+	}); err != nil {
+		t.Fatalf("AddUpstream() failed: %v", err)
+	}
+
+	if cm.GetConfig().Upstream[0].ResponsesWebSocketEnabled {
+		t.Fatal("messages channel responsesWebSocketEnabled = true, want false")
 	}
 }

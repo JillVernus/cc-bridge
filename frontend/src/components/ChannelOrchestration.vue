@@ -71,7 +71,10 @@
                   <v-icon size="14">mdi-open-in-new</v-icon>
                 </v-btn>
                 <v-icon
-                  v-if="element.serviceType === 'claude' || element.serviceType === 'composite'"
+                  v-if="
+                    element.serviceType === 'claude' ||
+                    (element.serviceType === 'composite' && channelType === 'messages')
+                  "
                   size="14"
                   icon="custom:claude"
                   class="ml-2"

@@ -337,6 +337,7 @@ func TestHandleSingleChannelResponses_RetriesDecodeFailureWithCompatibilityReque
 		nil,
 		nil,
 		nil,
+		nil,
 		"user-test",
 		"",
 		nil,

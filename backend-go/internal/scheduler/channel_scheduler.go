@@ -20,6 +20,24 @@ import (
 // Handlers should return 403 Forbidden when they receive this error.
 var ErrNoAllowedChannels = errors.New("no channels available after permission filtering")
 
+// ErrCompositeNoRouteForModel is returned when a Responses composite channel has no
+// rule for the requested model and no fallback rule is configured. Selection stops
+// instead of silently falling through to other channels, so the client sees a stable
+// rejection. Messages composites keep their historical fall-through behavior.
+var ErrCompositeNoRouteForModel = errors.New("composite channel has no route for the requested model")
+
+// ErrCompositeTargetUnavailable is returned when an explicit Responses rule matched but
+// the one channel it assigns is unusable — unavailable, denied by the caller's
+// permissions, or already failed. Selection stops rather than substituting another
+// channel, which is the point of assigning a model to a specific channel.
+var ErrCompositeTargetUnavailable = errors.New("composite channel's assigned target is unavailable")
+
+// isTerminalCompositeError reports whether a composite resolution failure must end
+// selection instead of letting the request fall through to an unrelated channel.
+func isTerminalCompositeError(err error) bool {
+	return errors.Is(err, ErrCompositeNoRouteForModel) || errors.Is(err, ErrCompositeTargetUnavailable)
+}
+
 // SuspensionChecker interface for checking channel suspension status
 type SuspensionChecker interface {
 	IsChannelSuspended(channelID int, channelType string) (bool, time.Time, string)
@@ -127,6 +145,32 @@ func (s *ChannelScheduler) SelectChannel(
 	allowedChannels []string,
 	model string,
 ) (*SelectionResult, error) {
+	return s.selectChannel(ctx, userID, failedChannels, isResponses, allowedChannels, model, true)
+}
+
+// SelectChannelDeferredComposite selects a top-level channel without resolving
+// composite routing. Transports that learn the requested model only after channel
+// selection (the Responses WebSocket) use this and then call ResolveCompositeForModel
+// once the first model-bearing request arrives.
+func (s *ChannelScheduler) SelectChannelDeferredComposite(
+	ctx context.Context,
+	userID string,
+	failedChannels map[int]bool,
+	isResponses bool,
+	allowedChannels []string,
+) (*SelectionResult, error) {
+	return s.selectChannel(ctx, userID, failedChannels, isResponses, allowedChannels, "", false)
+}
+
+func (s *ChannelScheduler) selectChannel(
+	ctx context.Context,
+	userID string,
+	failedChannels map[int]bool,
+	isResponses bool,
+	allowedChannels []string,
+	model string,
+	resolveComposite bool,
+) (*SelectionResult, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -148,6 +192,15 @@ func (s *ChannelScheduler) SelectChannel(
 	cfg := s.configManager.GetConfig()
 	useCircuitBreaker := !cfg.Failover.Enabled
 
+	// finalize turns a top-level pick into the final selection: composite channels are
+	// resolved to a concrete target unless the caller defers resolution.
+	finalize := func(result *SelectionResult) (*SelectionResult, error) {
+		if !resolveComposite {
+			return deferCompositeResolution(result, model, isResponses), nil
+		}
+		return s.resolveCompositeChannel(result, model, isResponses, failedChannels, metricsManager, useCircuitBreaker, nil)
+	}
+
 	promotedChannel := s.findPromotedChannel(activeChannels, isResponses)
 	if promotedChannel != nil && !failedChannels[promotedChannel.Index] {
 		if suspended, until, reason := s.isChannelSuspended(promotedChannel.Index, isResponses); suspended {
@@ -161,9 +214,12 @@ func (s *ChannelScheduler) SelectChannel(
 					ChannelIndex: promotedChannel.Index,
 					Reason:       "promotion_priority",
 				}
-				resolved, err := s.resolveCompositeChannel(result, model, isResponses, failedChannels, metricsManager, useCircuitBreaker)
+				resolved, err := finalize(result)
 				if err == nil {
 					return resolved, nil
+				}
+				if isTerminalCompositeError(err) {
+					return nil, err
 				}
 				log.Printf("⚠️ [Composite] Failed to resolve promoted channel [%d] %s: %v", promotedChannel.Index, upstream.Name, err)
 				failedChannels[promotedChannel.Index] = true
@@ -198,9 +254,12 @@ func (s *ChannelScheduler) SelectChannel(
 								ChannelIndex: preferredIdx,
 								Reason:       "trace_affinity",
 							}
-							resolved, err := s.resolveCompositeChannel(result, model, isResponses, failedChannels, metricsManager, useCircuitBreaker)
+							resolved, err := finalize(result)
 							if err == nil {
 								return resolved, nil
+							}
+							if isTerminalCompositeError(err) {
+								return nil, err
 							}
 							log.Printf("⚠️ [Composite] Failed to resolve trace affinity channel [%d] %s: %v", preferredIdx, upstream.Name, err)
 							failedChannels[preferredIdx] = true
@@ -242,7 +301,7 @@ func (s *ChannelScheduler) SelectChannel(
 	}
 
 	if len(healthyCandidates) == 0 {
-		return s.selectFallbackChannel(activeChannels, failedChannels, isResponses, model, metricsManager, useCircuitBreaker)
+		return s.selectFallbackChannel(activeChannels, failedChannels, isResponses, metricsManager, finalize)
 	}
 
 	// 3. Apply channel selection strategy
@@ -275,15 +334,18 @@ func (s *ChannelScheduler) SelectChannel(
 			ChannelIndex: ch.Index,
 			Reason:       reason,
 		}
-		resolved, err := s.resolveCompositeChannel(result, model, isResponses, failedChannels, metricsManager, useCircuitBreaker)
+		resolved, err := finalize(result)
 		if err == nil {
 			return resolved, nil
+		}
+		if isTerminalCompositeError(err) {
+			return nil, err
 		}
 		log.Printf("⚠️ [Composite] Failed to resolve channel [%d] %s: %v", ch.Index, upstream.Name, err)
 		failedChannels[ch.Index] = true
 	}
 
-	return s.selectFallbackChannel(activeChannels, failedChannels, isResponses, model, metricsManager, useCircuitBreaker)
+	return s.selectFallbackChannel(activeChannels, failedChannels, isResponses, metricsManager, finalize)
 }
 
 func (s *ChannelScheduler) findPromotedChannel(activeChannels []ChannelInfo, isResponses bool) *ChannelInfo {
@@ -392,6 +454,102 @@ func targetFailureKey(targetPool string, targetIndex int, isResponses bool) int 
 	return crossPoolFailedChannelOffset + targetIndex
 }
 
+// CompositeTargetFilter restricts which chain targets a composite may resolve to. It
+// receives the target's own pool ("messages" | "responses") because a legacy composite
+// may bridge pools, and callers such as API-key ACL checks must apply the permission
+// list that belongs to the target's pool rather than the endpoint's.
+type CompositeTargetFilter func(target *config.UpstreamConfig, targetPool string) bool
+
+// CombineCompositeTargetFilters returns a filter that accepts a target only when every
+// non-nil filter accepts it.
+func CombineCompositeTargetFilters(filters ...CompositeTargetFilter) CompositeTargetFilter {
+	active := make([]CompositeTargetFilter, 0, len(filters))
+	for _, filter := range filters {
+		if filter != nil {
+			active = append(active, filter)
+		}
+	}
+	if len(active) == 0 {
+		return nil
+	}
+	return func(target *config.UpstreamConfig, targetPool string) bool {
+		for _, filter := range active {
+			if !filter(target, targetPool) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// deferCompositeResolution fills the non-composite selection defaults without
+// resolving composite routing, so a caller can resolve it later once the model is
+// known. Composite channels are returned as-is.
+func deferCompositeResolution(result *SelectionResult, model string, isResponses bool) *SelectionResult {
+	if result == nil {
+		return nil
+	}
+	result.CompositeChannelIndex = -1
+	result.ResolvedModel = model
+	result.TargetPool = endpointPool(isResponses)
+	result.FailedChannelKey = targetFailureKey(result.TargetPool, result.ChannelIndex, isResponses)
+	return result
+}
+
+// ResolveCompositeTarget resolves a composite channel that was picked outside the
+// scheduler — single-active-channel mode reads the current upstream directly — using the
+// same matching and availability rules as multi-channel selection, so the two paths
+// cannot disagree about what a stored rule set means.
+func (s *ChannelScheduler) ResolveCompositeTarget(
+	composite *config.UpstreamConfig,
+	compositeIndex int,
+	model string,
+	isResponses bool,
+	failedChannels map[int]bool,
+	targetFilter CompositeTargetFilter,
+) (*SelectionResult, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if composite == nil {
+		return nil, fmt.Errorf("composite channel is required")
+	}
+	if failedChannels == nil {
+		failedChannels = make(map[int]bool)
+	}
+	result := &SelectionResult{
+		Upstream:              composite,
+		ChannelIndex:          compositeIndex,
+		Reason:                "single_channel",
+		CompositeChannelIndex: -1,
+	}
+	useCircuitBreaker := !s.configManager.GetConfig().Failover.Enabled
+	return s.resolveCompositeChannel(result, model, isResponses, failedChannels, s.getMetricsManager(isResponses), useCircuitBreaker, targetFilter)
+}
+
+// ResolveCompositeForModel resolves a deferred composite selection once the model is
+// known. Non-composite selections are returned unchanged. targetFilter, when non-nil,
+// restricts which chain targets are usable.
+func (s *ChannelScheduler) ResolveCompositeForModel(
+	result *SelectionResult,
+	model string,
+	isResponses bool,
+	failedChannels map[int]bool,
+	targetFilter CompositeTargetFilter,
+) (*SelectionResult, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if result == nil || result.Upstream == nil || !config.IsCompositeChannel(result.Upstream) {
+		return deferCompositeResolution(result, model, isResponses), nil
+	}
+	if failedChannels == nil {
+		failedChannels = make(map[int]bool)
+	}
+	useCircuitBreaker := !s.configManager.GetConfig().Failover.Enabled
+	return s.resolveCompositeChannel(result, model, isResponses, failedChannels, s.getMetricsManager(isResponses), useCircuitBreaker, targetFilter)
+}
+
 // resolveCompositeChannel resolves a composite channel to its target channel based on the model.
 // If the selected channel is not composite, it returns the original result unchanged.
 // If the selected channel is composite but the target is unavailable, returns an error.
@@ -403,6 +561,7 @@ func (s *ChannelScheduler) resolveCompositeChannel(
 	failedChannels map[int]bool,
 	metricsManager *metrics.MetricsManager,
 	useCircuitBreaker bool,
+	targetFilter CompositeTargetFilter,
 ) (*SelectionResult, error) {
 	if result == nil || result.Upstream == nil {
 		return result, nil
@@ -411,11 +570,7 @@ func (s *ChannelScheduler) resolveCompositeChannel(
 	// Check if this is a composite channel
 	if !config.IsCompositeChannel(result.Upstream) {
 		// Not composite - return as-is with default composite fields
-		result.CompositeChannelIndex = -1
-		result.ResolvedModel = model
-		result.TargetPool = endpointPool(isResponses)
-		result.FailedChannelKey = targetFailureKey(result.TargetPool, result.ChannelIndex, isResponses)
-		return result, nil
+		return deferCompositeResolution(result, model, isResponses), nil
 	}
 
 	// Get all upstreams for resolution
@@ -424,31 +579,28 @@ func (s *ChannelScheduler) resolveCompositeChannel(
 	composite := result.Upstream
 	compositeIndex := result.ChannelIndex
 
-	// Find the mapping for this model pattern
-	var matchedMapping *config.CompositeMapping
-	for i := range composite.CompositeMappings {
-		mapping := &composite.CompositeMappings[i]
-		// Check if model contains the pattern (haiku, sonnet, opus)
-		if strings.Contains(strings.ToLower(model), strings.ToLower(mapping.Pattern)) {
-			matchedMapping = mapping
-			break
+	// Find the routing rule for this model
+	matchedMapping, matched, explicitRules := config.MatchCompositeMappingForModel(composite, model)
+	if !matched {
+		if explicitRules {
+			// Explicit rule sets reject unmatched models instead of letting the request
+			// silently fall through to an unrelated channel.
+			return nil, fmt.Errorf("%w: composite channel '%s', model '%s'", ErrCompositeNoRouteForModel, composite.Name, model)
 		}
-	}
-
-	if matchedMapping == nil {
 		return nil, fmt.Errorf("composite channel '%s' has no mapping for model '%s'", composite.Name, model)
 	}
 
-	// Build full pool-aware channel chain: primary + failovers
+	// Build the pool-aware target chain. An explicit Responses rule names exactly one
+	// channel, so its chain has one entry and there is nothing to fall over to; legacy and
+	// Messages composites keep their primary + failovers.
 	primaryTarget := config.GetCompositePrimaryTargetRef(matchedMapping)
-	failoverTargets := config.GetCompositeFailoverTargetRefs(matchedMapping)
-	fullChain := append([]config.CompositeTargetRef{primaryTarget}, failoverTargets...)
-
-	// Determine resolved model (may be overridden by mapping)
-	resolvedModel := model
-	if matchedMapping.TargetModel != "" {
-		resolvedModel = matchedMapping.TargetModel
+	fullChain := []config.CompositeTargetRef{primaryTarget}
+	if !explicitRules {
+		fullChain = append(fullChain, config.GetCompositeFailoverTargetRefs(matchedMapping)...)
 	}
+
+	// Determine resolved model (may be overridden by the rule)
+	resolvedModel := config.ResolveResponsesCompositeModel(matchedMapping, model)
 
 	// Try each channel in the chain until we find an available one
 	// For composite targets, we skip status checks (composite decides routing)
@@ -482,6 +634,12 @@ func (s *ChannelScheduler) resolveCompositeChannel(
 		targetCopy := upstreams[targetIndex]
 		target := &targetCopy
 
+		if targetFilter != nil && !targetFilter(target, targetPool) {
+			log.Printf("⚠️ [Composite] '%s' → target [%d] '%s' (pool: %s) not usable by this transport, trying next in chain",
+				composite.Name, targetIndex, target.Name, targetPool)
+			continue
+		}
+
 		// For composite channel targets, skip status/suspension/circuit-breaker checks
 		// The composite channel decides routing, not the target's status
 		if s.isTargetChannelAvailable(target, targetIndex, targetPool, isResponses, failedChannels, metricsManager, useCircuitBreaker, true) {
@@ -508,12 +666,22 @@ func (s *ChannelScheduler) resolveCompositeChannel(
 			composite.Name, targetIndex, target.Name, targetPool)
 	}
 
+	if explicitRules {
+		// The rule's one channel is unusable. Stop here: silently answering from an
+		// unrelated channel is exactly what an explicit model→channel assignment forbids.
+		return nil, fmt.Errorf("%w: composite channel '%s', model '%s'", ErrCompositeTargetUnavailable, composite.Name, model)
+	}
+
 	// All channels in chain exhausted
 	return nil, fmt.Errorf("composite channel '%s' exhausted all failover channels for model '%s'", composite.Name, model)
 }
 
-// GetNextCompositeFailover returns the next channel in the composite failover chain
-// This is called when the current target fails and we need to try the next one
+// GetNextCompositeFailover returns the next channel in the composite failover chain.
+// This is called when the current target fails and we need to try the next one.
+//
+// Explicit Responses rules have a single target, so their chain is always empty here and
+// this reports exhaustion immediately. It remains in use for Messages composites and for
+// legacy Responses records.
 func (s *ChannelScheduler) GetNextCompositeFailover(
 	prevResult *SelectionResult,
 	isResponses bool,
@@ -645,9 +813,8 @@ func (s *ChannelScheduler) selectFallbackChannel(
 	activeChannels []ChannelInfo,
 	failedChannels map[int]bool,
 	isResponses bool,
-	model string,
 	metricsManager *metrics.MetricsManager,
-	useCircuitBreaker bool,
+	finalize func(*SelectionResult) (*SelectionResult, error),
 ) (*SelectionResult, error) {
 	var bestChannel *ChannelInfo
 	var bestUpstream *config.UpstreamConfig
@@ -689,14 +856,17 @@ func (s *ChannelScheduler) selectFallbackChannel(
 			ChannelIndex: bestChannel.Index,
 			Reason:       "fallback",
 		}
-		resolved, err := s.resolveCompositeChannel(result, model, isResponses, failedChannels, metricsManager, useCircuitBreaker)
+		resolved, err := finalize(result)
 		if err == nil {
 			return resolved, nil
+		}
+		if isTerminalCompositeError(err) {
+			return nil, err
 		}
 		log.Printf("⚠️ [Composite] Failed to resolve fallback channel [%d] %s: %v", bestChannel.Index, bestUpstream.Name, err)
 		failedChannels[bestChannel.Index] = true
 		// Recursively try to find another fallback
-		return s.selectFallbackChannel(activeChannels, failedChannels, isResponses, model, metricsManager, useCircuitBreaker)
+		return s.selectFallbackChannel(activeChannels, failedChannels, isResponses, metricsManager, finalize)
 	}
 
 	return nil, fmt.Errorf("all channels are unavailable")
