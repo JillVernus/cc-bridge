@@ -98,6 +98,7 @@ Any pool can serve any upstream `serviceType`: `claude`, `openai`, `openaiold`, 
 - **Config hot-reload**: `backend-go/.config/config.json` auto-reloads
 - **Minimal changes**: Only modify what's necessary; avoid scope creep
 - **Test before commit**: Run `make test` (backend) and `bun run type-check` (frontend); run `bun test` if touching tested components
+- **Authentication**: Two separate auth systems — `x-api-key` for proxy endpoints (`/v1*`) and integration APIs; username/password sessions for Web portal (`/api/auth/*`). `PROXY_ACCESS_KEY` does NOT log into the portal. Portal bootstrap uses `CC_BRIDGE_ADMIN_USERNAME`/`CC_BRIDGE_ADMIN_PASSWORD`
 - **Persistence**:
   - ✅ **Use DB for ALL runtime state** (channels, quota, logs, forward proxy state, etc.)
   - ✅ DB access via `requestLogManager.GetDB()` or config manager

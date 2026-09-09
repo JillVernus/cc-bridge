@@ -230,6 +230,9 @@ sample_request/
 .ccb_config/
 .worktrees/
 
+# Local scratch space (UAT runs, captured output, throwaway scripts)
+/tmp/
+
 # Claude Code context files (keep root CLAUDE.md only)
 **/CLAUDE.md
 !/CLAUDE.md
