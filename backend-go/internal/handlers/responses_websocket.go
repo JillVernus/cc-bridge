@@ -169,7 +169,7 @@ func ResponsesWebSocketHandler(
 			err = foldResponsesWebSocketFrames(fc, clientConn, upstreamConn)
 			// The fold performs its own per-round logging; skip the raw tracker's
 			// finalize to avoid a spurious error row.
-			if err != nil && channelScheduler != nil && selection != nil {
+			if err != nil && responsesWebSocketCloseStatus(err) != 499 && channelScheduler != nil && selection != nil {
 				channelScheduler.RecordFailure(selection.ChannelIndex, true)
 			}
 			return
@@ -181,7 +181,7 @@ func ResponsesWebSocketHandler(
 
 		// Record connection-level failures when no individual requests were made
 		// (e.g., connection failed before first request, auth failure, network error)
-		if err != nil && channelScheduler != nil && selection != nil {
+		if err != nil && responsesWebSocketCloseStatus(err) != 499 && channelScheduler != nil && selection != nil {
 			if !logTracker.hadAnyRequests() {
 				channelScheduler.RecordFailure(responsesWebSocketMetricsIndex(selection), true)
 			}
@@ -450,7 +450,7 @@ func serveCompositeResponsesWebSocket(
 	relayErr := proxyResponsesWebSocketFrames(clientConn, upstreamConn, logTracker, guard)
 	logTracker.finish(relayErr)
 
-	if relayErr != nil && !logTracker.hadAnyRequests() {
+	if relayErr != nil && responsesWebSocketCloseStatus(relayErr) != 499 && !logTracker.hadAnyRequests() {
 		channelScheduler.RecordFailure(compositeIndex, true)
 	}
 }
@@ -1083,6 +1083,9 @@ func (t *responsesWebSocketLogTracker) completeErrorLocked(status int, message s
 		Error:                message,
 		UpstreamError:        message,
 	}
+	if status == 499 {
+		record.UpstreamError = ""
+	}
 	if err := t.manager.Update(t.requestLogID, record); err != nil {
 		log.Printf("⚠️ failed to mark Responses WebSocket request log error: %v", err)
 		return
@@ -1090,8 +1093,8 @@ func (t *responsesWebSocketLogTracker) completeErrorLocked(status int, message s
 	t.saveDebugLogLocked(status)
 	t.completed = true
 
-	// Record failure metrics for this individual request
-	if t.scheduler != nil {
+	// Client disconnects must not penalize upstream channel health.
+	if t.scheduler != nil && status != 499 {
 		t.scheduler.RecordFailureWithStatusDetail(t.channelID, true, status, t.model, t.channelName)
 	}
 }
@@ -1158,7 +1161,7 @@ func (t *responsesWebSocketLogTracker) finish(proxyErr error) {
 		t.completeErrorLocked(499, "websocket closed before response.completed")
 		return
 	}
-	t.completeErrorLocked(http.StatusBadGateway, proxyErr.Error())
+	t.completeErrorLocked(responsesWebSocketCloseStatus(proxyErr), proxyErr.Error())
 }
 
 func (t *responsesWebSocketLogTracker) hadAnyRequests() bool {
@@ -1203,6 +1206,27 @@ func upstreamName(upstream *config.UpstreamConfig) string {
 	return upstream.Name
 }
 
+// The side identifies the observed failed connection, not the ultimate cause
+// (a client read EOF may also originate in its intervening network/proxy).
+type responsesWebSocketRelayError struct {
+	side, operation string
+	err             error
+}
+
+func (e *responsesWebSocketRelayError) Error() string {
+	return fmt.Sprintf("websocket %s %s: %v", e.side, e.operation, e.err)
+}
+
+func (e *responsesWebSocketRelayError) Unwrap() error { return e.err }
+
+func responsesWebSocketCloseStatus(err error) int {
+	var relayErr *responsesWebSocketRelayError
+	if errors.As(err, &relayErr) && relayErr.side == "client" {
+		return 499
+	}
+	return http.StatusBadGateway
+}
+
 func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *websocket.Conn, logTracker *responsesWebSocketLogTracker, guard *responsesWebSocketRouteGuard) error {
 	errCh := make(chan error, 2)
 	closeOnce := sync.Once{}
@@ -1230,11 +1254,11 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 		for {
 			msgType, payload, err := src.ReadMessage()
 			if err != nil {
-				if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseNoStatusReceived) {
-					errCh <- nil
-				} else {
-					errCh <- err
+				side := "upstream"
+				if src == clientConn {
+					side = "client"
 				}
+				errCh <- &responsesWebSocketRelayError{side: side, operation: "read", err: err}
 				return
 			}
 			if msgType != websocket.TextMessage && msgType != websocket.BinaryMessage {
@@ -1249,7 +1273,7 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 					// Reject without forwarding: this connection owns its upstream and
 					// must not carry a request that belongs to another channel.
 					if writeErr := writeToConn(clientConn, websocket.TextMessage, errFrame); writeErr != nil {
-						errCh <- writeErr
+						errCh <- &responsesWebSocketRelayError{side: "client", operation: "write", err: writeErr}
 						return
 					}
 					continue
@@ -1265,7 +1289,11 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 			}
 			sentAt := time.Now()
 			if err := writeToConn(dst, msgType, payload); err != nil {
-				errCh <- err
+				side := "upstream"
+				if dst == clientConn {
+					side = "client"
+				}
+				errCh <- &responsesWebSocketRelayError{side: side, operation: "write", err: err}
 				return
 			}
 			if logTracker != nil && src == clientConn && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {

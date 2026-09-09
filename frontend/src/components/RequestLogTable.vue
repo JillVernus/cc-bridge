@@ -3509,7 +3509,9 @@ const getChannelDisplayName = (item: RequestLog): string => {
   const channelName = item.channelName?.trim()
   const providerName = item.providerName?.trim()
   const fallback = item.type?.trim()
-  const displayName = channelName || providerName || fallback
+  const displayName = isForwardProxyLog(item)
+    ? channelName || providerName || fallback
+    : providerName || channelName || fallback
   if (!displayName) return '—'
   if (!isForwardProxyLog(item)) return displayName
   return getForwardProxyDomainAlias(displayName) || displayName
@@ -3518,7 +3520,7 @@ const getChannelDisplayName = (item: RequestLog): string => {
 const getLegacyProviderName = (item: RequestLog): string => {
   const providerName = item.providerName?.trim()
   const channelName = item.channelName?.trim()
-  if (!providerName || providerName === channelName) return ''
+  if (!isForwardProxyLog(item) || !providerName || providerName === channelName) return ''
   return providerName
 }
 

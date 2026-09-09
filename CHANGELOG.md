@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.80
+
+- fix: show the actual channel used in the admin request-log table, preserving forward-proxy labels.
+- fix: identify the client or upstream side and read/write operation for WebSocket disconnects; log client disconnects as 499 without penalizing upstream health, and upstream failures as 502.
+- test: cover graceful and abrupt WebSocket disconnects from both sides and their request-log classification.
+
 ## v1.5.79
 
 - feat: route Codex/Responses models to one assigned channel using exact, prefix, or default rules, without cross-channel failover.
