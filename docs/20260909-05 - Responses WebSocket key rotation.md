@@ -103,7 +103,7 @@ production.
 
 ## Status
 
-All eight steps implemented on 2026-09-09. Not committed — awaiting review.
+All eight steps implemented on 2026-09-09, released as v1.5.81 in `44f42bc`.
 
 Verification:
 
@@ -132,4 +132,4 @@ minimal `channels` table. Broadening `isIgnorableAddColumnMigrationError` to swa
 
 ## Commits
 
-_(added after each commit)_
+- `44f42bc` — all eight steps; released as v1.5.81
