@@ -82,4 +82,4 @@ side, 502 for the upstream side.
 
 ## Commits
 
-- pending
+- `21a7ead` - all three steps; released as v1.5.82
