@@ -1221,6 +1221,15 @@ func (e *responsesWebSocketRelayError) Error() string {
 
 func (e *responsesWebSocketRelayError) Unwrap() error { return e.err }
 
+// isResponsesWebSocketNormalClose reports whether the peer ended the session with a
+// close handshake rather than losing the connection.
+func isResponsesWebSocketNormalClose(err error) bool {
+	return websocket.IsCloseError(err,
+		websocket.CloseNormalClosure,
+		websocket.CloseGoingAway,
+		websocket.CloseNoStatusReceived)
+}
+
 func responsesWebSocketCloseStatus(err error) int {
 	var relayErr *responsesWebSocketRelayError
 	if errors.As(err, &relayErr) && relayErr.side == "client" {
@@ -1256,6 +1265,14 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 		for {
 			msgType, payload, err := src.ReadMessage()
 			if err != nil {
+				// A close handshake is how a session ends, from either side. Reporting it
+				// as a relay error makes every clean upstream teardown a 502 that also
+				// counts against channel health, which trips the circuit breaker on a
+				// channel that is working. Only an abrupt loss is classified by side.
+				if isResponsesWebSocketNormalClose(err) {
+					errCh <- nil
+					return
+				}
 				side := "upstream"
 				if src == clientConn {
 					side = "client"

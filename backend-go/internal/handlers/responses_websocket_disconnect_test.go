@@ -73,8 +73,14 @@ func TestResponsesWebSocketDisconnectDirection(t *testing.T) {
 				case <-time.After(3 * time.Second):
 					t.Fatal("relay did not stop")
 				}
+				// A close handshake ends the session from either side and must not be
+				// reported as a relay failure; only an abrupt loss is classified.
 				var relayErr *responsesWebSocketRelayError
-				if !errors.As(err, &relayErr) || relayErr.side != side || relayErr.operation != "read" {
+				if graceful {
+					if err != nil {
+						t.Fatalf("graceful %s close reported as failure: %v", side, err)
+					}
+				} else if !errors.As(err, &relayErr) || relayErr.side != side || relayErr.operation != "read" {
 					t.Fatalf("unexpected direction: %v", err)
 				}
 				manager := newTestRequestLogManager(t)
@@ -88,11 +94,19 @@ func TestResponsesWebSocketDisconnectDirection(t *testing.T) {
 				if len(logs.Requests) != 1 {
 					t.Fatal("missing log")
 				}
+				log := logs.Requests[0]
+				if graceful {
+					// The peer said goodbye before the response finished: the request is
+					// unfinished, but no channel is at fault.
+					if log.HTTPStatus != 499 || log.UpstreamError != "" {
+						t.Fatalf("graceful close blamed on a channel: status=%d upstream=%s", log.HTTPStatus, log.UpstreamError)
+					}
+					return
+				}
 				want := 502
 				if side == "client" {
 					want = 499
 				}
-				log := logs.Requests[0]
 				if log.HTTPStatus != want || !strings.Contains(log.Error, "websocket "+side+" read") {
 					t.Fatalf("unexpected log: status=%d error=%s", log.HTTPStatus, log.Error)
 				}
