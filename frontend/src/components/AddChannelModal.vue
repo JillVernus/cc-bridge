@@ -327,6 +327,29 @@
                   </div>
                 </v-col>
 
+                <v-col cols="12" md="6" v-if="showResponsesWebSocketKeyRotationToggle">
+                  <div class="channel-toggle-row">
+                    <div class="channel-toggle-copy">
+                      <v-icon color="primary">mdi-key-chain-variant</v-icon>
+                      <div class="channel-toggle-text">
+                        <div class="text-body-1 font-weight-medium">
+                          {{ t('addChannel.responsesWebSocketKeyRotation') }}
+                        </div>
+                        <div class="text-caption text-medium-emphasis">
+                          {{ t('addChannel.responsesWebSocketKeyRotationHint') }}
+                        </div>
+                      </div>
+                    </div>
+                    <v-switch
+                      class="channel-toggle-switch"
+                      inset
+                      color="primary"
+                      hide-details
+                      v-model="form.responsesWebSocketKeyRotation"
+                    />
+                  </div>
+                </v-col>
+
                 <v-col cols="12" md="6" v-if="showContinueThinkingToggle">
                   <div class="channel-toggle-row">
                     <div class="channel-toggle-copy">
@@ -1775,6 +1798,7 @@ const form = reactive({
   codexServiceTierOverride: 'off' as 'off' | 'force_priority' | 'force_default',
   responsesEncryptedReasoningMode: 'auto' as 'auto' | 'always' | 'off',
   responsesWebSocketEnabled: false,
+  responsesWebSocketKeyRotation: false,
   continueThinkingEnabled: false,
   // Composite channel mappings
   compositeMappings: [] as CompositeMapping[],
@@ -1954,6 +1978,16 @@ const showResponsesEncryptedReasoningMode = computed(() => {
 // first model-bearing request and dialed against a WebSocket-enabled target channel.
 const showResponsesWebSocketToggle = computed(() => {
   return props.channelType === 'responses' && !!form.serviceType
+})
+
+// Key rotation only acts on the WebSocket dial site, so it is meaningless unless the
+// transport is on. OAuth channels never reach API-key selection, so it is hidden there.
+const showResponsesWebSocketKeyRotationToggle = computed(() => {
+  return (
+    showResponsesWebSocketToggle.value &&
+    form.responsesWebSocketEnabled &&
+    form.serviceType !== 'openai-oauth'
+  )
 })
 
 // Continue-thinking fold: eligible on native Responses-pool channels (responses + openai-oauth)
@@ -2501,6 +2535,7 @@ const resetForm = () => {
   form.codexServiceTierOverride = 'off'
   form.responsesEncryptedReasoningMode = 'auto'
   form.responsesWebSocketEnabled = false
+  form.responsesWebSocketKeyRotation = false
   form.continueThinkingEnabled = false
   form.compositeMappings = []
   // Reset quota settings
@@ -2601,6 +2636,7 @@ const loadChannelData = (channel: Channel) => {
   form.codexServiceTierOverride = channel.codexServiceTierOverride || 'off'
   form.responsesEncryptedReasoningMode = channel.responsesEncryptedReasoningMode || 'auto'
   form.responsesWebSocketEnabled = !!channel.responsesWebSocketEnabled
+  form.responsesWebSocketKeyRotation = !!channel.responsesWebSocketKeyRotation
   form.continueThinkingEnabled = !!channel.continueThinkingEnabled
 
   // Load composite mappings
@@ -3000,6 +3036,9 @@ const handleSubmit = async () => {
       ? form.responsesEncryptedReasoningMode
       : undefined,
     responsesWebSocketEnabled: showResponsesWebSocketToggle.value ? form.responsesWebSocketEnabled : undefined,
+    responsesWebSocketKeyRotation: showResponsesWebSocketKeyRotationToggle.value
+      ? form.responsesWebSocketKeyRotation
+      : undefined,
     continueThinkingEnabled: showContinueThinkingToggle.value ? form.continueThinkingEnabled : undefined,
     // Quota settings - always send quotaType (empty string clears quota)
     // Note: Use validNumber helper to convert NaN to undefined (v-model.number returns NaN for empty inputs)

@@ -1232,6 +1232,7 @@ func GetResponsesUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				"codexServiceTierOverride":        config.NormalizeCodexServiceTierOverride("responses", up.ServiceType, up.CodexServiceTierOverride),
 				"responsesEncryptedReasoningMode": config.NormalizeResponsesEncryptedReasoningMode("responses", up.ServiceType, up.ResponsesEncryptedReasoningMode),
 				"responsesWebSocketEnabled":       up.ResponsesWebSocketEnabled,
+				"responsesWebSocketKeyRotation":   up.ResponsesWebSocketKeyRotation,
 				"continueThinkingEnabled":         up.ContinueThinkingEnabled,
 				"latency":                         nil,
 				"status":                          status,

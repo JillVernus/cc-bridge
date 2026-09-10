@@ -616,6 +616,15 @@ func TestRunMigrations_AddsWebPortalAuthSchemaToExistingDatabase(t *testing.T) {
 		);
 		INSERT INTO schema_migrations (version, name) VALUES (22, 'channels_continue_thinking_enabled');
 
+		-- A real database at version 22 already has channels: migration 022 alters it.
+		-- Later migrations that add channel columns need it present.
+		CREATE TABLE channels (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			channel_id TEXT NOT NULL,
+			channel_type TEXT NOT NULL,
+			name TEXT NOT NULL
+		);
+
 		CREATE TABLE api_keys (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			key_hash TEXT NOT NULL UNIQUE,
@@ -655,6 +664,15 @@ func TestRunMigrations_RetriesPartiallyAppliedWebPortalAuthSchema(t *testing.T) 
 			applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		INSERT INTO schema_migrations (version, name) VALUES (22, 'channels_continue_thinking_enabled');
+
+		-- A real database at version 22 already has channels: migration 022 alters it.
+		-- Later migrations that add channel columns need it present.
+		CREATE TABLE channels (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			channel_id TEXT NOT NULL,
+			channel_type TEXT NOT NULL,
+			name TEXT NOT NULL
+		);
 
 		CREATE TABLE users (
 			id TEXT PRIMARY KEY,

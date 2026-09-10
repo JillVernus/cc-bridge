@@ -602,7 +602,9 @@ func buildResponsesWebSocketUpstream(c *gin.Context, cfgManager *config.ConfigMa
 		return upstreamURL, buildCodexOAuthWebSocketHeaders(c, cfgManager, accessToken, accountID), nil
 	}
 
-	apiKey, err := cfgManager.GetNextResponsesAPIKey(upstream, map[string]bool{})
+	// WebSocket dials use their own key selection so a channel can spread concurrent
+	// connections across keys without disturbing the HTTP Responses path.
+	apiKey, err := cfgManager.GetNextResponsesWebSocketAPIKey(upstream, map[string]bool{})
 	if err != nil {
 		return "", nil, err
 	}

@@ -412,6 +412,8 @@ export interface Channel {
   responsesEncryptedReasoningMode?: 'auto' | 'always' | 'off'
   // Responses WebSocket transport support for compatible Responses-pool channels
   responsesWebSocketEnabled?: boolean
+  // Rotate API keys across Responses WebSocket connections (WebSocket dial site only)
+  responsesWebSocketKeyRotation?: boolean
   // Continue-thinking fold for Codex reasoning-truncation on native Responses-pool channels
   continueThinkingEnabled?: boolean
   quotaType?: 'requests' | 'credit' | ''

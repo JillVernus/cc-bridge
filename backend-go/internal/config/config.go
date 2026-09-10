@@ -145,6 +145,11 @@ func normalizeUpstreamResponsesWebSocket(channelType string, upstream *UpstreamC
 	if strings.ToLower(strings.TrimSpace(channelType)) != "responses" {
 		upstream.ResponsesWebSocketEnabled = false
 	}
+	// Key rotation only applies to the WebSocket dial site, so it is meaningless
+	// once the transport itself is off.
+	if !upstream.ResponsesWebSocketEnabled {
+		upstream.ResponsesWebSocketKeyRotation = false
+	}
 }
 
 // normalizeUpstreamContinueThinking zeroes the continue-thinking toggle for any
@@ -320,6 +325,14 @@ type UpstreamConfig struct {
 	ResponsesEncryptedReasoningMode string `json:"responsesEncryptedReasoningMode,omitempty"`
 	// Responses WebSocket transport support for compatible Responses-pool channels.
 	ResponsesWebSocketEnabled bool `json:"responsesWebSocketEnabled,omitempty"`
+	// Rotate API keys across Responses WebSocket connections. Upstreams that cap
+	// in-flight responses per key drop the excess connections, so spreading
+	// concurrent dials over distinct keys gives each its own slot. Scoped to the
+	// WebSocket dial site only: the HTTP Responses path keeps using KeyLoadBalance,
+	// because rotating there scatters prompt-cache locality on upstreams that key
+	// their cache per credential. No effect on openai-oauth channels, which never
+	// reach API-key selection.
+	ResponsesWebSocketKeyRotation bool `json:"responsesWebSocketKeyRotation,omitempty"`
 	// Continue-thinking (Codex reasoning-truncation fold) for native Responses-pool
 	// channels. When enabled, the proxy detects the 518n-2 truncation fingerprint
 	// and silently asks the model to continue thinking, folding multiple upstream
@@ -531,6 +544,8 @@ type UpstreamUpdate struct {
 	ResponsesEncryptedReasoningMode *string `json:"responsesEncryptedReasoningMode"`
 	// Responses WebSocket transport support for compatible Responses-pool channels.
 	ResponsesWebSocketEnabled *bool `json:"responsesWebSocketEnabled"`
+	// Rotate API keys across Responses WebSocket connections.
+	ResponsesWebSocketKeyRotation *bool `json:"responsesWebSocketKeyRotation"`
 	// Continue-thinking (Codex reasoning-truncation fold) toggle.
 	ContinueThinkingEnabled *bool      `json:"continueThinkingEnabled"`
 	QuotaType               *string    `json:"quotaType"`
@@ -791,13 +806,18 @@ type ConfigManager struct {
 	configFile            string
 	requestCount          int
 	responsesRequestCount int
-	watcher               *fsnotify.Watcher
-	failedKeysCache       map[string]*FailedKey
-	keyRecoveryTime       time.Duration
-	maxFailureCount       int
-	dbStorage             *DBConfigStorage // Database storage adapter (nil if using JSON-only mode)
-	disableFileWatcher    bool             // Disable file watcher when using database polling
-	revision              int64            // Monotonic local revision for config responses and polling
+	// Per-channel round-robin counters for Responses WebSocket dials. Kept separate
+	// from responsesRequestCount so interleaved HTTP traffic cannot advance the
+	// sequence between two concurrent dials and land them on the same key, and
+	// keyed per channel so dials to other channels cannot do the same.
+	responsesWSKeyCounters map[string]*int
+	watcher                *fsnotify.Watcher
+	failedKeysCache        map[string]*FailedKey
+	keyRecoveryTime        time.Duration
+	maxFailureCount        int
+	dbStorage              *DBConfigStorage // Database storage adapter (nil if using JSON-only mode)
+	disableFileWatcher     bool             // Disable file watcher when using database polling
+	revision               int64            // Monotonic local revision for config responses and polling
 }
 
 func (cm *ConfigManager) ensureUniqueChannelNameLocked(name string, channelType string, excludeIndex int) error {
@@ -1476,6 +1496,46 @@ func (cm *ConfigManager) GetNextResponsesAPIKey(upstream *UpstreamConfig, failed
 		strategy = cm.config.ResponsesLoadBalance
 	}
 	return cm.getNextAPIKeyWithStrategy(upstream, failedKeys, strategy, &cm.responsesRequestCount)
+}
+
+// GetNextResponsesWebSocketAPIKey selects the key for a Responses WebSocket dial.
+//
+// When the channel opts into key rotation it forces round-robin over a counter
+// private to that channel, so that a burst of near-simultaneous dials draws distinct
+// keys. Upstreams that cap in-flight responses per key otherwise drop every dial but
+// one. Channels that have not opted in behave exactly as before.
+//
+// This is deliberately not free-slot selection: nothing here tracks which key is
+// currently busy, so it reduces collisions rather than eliminating them.
+func (cm *ConfigManager) GetNextResponsesWebSocketAPIKey(upstream *UpstreamConfig, failedKeys map[string]bool) (string, error) {
+	if upstream == nil || !upstream.ResponsesWebSocketKeyRotation {
+		return cm.GetNextResponsesAPIKey(upstream, failedKeys)
+	}
+	return cm.getNextAPIKeyWithStrategy(upstream, failedKeys, "round-robin", cm.responsesWSKeyCounter(upstream))
+}
+
+// responsesWSKeyCounter returns the rotation counter for a channel, creating it on
+// first use. Channels are keyed by stable ID where available so that reordering the
+// channel list does not reset or alias a counter.
+func (cm *ConfigManager) responsesWSKeyCounter(upstream *UpstreamConfig) *int {
+	key := strings.TrimSpace(upstream.ID)
+	if key == "" {
+		key = fmt.Sprintf("idx:%d:%s", upstream.Index, strings.TrimSpace(upstream.Name))
+	}
+
+	// The map stores pointers because getNextAPIKeyWithStrategy mutates the counter
+	// through one, and a map element is not addressable.
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	if cm.responsesWSKeyCounters == nil {
+		cm.responsesWSKeyCounters = make(map[string]*int)
+	}
+	if counter, ok := cm.responsesWSKeyCounters[key]; ok {
+		return counter
+	}
+	counter := new(int)
+	cm.responsesWSKeyCounters[key] = counter
+	return counter
 }
 
 func (cm *ConfigManager) getNextAPIKeyWithStrategy(upstream *UpstreamConfig, failedKeys map[string]bool, strategy string, requestCounter *int) (string, error) {
@@ -2801,6 +2861,9 @@ func (cm *ConfigManager) updateResponsesUpstream(index int, updates UpstreamUpda
 	}
 	if updates.ResponsesWebSocketEnabled != nil {
 		upstream.ResponsesWebSocketEnabled = *updates.ResponsesWebSocketEnabled
+	}
+	if updates.ResponsesWebSocketKeyRotation != nil {
+		upstream.ResponsesWebSocketKeyRotation = *updates.ResponsesWebSocketKeyRotation
 	}
 	if updates.ContinueThinkingEnabled != nil {
 		upstream.ContinueThinkingEnabled = *updates.ContinueThinkingEnabled

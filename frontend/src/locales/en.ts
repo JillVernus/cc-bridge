@@ -285,6 +285,9 @@ export default {
       'Adds encrypted reasoning content for native Responses channels. Leave on Auto unless this upstream rejects the field.',
     responsesWebSocket: 'Responses WebSocket',
     responsesWebSocketHint: 'Enable for Codex/Responses-compatible channels whose upstream supports WebSocket.',
+    responsesWebSocketKeyRotation: 'Rotate keys per WebSocket connection',
+    responsesWebSocketKeyRotationHint:
+      'Spread concurrent WebSocket connections across this channel\'s API keys. Use when the upstream limits in-flight responses per key. Needs 2 or more keys; does not affect HTTP requests or OAuth channels.',
     continueThinking: 'Continue Thinking',
     continueThinkingHint:
       'Fold multiple upstream rounds to bypass Codex reasoning-token truncation. Incurrs extra cost per continuation round.',
