@@ -164,4 +164,4 @@ suite's 205 pre-existing lint lines in `internal/handlers/` and `main.go` are un
 
 ## Commits
 
-[Added after each commit]
+- `0030cc4` - Header passthrough, tee'd decoding, WebSocket upgrade relay, and the review fixes (v1.5.83)
