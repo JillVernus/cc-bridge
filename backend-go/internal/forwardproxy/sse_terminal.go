@@ -63,8 +63,25 @@ type terminalSSEDetector struct {
 	lastEvent string
 }
 
+// requiresPlaintextCapture reports whether the capture path has to suppress response
+// compression for this request path, at the cost of forwarding the client's real
+// Accept-Encoding.
+//
+// The terminal-event detector below cuts a /v1/responses stream short once it sees
+// response.completed, because some upstreams hold the connection open past the final
+// event (v1.5.60, "Responses SSE 完成状态与 Codex 客户端断流修复"). That only works on
+// plaintext: event boundaries are not visible in compressed bytes, and truncating a
+// gzip/br stream mid-block would hand the client a body it cannot decode. Every other
+// path forwards Accept-Encoding verbatim and decodes only the tee'd copy.
+//
+// This is the single source of truth for that condition — newTerminalSSEDetector defers
+// to it so the header decision and the detector can never disagree.
+func requiresPlaintextCapture(path string) bool {
+	return detectInterceptedRequestKind(path).logType == "responses"
+}
+
 func newTerminalSSEDetector(path string) *terminalSSEDetector {
-	if detectInterceptedRequestKind(path).logType != "responses" {
+	if !requiresPlaintextCapture(path) {
 		return nil
 	}
 	return &terminalSSEDetector{}

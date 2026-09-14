@@ -85,17 +85,97 @@ func (s *Server) handleMITMConnect(w http.ResponseWriter, _ *http.Request, targe
 		req.URL.Host = targetAddr
 		req.RequestURI = "" // Must be empty for client requests
 
-		// Remove hop-by-hop headers before forwarding to upstream
-		removeHopByHopHeaders(req.Header)
+		// Capture path: forward the client's headers verbatim apart from the ones
+		// addressed to the proxy hop. Accept-Encoding included — the tee decodes
+		// whatever encoding the upstream picks instead of suppressing compression.
+		stripProxyOnlyHeaders(req.Header)
+		if requiresPlaintextCapture(req.URL.Path) {
+			req.Header.Set("Accept-Encoding", "identity")
+		}
 
-		// Prevent compressed responses so metric parsing works on raw JSON/SSE
-		req.Header.Set("Accept-Encoding", "identity")
+		// A protocol upgrade (Codex opens a WebSocket on GET /v1/responses) cannot be
+		// captured: after the 101 the connection carries frames, not HTTP messages, so
+		// http.ReadResponse hands back an empty body and the request loop would choke on
+		// the client's first frame. Hand the whole connection over to a blind relay.
+		if isUpgradeRequest(req) {
+			s.relayUpgradedConnection(clientTLSConn, upstreamTLSConn, clientReader, upstreamReader, req, hostOnly)
+			return
+		}
 
 		if err := s.proxyRequest(clientTLSConn, upstreamTLSConn, upstreamReader, req, hostOnly); err != nil {
 			log.Printf("[fwd-proxy] proxy request error, closing tunnel: %v", err)
 			return
 		}
 	}
+}
+
+// isUpgradeRequest reports whether the request asks to switch protocols, per RFC 7230
+// §6.7: a non-empty Upgrade header plus "upgrade" listed in Connection.
+func isUpgradeRequest(req *http.Request) bool {
+	if req == nil {
+		return false
+	}
+	if strings.TrimSpace(req.Header.Get("Upgrade")) == "" {
+		return false
+	}
+	return headerListContainsToken(req.Header, "Connection", "upgrade")
+}
+
+// headerListContainsToken reports whether a comma-separated header list holds token,
+// compared case-insensitively.
+func headerListContainsToken(h http.Header, name string, token string) bool {
+	for _, value := range h.Values(name) {
+		for _, part := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// relayUpgradedConnection forwards an upgrade request verbatim and then pipes bytes both
+// ways for the rest of the connection's life, with no parsing, capture, or rewriting.
+//
+// Reads come off the buffered readers rather than the raw conns so bytes already buffered
+// by the request loop are not lost. Returning after either direction ends is deliberate:
+// the caller's deferred Closes then unblock the other copy.
+func (s *Server) relayUpgradedConnection(
+	clientConn net.Conn,
+	upstreamConn net.Conn,
+	clientReader *bufio.Reader,
+	upstreamReader *bufio.Reader,
+	req *http.Request,
+	hostOnly string,
+) {
+	s.recordDiscovery(DiscoveryEvent{
+		Host:           hostOnly,
+		Port:           extractPort(req.URL.Host, "443"),
+		Transport:      DiscoveryTransportMITM,
+		Intercepted:    false, // upgraded connections are relayed, never captured
+		Method:         req.Method,
+		Path:           req.URL.Path,
+		RequestHeaders: req.Header.Clone(),
+		SeenAt:         time.Now(),
+	})
+
+	log.Printf("[fwd-proxy] relaying %s upgrade for %s%s without capture", req.Header.Get("Upgrade"), hostOnly, req.URL.Path)
+
+	if err := req.Write(upstreamConn); err != nil {
+		log.Printf("[fwd-proxy] write upgrade request error: %v", err)
+		return
+	}
+
+	done := make(chan struct{}, 2)
+	go func() {
+		_, _ = io.Copy(upstreamConn, clientReader)
+		done <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.Copy(clientConn, upstreamReader)
+		done <- struct{}{}
+	}()
+	<-done
 }
 
 // isAIEndpoint returns true if the request path looks like an AI API endpoint
@@ -132,11 +212,6 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 
 	// Non-AI paths: forward raw through the MITM tunnel without body capture or logging.
 	if !isAIEndpoint(req.URL.Path) {
-		// Remove hop-by-hop headers before forwarding
-		removeHopByHopHeaders(req.Header)
-		if s.configProvider != nil {
-			_ = utils.ApplyHeaderStripRules(req.Header, s.configProvider.GetOutboundHeaderPolicy())
-		}
 		if err := req.Write(upstreamConn); err != nil {
 			return err
 		}
@@ -177,9 +252,6 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 		} else {
 			pendingLogID = pendingLog.ID
 		}
-	}
-	if s.configProvider != nil {
-		_ = utils.ApplyHeaderStripRules(req.Header, s.configProvider.GetOutboundHeaderPolicy())
 	}
 
 	if err := req.Write(upstreamConn); err != nil {
@@ -230,13 +302,17 @@ func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req
 	} else if s.isDebugEnabled() {
 		teeWriter = &limitedWriter{w: &respCapture, remaining: maxCapture}
 	}
+	// The client receives the raw upstream bytes; only the tee'd copy is decoded.
+	decoder := newDecodingTee(responseContentEncoding(resp.Header), teeWriter)
 	if teeWriter != nil {
-		resp.Body = &teeReadCloser{Reader: io.TeeReader(resp.Body, teeWriter), Closer: resp.Body}
+		resp.Body = &teeReadCloser{Reader: io.TeeReader(resp.Body, decoder), Closer: resp.Body}
 	}
 
 	if err := resp.Write(clientConn); err != nil {
 		log.Printf("[fwd-proxy] write SSE response error: %v", err)
 	}
+	// Flush the decoder before reading parser usage or the capture buffer.
+	_ = decoder.Close()
 
 	endTime := time.Now()
 	var usage *utils.StreamUsage
@@ -249,7 +325,7 @@ func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req
 	record := createInterceptedCompletionRecord(req.URL.Path, usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), firstTokenTime)
 	s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 	if s.requestLogManager != nil && pendingLogID != "" {
-		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, resp.Header, respCapture.Bytes())
+		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes())
 	}
 }
 
@@ -260,11 +336,15 @@ func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, re
 	// TeeReader copies bytes to limitedWriter for metric extraction
 	var captureBuf bytes.Buffer
 	const maxCapture = 10 * 1024 * 1024
-	resp.Body = &teeReadCloser{Reader: io.TeeReader(resp.Body, &limitedWriter{w: &captureBuf, remaining: maxCapture}), Closer: resp.Body}
+	// The client receives the raw upstream bytes; only the tee'd copy is decoded.
+	decoder := newDecodingTee(responseContentEncoding(resp.Header), &limitedWriter{w: &captureBuf, remaining: maxCapture})
+	resp.Body = &teeReadCloser{Reader: io.TeeReader(resp.Body, decoder), Closer: resp.Body}
 
 	if err := resp.Write(clientConn); err != nil {
 		log.Printf("[fwd-proxy] write JSON response error: %v", err)
 	}
+	// Flush the decoder before reading the capture buffer.
+	_ = decoder.Close()
 
 	endTime := time.Now()
 	kind := detectInterceptedRequestKind(req.URL.Path)
@@ -275,7 +355,7 @@ func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, re
 	record.Stream = false
 	s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 	if s.requestLogManager != nil && pendingLogID != "" {
-		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, resp.Header, captureBuf.Bytes())
+		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), captureBuf.Bytes())
 	}
 }
 

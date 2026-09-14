@@ -42,10 +42,13 @@ type ServerConfig struct {
 }
 
 // ConfigProvider is the interface needed for checking debug log config.
+//
+// The capture path deliberately does not consult the shared outbound header policy: that
+// policy scrubs headers cc-bridge's own server picks up behind a reverse proxy, and here
+// cc-bridge is not the origin. It stays available to the /v1* proxy handlers.
 type ConfigProvider interface {
 	IsDebugLogEnabled() bool
 	GetDebugLogMaxBodySize() int
-	GetOutboundHeaderPolicy() utils.OutboundHeaderPolicy
 }
 
 // Server is the HTTPS forward proxy.
@@ -107,7 +110,12 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		httpClient: &http.Client{
 			Timeout: 10 * time.Minute,
 			Transport: &http.Transport{
-				Proxy:                 nil, // never use proxy env vars (we ARE the proxy)
+				Proxy: nil, // never use proxy env vars (we ARE the proxy)
+				// Without this the transport injects its own Accept-Encoding: gzip when the
+				// client sent none, and transparently decodes the result. The capture path
+				// forwards the client's Accept-Encoding verbatim and decodes only the tee'd
+				// copy, so the transport has to stay out of it.
+				DisableCompression:    true,
 				MaxIdleConns:          100,
 				MaxIdleConnsPerHost:   10,
 				IdleConnTimeout:       90 * time.Second,
@@ -311,7 +319,8 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 
 	// Non-AI paths on intercepted domains: forward raw without body capture or logging.
 	if intercept && !isAIEndpoint(r.URL.Path) {
-		removeHopByHopHeaders(r.Header)
+		stripProxyOnlyHeaders(r.Header)
+		stripUpgradeHeadersForTransport(r.Header)
 		upstreamURL := r.URL.String()
 		upstreamReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL, r.Body)
 		if err != nil {
@@ -319,9 +328,6 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		upstreamReq.Header = r.Header.Clone()
-		if s.configProvider != nil {
-			_ = utils.ApplyHeaderStripRules(upstreamReq.Header, s.configProvider.GetOutboundHeaderPolicy())
-		}
 		upstreamReq.ContentLength = r.ContentLength
 
 		resp, err := s.httpClient.Do(upstreamReq)
@@ -362,14 +368,15 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		bodyReader = r.Body
 	}
 
-	// Prevent compressed responses so metric parsing works on raw data
-	if intercept {
+	// Capture path: forward the client's headers verbatim apart from the ones addressed
+	// to the proxy hop. Accept-Encoding included — the tee decodes whatever encoding the
+	// upstream picks instead of suppressing compression.
+	// Done on r.Header directly so both the forwarded clone and debug logs match.
+	stripProxyOnlyHeaders(r.Header)
+	stripUpgradeHeadersForTransport(r.Header)
+	if intercept && requiresPlaintextCapture(r.URL.Path) {
 		r.Header.Set("Accept-Encoding", "identity")
 	}
-
-	// Remove hop-by-hop headers from incoming request (RFC 2616 §13.5.1).
-	// Done on r.Header directly so both the forwarded clone and debug logs are clean.
-	removeHopByHopHeaders(r.Header)
 
 	originalXInitiator := strings.TrimSpace(r.Header.Get("X-Initiator"))
 	var windowedCostWindow xInitiatorCostWindowRef
@@ -398,9 +405,6 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstreamReq.Header = r.Header.Clone()
-	if s.configProvider != nil {
-		_ = utils.ApplyHeaderStripRules(upstreamReq.Header, s.configProvider.GetOutboundHeaderPolicy())
-	}
 	upstreamReq.ContentLength = r.ContentLength
 
 	// Forward to upstream (use dedicated client — no proxy env vars, HTTP/2 enabled)
@@ -451,9 +455,11 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		} else if s.isDebugEnabled() {
 			respWriter = &limitedWriter{w: &respCapture, remaining: maxCapture}
 		}
+		// The client receives the raw upstream bytes; only the tee'd copy is decoded.
+		decoder := newDecodingTee(responseContentEncoding(resp.Header), respWriter)
 		tee := io.Reader(resp.Body)
 		if respWriter != nil {
-			tee = io.TeeReader(resp.Body, respWriter)
+			tee = io.TeeReader(resp.Body, decoder)
 		}
 
 		// Flush SSE data as it arrives if the writer supports it
@@ -472,6 +478,8 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		} else {
 			io.Copy(w, tee)
 		}
+		// Flush the decoder before reading parser usage or the capture buffer.
+		_ = decoder.Close()
 
 		endTime := time.Now()
 		var usage *utils.StreamUsage
@@ -484,13 +492,17 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		record := createInterceptedCompletionRecord(r.URL.Path, usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), firstTokenTime)
 		s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 		if s.requestLogManager != nil && pendingLogID != "" {
-			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, resp.Header, respCapture.Bytes())
+			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes())
 		}
 	} else {
-		tee := io.TeeReader(resp.Body, &limitedWriter{w: &respCapture, remaining: maxCapture})
+		// The client receives the raw upstream bytes; only the tee'd copy is decoded.
+		decoder := newDecodingTee(responseContentEncoding(resp.Header), &limitedWriter{w: &respCapture, remaining: maxCapture})
+		tee := io.TeeReader(resp.Body, decoder)
 
 		w.WriteHeader(resp.StatusCode)
 		io.Copy(w, tee)
+		// Flush the decoder before reading the capture buffer.
+		_ = decoder.Close()
 
 		endTime := time.Now()
 		kind := detectInterceptedRequestKind(r.URL.Path)
@@ -501,7 +513,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		record.Stream = false
 		s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 		if s.requestLogManager != nil && pendingLogID != "" {
-			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, resp.Header, respCapture.Bytes())
+			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes())
 		}
 	}
 }
@@ -909,9 +921,36 @@ var hopByHopHeaders = map[string]bool{
 	"Upgrade":             true,
 }
 
-// removeHopByHopHeaders removes hop-by-hop headers from the header set in place.
-func removeHopByHopHeaders(h http.Header) {
-	for header := range hopByHopHeaders {
+// proxyOnlyHeaders are addressed to the proxy itself rather than the upstream.
+// Forwarding Proxy-Authorization would leak the client's proxy credential upstream.
+var proxyOnlyHeaders = []string{"Proxy-Authorization", "Proxy-Connection"}
+
+// stripUpgradeHeadersForTransport drops upgrade negotiation from a request that is about
+// to go out through net/http, which cannot carry it: the client hands back the 101 with an
+// empty body and the frames are stranded, and a stray Upgrade header with no matching
+// Connection token makes the HTTP/2 transport fail the request outright ("http2: invalid
+// Upgrade request header"), turning it into a 502.
+//
+// Only the absolute-URL path needs this. HTTPS clients reach upstreams through CONNECT,
+// and that path relays upgrades properly via relayUpgradedConnection.
+func stripUpgradeHeadersForTransport(h http.Header) {
+	if strings.TrimSpace(h.Get("Upgrade")) == "" {
+		return
+	}
+	h.Del("Upgrade")
+	h.Del("Connection")
+}
+
+// stripProxyOnlyHeaders removes the headers meant for the proxy hop in place.
+//
+// The capture path deliberately forwards everything else verbatim, including the
+// remaining hop-by-hop headers: Connection/Keep-Alive/Te/Upgrade are genuine client
+// headers, and the MITM tunnel holds one upstream connection per client connection, so
+// passing them through matches reality. Transfer-Encoding and Trailer need no handling
+// because http.ReadRequest moves them out of the header map into req.TransferEncoding
+// and req.Write re-derives the framing.
+func stripProxyOnlyHeaders(h http.Header) {
+	for _, header := range proxyOnlyHeaders {
 		h.Del(header)
 	}
 }
