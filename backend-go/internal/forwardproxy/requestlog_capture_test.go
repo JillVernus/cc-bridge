@@ -576,7 +576,7 @@ func TestProxySSEResponse_ResponsesSSECompletesLogAfterTerminalEventWithoutEOF(t
 		Stream:       true,
 		Endpoint:     "/v1/responses",
 		ChannelUID:   "subscription:forward-proxy",
-		ChannelName:  "Subscription (Forward Proxy)",
+		ChannelName:  forwardProxyChannelName,
 	}
 	if err := reqLogManager.Add(pending); err != nil {
 		t.Fatalf("failed to add pending log: %v", err)

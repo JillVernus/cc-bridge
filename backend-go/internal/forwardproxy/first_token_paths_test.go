@@ -27,7 +27,7 @@ func TestProxySSEResponse_RecordsFirstTokenForMITMPath(t *testing.T) {
 		Stream:       true,
 		Endpoint:     "/v1/messages",
 		ChannelUID:   "subscription:forward-proxy",
-		ChannelName:  "Subscription (Forward Proxy)",
+		ChannelName:  forwardProxyChannelName,
 	}
 	if err := reqLogManager.Add(pending); err != nil {
 		t.Fatalf("failed to add pending log: %v", err)
@@ -90,7 +90,7 @@ func TestProxySSEResponse_ResponsesTerminalCompletedOutputDoesNotRecordFirstToke
 		Stream:       true,
 		Endpoint:     "/v1/responses",
 		ChannelUID:   "subscription:forward-proxy",
-		ChannelName:  "Subscription (Forward Proxy)",
+		ChannelName:  forwardProxyChannelName,
 	}
 	if err := reqLogManager.Add(pending); err != nil {
 		t.Fatalf("failed to add pending log: %v", err)
@@ -146,7 +146,7 @@ func TestProxySSEResponse_ResponsesFinalizationOnlyStreamDoesNotRecordFirstToken
 		Stream:       true,
 		Endpoint:     "/v1/responses",
 		ChannelUID:   "subscription:forward-proxy",
-		ChannelName:  "Subscription (Forward Proxy)",
+		ChannelName:  forwardProxyChannelName,
 	}
 	if err := reqLogManager.Add(pending); err != nil {
 		t.Fatalf("failed to add pending log: %v", err)

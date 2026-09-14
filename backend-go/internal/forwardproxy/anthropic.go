@@ -213,7 +213,7 @@ func createCompletionRecord(usage *utils.StreamUsage, httpStatus int, startTime,
 		CacheReadCost:            cacheReadCost,
 		HTTPStatus:               httpStatus,
 		ChannelUID:               "subscription:forward-proxy",
-		ChannelName:              "Subscription (Forward Proxy)",
+		ChannelName:              forwardProxyChannelName,
 	}
 }
 
@@ -264,7 +264,7 @@ func createPendingLog(req *http.Request, startTime time.Time, hostOnly string, r
 		Endpoint:     req.URL.Path,
 		ChannelID:    0,
 		ChannelUID:   "subscription:forward-proxy",
-		ChannelName:  "Subscription (Forward Proxy)",
+		ChannelName:  forwardProxyChannelName,
 		ClientID:     clientID,
 		SessionID:    sessionID,
 		CreatedAt:    time.Now(),

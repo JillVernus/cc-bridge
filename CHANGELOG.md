@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.84
+
+- change: label captured traffic "Forward Proxied" instead of "Subscription (Forward Proxy)" in the request-log channel column. The old label was not subscription-specific — every intercepted domain gets it, Claude or otherwise. The string was duplicated across four files and is now a single `forwardProxyChannelName` constant.
+- The channel identifier is unchanged (`ChannelUID` stays `subscription:forward-proxy`), which is what the admin table keys off, so row classification and the X-Initiator indicator are unaffected. The label is persisted per row, so existing logs keep the old text; the admin table still recognises it so those rows render as before.
+- Note: the per-domain label in the provider column remains separately configurable through the forward proxy's `domainAliases`.
+
 ## v1.5.83
 
 - feat: forward the client's request headers verbatim through the forward proxy. The capture path previously rewrote them three ways: it applied the shared `outboundHeaderPolicy` (default `Cf-*`, `X-Forwarded-*`), forced `Accept-Encoding: identity`, and stripped every hop-by-hop header. Only `Proxy-Authorization` and `Proxy-Connection` are removed now — those address the proxy hop, and forwarding them would leak the proxy credential upstream.

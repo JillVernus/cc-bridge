@@ -3462,7 +3462,11 @@ const isStacked = (primaryKey: string): boolean => {
 }
 
 const FORWARD_PROXY_CHANNEL_UID = 'subscription:forward-proxy'
-const FORWARD_PROXY_CHANNEL_NAME = 'Subscription (Forward Proxy)'
+const FORWARD_PROXY_CHANNEL_NAME = 'Forward Proxied'
+// Rows written before migration 005 added channel_uid can only be identified by name, and
+// they still carry the label used before v1.5.84, so the fallback has to match it too or
+// those rows lose their forward-proxy rendering.
+const FORWARD_PROXY_CHANNEL_NAME_LEGACY = 'Subscription (Forward Proxy)'
 const OPENAI_FAMILY_TYPES = new Set(['openai', 'openaiold', 'openai_chat', 'openai-oauth', 'codex', 'responses'])
 
 const isOpenAIFamilyType = (type: string): boolean => OPENAI_FAMILY_TYPES.has(type)
@@ -3471,7 +3475,8 @@ const isForwardProxyLog = (item: RequestLog): boolean => {
   if (item.channelUid) {
     return item.channelUid === FORWARD_PROXY_CHANNEL_UID
   }
-  return item.channelId === 0 && item.channelName === FORWARD_PROXY_CHANNEL_NAME
+  if (item.channelId !== 0) return false
+  return item.channelName === FORWARD_PROXY_CHANNEL_NAME || item.channelName === FORWARD_PROXY_CHANNEL_NAME_LEGACY
 }
 
 const normalizeXInitiator = (value?: string): string => value?.trim().toLowerCase() || ''

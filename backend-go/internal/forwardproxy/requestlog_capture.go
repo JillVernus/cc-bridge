@@ -21,6 +21,12 @@ type interceptedRequestKind struct {
 
 var geminiModelPathPattern = regexp.MustCompile(`/models/([^/:]+)`)
 
+// forwardProxyChannelName labels captured traffic in the request log's channel column.
+// It is display only — ChannelUID ("subscription:forward-proxy") is the stable identifier
+// the admin UI keys off, so this string can change without breaking row classification.
+// It is persisted per row, so a change applies to new rows only.
+const forwardProxyChannelName = "Forward Proxied"
+
 func detectInterceptedRequestKind(path string) interceptedRequestKind {
 	lowerPath := strings.ToLower(strings.TrimSpace(path))
 
@@ -86,7 +92,7 @@ func createInterceptedPendingLog(
 		Domain:              hostOnly,
 		ChannelID:           0,
 		ChannelUID:          "subscription:forward-proxy",
-		ChannelName:         "Subscription (Forward Proxy)",
+		ChannelName:         forwardProxyChannelName,
 		ClientID:            clientID,
 		SessionID:           sessionID,
 		OriginalXInitiator:  strings.TrimSpace(originalXInitiator),
@@ -156,7 +162,7 @@ func createInterceptedCompletionRecord(path string, usage *utils.StreamUsage, ht
 		CacheReadCost:            cacheReadCost,
 		HTTPStatus:               httpStatus,
 		ChannelUID:               "subscription:forward-proxy",
-		ChannelName:              "Subscription (Forward Proxy)",
+		ChannelName:              forwardProxyChannelName,
 	}
 }
 
