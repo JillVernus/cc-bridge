@@ -143,4 +143,4 @@ Verification:
 
 ## Commits
 
-[Added after each commit]
+- `e140be8` - User-Agent injection, upgrade-handshake ordering, audit-trail sentinel filtering, and the Sec-WebSocket-Extensions investigation (v1.5.86)
