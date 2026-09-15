@@ -322,6 +322,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 	// Non-AI paths on intercepted domains: forward raw without body capture or logging.
 	if intercept && !capturable {
 		stripProxyOnlyHeaders(r.Header)
+		suppressDefaultUserAgent(r.Header)
 		stripUpgradeHeadersForTransport(r.Header)
 		upstreamURL := r.URL.String()
 		upstreamReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL, r.Body)
@@ -375,6 +376,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 	// upstream picks instead of suppressing compression.
 	// Done on r.Header directly so both the forwarded clone and debug logs match.
 	stripProxyOnlyHeaders(r.Header)
+	suppressDefaultUserAgent(r.Header)
 	stripUpgradeHeadersForTransport(r.Header)
 	if intercept && requiresPlaintextCapture(r.URL.Path) {
 		r.Header.Set("Accept-Encoding", "identity")
@@ -631,6 +633,12 @@ func (s *Server) recordDiscovery(event DiscoveryEvent) {
 	if !s.IsDiscoveryEnabled() {
 		return
 	}
+	// Single chokepoint for every discovery event, so the sentinel is filtered once rather
+	// than at each call site — the MITM path records after header prep, the absolute-URL path
+	// before it, and both must render the client's headers identically.
+	if cleaned, changed := headersWithoutBlankUserAgent(event.RequestHeaders); changed {
+		event.RequestHeaders = cleaned
+	}
 	s.discoveryStore.Record(event)
 }
 
@@ -715,6 +723,14 @@ func (s *Server) saveDebugLog(requestID string, req *http.Request, reqBody []byt
 		if size := s.configProvider.GetDebugLogMaxBodySize(); size > 0 {
 			maxBodySize = size
 		}
+	}
+
+	// Same reasoning as recordDiscovery: the debug log must show what the client sent, not the
+	// sentinel. Copy rather than mutate — the caller's request is still in flight.
+	if cleaned, changed := headersWithoutBlankUserAgent(req.Header); changed {
+		reqCopy := *req
+		reqCopy.Header = cleaned
+		req = &reqCopy
 	}
 
 	entry := requestlog.CreateDebugLogEntry(requestID, req, reqBody, respStatus, respHeaders, respBody, maxBodySize)
@@ -955,6 +971,41 @@ func stripProxyOnlyHeaders(h http.Header) {
 	for _, header := range proxyOnlyHeaders {
 		h.Del(header)
 	}
+}
+
+// suppressDefaultUserAgent stops net/http from inventing a User-Agent for a client that sent
+// none. Both http.Request.Write (MITM path) and http.Transport (absolute-URL path) substitute
+// "Go-http-client/1.1" for an absent User-Agent, which adds a header the client never sent and
+// announces the proxy as a Go program.
+//
+// Go's Request.write consults Header.has("User-Agent") rather than the value, so an entry with
+// a blank value suppresses the header entirely. A User-Agent the client actually sent is left
+// alone.
+func suppressDefaultUserAgent(h http.Header) {
+	if h == nil {
+		return
+	}
+	if _, ok := h["User-Agent"]; !ok {
+		h.Set("User-Agent", "")
+	}
+}
+
+// headersWithoutBlankUserAgent returns h without the blank User-Agent sentinel that
+// suppressDefaultUserAgent inserts, and reports whether anything was removed.
+//
+// The sentinel is a net/http wire-level artifact: it exists only to stop the default being
+// written, and is never sent. Recording it would put a header in the audit trail that the
+// client never sent — the same injection this change removes from the wire, relocated to the
+// log. Anything else under User-Agent, including a genuinely empty value the client sent as
+// one of several, is left alone.
+func headersWithoutBlankUserAgent(h http.Header) (http.Header, bool) {
+	values, ok := h["User-Agent"]
+	if !ok || len(values) != 1 || values[0] != "" {
+		return h, false
+	}
+	clone := h.Clone()
+	clone.Del("User-Agent")
+	return clone, true
 }
 
 // isHopByHopHeader returns true if the header name is a hop-by-hop header.

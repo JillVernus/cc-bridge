@@ -1,11 +1,15 @@
 package forwardproxy
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"compress/zlib"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -237,6 +241,265 @@ func TestStripProxyOnlyHeadersKeepsClientHeaders(t *testing.T) {
 		if got := headers.Get(name); got != expected {
 			t.Errorf("header %s = %q, want %q", name, got, expected)
 		}
+	}
+}
+
+// A client that sends no User-Agent must reach the upstream with no User-Agent. Without
+// suppressDefaultUserAgent, net/http substitutes "Go-http-client/1.1" — a header the client
+// never sent, announcing the proxy as a Go program.
+func TestSuppressDefaultUserAgentOmitsHeaderOnTheWire(t *testing.T) {
+	raw := "POST /v1/messages HTTP/1.1\r\nHost: api.anthropic.com\r\nContent-Length: 2\r\n\r\n{}"
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		t.Fatalf("read request: %v", err)
+	}
+	req.URL.Scheme = "https"
+	req.URL.Host = "api.anthropic.com:443"
+	req.RequestURI = ""
+
+	suppressDefaultUserAgent(req.Header)
+
+	var wire bytes.Buffer
+	if err := req.Write(&wire); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	if strings.Contains(wire.String(), "User-Agent") {
+		t.Errorf("upstream wire carries a User-Agent the client never sent:\n%s", wire.String())
+	}
+}
+
+// The suppression must not disturb a client that did send a User-Agent.
+func TestSuppressDefaultUserAgentPreservesClientValue(t *testing.T) {
+	raw := "POST /v1/messages HTTP/1.1\r\nHost: api.anthropic.com\r\n" +
+		"User-Agent: claude-cli/1.0.128 (external, cli)\r\nContent-Length: 2\r\n\r\n{}"
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		t.Fatalf("read request: %v", err)
+	}
+	req.URL.Scheme = "https"
+	req.URL.Host = "api.anthropic.com:443"
+	req.RequestURI = ""
+
+	suppressDefaultUserAgent(req.Header)
+
+	var wire bytes.Buffer
+	if err := req.Write(&wire); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	if !strings.Contains(wire.String(), "User-Agent: claude-cli/1.0.128 (external, cli)") {
+		t.Errorf("client User-Agent did not survive:\n%s", wire.String())
+	}
+}
+
+// Codex opens its WebSocket on /backend-api/codex/responses — a path requiresPlaintextCapture
+// matches. The upgrade must be detected before the Accept-Encoding override, or the handshake
+// goes upstream carrying an "Accept-Encoding: identity" that Codex never sent, for no benefit:
+// the relay copies bytes and never decodes a body.
+func TestPrepareCapturedRequestHeadersLeavesUpgradesAlone(t *testing.T) {
+	raw := "GET /backend-api/codex/responses HTTP/1.1\r\nHost: chatgpt.com\r\n" +
+		"Connection: Upgrade\r\nUpgrade: websocket\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" +
+		"Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n" +
+		"User-Agent: codex-cli/1.0\r\n\r\n"
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		t.Fatalf("read request: %v", err)
+	}
+
+	if !prepareCapturedRequestHeaders(req) {
+		t.Fatal("prepareCapturedRequestHeaders() = false, want true for a websocket upgrade")
+	}
+	if got := req.Header.Get("Accept-Encoding"); got != "" {
+		t.Errorf("Accept-Encoding = %q on an upgrade handshake, want it absent — the client sent none", got)
+	}
+	// The extension offer is still declined here; that happens later, in the relay.
+	if got := req.Header.Get("Sec-WebSocket-Extensions"); got != "permessage-deflate; client_max_window_bits" {
+		t.Errorf("Sec-WebSocket-Extensions = %q, want it untouched at this stage", got)
+	}
+}
+
+// The non-upgrade responses path still forces plaintext, so the terminal-SSE cut keeps working.
+func TestPrepareCapturedRequestHeadersForcesPlaintextOnResponsesPost(t *testing.T) {
+	raw := "POST /backend-api/codex/responses HTTP/1.1\r\nHost: chatgpt.com\r\n" +
+		"Accept-Encoding: gzip, br\r\nContent-Length: 2\r\n\r\n{}"
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		t.Fatalf("read request: %v", err)
+	}
+
+	if prepareCapturedRequestHeaders(req) {
+		t.Fatal("prepareCapturedRequestHeaders() = true for a plain POST, want false")
+	}
+	if got := req.Header.Get("Accept-Encoding"); got != "identity" {
+		t.Errorf("Accept-Encoding = %q, want identity so the terminal-SSE cut sees plaintext", got)
+	}
+}
+
+// Claude Code shares this capture path with Codex, so the Codex-driven ordering fix must be a
+// no-op for it: /v1/messages is not the responses family, and Claude Code does not upgrade. Its
+// request must come out of prepareCapturedRequestHeaders byte-identical.
+func TestPrepareCapturedRequestHeadersLeavesClaudeCodeUntouched(t *testing.T) {
+	raw := "POST /v1/messages HTTP/1.1\r\nHost: api.anthropic.com\r\n" +
+		"User-Agent: claude-cli/1.0.128 (external, cli)\r\n" +
+		"Accept-Encoding: gzip, deflate, br\r\n" +
+		"X-Initiator: user\r\n" +
+		"Anthropic-Version: 2023-06-01\r\n" +
+		"Anthropic-Beta: fine-grained-tool-streaming-2025-05-14\r\n" +
+		"X-Api-Key: sk-ant-client\r\n" +
+		"Content-Length: 2\r\n\r\n{}"
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		t.Fatalf("read request: %v", err)
+	}
+	before := req.Header.Clone()
+
+	if prepareCapturedRequestHeaders(req) {
+		t.Fatal("prepareCapturedRequestHeaders() = true for a Claude Code POST, want false")
+	}
+
+	if len(req.Header) != len(before) {
+		t.Errorf("header count changed from %d to %d", len(before), len(req.Header))
+	}
+	for name, want := range before {
+		got := req.Header.Values(name)
+		if len(got) != len(want) {
+			t.Errorf("header %s = %v, want %v", name, got, want)
+			continue
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("header %s = %q, want %q", name, got[i], want[i])
+			}
+		}
+	}
+	// The two that would bite: neither may appear or change.
+	if got := req.Header.Get("Accept-Encoding"); got != "gzip, deflate, br" {
+		t.Errorf("Accept-Encoding = %q, want the client's value — /v1/messages is not the responses family", got)
+	}
+	if got := req.Header.Get("X-Initiator"); got != "user" {
+		t.Errorf("X-Initiator = %q, want user — the override is a separate, config-gated step", got)
+	}
+}
+
+// The suppression has to hold on the absolute-URL path too, which reaches the upstream through
+// http.Transport rather than Request.Write. Same underlying logic, but it is worth proving
+// end to end rather than assuming the two paths agree.
+func TestHandleHTTPForwardSendsNoDefaultUserAgent(t *testing.T) {
+	tests := []struct {
+		name string
+		path string // capturable vs the raw-forward branch
+	}{
+		{name: "capturable path", path: "/v1/messages"},
+		{name: "non-capturable path", path: "/health"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotUA := make(chan string, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// Read from the raw map: r.Header.Get would not distinguish absent from empty.
+				values, ok := r.Header["User-Agent"]
+				if !ok {
+					gotUA <- "<absent>"
+				} else {
+					gotUA <- strings.Join(values, ",")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer upstream.Close()
+
+			upstreamURL, err := url.Parse(upstream.URL)
+			if err != nil {
+				t.Fatalf("parse upstream URL: %v", err)
+			}
+
+			s := &Server{
+				httpClient:       upstream.Client(),
+				enabled:          true,
+				interceptDomains: map[string]bool{strings.ToLower(upstreamURL.Hostname()): true},
+				configProvider:   stubConfigProvider{},
+			}
+
+			req := httptest.NewRequest(http.MethodPost, upstream.URL+tt.path, strings.NewReader("{}"))
+			req.Header.Del("User-Agent") // httptest may not set one, but be explicit
+			s.handleHTTPForward(httptest.NewRecorder(), req)
+
+			select {
+			case ua := <-gotUA:
+				if ua != "<absent>" {
+					t.Errorf("upstream saw User-Agent %q, want it absent — the client sent none", ua)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("upstream never received the request")
+			}
+		})
+	}
+}
+
+// suppressDefaultUserAgent writes a blank User-Agent into the live header map, and that map is
+// what the observability layer clones. The sentinel is never sent, so it must not surface in
+// Discovery either — otherwise the injected header simply moves from the wire to the audit
+// trail, which is the same defect in a different place.
+func TestDiscoveryOmitsBlankUserAgentSentinel(t *testing.T) {
+	headers := http.Header{}
+	headers.Set("X-Api-Key", "sk-client")
+	suppressDefaultUserAgent(headers)
+	if _, ok := headers["User-Agent"]; !ok {
+		t.Fatal("suppressDefaultUserAgent did not insert the sentinel; test would be vacuous")
+	}
+
+	store, err := NewDiscoveryStore(filepath.Join(t.TempDir(), "forward-proxy-discovery.json"))
+	if err != nil {
+		t.Fatalf("new discovery store: %v", err)
+	}
+	s := &Server{discoveryStore: store, discoveryEnabled: true, enabled: true}
+	s.recordDiscovery(DiscoveryEvent{
+		Host:           "api.anthropic.com",
+		Port:           "443",
+		Transport:      DiscoveryTransportMITM,
+		Intercepted:    true,
+		Method:         http.MethodPost,
+		Path:           "/v1/messages",
+		RequestHeaders: headers.Clone(),
+		SeenAt:         time.Now(),
+	})
+
+	entries := store.List()
+	if len(entries) != 1 {
+		t.Fatalf("recorded %d entries, want 1", len(entries))
+	}
+	if got, ok := entries[0].LastRequestHeadersRaw["User-Agent"]; ok {
+		t.Errorf("discovery recorded User-Agent %q; the client sent none", got)
+	}
+	// The rest of the client's headers must still be recorded.
+	if len(entries[0].LastRequestHeadersRaw) == 0 {
+		t.Error("discovery dropped every header, want the client's real ones kept")
+	}
+}
+
+// The caller's request is still in flight when saveDebugLog runs, so filtering the sentinel
+// must not mutate it.
+func TestHeadersWithoutBlankUserAgentDoesNotMutateInput(t *testing.T) {
+	headers := http.Header{}
+	suppressDefaultUserAgent(headers)
+
+	cleaned, changed := headersWithoutBlankUserAgent(headers)
+	if !changed {
+		t.Fatal("headersWithoutBlankUserAgent reported no change, want the sentinel removed")
+	}
+	if _, ok := cleaned["User-Agent"]; ok {
+		t.Error("returned headers still carry the sentinel")
+	}
+	if _, ok := headers["User-Agent"]; !ok {
+		t.Error("input was mutated; the request is still being written upstream")
+	}
+
+	// A real client User-Agent must survive untouched, and avoid a needless clone.
+	real := http.Header{}
+	real.Set("User-Agent", "claude-cli/1.0")
+	if _, changed := headersWithoutBlankUserAgent(real); changed {
+		t.Error("a real User-Agent was treated as the sentinel")
 	}
 }
 

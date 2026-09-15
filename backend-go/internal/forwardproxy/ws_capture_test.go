@@ -81,8 +81,14 @@ func dialThroughRelay(t *testing.T, s *Server, upstreamAddr string, path string)
 	go func() {
 		// NetDial hands the dialer the pipe into the proxy, so the client's handshake and
 		// frames travel the same route a real Codex process would take.
+		// Compression is enabled so the handshake carries a real
+		// "Sec-WebSocket-Extensions: permessage-deflate" offer, matching Codex: its
+		// websocket_config() sets permessage_deflate unconditionally. Without this the
+		// "extension stripped" assertion below passes vacuously, because there is nothing
+		// for declinePermessageDeflate to strip.
 		dialer := websocket.Dialer{
-			NetDial: func(_, _ string) (net.Conn, error) { return clientSide, nil },
+			NetDial:           func(_, _ string) (net.Conn, error) { return clientSide, nil },
+			EnableCompression: true,
 		}
 		conn, _, err := dialer.Dial("ws://chatgpt.com"+path, http.Header{"Originator": []string{"codex-tui"}})
 		dialed <- dialResult{conn: conn, err: err}

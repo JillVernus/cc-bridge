@@ -85,19 +85,11 @@ func (s *Server) handleMITMConnect(w http.ResponseWriter, _ *http.Request, targe
 		req.URL.Host = targetAddr
 		req.RequestURI = "" // Must be empty for client requests
 
-		// Capture path: forward the client's headers verbatim apart from the ones
-		// addressed to the proxy hop. Accept-Encoding included — the tee decodes
-		// whatever encoding the upstream picks instead of suppressing compression.
-		stripProxyOnlyHeaders(req.Header)
-		if requiresPlaintextCapture(req.URL.Path) {
-			req.Header.Set("Accept-Encoding", "identity")
-		}
-
 		// A protocol upgrade cannot be handled by this request loop: after the 101 the
 		// connection carries frames, not HTTP messages, so http.ReadResponse hands back an
 		// empty body and the loop would choke on the client's first frame. Hand the whole
 		// connection over to the relay, which parses frames instead of HTTP messages.
-		if isUpgradeRequest(req) {
+		if prepareCapturedRequestHeaders(req) {
 			s.relayUpgradedConnection(clientTLSConn, upstreamTLSConn, clientReader, upstreamReader, req, hostOnly)
 			return
 		}
@@ -107,6 +99,32 @@ func (s *Server) handleMITMConnect(w http.ResponseWriter, _ *http.Request, targe
 			return
 		}
 	}
+}
+
+// prepareCapturedRequestHeaders applies the capture path's header handling to a client request
+// and reports whether it is a protocol upgrade, which must be relayed rather than captured.
+//
+// Headers are forwarded verbatim apart from the ones addressed to the proxy hop.
+// Accept-Encoding included — the tee decodes whatever encoding the upstream picks instead of
+// suppressing compression — except on the responses family, where the terminal-SSE cut needs
+// plaintext (see requiresPlaintextCapture).
+//
+// The upgrade check comes first deliberately. A handshake has no response body for the
+// decoding tee to read, so forcing "identity" on one buys nothing and only adds a header the
+// client never sent. Codex opens its WebSocket on /backend-api/codex/responses, which
+// requiresPlaintextCapture matches, so this ordering is what keeps that handshake faithful.
+func prepareCapturedRequestHeaders(req *http.Request) (isUpgrade bool) {
+	stripProxyOnlyHeaders(req.Header)
+	suppressDefaultUserAgent(req.Header)
+
+	if isUpgradeRequest(req) {
+		return true
+	}
+
+	if requiresPlaintextCapture(req.URL.Path) {
+		req.Header.Set("Accept-Encoding", "identity")
+	}
+	return false
 }
 
 // isUpgradeRequest reports whether the request asks to switch protocols, per RFC 7230

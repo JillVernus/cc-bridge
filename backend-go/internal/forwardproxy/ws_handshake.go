@@ -33,6 +33,15 @@ func isCapturableWebSocketUpgrade(req *http.Request) bool {
 // single desync would be unrecoverable. Declining the extension is explicitly allowed —
 // RFC 7692 makes it optional and servers routinely refuse it — and keeps frames plaintext for
 // the capture tee at the cost of more bytes on the wire.
+//
+// This is the one header the capture path rewrites that is not addressed to the proxy hop, so
+// it gets re-examined periodically. Do not remove it: Codex offers permessage-deflate on every
+// Responses WebSocket and the upstream accepts, so dropping this call disables capture on
+// essentially every real connection (webSocketCaptureBlocker would refuse them all). Verified
+// against openai/codex — codex-rs/codex-api/src/endpoint/responses_websocket.rs sets
+// `extensions.permessage_deflate = Some(DeflateConfig::default())` in websocket_config(), with
+// Cargo.toml building tungstenite with features = ["deflate"] and a unit test
+// (websocket_config_enables_permessage_deflate) pinning the behaviour.
 func declinePermessageDeflate(h http.Header) {
 	h.Del("Sec-WebSocket-Extensions")
 }
