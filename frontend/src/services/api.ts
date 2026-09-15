@@ -2286,6 +2286,7 @@ export interface ForwardProxyDiscoveryEntry {
   port: string
   transport: string
   intercepted: boolean
+  lastCaptured: boolean
   seenCount: number
   firstSeenAt: string
   lastSeenAt: string

@@ -27,6 +27,15 @@ var geminiModelPathPattern = regexp.MustCompile(`/models/([^/:]+)`)
 // It is persisted per row, so a change applies to new rows only.
 const forwardProxyChannelName = "Forward Proxied"
 
+// forwardProxyLogType is the logType detectInterceptedRequestKind falls back to when a path
+// matches no known AI protocol. isAIEndpoint keys the capture decision off this sentinel, so
+// the gate and the classifier cannot drift apart.
+const forwardProxyLogType = "forward-proxy"
+
+// forwardProxyChannelUID is the stable identifier the admin UI keys off to classify a row as
+// forward-proxied traffic. Unlike forwardProxyChannelName it must not change.
+const forwardProxyChannelUID = "subscription:forward-proxy"
+
 func detectInterceptedRequestKind(path string) interceptedRequestKind {
 	lowerPath := strings.ToLower(strings.TrimSpace(path))
 
@@ -57,7 +66,7 @@ func detectInterceptedRequestKind(path string) interceptedRequestKind {
 		}
 	default:
 		return interceptedRequestKind{
-			logType: "forward-proxy",
+			logType: forwardProxyLogType,
 		}
 	}
 }
@@ -91,7 +100,7 @@ func createInterceptedPendingLog(
 		Endpoint:            req.URL.Path,
 		Domain:              hostOnly,
 		ChannelID:           0,
-		ChannelUID:          "subscription:forward-proxy",
+		ChannelUID:          forwardProxyChannelUID,
 		ChannelName:         forwardProxyChannelName,
 		ClientID:            clientID,
 		SessionID:           sessionID,
@@ -161,7 +170,7 @@ func createInterceptedCompletionRecord(path string, usage *utils.StreamUsage, ht
 		CacheCreationCost:        cacheCreationCost,
 		CacheReadCost:            cacheReadCost,
 		HTTPStatus:               httpStatus,
-		ChannelUID:               "subscription:forward-proxy",
+		ChannelUID:               forwardProxyChannelUID,
 		ChannelName:              forwardProxyChannelName,
 	}
 }
@@ -258,25 +267,27 @@ func parseResponsesJSONUsage(body []byte, requestModel string) *utils.StreamUsag
 		),
 	}
 
-	rawInputTokens := int(gjson.GetBytes(body, "usage.input_tokens").Int())
-	if rawInputTokens == 0 {
-		rawInputTokens = int(gjson.GetBytes(body, "usage.prompt_tokens").Int())
-	}
-	outputTokens := int(gjson.GetBytes(body, "usage.output_tokens").Int())
-	if outputTokens == 0 {
-		outputTokens = int(gjson.GetBytes(body, "usage.completion_tokens").Int())
-	}
-	cacheReadTokens := int(gjson.GetBytes(body, "usage.cache_read_input_tokens").Int())
-	if cacheReadTokens == 0 {
-		cacheReadTokens = int(gjson.GetBytes(body, "usage.input_tokens_details.cached_tokens").Int())
-	}
-	if cacheReadTokens == 0 {
-		cacheReadTokens = int(gjson.GetBytes(body, "usage.prompt_tokens_details.cached_tokens").Int())
-	}
-	cacheWriteTokens := int(gjson.GetBytes(body, "usage.input_tokens_details.cache_write_tokens").Int())
-	if cacheWriteTokens == 0 {
-		cacheWriteTokens = int(gjson.GetBytes(body, "usage.prompt_tokens_details.cache_write_tokens").Int())
-	}
+	// A streamed "response.completed" event nests everything under "response", so every
+	// lookup falls back to that shape. This is the form Codex sends over its WebSocket
+	// transport and in the final SSE event of the HTTP transport.
+	rawInputTokens := firstNonZeroInt(body,
+		"usage.input_tokens", "usage.prompt_tokens",
+		"response.usage.input_tokens", "response.usage.prompt_tokens")
+	outputTokens := firstNonZeroInt(body,
+		"usage.output_tokens", "usage.completion_tokens",
+		"response.usage.output_tokens", "response.usage.completion_tokens")
+	cacheReadTokens := firstNonZeroInt(body,
+		"usage.cache_read_input_tokens",
+		"usage.input_tokens_details.cached_tokens",
+		"usage.prompt_tokens_details.cached_tokens",
+		"response.usage.cache_read_input_tokens",
+		"response.usage.input_tokens_details.cached_tokens",
+		"response.usage.prompt_tokens_details.cached_tokens")
+	cacheWriteTokens := firstNonZeroInt(body,
+		"usage.input_tokens_details.cache_write_tokens",
+		"usage.prompt_tokens_details.cache_write_tokens",
+		"response.usage.input_tokens_details.cache_write_tokens",
+		"response.usage.prompt_tokens_details.cache_write_tokens")
 
 	tokens := utils.NormalizeOpenAIInputTokens(rawInputTokens, cacheReadTokens, cacheWriteTokens, usage.Model, requestModel)
 	usage.InputTokens = tokens.InputTokens
@@ -284,8 +295,18 @@ func parseResponsesJSONUsage(body []byte, requestModel string) *utils.StreamUsag
 	usage.CacheReadInputTokens = tokens.CacheReadInputTokens
 
 	usage.OutputTokens = outputTokens
-	usage.TotalTokens = int(gjson.GetBytes(body, "usage.total_tokens").Int())
+	usage.TotalTokens = firstNonZeroInt(body, "usage.total_tokens", "response.usage.total_tokens")
 	return usage
+}
+
+// firstNonZeroInt returns the first of paths that resolves to a non-zero integer.
+func firstNonZeroInt(body []byte, paths ...string) int {
+	for _, path := range paths {
+		if value := int(gjson.GetBytes(body, path).Int()); value != 0 {
+			return value
+		}
+	}
+	return 0
 }
 
 func parseOpenAIChatJSONUsage(body []byte, requestModel string) *utils.StreamUsage {

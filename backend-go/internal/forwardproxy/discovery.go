@@ -18,10 +18,14 @@ const (
 )
 
 type DiscoveryEvent struct {
-	Host           string
-	Port           string
-	Transport      string
-	Intercepted    bool
+	Host      string
+	Port      string
+	Transport string
+	// Intercepted reports that the TLS session was MITM'd, not that anything was logged.
+	Intercepted bool
+	// Captured reports that this specific request was body-captured and written to the
+	// request log. Only meaningful on request-level events (those carrying a Path).
+	Captured       bool
 	Method         string
 	Path           string
 	RequestHeaders http.Header
@@ -29,10 +33,16 @@ type DiscoveryEvent struct {
 }
 
 type DiscoveryEntry struct {
-	Host                  string            `json:"host"`
-	Port                  string            `json:"port"`
-	Transport             string            `json:"transport"`
-	Intercepted           bool              `json:"intercepted"`
+	Host      string `json:"host"`
+	Port      string `json:"port"`
+	Transport string `json:"transport"`
+	// Intercepted is sticky: once a host's TLS has been MITM'd it stays true. It says
+	// nothing about whether any request was logged — read LastCaptured for that.
+	Intercepted bool `json:"intercepted"`
+	// LastCaptured reports whether the most recent request-level event was body-captured
+	// and written to the request log. Unlike Intercepted it is not sticky, so a domain
+	// whose traffic stopped being capturable reports the current truth.
+	LastCaptured          bool              `json:"lastCaptured"`
 	SeenCount             int               `json:"seenCount"`
 	FirstSeenAt           time.Time         `json:"firstSeenAt"`
 	LastSeenAt            time.Time         `json:"lastSeenAt"`
@@ -100,8 +110,12 @@ func (s *DiscoveryStore) Record(event DiscoveryEvent) {
 	if method := strings.TrimSpace(event.Method); method != "" {
 		entry.LastMethod = method
 	}
+	// Only request-level events carry a path. CONNECT-level events describe the tunnel, not
+	// a request, so they must not overwrite the capture state of the request that came
+	// through it — otherwise every capture is immediately masked by the next CONNECT.
 	if path := strings.TrimSpace(event.Path); path != "" {
 		entry.LastPath = path
+		entry.LastCaptured = event.Captured
 	}
 	if len(event.RequestHeaders) > 0 {
 		entry.LastRequestHeadersRaw = flattenDiscoveryHeaders(event.RequestHeaders)

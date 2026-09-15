@@ -127,3 +127,66 @@ func TestDiscoveryStore_Clear(t *testing.T) {
 		t.Fatalf("expected 0 entries after clear, got %d", got)
 	}
 }
+
+func TestDiscoveryStore_LastCapturedTracksRequestLevelEvents(t *testing.T) {
+	store, err := NewDiscoveryStore(filepath.Join(t.TempDir(), "forward-proxy-discovery.json"))
+	if err != nil {
+		t.Fatalf("NewDiscoveryStore failed: %v", err)
+	}
+
+	base := time.Date(2026, 9, 15, 9, 0, 0, 0, time.UTC)
+	record := func(offset time.Duration, event DiscoveryEvent) {
+		event.Host = "chatgpt.com"
+		event.Port = "443"
+		event.SeenAt = base.Add(offset)
+		store.Record(event)
+	}
+	lastEntry := func(t *testing.T) DiscoveryEntry {
+		t.Helper()
+		entries := store.List()
+		if len(entries) != 1 {
+			t.Fatalf("expected 1 discovery entry, got %d", len(entries))
+		}
+		return entries[0]
+	}
+
+	// The CONNECT that opens the MITM tunnel carries no path.
+	record(0, DiscoveryEvent{Transport: DiscoveryTransportConnect, Intercepted: true, Method: http.MethodConnect})
+	if entry := lastEntry(t); entry.LastCaptured {
+		t.Error("LastCaptured = true after a bare CONNECT, want false")
+	}
+
+	// A relayed WebSocket upgrade: TLS intercepted, payload not captured.
+	record(time.Second, DiscoveryEvent{
+		Transport:   DiscoveryTransportMITM,
+		Intercepted: true,
+		Captured:    false,
+		Method:      http.MethodGet,
+		Path:        "/backend-api/codex/responses",
+	})
+	entry := lastEntry(t)
+	if !entry.Intercepted {
+		t.Error("Intercepted = false, want true: the TLS session was MITM'd")
+	}
+	if entry.LastCaptured {
+		t.Error("LastCaptured = true for a blind-relayed upgrade, want false")
+	}
+
+	// A captured request flips it on.
+	record(2*time.Second, DiscoveryEvent{
+		Transport:   DiscoveryTransportMITM,
+		Intercepted: true,
+		Captured:    true,
+		Method:      http.MethodPost,
+		Path:        "/backend-api/codex/responses",
+	})
+	if entry := lastEntry(t); !entry.LastCaptured {
+		t.Error("LastCaptured = false after a captured request, want true")
+	}
+
+	// A later CONNECT must not mask the capture that came through the tunnel.
+	record(3*time.Second, DiscoveryEvent{Transport: DiscoveryTransportConnect, Intercepted: true, Method: http.MethodConnect})
+	if entry := lastEntry(t); !entry.LastCaptured {
+		t.Error("LastCaptured = false after a trailing CONNECT, want the request-level value preserved")
+	}
+}

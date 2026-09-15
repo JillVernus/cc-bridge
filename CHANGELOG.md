@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.85
+
+- feat: capture intercepted Responses WebSocket traffic into the request log. Codex 0.154.0 talks to `chatgpt.com/backend-api/codex/responses` over a WebSocket (`Openai-Beta: responses_websockets=2026-02-06`), which v1.5.83 routed to a blind relay — so a domain could be intercepted, show up in Discovery, and still produce no log rows at all. Each `response.create` → `response.completed` pair is now its own row with model, tokens, cost, first-token timing, and `transport: ws`.
+- The relay stays byte-transparent: frames are still copied verbatim in both directions and an `io.TeeReader` feeds a read-only parser alongside the copy. The parser cannot fail a write, and on malformed input, unexpected `RSV` bits, or an oversized message it disables itself and the relay carries on untouched. Failing to log is always preferable to breaking a live session.
+- To make that possible the proxy strips `Sec-WebSocket-Extensions` from the upgrade request, so the upstream cannot negotiate `permessage-deflate` and frames arrive as plaintext JSON. Declining the extension is allowed (RFC 7692 §5.1). Note this trades bandwidth for readability — Codex traffic is JSON and no longer compresses on the wire.
+- The upgrade response is now read and forwarded verbatim rather than blind-copied, so the negotiated parameters can be checked first. A non-101 status, or an extension negotiated despite none being offered, falls back to exactly the previous blind-relay behaviour.
+- fix: `isAIEndpoint` matched only `/v1/responses` while `detectInterceptedRequestKind` matched `/responses`, so Codex's ChatGPT endpoint was classified as `responses` yet never captured — even over plain HTTP. The gate now delegates to the classifier, so the two cannot drift apart again.
+- fix: Discovery reported `intercepted: true` for connections it had never captured. The flag is sticky and ORed across events, and a CONNECT-level record set it before any request was seen, so a blind-relayed upgrade looked identical to a captured request. A separate non-sticky `lastCaptured` now reports whether the most recent request was actually logged, surfaced as a "Logged" column; `intercepted` keeps its original meaning of "this domain's TLS was MITM'd".
+- fix: `parseResponsesJSONUsage` only read top-level `usage.*`, missing the `response.usage.*` shape that streamed `response.completed` events use.
+- Audit note: request and response bodies ride the existing debug-log path, so they require `debugLog.enabled` and persist only for `debugLog.fullRetentionHours` (default 24h). Raise both before relying on this as an audit trail.
+- Known limitation: one in-flight response per connection is assumed, matching the native WebSocket handler. Concurrent Codex turns use separate connections, so this holds in practice.
+- test: RFC 6455 framing against hand-encoded frames (fragmentation, masking, interleaved control frames, 16/64-bit lengths, byte-at-a-time delivery, oversize resync, `RSV1` and orphan-continuation bail-outs), plus end-to-end coverage driving a real WebSocket client through the real relay to a real upstream, asserting both that every byte survives unchanged and that the expected rows and audit bodies land.
+
 ## v1.5.84
 
 - change: label captured traffic "Forward Proxied" instead of "Subscription (Forward Proxy)" in the request-log channel column. The old label was not subscription-specific — every intercepted domain gets it, Claude or otherwise. The string was duplicated across four files and is now a single `forwardProxyChannelName` constant.

@@ -85,6 +85,16 @@
           </v-chip>
         </template>
 
+        <template #item.lastCaptured="{ item }">
+          <v-tooltip location="top" max-width="420" :text="t('forwardProxy.discoveryCapturedTooltip')">
+            <template #activator="{ props }">
+              <v-chip v-bind="props" size="small" :color="item.lastCaptured ? 'success' : 'warning'" variant="tonal">
+                {{ item.lastCaptured ? t('common.yes') : t('common.no') }}
+              </v-chip>
+            </template>
+          </v-tooltip>
+        </template>
+
         <template #item.lastRequest="{ item }">
           <div v-if="item.lastMethod || item.lastPath" class="text-body-2">
             <span v-if="item.lastMethod" class="font-weight-medium">{{ item.lastMethod }}</span>
@@ -200,6 +210,7 @@ const headers = computed(() => [
   { title: t('forwardProxy.discoveryHost'), key: 'host', sortable: true },
   { title: t('forwardProxy.discoveryTransport'), key: 'transport', sortable: true },
   { title: t('forwardProxy.discoveryIntercepted'), key: 'intercepted', sortable: true },
+  { title: t('forwardProxy.discoveryCaptured'), key: 'lastCaptured', sortable: true },
   { title: t('forwardProxy.discoverySeenCount'), key: 'seenCount', sortable: true },
   { title: t('forwardProxy.discoveryLastRequest'), key: 'lastRequest', sortable: false },
   { title: t('forwardProxy.discoveryFirstSeen'), key: 'firstSeenAt', sortable: true },

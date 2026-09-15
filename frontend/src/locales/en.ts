@@ -1317,6 +1317,9 @@ export default {
     discoveryHost: 'Host',
     discoveryTransport: 'Transport',
     discoveryIntercepted: 'Intercepted',
+    discoveryCaptured: 'Logged',
+    discoveryCapturedTooltip:
+      'Intercepted means the TLS session was decrypted. Logged means the last request was captured and written to the request log — relayed WebSocket upgrades and non-AI paths are intercepted but not logged.',
     discoverySeenCount: 'Seen',
     discoveryLastRequest: 'Last Request',
     discoveryHeadersTitle: 'Request Headers',

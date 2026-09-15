@@ -93,10 +93,10 @@ func (s *Server) handleMITMConnect(w http.ResponseWriter, _ *http.Request, targe
 			req.Header.Set("Accept-Encoding", "identity")
 		}
 
-		// A protocol upgrade (Codex opens a WebSocket on GET /v1/responses) cannot be
-		// captured: after the 101 the connection carries frames, not HTTP messages, so
-		// http.ReadResponse hands back an empty body and the request loop would choke on
-		// the client's first frame. Hand the whole connection over to a blind relay.
+		// A protocol upgrade cannot be handled by this request loop: after the 101 the
+		// connection carries frames, not HTTP messages, so http.ReadResponse hands back an
+		// empty body and the loop would choke on the client's first frame. Hand the whole
+		// connection over to the relay, which parses frames instead of HTTP messages.
 		if isUpgradeRequest(req) {
 			s.relayUpgradedConnection(clientTLSConn, upstreamTLSConn, clientReader, upstreamReader, req, hostOnly)
 			return
@@ -134,8 +134,10 @@ func headerListContainsToken(h http.Header, name string, token string) bool {
 	return false
 }
 
-// relayUpgradedConnection forwards an upgrade request verbatim and then pipes bytes both
-// ways for the rest of the connection's life, with no parsing, capture, or rewriting.
+// relayUpgradedConnection forwards an upgrade request and then pipes bytes both ways for the
+// rest of the connection's life. Bytes are always relayed verbatim; when the upgrade is a
+// WebSocket carrying a protocol we understand, a read-only tee parses frames alongside the
+// copy so the exchange can be logged.
 //
 // Reads come off the buffered readers rather than the raw conns so bytes already buffered
 // by the request loop are not lost. Returning after either direction ends is deliberate:
@@ -148,50 +150,104 @@ func (s *Server) relayUpgradedConnection(
 	req *http.Request,
 	hostOnly string,
 ) {
+	capture := isCapturableWebSocketUpgrade(req) && s.requestLogManager != nil && s.IsEnabled()
+	var costWindow xInitiatorCostWindowRef
+	if capture {
+		declinePermessageDeflate(req.Header)
+		// Must happen before the handshake is forwarded: the override rewrites a header
+		// the upstream is about to receive.
+		_, costWindow = s.applyXInitiatorOverrideWithWindow(hostOnly, req.Header)
+	}
+
+	if err := req.Write(upstreamConn); err != nil {
+		s.recordUpgradeDiscovery(req, hostOnly, false)
+		log.Printf("[fwd-proxy] write upgrade request error: %v", err)
+		return
+	}
+
+	// Reading the handshake response is only safe when we intend to capture: it must be
+	// forwarded verbatim, and a blind relay has no reason to touch it at all.
+	if capture {
+		raw, resp, err := readHandshakeResponse(upstreamReader, req)
+		if len(raw) > 0 {
+			if _, werr := clientConn.Write(raw); werr != nil {
+				s.recordUpgradeDiscovery(req, hostOnly, false)
+				log.Printf("[fwd-proxy] write upgrade response error: %v", werr)
+				return
+			}
+		}
+		if err != nil {
+			log.Printf("[fwd-proxy] %s%s: %v; relaying without capture", hostOnly, req.URL.Path, err)
+			capture = false
+		} else if reason := webSocketCaptureBlocker(resp); reason != "" {
+			log.Printf("[fwd-proxy] not capturing %s%s: %s", hostOnly, req.URL.Path, reason)
+			capture = false
+		}
+	}
+
+	s.recordUpgradeDiscovery(req, hostOnly, capture)
+
+	// Bytes are relayed from these readers either way. When capturing, an io.TeeReader
+	// feeds a copy to the frame parser; the bytes written onward are unchanged.
+	clientSource, upstreamSource := io.Reader(clientReader), io.Reader(upstreamReader)
+	if capture {
+		log.Printf("[fwd-proxy] capturing %s upgrade for %s%s", req.Header.Get("Upgrade"), hostOnly, req.URL.Path)
+		tracker := newWSCaptureTracker(s, req, hostOnly, costWindow)
+		defer tracker.finish()
+		clientSource = io.TeeReader(clientReader, newWSFrameTee(tracker.observeClientMessage))
+		upstreamSource = io.TeeReader(upstreamReader, newWSFrameTee(tracker.observeUpstreamMessage))
+	} else {
+		log.Printf("[fwd-proxy] relaying %s upgrade for %s%s without capture", req.Header.Get("Upgrade"), hostOnly, req.URL.Path)
+	}
+
+	done := make(chan struct{}, 2)
+	go func() {
+		_, _ = io.Copy(upstreamConn, clientSource)
+		done <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.Copy(clientConn, upstreamSource)
+		done <- struct{}{}
+	}()
+	<-done
+}
+
+// recordUpgradeDiscovery records a protocol upgrade. Intercepted is always true — the TLS
+// session was MITM'd to see the request at all — while captured reports whether the frames
+// that follow are actually being parsed into the request log.
+func (s *Server) recordUpgradeDiscovery(req *http.Request, hostOnly string, captured bool) {
 	s.recordDiscovery(DiscoveryEvent{
 		Host:           hostOnly,
 		Port:           extractPort(req.URL.Host, "443"),
 		Transport:      DiscoveryTransportMITM,
-		Intercepted:    false, // upgraded connections are relayed, never captured
+		Intercepted:    true,
+		Captured:       captured,
 		Method:         req.Method,
 		Path:           req.URL.Path,
 		RequestHeaders: req.Header.Clone(),
 		SeenAt:         time.Now(),
 	})
-
-	log.Printf("[fwd-proxy] relaying %s upgrade for %s%s without capture", req.Header.Get("Upgrade"), hostOnly, req.URL.Path)
-
-	if err := req.Write(upstreamConn); err != nil {
-		log.Printf("[fwd-proxy] write upgrade request error: %v", err)
-		return
-	}
-
-	done := make(chan struct{}, 2)
-	go func() {
-		_, _ = io.Copy(upstreamConn, clientReader)
-		done <- struct{}{}
-	}()
-	go func() {
-		_, _ = io.Copy(clientConn, upstreamReader)
-		done <- struct{}{}
-	}()
-	<-done
 }
 
 // isAIEndpoint returns true if the request path looks like an AI API endpoint
 // that should be captured for request logging and metric extraction.
 // Non-AI paths (health checks, static assets, etc.) are forwarded raw through
 // the MITM tunnel without body capture, reducing overhead.
+//
+// Anything detectInterceptedRequestKind can classify is capturable by definition — deferring
+// to it keeps the two in lockstep. A hand-maintained copy of the patterns previously drifted:
+// the gate matched only "/v1/responses" while the classifier matched "/responses", so Codex's
+// ChatGPT endpoint (/backend-api/codex/responses) was classified but never captured.
 func isAIEndpoint(path string) bool {
+	if detectInterceptedRequestKind(path).logType != forwardProxyLogType {
+		return true
+	}
+
+	// Capturable, but carry no usage protocol of their own, so the classifier has no
+	// kind to report for them.
 	lower := strings.ToLower(path)
-	return strings.Contains(lower, "/v1/messages") ||
-		strings.Contains(lower, "/chat/completions") ||
-		strings.Contains(lower, "/v1/responses") ||
-		strings.Contains(lower, "/v1/embeddings") ||
-		strings.Contains(lower, "/v1/completions") ||
-		strings.Contains(lower, ":generatecontent") ||
-		strings.Contains(lower, ":streamgeneratecontent") ||
-		strings.Contains(lower, "/v1/gemini")
+	return strings.Contains(lower, "/v1/embeddings") ||
+		strings.Contains(lower, "/v1/completions")
 }
 
 // proxyRequest forwards a single HTTP request and its response, optionally parsing the response.
@@ -199,11 +255,13 @@ func isAIEndpoint(path string) bool {
 // upstreamReader must be reused across the keep-alive connection lifecycle.
 func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstreamReader *bufio.Reader, req *http.Request, hostOnly string) error {
 	startTime := time.Now()
+	capturable := isAIEndpoint(req.URL.Path)
 	s.recordDiscovery(DiscoveryEvent{
 		Host:           hostOnly,
 		Port:           extractPort(req.URL.Host, "443"),
 		Transport:      DiscoveryTransportMITM,
 		Intercepted:    true,
+		Captured:       capturable,
 		Method:         req.Method,
 		Path:           req.URL.Path,
 		RequestHeaders: req.Header.Clone(),
@@ -211,7 +269,7 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 	})
 
 	// Non-AI paths: forward raw through the MITM tunnel without body capture or logging.
-	if !isAIEndpoint(req.URL.Path) {
+	if !capturable {
 		if err := req.Write(upstreamConn); err != nil {
 			return err
 		}

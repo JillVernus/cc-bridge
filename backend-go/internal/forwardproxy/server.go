@@ -304,11 +304,13 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 
 	log.Printf("[fwd-proxy] HTTP forward (absolute URL) for %s (intercept=%v)", hostOnly, intercept)
+	capturable := intercept && isAIEndpoint(r.URL.Path)
 	s.recordDiscovery(DiscoveryEvent{
 		Host:           hostOnly,
 		Port:           port,
 		Transport:      DiscoveryTransportHTTPForward,
 		Intercepted:    intercept,
+		Captured:       capturable,
 		Method:         r.Method,
 		Path:           r.URL.Path,
 		RequestHeaders: r.Header.Clone(),
@@ -318,7 +320,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 	startTime := time.Now()
 
 	// Non-AI paths on intercepted domains: forward raw without body capture or logging.
-	if intercept && !isAIEndpoint(r.URL.Path) {
+	if intercept && !capturable {
 		stripProxyOnlyHeaders(r.Header)
 		stripUpgradeHeadersForTransport(r.Header)
 		upstreamURL := r.URL.String()
