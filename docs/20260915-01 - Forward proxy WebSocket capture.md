@@ -193,4 +193,4 @@ Refinements made while building, beyond what the plan specified:
 
 ## Commits
 
-_(added after each commit)_
+- `1a613b2` - Phases 0-5 complete (v1.5.85). Step 16 (live verification on the VM) still open.
