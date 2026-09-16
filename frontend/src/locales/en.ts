@@ -1409,6 +1409,9 @@ export default {
     codexUsageSourceHeaders: 'Response headers',
     codexUsageRefresh: 'Refresh',
     codexUsageLoadFailed: 'Failed to load Codex subscription usage',
+    codexUsageChipLabel: '5h {primary}% · wk {secondary}%',
+    codexUsageChipTooltip: 'Codex subscription available, from forward-proxied traffic',
+    codexUsageChipAccounts: '{count} accounts observed',
     caCertSection: 'CA Certificate',
     caCertDescription:
       'Download the CA certificate and install it on clients that use this proxy. Required for HTTPS interception to work without certificate errors.',

@@ -878,6 +878,32 @@
         {{ autoRefreshEnabled ? t('requestLog.autoRefreshing') : t('requestLog.autoRefreshOff') }}
       </v-btn>
       <v-spacer />
+      <v-tooltip v-if="codexUsageChip" location="top" max-width="360">
+        <template v-slot:activator="{ props }">
+          <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" :color="codexUsageChip.color">
+            <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
+            {{ codexUsageChip.label }}
+          </v-chip>
+        </template>
+        <div class="forward-proxy-override-tooltip">
+          <div>{{ t('forwardProxy.codexUsageChipTooltip') }}</div>
+          <div v-if="codexUsageAccountRows.length > 1">
+            {{ t('forwardProxy.codexUsageChipAccounts', { count: codexUsageAccountRows.length }) }}
+          </div>
+          <div class="forward-proxy-override-tooltip-list">
+            <div v-for="account in codexUsageAccountRows" :key="account.accountId">
+              <div class="forward-proxy-override-tooltip-row">
+                <span class="forward-proxy-override-tooltip-domain">{{ account.title }}</span>
+                <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
+              </div>
+              <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
+                <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
+                <span class="forward-proxy-override-tooltip-value">{{ window.value }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </v-tooltip>
       <v-tooltip v-if="forwardProxyOverrideBadgeLabel" location="top" max-width="320">
         <template v-slot:activator="{ props }">
           <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" color="info">
@@ -1809,6 +1835,7 @@ import {
   type GroupStats,
   type ActiveSession,
   type APIKey,
+  type ForwardProxyCodexUsageAccount,
   type ForwardProxyConfig,
   type PortalDataScope,
   type XInitiatorOverrideDomainStatus
@@ -1835,6 +1862,14 @@ import {
   type PointerCaptureTarget
 } from '../utils/pointerResize'
 import { canLoadForwardProxyConfig } from '../utils/authNavigation'
+import {
+  codexUsageColor,
+  formatCodexObservedAge,
+  formatCodexPercent,
+  formatCodexResetCountdown,
+  formatCodexWindowDuration,
+  summarizeCodexUsage
+} from '../utils/codexQuotaDisplay'
 
 // i18n
 const { t } = useI18n()
@@ -1934,6 +1969,7 @@ const selectedLogItem = ref<RequestLog | null>(null)
 // API keys state (for displaying key names by ID)
 const apiKeys = ref<APIKey[]>([])
 const forwardProxyConfig = ref<ForwardProxyConfig | null>(null)
+const codexUsageAccounts = ref<ForwardProxyCodexUsageAccount[]>([])
 const overrideClockNow = ref(Date.now())
 let overrideClockTimer: ReturnType<typeof setInterval> | null = null
 let forwardProxyConfigRefreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -3777,6 +3813,23 @@ const refreshForwardProxyConfig = async () => {
   } catch (error) {
     console.warn('Failed to load forward proxy config:', error)
   }
+  await refreshForwardProxyCodexUsage()
+}
+
+// Subscription usage is only refreshed alongside the forward-proxy config — which the log
+// stream schedules whenever a forward-proxied row lands, i.e. exactly when new numbers exist.
+// Nothing polls for it.
+const refreshForwardProxyCodexUsage = async () => {
+  if (!canLoadForwardProxyConfig(props.currentUserRole)) {
+    // Drop anything fetched before the role changed, so a demoted session keeps no copy.
+    codexUsageAccounts.value = []
+    return
+  }
+  try {
+    codexUsageAccounts.value = (await api.getForwardProxyCodexUsage()).accounts ?? []
+  } catch (error) {
+    console.warn('Failed to load forward proxy Codex usage:', error)
+  }
 }
 
 const scheduleForwardProxyConfigRefresh = () => {
@@ -3788,6 +3841,64 @@ const scheduleForwardProxyConfigRefresh = () => {
     refreshForwardProxyConfig()
   }, 150)
 }
+
+// Admin-only, like the endpoint behind it: these are a whole subscription's limits, not the
+// caller's own traffic, so a normal user has no business seeing them even though their requests
+// contribute to the numbers.
+const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))
+
+// The chip reports the newest account; the tooltip lists every account observed, since two
+// subscriptions commonly share one proxy.
+const codexUsageChip = computed(() => {
+  if (!canViewCodexUsage.value) return null
+  const account = codexUsageAccounts.value.find(entry => entry.quota)
+  if (!account) return null
+
+  const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
+  return {
+    label: t('forwardProxy.codexUsageChipLabel', {
+      primary: formatCodexPercent(summary.primary.availablePercent),
+      secondary: formatCodexPercent(summary.secondary.availablePercent)
+    }),
+    color: codexUsageColor(summary.worstUsedPercent)
+  }
+})
+
+const codexUsageAccountRows = computed(() =>
+  (canViewCodexUsage.value ? codexUsageAccounts.value : [])
+    .filter(account => account.quota)
+    .map(account => {
+      const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
+      const windowRow = (key: 'primary' | 'secondary', labelKey: string) => {
+        const window = summary[key]
+        const label = t(labelKey)
+        const duration = formatCodexWindowDuration(window.windowMinutes)
+        const available = t('forwardProxy.codexUsageAvailablePercent', {
+          percent: formatCodexPercent(window.availablePercent)
+        })
+        const countdown = formatCodexResetCountdown(window.resetAt, overrideClockNow.value)
+        return {
+          key: `${account.accountId}-${key}`,
+          label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
+          value: countdown ? `${available} · ${countdown}` : available
+        }
+      }
+
+      return {
+        accountId: account.accountId,
+        title: account.planType
+          ? `${account.maskedAccountId || account.accountId} (${account.planType})`
+          : account.maskedAccountId || account.accountId,
+        observedAge: t('forwardProxy.codexUsageObservedAge', {
+          age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
+        }),
+        windows: [
+          windowRow('primary', 'forwardProxy.codexUsagePrimaryWindow'),
+          windowRow('secondary', 'forwardProxy.codexUsageSecondaryWindow')
+        ]
+      }
+    })
+)
 
 const forwardProxyOverrideRuntime = computed(() => forwardProxyConfig.value?.xInitiatorOverrideRuntime ?? null)
 
@@ -4532,6 +4643,7 @@ onMounted(() => {
   overrideClockTimer = setInterval(() => {
     overrideClockNow.value = Date.now()
   }, 1000)
+  refreshForwardProxyCodexUsage()
   document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 

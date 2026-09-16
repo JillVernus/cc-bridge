@@ -279,3 +279,49 @@ describe('RequestLogTable token metrics', () => {
     expect(desktopTokens).not.toContain('v-if="item.cacheReadInputTokens')
   })
 })
+
+describe('RequestLogTable Codex subscription usage chip', () => {
+  test('sits in the action bar next to the X-Initiator indicator', async () => {
+    const source = await readRequestLogTableSource()
+
+    expectSourceOrder(source, [
+      '<v-spacer />',
+      "t('forwardProxy.codexUsageChipTooltip')",
+      'v-if="forwardProxyOverrideBadgeLabel"',
+      "t('requestLog.totalRecords'"
+    ])
+  })
+
+  test('is hidden for non-admin roles', async () => {
+    const source = await readRequestLogTableSource()
+
+    // Both the chip and its tooltip rows go through the admin gate, and the fetch drops any
+    // snapshot already held when the role loses access.
+    expect(source).toContain(
+      'const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))'
+    )
+    expect(source).toContain('if (!canViewCodexUsage.value) return null')
+    expect(source).toContain('(canViewCodexUsage.value ? codexUsageAccounts.value : [])')
+    expect(source).toContain('v-if="codexUsageChip"')
+
+    const usageFetch = source.slice(
+      source.indexOf('const refreshForwardProxyCodexUsage = async () => {'),
+      source.indexOf('const forwardProxyOverrideRuntime =')
+    )
+    expect(usageFetch).toContain('if (!canLoadForwardProxyConfig(props.currentUserRole)) {')
+    expect(usageFetch).toContain('codexUsageAccounts.value = []')
+  })
+
+  test('refreshes off forward-proxied traffic rather than a poll of its own', async () => {
+    const source = await readRequestLogTableSource()
+
+    // scheduleForwardProxyConfigRefresh fires when a forward-proxy row lands, which is when
+    // new numbers exist; a dedicated interval would add requests that tell us nothing new.
+    const configRefresh = source.slice(
+      source.indexOf('const refreshForwardProxyConfig = async () => {'),
+      source.indexOf('const refreshForwardProxyCodexUsage = async () => {')
+    )
+    expect(configRefresh).toContain('await refreshForwardProxyCodexUsage()')
+    expect(source).not.toContain('codexUsageRefreshTimer')
+  })
+})

@@ -245,6 +245,20 @@ datetime with a live countdown driven by a 1s clock that only runs while the dia
 "Observed Xs ago" is part of the reading, not decoration: forward-proxied usage is exactly as
 fresh as the last relayed request.
 
+Follow-up in v1.5.88: the same snapshots are now also shown as a chip on the request log
+action bar, next to the X-Initiator indicator, since that is the page actually being watched
+while Codex runs. The chip reports the newest account and its tooltip enumerates all of them.
+It refreshes off `scheduleForwardProxyConfigRefresh()` — the log stream already fires that when
+a forward-proxied row lands, which is precisely when new numbers exist — so no second poll was
+added, and it reuses the existing 1s `overrideClockNow` tick.
+
+Visibility is admin-only at three layers, because these are a whole subscription's limits
+rather than the caller's own traffic: the endpoint sits on the admin portal group, the settings
+menu that opens this dialog is already `v-if="isAdmin"` in `App.vue`, and the chip and its
+tooltip rows go through an explicit `canViewCodexUsage` gate. A demoted session also drops the
+snapshot it had already fetched. The window mapping was extracted to `summarizeCodexUsage` so
+the card, chip, and tooltip share one definition.
+
 ### Step 7 notes
 
 Not implemented, and not merely deferred. Fetching the account email means calling
@@ -262,6 +276,14 @@ clean tree (see Step 2 notes). `bun run type-check` clean; `bun test` 99 pass / 
 `prettier --check` clean on every touched frontend file except `locales/en.ts`, which was
 already unformatted at HEAD at an unrelated line (290) and was left alone. `make lint` still
 cannot run at all in this environment (golangci-lint v1.64.8 vs the Go 1.27.1 toolchain).
+
+Re-running the suite after midnight local time (UTC+08, so still the previous UTC day) also
+fails `internal/handlers` `TestRequestLogHandlerAdminProviderHistoryUsesScopedModes` and
+`…AdminChannelHistoryUsesScopedModes`. Both insert rows at `time.Now().UTC()` minus a few
+minutes and then query `duration=today`, so they break in the window where the local day has
+rolled over but the UTC one has not. Pre-existing and unrelated to this change — no Go file
+differs from the v1.5.87 commit — but worth fixing separately, since it makes the suite
+unreliable for eight hours a day in this timezone.
 
 ## Out of scope (follow-ups)
 
@@ -285,3 +307,4 @@ cannot run at all in this environment (golangci-lint v1.64.8 vs the Go 1.27.1 to
 ## Commits
 
 - `3ae876b` - Steps 1-9 complete (v1.5.87); Step 7 deliberately not implemented
+- `PENDING` - Action bar chip + admin-only gating (v1.5.88)

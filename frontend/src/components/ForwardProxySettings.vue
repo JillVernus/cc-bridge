@@ -284,11 +284,12 @@ import { useI18n } from 'vue-i18n'
 import { api, type ForwardProxyCodexUsageAccount, type ForwardProxyConfig } from '../services/api'
 import {
   codexUsageColor,
-  effectiveCodexUsedPercent,
   formatCodexObservedAge,
   formatCodexPercent,
   formatCodexResetCountdown,
-  formatCodexWindowDuration
+  formatCodexWindowDuration,
+  summarizeCodexUsage,
+  type CodexUsageWindowSummary
 } from '../utils/codexQuotaDisplay'
 
 const { t } = useI18n()
@@ -376,41 +377,27 @@ const codexUsageResetText = (resetAt?: string) => {
 }
 
 const codexUsageWindows = (account: ForwardProxyCodexUsageAccount): CodexUsageWindowRow[] => {
-  const quota = account.quota
-  if (!quota) return []
+  if (!account.quota) return []
 
+  const summary = summarizeCodexUsage(account.quota, quotaClock.value)
   const row = (
     key: 'primary' | 'secondary',
     labelKey: string,
-    usedPercent: number,
-    windowMinutes?: number,
-    resetAt?: string
+    window: CodexUsageWindowSummary
   ): CodexUsageWindowRow => {
     const label = t(labelKey)
-    const window = formatCodexWindowDuration(windowMinutes)
+    const duration = formatCodexWindowDuration(window.windowMinutes)
     return {
       key: `${account.accountId}-${key}`,
-      label: window ? t('forwardProxy.codexUsageWindowLabel', { label, window }) : label,
-      usedPercent: effectiveCodexUsedPercent(usedPercent, resetAt, quotaClock.value),
-      resetText: codexUsageResetText(resetAt)
+      label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
+      usedPercent: window.usedPercent,
+      resetText: codexUsageResetText(window.resetAt)
     }
   }
 
   return [
-    row(
-      'primary',
-      'forwardProxy.codexUsagePrimaryWindow',
-      quota.primary_used_percent,
-      quota.primary_window_minutes,
-      quota.primary_reset_at
-    ),
-    row(
-      'secondary',
-      'forwardProxy.codexUsageSecondaryWindow',
-      quota.secondary_used_percent,
-      quota.secondary_window_minutes,
-      quota.secondary_reset_at
-    )
+    row('primary', 'forwardProxy.codexUsagePrimaryWindow', summary.primary),
+    row('secondary', 'forwardProxy.codexUsageSecondaryWindow', summary.secondary)
   ]
 }
 

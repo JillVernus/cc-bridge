@@ -65,6 +65,45 @@ export const formatCodexResetCountdown = (resetAt: string | undefined, now: numb
   return formatDurationSeconds((resetTimestamp - now) / 1000)
 }
 
+// One window of a snapshot, already reduced to what a view needs to render it.
+export interface CodexUsageWindowSummary {
+  usedPercent: number
+  availablePercent: number
+  windowMinutes?: number
+  resetAt?: string
+}
+
+export interface CodexUsageSummary {
+  primary: CodexUsageWindowSummary
+  secondary: CodexUsageWindowSummary
+  // The window closest to its limit — what a single-colour indicator should reflect.
+  worstUsedPercent: number
+}
+
+// Minimal shape of the quota snapshot, so this module does not depend on the API types.
+interface CodexUsageQuotaLike {
+  primary_used_percent?: number
+  primary_window_minutes?: number
+  primary_reset_at?: string
+  secondary_used_percent?: number
+  secondary_window_minutes?: number
+  secondary_reset_at?: string
+}
+
+// summarizeCodexUsage maps a snapshot onto its two windows with the reset rule applied, so a
+// card, a toolbar chip, and a tooltip cannot disagree about which field belongs to which
+// window or about when a window counts as empty.
+export const summarizeCodexUsage = (quota: CodexUsageQuotaLike | undefined, now: number): CodexUsageSummary => {
+  const window = (usedPercent: number | undefined, windowMinutes?: number, resetAt?: string) => {
+    const used = effectiveCodexUsedPercent(usedPercent ?? 0, resetAt, now)
+    return { usedPercent: used, availablePercent: 100 - used, windowMinutes, resetAt }
+  }
+
+  const primary = window(quota?.primary_used_percent, quota?.primary_window_minutes, quota?.primary_reset_at)
+  const secondary = window(quota?.secondary_used_percent, quota?.secondary_window_minutes, quota?.secondary_reset_at)
+  return { primary, secondary, worstUsedPercent: Math.max(primary.usedPercent, secondary.usedPercent) }
+}
+
 // How stale a snapshot is. Forward-proxied usage is only as fresh as the last relayed request,
 // so the age is part of the reading, not decoration.
 export const formatCodexObservedAge = (observedAt: string | undefined, now: number): string => {

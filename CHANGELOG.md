@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.88
+
+- feat: surface the Codex subscription windows on the request log action bar, so the numbers are visible without opening the forward proxy dialog. The chip reads `5h 88% · wk 56%` (availability, matching the dialog and the OAuth status view) and takes its colour from whichever window is closest to its limit; its tooltip lists every observed account with masked ID, plan, both windows with their reset countdowns, and how long ago each reading was observed. It renders nothing at all until traffic has been seen, rather than showing an empty placeholder.
+- Admin-only, at three layers: the endpoint behind it is on the admin portal group, the settings menu that opens the forward proxy dialog is already `v-if="isAdmin"`, and the chip plus its tooltip rows now go through an explicit `canViewCodexUsage` gate. These are a whole subscription's limits, not the caller's own traffic, so a `user`-role session has no business seeing them even though their requests contribute to the numbers. A session that loses access also drops any snapshot it had already fetched.
+- No new polling: the chip refreshes on the existing `scheduleForwardProxyConfigRefresh()` trigger, which the log stream fires when a forward-proxied row lands — exactly when new numbers exist — plus one fetch on mount, and it reuses the 1s clock the X-Initiator countdown already runs.
+- The per-window mapping moved into `summarizeCodexUsage` and the settings dialog was switched onto it, so the chip, the tooltip, and the card cannot disagree about which field belongs to which window or about when a window counts as reset. Covered by tests including the common case where the 5h window has rolled over but the weekly one has not.
+
 ## v1.5.87
 
 - feat: surface Codex subscription usage for forward-proxied traffic. An OAuth channel shows its 5h and weekly limits, but the same account driven through the forward proxy had nowhere to report them — the numbers were on the wire and thrown away. The forward proxy settings dialog now shows one card per ChatGPT account: masked account ID, plan badge, availability bars for both windows, each window's reset datetime with a live countdown, and how long ago the reading was observed.

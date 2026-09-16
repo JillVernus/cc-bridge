@@ -7,7 +7,8 @@ import {
   formatCodexPercent,
   formatCodexResetCountdown,
   formatCodexWindowDuration,
-  parseCodexResetTimestamp
+  parseCodexResetTimestamp,
+  summarizeCodexUsage
 } from './codexQuotaDisplay'
 
 const now = Date.parse('2026-09-16T12:00:00Z')
@@ -61,6 +62,51 @@ describe('codexQuotaDisplay', () => {
     // Clock skew must not render a negative age.
     expect(formatCodexObservedAge('2026-09-16T12:00:10Z', now)).toBe('0s')
     expect(formatCodexObservedAge(undefined, now)).toBe('')
+  })
+
+  test('summarizes both windows and reports the one closest to its limit', () => {
+    const summary = summarizeCodexUsage(
+      {
+        primary_used_percent: 12,
+        primary_window_minutes: 300,
+        primary_reset_at: '2026-09-16T14:00:00Z',
+        secondary_used_percent: 44,
+        secondary_window_minutes: 10080,
+        secondary_reset_at: '2026-09-19T14:00:00Z'
+      },
+      now
+    )
+
+    expect(summary.primary.usedPercent).toBe(12)
+    expect(summary.primary.availablePercent).toBe(88)
+    expect(summary.primary.windowMinutes).toBe(300)
+    expect(summary.secondary.usedPercent).toBe(44)
+    expect(summary.secondary.availablePercent).toBe(56)
+    expect(summary.worstUsedPercent).toBe(44)
+  })
+
+  test('summarizing applies the reset rule per window', () => {
+    // The 5h window has rolled over while the weekly one has not, which is the common case.
+    const summary = summarizeCodexUsage(
+      {
+        primary_used_percent: 97,
+        primary_reset_at: '2026-09-16T11:00:00Z',
+        secondary_used_percent: 44,
+        secondary_reset_at: '2026-09-19T14:00:00Z'
+      },
+      now
+    )
+
+    expect(summary.primary.usedPercent).toBe(0)
+    expect(summary.primary.availablePercent).toBe(100)
+    expect(summary.worstUsedPercent).toBe(44)
+  })
+
+  test('summarizing a missing snapshot reads as untouched rather than throwing', () => {
+    const summary = summarizeCodexUsage(undefined, now)
+    expect(summary.primary.availablePercent).toBe(100)
+    expect(summary.secondary.availablePercent).toBe(100)
+    expect(summary.worstUsedPercent).toBe(0)
   })
 
   test('parses reset timestamps defensively', () => {
