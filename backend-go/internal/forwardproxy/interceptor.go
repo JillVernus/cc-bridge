@@ -360,6 +360,8 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 // proxySSEResponse tees an SSE response through a best-effort parser while forwarding to the client.
 // Uses resp.Write() to preserve correct HTTP transfer framing (chunked encoding, etc.).
 func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req *http.Request, hostOnly string, windowedCostWindow xInitiatorCostWindowRef, startTime time.Time, reqBody []byte, pendingLogID string) {
+	s.observeCodexQuotaHeaders(req.Header, resp.Header, hostOnly)
+
 	kind := detectInterceptedRequestKind(req.URL.Path)
 	requestModel, _ := extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
 	parser := newInterceptedStreamParser(req.URL.Path, requestModel)
@@ -408,6 +410,8 @@ func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req
 // proxyJSONResponse handles non-streaming intercepted responses.
 // Forwards the complete response to the client, captures up to 10MB for metric parsing.
 func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, req *http.Request, hostOnly string, windowedCostWindow xInitiatorCostWindowRef, startTime time.Time, reqBody []byte, pendingLogID string) {
+	s.observeCodexQuotaHeaders(req.Header, resp.Header, hostOnly)
+
 	// Tee the response body: resp.Write reads and forwards to client,
 	// TeeReader copies bytes to limitedWriter for metric extraction
 	var captureBuf bytes.Buffer

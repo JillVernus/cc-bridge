@@ -616,6 +616,167 @@ func TestParseCodexUsagePayload_IdentifiesWindowsByDuration(t *testing.T) {
 	}
 }
 
+// Fixture captured from wss://chatgpt.com/backend-api/codex/responses on 2026-09-16. The
+// Responses WebSocket carries limits in this frame instead of the X-Codex-* response headers
+// the HTTP path uses, and the 101 handshake carries none, so this frame is the only free
+// source of quota for WebSocket traffic — including forward-proxied traffic.
+func TestParseCodexUsagePayload_AcceptsWebSocketRateLimitsFrame(t *testing.T) {
+	payload := []byte(`{
+		"type": "codex.rate_limits",
+		"plan_type": "team",
+		"rate_limits": {
+			"allowed": true,
+			"limit_reached": false,
+			"primary": {
+				"used_percent": 0,
+				"window_minutes": 300,
+				"reset_after_seconds": 17853,
+				"reset_at": 1789588378
+			},
+			"secondary": {
+				"used_percent": 44,
+				"window_minutes": 10080,
+				"reset_after_seconds": 240888,
+				"reset_at": 1789811413
+			}
+		},
+		"code_review_rate_limits": null,
+		"additional_rate_limits": null,
+		"credits": {"has_credits": true, "unlimited": false, "balance": null},
+		"promo": null
+	}`)
+
+	got, err := ParseCodexUsagePayload(payload)
+	if err != nil {
+		t.Fatalf("ParseCodexUsagePayload returned error: %v", err)
+	}
+	if got.PlanType != "team" {
+		t.Fatalf("PlanType = %q, want team", got.PlanType)
+	}
+	if got.PrimaryUsedPercent != 0 || got.PrimaryWindowMinutes != 300 || got.PrimaryResetAt.Unix() != 1789588378 {
+		t.Fatalf("unexpected primary window: used=%d minutes=%d resetAt=%d",
+			got.PrimaryUsedPercent, got.PrimaryWindowMinutes, got.PrimaryResetAt.Unix())
+	}
+	if got.SecondaryUsedPercent != 44 || got.SecondaryWindowMinutes != 10080 || got.SecondaryResetAt.Unix() != 1789811413 {
+		t.Fatalf("unexpected secondary window: used=%d minutes=%d resetAt=%d",
+			got.SecondaryUsedPercent, got.SecondaryWindowMinutes, got.SecondaryResetAt.Unix())
+	}
+	if !got.CreditsHasCredits || got.CreditsUnlimited {
+		t.Fatalf("unexpected credits: %+v", got)
+	}
+}
+
+// Guards the alias set in codexUsageWindowSeconds and findCodexUsageWindows: every spelling of
+// the same window must parse identically. Window size is the fragile one — a missing alias
+// leaves WindowMinutes at zero without erroring, which also breaks the 5h/weekly
+// classification, so a shape reads as partially parsed rather than rejected.
+func TestParseCodexUsagePayload_WindowKeyShapesAgree(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+	}{
+		{
+			name: "usage endpoint shape",
+			payload: `{"rate_limit": {
+				"primary_window": {"used_percent": 12, "limit_window_seconds": 18000, "reset_at": 1789588378},
+				"secondary_window": {"used_percent": 44, "limit_window_seconds": 604800, "reset_at": 1789811413}
+			}}`,
+		},
+		{
+			name: "websocket frame shape",
+			payload: `{"rate_limits": {
+				"primary": {"used_percent": 12, "window_minutes": 300, "reset_at": 1789588378},
+				"secondary": {"used_percent": 44, "window_minutes": 10080, "reset_at": 1789811413}
+			}}`,
+		},
+		{
+			name: "camelCase shape",
+			payload: `{"rateLimits": {
+				"primary": {"usedPercent": 12, "windowMinutes": 300, "resetAt": 1789588378},
+				"secondary": {"usedPercent": 44, "windowMinutes": 10080, "resetAt": 1789811413}
+			}}`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseCodexUsagePayload([]byte(tc.payload))
+			if err != nil {
+				t.Fatalf("ParseCodexUsagePayload returned error: %v", err)
+			}
+			if got.PrimaryUsedPercent != 12 || got.PrimaryWindowMinutes != 300 || got.PrimaryResetAt.Unix() != 1789588378 {
+				t.Fatalf("unexpected primary window: used=%d minutes=%d resetAt=%d",
+					got.PrimaryUsedPercent, got.PrimaryWindowMinutes, got.PrimaryResetAt.Unix())
+			}
+			if got.SecondaryUsedPercent != 44 || got.SecondaryWindowMinutes != 10080 || got.SecondaryResetAt.Unix() != 1789811413 {
+				t.Fatalf("unexpected secondary window: used=%d minutes=%d resetAt=%d",
+					got.SecondaryUsedPercent, got.SecondaryWindowMinutes, got.SecondaryResetAt.Unix())
+			}
+		})
+	}
+}
+
+// Windows are classified by duration, not by which key they arrived under; window_minutes has
+// to drive that the same way limit_window_seconds does.
+func TestParseCodexUsagePayload_IdentifiesWindowsByWindowMinutes(t *testing.T) {
+	payload := []byte(`{
+		"rate_limits": {
+			"primary": {"used_percent": 72, "window_minutes": 10080},
+			"secondary": {"used_percent": 19, "window_minutes": 300}
+		}
+	}`)
+
+	got, err := ParseCodexUsagePayload(payload)
+	if err != nil {
+		t.Fatalf("ParseCodexUsagePayload returned error: %v", err)
+	}
+	if got.PrimaryUsedPercent != 19 || got.PrimaryWindowMinutes != 300 {
+		t.Fatalf("PrimaryUsedPercent = %d, PrimaryWindowMinutes = %d, want 19 / 300",
+			got.PrimaryUsedPercent, got.PrimaryWindowMinutes)
+	}
+	if got.SecondaryUsedPercent != 72 || got.SecondaryWindowMinutes != 10080 {
+		t.Fatalf("SecondaryUsedPercent = %d, SecondaryWindowMinutes = %d, want 72 / 10080",
+			got.SecondaryUsedPercent, got.SecondaryWindowMinutes)
+	}
+}
+
+func TestParseCodexUsagePayload_AcceptsWebSocketAdditionalRateLimits(t *testing.T) {
+	payload := []byte(`{
+		"rate_limits": {
+			"primary": {"used_percent": 5, "window_minutes": 300},
+			"secondary": {"used_percent": 6, "window_minutes": 10080}
+		},
+		"additional_rate_limits": [
+			{
+				"limit_name": "GPT-5.3-Codex-Spark",
+				"metered_feature": "codex_bengalfox",
+				"rate_limits": {
+					"primary": {"used_percent": 32, "window_minutes": 300, "reset_after_seconds": 8766, "reset_at": 1789203908},
+					"secondary": {"used_percent": 11, "window_minutes": 10080, "reset_after_seconds": 493753, "reset_at": 1789688895}
+				}
+			}
+		]
+	}`)
+
+	got, err := ParseCodexUsagePayload(payload)
+	if err != nil {
+		t.Fatalf("ParseCodexUsagePayload returned error: %v", err)
+	}
+	if len(got.DetailedLimits) != 1 {
+		t.Fatalf("DetailedLimits length = %d, want 1: %+v", len(got.DetailedLimits), got.DetailedLimits)
+	}
+	limit := got.DetailedLimits[0]
+	if limit.LimitID != "codex_bengalfox" {
+		t.Fatalf("LimitID = %q, want codex_bengalfox", limit.LimitID)
+	}
+	if limit.PrimaryUsedPercent != 32 || limit.PrimaryWindowMinutes != 300 || limit.PrimaryResetAfterSeconds != 8766 {
+		t.Fatalf("unexpected primary detailed limit: %+v", limit)
+	}
+	if limit.SecondaryUsedPercent != 11 || limit.SecondaryWindowMinutes != 10080 || limit.SecondaryResetAfterSeconds != 493753 {
+		t.Fatalf("unexpected secondary detailed limit: %+v", limit)
+	}
+}
+
 func TestParseCodexUsagePayload_ExtractsRateLimitResetCredits(t *testing.T) {
 	payload := []byte(`{
 		"plan_type": "plus",

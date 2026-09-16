@@ -146,6 +146,32 @@ func GetForwardProxyDiscovery(fpServer *forwardproxy.Server) gin.HandlerFunc {
 	}
 }
 
+// GetForwardProxyCodexUsage returns the subscription usage observed on forward-proxied Codex
+// traffic, one entry per ChatGPT account, newest first.
+//
+// Unlike an OAuth channel there is nothing to poll here: the numbers only exist because a
+// relayed request carried them, so an empty list means "no traffic seen yet", not an error.
+func GetForwardProxyCodexUsage(fpServer *forwardproxy.Server) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if fpServer == nil {
+			c.JSON(http.StatusOK, gin.H{
+				"accounts": []forwardproxy.InterceptedCodexQuota{},
+				"running":  false,
+			})
+			return
+		}
+
+		accounts := fpServer.InterceptedCodexQuotas()
+		if accounts == nil {
+			accounts = []forwardproxy.InterceptedCodexQuota{}
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"accounts": accounts,
+			"running":  fpServer.IsRunning(),
+		})
+	}
+}
+
 // ClearForwardProxyDiscovery clears persisted forward proxy discovery entries.
 func ClearForwardProxyDiscovery(fpServer *forwardproxy.Server) gin.HandlerFunc {
 	return func(c *gin.Context) {

@@ -69,6 +69,12 @@ type Server struct {
 	discoveryEnabled bool
 	running          bool
 
+	// Subscription usage observed on intercepted traffic, keyed by ChatGPT account ID.
+	// Guarded separately from mu: it is written from the capture path on every turn, while
+	// mu is held across config reads and persistence.
+	codexQuotaMu sync.RWMutex
+	codexQuota   map[string]InterceptedCodexQuota
+
 	xInitiatorOverride         XInitiatorOverrideConfig
 	xInitiatorDomainState      map[string]time.Time
 	xInitiatorQuotaDomainState map[string]xInitiatorQuotaState
@@ -158,6 +164,12 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		if err := s.saveConfig(); err != nil {
 			log.Printf("[fwd-proxy] failed to persist initial config: %v", err)
 		}
+	}
+
+	// Subscription snapshots are observational, so a missing or unreadable row is not fatal:
+	// the next intercepted turn repopulates it.
+	if err := s.loadInterceptedCodexQuotas(); err != nil && !os.IsNotExist(err) {
+		log.Printf("[fwd-proxy] failed to load Codex quota snapshots: %v", err)
 	}
 
 	return s, nil
@@ -435,6 +447,8 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		io.Copy(w, resp.Body)
 		return
 	}
+
+	s.observeCodexQuotaHeaders(r.Header, resp.Header, hostOnly)
 
 	// Intercepted — tee the response for metric extraction
 	isSSE := strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream")

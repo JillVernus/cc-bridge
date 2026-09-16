@@ -1825,6 +1825,10 @@ class ApiService {
       method: 'DELETE'
     })
   }
+
+  async getForwardProxyCodexUsage(): Promise<ForwardProxyCodexUsageResponse> {
+    return this.request('/forward-proxy/codex-usage')
+  }
 }
 
 export interface RequestLog {
@@ -2299,6 +2303,24 @@ export interface ForwardProxyDiscoveryEntry {
 export interface ForwardProxyDiscoveryResponse {
   entries: ForwardProxyDiscoveryEntry[]
   discoveryEnabled: boolean
+  running: boolean
+}
+
+// Subscription usage observed on forward-proxied Codex traffic. Unlike an OAuth channel there
+// is nothing to poll: the numbers only exist because a relayed request carried them.
+export interface ForwardProxyCodexUsageAccount {
+  accountId: string
+  maskedAccountId: string
+  planType?: string
+  userId?: string
+  domain?: string
+  source?: 'websocket' | 'headers'
+  quota?: CodexQuotaInfo
+  updatedAt: string
+}
+
+export interface ForwardProxyCodexUsageResponse {
+  accounts: ForwardProxyCodexUsageAccount[]
   running: boolean
 }
 

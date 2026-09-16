@@ -43,6 +43,72 @@
             <div class="text-caption text-grey mt-2">{{ t('forwardProxy.enableDescription') }}</div>
           </v-card>
 
+          <!-- Codex subscription usage observed on intercepted traffic -->
+          <div class="d-flex align-center mb-2">
+            <div class="section-title">{{ t('forwardProxy.codexUsageSection') }}</div>
+            <v-spacer />
+            <v-btn
+              variant="text"
+              size="x-small"
+              prepend-icon="mdi-refresh"
+              :loading="codexUsageLoading"
+              @click="loadCodexUsage"
+            >
+              {{ t('forwardProxy.codexUsageRefresh') }}
+            </v-btn>
+          </div>
+          <v-card variant="outlined" class="mb-4 pa-3">
+            <div class="text-caption text-grey mb-3">{{ t('forwardProxy.codexUsageDescription') }}</div>
+            <div v-if="codexUsageAccounts.length === 0" class="text-caption text-medium-emphasis">
+              {{ t('forwardProxy.codexUsageEmpty') }}
+            </div>
+            <div
+              v-for="(account, index) in codexUsageAccounts"
+              :key="account.accountId"
+              :class="index > 0 ? 'mt-4' : ''"
+            >
+              <div class="d-flex align-center flex-wrap ga-2 mb-2">
+                <span class="text-body-2 font-weight-medium">
+                  {{ t('forwardProxy.codexUsageAccount', { id: account.maskedAccountId || account.accountId }) }}
+                </span>
+                <v-chip v-if="account.planType" size="x-small" color="primary" variant="tonal">
+                  {{ account.planType }}
+                </v-chip>
+                <v-chip v-if="account.source" size="x-small" variant="tonal">
+                  {{ codexUsageSourceLabel(account.source) }}
+                </v-chip>
+                <v-spacer />
+                <span class="text-caption text-medium-emphasis">
+                  {{
+                    t('forwardProxy.codexUsageObservedAge', {
+                      age: formatCodexObservedAge(account.updatedAt, quotaClock)
+                    })
+                  }}
+                </span>
+              </div>
+
+              <div v-for="window in codexUsageWindows(account)" :key="window.key" class="mb-2">
+                <div class="d-flex justify-space-between text-caption mb-1">
+                  <span>{{ window.label }}</span>
+                  <span>
+                    {{
+                      t('forwardProxy.codexUsageAvailablePercent', {
+                        percent: formatCodexPercent(100 - window.usedPercent)
+                      })
+                    }}
+                  </span>
+                </div>
+                <v-progress-linear
+                  :model-value="100 - window.usedPercent"
+                  :color="codexUsageColor(window.usedPercent)"
+                  height="8"
+                  rounded
+                />
+                <div class="text-caption text-medium-emphasis mt-1">{{ window.resetText }}</div>
+              </div>
+            </div>
+          </v-card>
+
           <!-- Intercept Domains -->
           <div class="section-title mb-2">{{ t('forwardProxy.interceptDomains') }}</div>
           <v-card variant="outlined" class="mb-4 pa-3">
@@ -213,9 +279,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, type ForwardProxyConfig } from '../services/api'
+import { api, type ForwardProxyCodexUsageAccount, type ForwardProxyConfig } from '../services/api'
+import {
+  codexUsageColor,
+  effectiveCodexUsedPercent,
+  formatCodexObservedAge,
+  formatCodexPercent,
+  formatCodexResetCountdown,
+  formatCodexWindowDuration
+} from '../utils/codexQuotaDisplay'
 
 const { t } = useI18n()
 
@@ -258,6 +332,100 @@ const xInitiatorOverrideModeHint = computed(() => {
   }
   return t('forwardProxy.xInitiatorOverrideHintFixedWindow')
 })
+
+const codexUsageAccounts = ref<ForwardProxyCodexUsageAccount[]>([])
+const codexUsageLoading = ref(false)
+
+// Countdowns and observation ages need to tick while the dialog is open; the snapshots
+// themselves never change on their own, so only the clock is refreshed.
+const quotaClock = ref(Date.now())
+let quotaClockTimer: ReturnType<typeof setInterval> | null = null
+
+const startQuotaClock = () => {
+  if (quotaClockTimer !== null) return
+  quotaClock.value = Date.now()
+  quotaClockTimer = setInterval(() => {
+    quotaClock.value = Date.now()
+  }, 1000)
+}
+
+const stopQuotaClock = () => {
+  if (quotaClockTimer === null) return
+  clearInterval(quotaClockTimer)
+  quotaClockTimer = null
+}
+
+onUnmounted(stopQuotaClock)
+
+const codexUsageSourceLabel = (source: string) =>
+  source === 'websocket' ? t('forwardProxy.codexUsageSourceWebSocket') : t('forwardProxy.codexUsageSourceHeaders')
+
+type CodexUsageWindowRow = {
+  key: string
+  label: string
+  usedPercent: number
+  resetText: string
+}
+
+const codexUsageResetText = (resetAt?: string) => {
+  if (!resetAt) return t('forwardProxy.codexUsageResetUnknown')
+  const time = new Date(resetAt).toLocaleString()
+  const countdown = formatCodexResetCountdown(resetAt, quotaClock.value)
+  if (!countdown) return t('forwardProxy.codexUsageResetsAt', { time })
+  return t('forwardProxy.codexUsageResetsIn', { countdown, time })
+}
+
+const codexUsageWindows = (account: ForwardProxyCodexUsageAccount): CodexUsageWindowRow[] => {
+  const quota = account.quota
+  if (!quota) return []
+
+  const row = (
+    key: 'primary' | 'secondary',
+    labelKey: string,
+    usedPercent: number,
+    windowMinutes?: number,
+    resetAt?: string
+  ): CodexUsageWindowRow => {
+    const label = t(labelKey)
+    const window = formatCodexWindowDuration(windowMinutes)
+    return {
+      key: `${account.accountId}-${key}`,
+      label: window ? t('forwardProxy.codexUsageWindowLabel', { label, window }) : label,
+      usedPercent: effectiveCodexUsedPercent(usedPercent, resetAt, quotaClock.value),
+      resetText: codexUsageResetText(resetAt)
+    }
+  }
+
+  return [
+    row(
+      'primary',
+      'forwardProxy.codexUsagePrimaryWindow',
+      quota.primary_used_percent,
+      quota.primary_window_minutes,
+      quota.primary_reset_at
+    ),
+    row(
+      'secondary',
+      'forwardProxy.codexUsageSecondaryWindow',
+      quota.secondary_used_percent,
+      quota.secondary_window_minutes,
+      quota.secondary_reset_at
+    )
+  ]
+}
+
+const loadCodexUsage = async () => {
+  codexUsageLoading.value = true
+  try {
+    const response = await api.getForwardProxyCodexUsage()
+    codexUsageAccounts.value = response.accounts ?? []
+  } catch (error) {
+    console.error('Failed to load forward proxy Codex usage:', error)
+    showSnackbar(t('forwardProxy.codexUsageLoadFailed'), 'error')
+  } finally {
+    codexUsageLoading.value = false
+  }
+}
 
 // Snackbar
 const snackbar = ref({
@@ -325,7 +493,11 @@ watch(
   newVal => {
     if (newVal) {
       loadConfig()
+      loadCodexUsage()
+      startQuotaClock()
+      return
     }
+    stopQuotaClock()
   }
 )
 

@@ -863,6 +863,7 @@ func main() {
 			apiGroup.GET("/forward-proxy/ca-cert", handlers.DownloadForwardProxyCACert(fpServer))
 			apiGroup.GET("/forward-proxy/discovery", handlers.GetForwardProxyDiscovery(fpServer))
 			apiGroup.DELETE("/forward-proxy/discovery", handlers.ClearForwardProxyDiscovery(fpServer))
+			apiGroup.GET("/forward-proxy/codex-usage", handlers.GetForwardProxyCodexUsage(fpServer))
 		}
 	}
 

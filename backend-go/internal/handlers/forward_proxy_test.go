@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/JillVernus/cc-bridge/internal/forwardproxy"
+	"github.com/JillVernus/cc-bridge/internal/quota"
 	"github.com/gin-gonic/gin"
 )
 
@@ -408,6 +409,110 @@ func assertRuntimeStatusCostPayload(t *testing.T, body []byte) {
 	if got := secondDomain["budgetCost"]; got != 2.5 {
 		t.Fatalf("expected second raw budgetCost 2.5, got %#v", got)
 	}
+}
+
+func TestGetForwardProxyCodexUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	type codexUsageResponse struct {
+		Accounts []forwardproxy.InterceptedCodexQuota `json:"accounts"`
+		Running  bool                                 `json:"running"`
+	}
+
+	get := func(t *testing.T, server *forwardproxy.Server) codexUsageResponse {
+		t.Helper()
+
+		r := gin.New()
+		r.GET("/forward-proxy/codex-usage", GetForwardProxyCodexUsage(server))
+
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/forward-proxy/codex-usage", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+
+		var resp codexUsageResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("failed to decode response: %v", err)
+		}
+		return resp
+	}
+
+	t.Run("no forward proxy", func(t *testing.T) {
+		resp := get(t, nil)
+		if resp.Running {
+			t.Fatal("expected running=false without a forward proxy")
+		}
+		// An empty array, never null: the UI renders the list without a nil guard.
+		if resp.Accounts == nil || len(resp.Accounts) != 0 {
+			t.Fatalf("expected an empty account list, got %#v", resp.Accounts)
+		}
+	})
+
+	t.Run("no traffic observed yet", func(t *testing.T) {
+		resp := get(t, newTestForwardProxyServer(t, ""))
+		if resp.Accounts == nil || len(resp.Accounts) != 0 {
+			t.Fatalf("expected an empty account list, got %#v", resp.Accounts)
+		}
+	})
+
+	t.Run("observed accounts newest first", func(t *testing.T) {
+		fpServer := newTestForwardProxyServer(t, "")
+		older := time.Now().Add(-10 * time.Minute)
+		newer := time.Now().Add(-1 * time.Minute)
+		setUnexportedField(t, fpServer, "codexQuota", map[string]forwardproxy.InterceptedCodexQuota{
+			"acct-older": {
+				AccountID:       "acct-older",
+				MaskedAccountID: "acct-old...lder",
+				PlanType:        "plus",
+				Domain:          "chatgpt.com",
+				Source:          "headers",
+				Quota: &quota.CodexQuotaInfo{
+					PrimaryUsedPercent:     12,
+					PrimaryWindowMinutes:   300,
+					SecondaryUsedPercent:   34,
+					SecondaryWindowMinutes: 10080,
+					UpdatedAt:              older,
+				},
+				UpdatedAt: older,
+			},
+			"acct-newer": {
+				AccountID:       "acct-newer",
+				MaskedAccountID: "acct-new...ewer",
+				PlanType:        "team",
+				Domain:          "chatgpt.com",
+				Source:          "websocket",
+				Quota: &quota.CodexQuotaInfo{
+					PrimaryUsedPercent:     56,
+					PrimaryWindowMinutes:   300,
+					SecondaryUsedPercent:   78,
+					SecondaryWindowMinutes: 10080,
+					UpdatedAt:              newer,
+				},
+				UpdatedAt: newer,
+			},
+		})
+
+		resp := get(t, fpServer)
+		if len(resp.Accounts) != 2 {
+			t.Fatalf("expected 2 accounts, got %d", len(resp.Accounts))
+		}
+		if resp.Accounts[0].AccountID != "acct-newer" {
+			t.Fatalf("expected the newest account first, got %q", resp.Accounts[0].AccountID)
+		}
+		if resp.Accounts[0].PlanType != "team" || resp.Accounts[0].Source != "websocket" {
+			t.Fatalf("unexpected first account: %#v", resp.Accounts[0])
+		}
+		if resp.Accounts[0].Quota == nil || resp.Accounts[0].Quota.PrimaryUsedPercent != 56 {
+			t.Fatalf("expected the primary window percentage to survive the round trip: %#v", resp.Accounts[0].Quota)
+		}
+		if resp.Accounts[0].Quota.SecondaryWindowMinutes != 10080 {
+			t.Fatalf("expected the weekly window length to survive the round trip: %#v", resp.Accounts[0].Quota)
+		}
+		if resp.Accounts[1].AccountID != "acct-older" {
+			t.Fatalf("expected the older account second, got %q", resp.Accounts[1].AccountID)
+		}
+	})
 }
 
 func newTestForwardProxyServer(t *testing.T, persistedConfig string) *forwardproxy.Server {

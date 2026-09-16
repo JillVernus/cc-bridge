@@ -1,0 +1,71 @@
+import { describe, expect, test } from 'bun:test'
+
+import {
+  codexUsageColor,
+  effectiveCodexUsedPercent,
+  formatCodexObservedAge,
+  formatCodexPercent,
+  formatCodexResetCountdown,
+  formatCodexWindowDuration,
+  parseCodexResetTimestamp
+} from './codexQuotaDisplay'
+
+const now = Date.parse('2026-09-16T12:00:00Z')
+
+describe('codexQuotaDisplay', () => {
+  test('formats percentages without trailing noise', () => {
+    expect(formatCodexPercent(42)).toBe('42')
+    expect(formatCodexPercent(42.5)).toBe('42.50')
+    expect(formatCodexPercent(-1)).toBe('0')
+    expect(formatCodexPercent(140)).toBe('100')
+    expect(formatCodexPercent(Number.NaN)).toBe('0')
+  })
+
+  test('colours usage at the same thresholds as the OAuth status dialog', () => {
+    expect(codexUsageColor(0)).toBe('success')
+    expect(codexUsageColor(69)).toBe('success')
+    expect(codexUsageColor(70)).toBe('warning')
+    expect(codexUsageColor(89)).toBe('warning')
+    expect(codexUsageColor(90)).toBe('error')
+  })
+
+  test('treats a window whose reset time has passed as empty', () => {
+    expect(effectiveCodexUsedPercent(88, '2026-09-16T13:00:00Z', now)).toBe(88)
+    expect(effectiveCodexUsedPercent(88, '2026-09-16T11:00:00Z', now)).toBe(0)
+    // No reset time: the last observed percentage is all we know.
+    expect(effectiveCodexUsedPercent(88, undefined, now)).toBe(88)
+    expect(effectiveCodexUsedPercent(88, 'not-a-date', now)).toBe(88)
+  })
+
+  test('formats window lengths using the largest sensible unit', () => {
+    expect(formatCodexWindowDuration(300)).toBe('5h')
+    expect(formatCodexWindowDuration(10080)).toBe('7d')
+    expect(formatCodexWindowDuration(45)).toBe('45m')
+    expect(formatCodexWindowDuration(0)).toBe('')
+    expect(formatCodexWindowDuration(undefined)).toBe('')
+  })
+
+  test('counts down to a reset and stays empty once it has passed', () => {
+    expect(formatCodexResetCountdown('2026-09-16T14:30:00Z', now)).toBe('2h 30m')
+    expect(formatCodexResetCountdown('2026-09-18T13:00:00Z', now)).toBe('2d 1h')
+    expect(formatCodexResetCountdown('2026-09-16T12:00:30Z', now)).toBe('30s')
+    expect(formatCodexResetCountdown('2026-09-16T12:00:00Z', now)).toBe('')
+    expect(formatCodexResetCountdown('2026-09-16T11:59:00Z', now)).toBe('')
+    expect(formatCodexResetCountdown(undefined, now)).toBe('')
+  })
+
+  test('reports how stale an observation is', () => {
+    expect(formatCodexObservedAge('2026-09-16T11:59:45Z', now)).toBe('15s')
+    expect(formatCodexObservedAge('2026-09-16T11:30:00Z', now)).toBe('30m')
+    expect(formatCodexObservedAge('2026-09-15T11:00:00Z', now)).toBe('1d 1h')
+    // Clock skew must not render a negative age.
+    expect(formatCodexObservedAge('2026-09-16T12:00:10Z', now)).toBe('0s')
+    expect(formatCodexObservedAge(undefined, now)).toBe('')
+  })
+
+  test('parses reset timestamps defensively', () => {
+    expect(parseCodexResetTimestamp('2026-09-16T12:00:00Z')).toBe(now)
+    expect(parseCodexResetTimestamp('nonsense')).toBeNull()
+    expect(parseCodexResetTimestamp(undefined)).toBeNull()
+  })
+})

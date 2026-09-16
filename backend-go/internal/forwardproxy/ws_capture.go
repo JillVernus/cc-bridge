@@ -33,6 +33,9 @@ type wsCaptureTracker struct {
 	handshakeHeader http.Header
 	providerName    string
 	costWindow      xInitiatorCostWindowRef
+	// account is resolved once from the handshake, since individual frames carry no
+	// credentials and the socket serves a single account for its whole life.
+	account interceptedCodexAccount
 
 	requestLogID string
 	startTime    time.Time
@@ -48,6 +51,7 @@ type wsCaptureTracker struct {
 }
 
 func newWSCaptureTracker(s *Server, req *http.Request, hostOnly string, costWindow xInitiatorCostWindowRef) *wsCaptureTracker {
+	account, _ := codexAccountFromRequestHeaders(req.Header)
 	return &wsCaptureTracker{
 		server:          s,
 		hostOnly:        hostOnly,
@@ -55,6 +59,7 @@ func newWSCaptureTracker(s *Server, req *http.Request, hostOnly string, costWind
 		handshakeHeader: req.Header.Clone(),
 		providerName:    s.resolveInterceptedProviderName(hostOnly),
 		costWindow:      costWindow,
+		account:         account,
 	}
 }
 
@@ -122,12 +127,22 @@ func (t *wsCaptureTracker) observeUpstreamMessage(payload []byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
+
+	// Subscription limits belong to the connection, not to one turn: the frame can arrive
+	// before the first create or after a completion, so it is handled ahead of the row-state
+	// guard below. It is also not model output, which keeps it out of first-token timing —
+	// counting it would report a first token for a response that had not streamed anything.
+	if eventType == codexRateLimitsEventType {
+		t.server.observeCodexRateLimitsFrame(t.account, t.hostOnly, payload)
+		return
+	}
+
 	if t.requestLogID == "" || t.completed {
 		return
 	}
 
 	t.captureDebugResponseLocked(payload)
-	eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
 	t.observeFirstTokenLocked(payload, eventType)
 
 	switch eventType {

@@ -742,6 +742,16 @@ func statusUpdatedAt(status *QuotaStatus) time.Time {
 	return updatedAt
 }
 
+// ParseCodexQuotaHeaders extracts Codex quota info from a response's X-Codex-* headers,
+// returning nil when the response carries none.
+//
+// Exported for callers that need the snapshot without writing it into the channel-keyed
+// manager — notably the forward proxy, whose traffic belongs to an account rather than a
+// channel. Channel-bound callers should keep using UpdateFromHeadersForChannel.
+func ParseCodexQuotaHeaders(headers http.Header) *CodexQuotaInfo {
+	return parseCodexHeaders(headers)
+}
+
 // parseCodexHeaders extracts Codex quota info from response headers
 func parseCodexHeaders(headers http.Header) *CodexQuotaInfo {
 	if headers == nil {
@@ -979,7 +989,7 @@ func ParseCodexUsagePayload(payload []byte) (*CodexQuotaInfo, error) {
 		UpdatedAt: time.Now(),
 	}
 
-	rateLimit, _ := firstCodexUsageValue(root, "rate_limit", "rateLimit").(map[string]any)
+	rateLimit, _ := firstCodexUsageValue(root, "rate_limit", "rateLimit", "rate_limits", "rateLimits").(map[string]any)
 	if rateLimit == nil {
 		return nil, fmt.Errorf("codex usage payload missing rate_limit")
 	}
@@ -1094,7 +1104,7 @@ func parseCodexUsageAdditionalLimits(value any) []CodexQuotaLimitInfo {
 			LimitID:   codexUsageLimitID(obj),
 		}
 
-		rateLimit, _ := firstCodexUsageValue(obj, "rate_limit", "rateLimit").(map[string]any)
+		rateLimit, _ := firstCodexUsageValue(obj, "rate_limit", "rateLimit", "rate_limits", "rateLimits").(map[string]any)
 		primary, secondary := findCodexUsageWindows(rateLimit)
 
 		applyCodexUsageDetailedWindow(primary,
@@ -1145,9 +1155,26 @@ func applyCodexUsageDetailedWindow(window map[string]any, usedPercent *int, used
 	}
 }
 
+// codexUsageWindowSeconds returns a quota window's length in seconds.
+//
+// The two ChatGPT sources describe the same window differently: the usage endpoint
+// (/backend-api/wham/usage) sends `limit_window_seconds`, while the Responses WebSocket's
+// `codex.rate_limits` frame sends `window_minutes`. Both feed this parser, so the alias set
+// lives here rather than at each call site — a caller that reads only one spelling silently
+// loses the window size for the other source.
+func codexUsageWindowSeconds(window map[string]any) (float64, bool) {
+	if seconds, ok := numericCodexUsageValue(firstCodexUsageValue(window, "limit_window_seconds", "limitWindowSeconds")); ok {
+		return seconds, true
+	}
+	if minutes, ok := numericCodexUsageValue(firstCodexUsageValue(window, "window_minutes", "windowMinutes")); ok {
+		return minutes * 60, true
+	}
+	return 0, false
+}
+
 func findCodexUsageWindows(rateLimit map[string]any) (map[string]any, map[string]any) {
-	primary, _ := firstCodexUsageValue(rateLimit, "primary_window", "primaryWindow").(map[string]any)
-	secondary, _ := firstCodexUsageValue(rateLimit, "secondary_window", "secondaryWindow").(map[string]any)
+	primary, _ := firstCodexUsageValue(rateLimit, "primary_window", "primaryWindow", "primary").(map[string]any)
+	secondary, _ := firstCodexUsageValue(rateLimit, "secondary_window", "secondaryWindow", "secondary").(map[string]any)
 
 	var fiveHour map[string]any
 	var weekly map[string]any
@@ -1155,7 +1182,7 @@ func findCodexUsageWindows(rateLimit map[string]any) (map[string]any, map[string
 		if candidate == nil {
 			continue
 		}
-		seconds, ok := numericCodexUsageValue(firstCodexUsageValue(candidate, "limit_window_seconds", "limitWindowSeconds"))
+		seconds, ok := codexUsageWindowSeconds(candidate)
 		if !ok {
 			continue
 		}
@@ -1184,7 +1211,7 @@ func applyCodexUsageWindow(window map[string]any, usedPercent *int, usedPercentE
 		setCodexUsagePercent(usedPercent, usedPercentExact, used)
 	}
 
-	if seconds, ok := numericCodexUsageValue(firstCodexUsageValue(window, "limit_window_seconds", "limitWindowSeconds")); ok && seconds > 0 {
+	if seconds, ok := codexUsageWindowSeconds(window); ok && seconds > 0 {
 		*windowMinutes = int(math.Round(seconds / 60))
 	}
 
