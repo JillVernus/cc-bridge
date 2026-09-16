@@ -284,4 +284,4 @@ cannot run at all in this environment (golangci-lint v1.64.8 vs the Go 1.27.1 to
 
 ## Commits
 
-- `PENDING` - Steps 1-9 (v1.5.87)
+- `3ae876b` - Steps 1-9 complete (v1.5.87); Step 7 deliberately not implemented
