@@ -307,4 +307,4 @@ unreliable for eight hours a day in this timezone.
 ## Commits
 
 - `3ae876b` - Steps 1-9 complete (v1.5.87); Step 7 deliberately not implemented
-- `PENDING` - Action bar chip + admin-only gating (v1.5.88)
+- `ce8e91a` - Action bar chip + admin-only gating (v1.5.88)
