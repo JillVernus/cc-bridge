@@ -115,7 +115,7 @@ func compositeWSTestBridge(t *testing.T, urlA, urlB string, keyRef **apikey.Vali
 		session.NewTraceAffinityManager(),
 	)
 
-	handler := ResponsesWebSocketHandler(nil, cfgManager, sch, newTestRequestLogManager(t), nil, nil, nil)
+	handler := ResponsesWebSocketHandler(nil, cfgManager, sch, newTestRequestLogManager(t), nil, nil, nil, nil, nil)
 	router := gin.New()
 	router.GET("/v1/responses", func(c *gin.Context) {
 		if keyRef != nil && *keyRef != nil {

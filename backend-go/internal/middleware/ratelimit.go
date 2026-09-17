@@ -87,6 +87,14 @@ func (rl *RateLimiter) Stop() {
 
 // getClientKey returns the client identifier
 // Prioritizes API Key name, falls back to IP address
+// RateLimitClientKey exposes the bucket identity APIRateLimitMiddleware uses, so a caller that
+// enforces the same limit outside the gin chain counts against the same bucket rather than a
+// second one of its own. The Responses WebSocket relay uses it to re-check the per-key rate limit
+// on each request frame, which route middleware only ever sees at the upgrade.
+func RateLimitClientKey(c *gin.Context) string {
+	return getClientKey(c)
+}
+
 func getClientKey(c *gin.Context) string {
 	if keyName, exists := c.Get(ContextKeyAPIKeyName); exists {
 		if name, ok := keyName.(string); ok && name != "" {

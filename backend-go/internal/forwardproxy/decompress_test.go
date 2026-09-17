@@ -415,10 +415,11 @@ func TestHandleHTTPForwardSendsNoDefaultUserAgent(t *testing.T) {
 			}
 
 			s := &Server{
-				httpClient:       upstream.Client(),
-				enabled:          true,
-				interceptDomains: map[string]bool{strings.ToLower(upstreamURL.Hostname()): true},
-				configProvider:   stubConfigProvider{},
+				allowPrivateDestinations: true,
+				httpClient:               upstream.Client(),
+				enabled:                  true,
+				interceptDomains:         map[string]bool{strings.ToLower(upstreamURL.Hostname()): true},
+				configProvider:           stubConfigProvider{},
 			}
 
 			req := httptest.NewRequest(http.MethodPost, upstream.URL+tt.path, strings.NewReader("{}"))
@@ -453,7 +454,7 @@ func TestDiscoveryOmitsBlankUserAgentSentinel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new discovery store: %v", err)
 	}
-	s := &Server{discoveryStore: store, discoveryEnabled: true, enabled: true}
+	s := &Server{allowPrivateDestinations: true, discoveryStore: store, discoveryEnabled: true, enabled: true}
 	s.recordDiscovery(DiscoveryEvent{
 		Host:           "api.anthropic.com",
 		Port:           "443",

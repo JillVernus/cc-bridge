@@ -45,11 +45,12 @@ type EnvConfig struct {
 	AdminReset           bool
 	AllowInsecureWebUI   bool
 	// Forward proxy configuration
-	ForwardProxyEnabled          bool     // FORWARD_PROXY_ENABLED, default: true (set "false" to disable)
-	ForwardProxyPort             int      // FORWARD_PROXY_PORT, default: 3001
-	ForwardProxyBindAddress      string   // FORWARD_PROXY_BIND, default: "0.0.0.0"
-	ForwardProxyInterceptDomains []string // FORWARD_PROXY_INTERCEPT_DOMAINS, default: "api.anthropic.com"
-	ForwardProxyCertDir          string   // FORWARD_PROXY_CERT_DIR, default: ".config/certs"
+	ForwardProxyEnabled                  bool     // FORWARD_PROXY_ENABLED, default: true (set "false" to disable)
+	ForwardProxyPort                     int      // FORWARD_PROXY_PORT, default: 3001
+	ForwardProxyBindAddress              string   // FORWARD_PROXY_BIND, default: "0.0.0.0"
+	ForwardProxyInterceptDomains         []string // FORWARD_PROXY_INTERCEPT_DOMAINS, default: "api.anthropic.com"
+	ForwardProxyCertDir                  string   // FORWARD_PROXY_CERT_DIR, default: ".config/certs"
+	ForwardProxyAllowPrivateDestinations bool     // FORWARD_PROXY_ALLOW_PRIVATE_DESTINATIONS, default: false
 }
 
 func NewEnvConfig() *EnvConfig {
@@ -103,6 +104,10 @@ func NewEnvConfig() *EnvConfig {
 		ForwardProxyBindAddress:      getEnv("FORWARD_PROXY_BIND", "0.0.0.0"),
 		ForwardProxyInterceptDomains: parseCommaSeparated(getEnv("FORWARD_PROXY_INTERCEPT_DOMAINS", "api.anthropic.com")),
 		ForwardProxyCertDir:          getEnv("FORWARD_PROXY_CERT_DIR", ".config/certs"),
+		// Off by default: the forward proxy has no client authentication, so anything it will
+		// dial is reachable by anything that can reach the proxy port. Turn this on only when a
+		// deployment genuinely needs to relay to an internal host.
+		ForwardProxyAllowPrivateDestinations: getEnv("FORWARD_PROXY_ALLOW_PRIVATE_DESTINATIONS", "false") == "true",
 	}
 }
 
@@ -208,4 +213,35 @@ func parseCommaSeparated(value string) []string {
 		return nil
 	}
 	return result
+}
+
+// placeholderProxyAccessKeys are the sample values shipped in this repo. They are public, so a
+// deployment that ends up running one of them has no proxy authentication at all — the key both
+// admits any client to `/v1*` and authorises `/admin/config/reload`.
+//
+// The list exists because checking only the env default was not enough: the Compose files
+// substituted a *different* placeholder (`your-super-strong-secret-key`) when PROXY_ACCESS_KEY was
+// unset, and being 27 characters long it passed both the equality check and the length floor.
+var placeholderProxyAccessKeys = []string{
+	"your-proxy-access-key",        // internal/config/env.go default
+	"your-super-strong-secret-key", // docker-compose.yml / docker-compose.postgres.yml fallback
+	"your-secret-key",
+	"changeme",
+	"change-me",
+}
+
+// IsPlaceholderProxyAccessKey reports whether the key is one of this repo's sample values.
+// Matching ignores case and surrounding whitespace, since a value pasted into a deployment UI
+// commonly picks up either.
+func IsPlaceholderProxyAccessKey(key string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(key))
+	if normalized == "" {
+		return true
+	}
+	for _, placeholder := range placeholderProxyAccessKeys {
+		if normalized == placeholder {
+			return true
+		}
+	}
+	return false
 }

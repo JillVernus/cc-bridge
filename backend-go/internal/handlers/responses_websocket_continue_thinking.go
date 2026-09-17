@@ -180,6 +180,10 @@ type wsFoldContext struct {
 	upstream    *config.UpstreamConfig
 	channelID   int
 	channelName string
+	// authorizer re-checks per-request authorization, since this loop reads client frames
+	// itself instead of going through proxyResponsesWebSocketFrames. Nil when nothing is
+	// enforceable for this connection.
+	authorizer *responsesWebSocketRequestAuthorizer
 }
 
 // foldResponsesWebSocketFrames drives continue-thinking over a WebSocket
@@ -214,6 +218,15 @@ func foldResponsesWebSocketFrames(
 		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) != "response.create" {
 			// Pass-through non-request frames (e.g. control messages).
 			if werr := upstreamConn.WriteMessage(msgType, payload); werr != nil {
+				return werr
+			}
+			continue
+		}
+
+		// A folded turn is still one billable request per client frame, so it is authorized
+		// per frame like the raw relay's is — the upgrade's checks are already spent.
+		if errFrame, ok := fc.authorizer.authorize(payload); !ok {
+			if werr := clientConn.WriteMessage(websocket.TextMessage, errFrame); werr != nil {
 				return werr
 			}
 			continue

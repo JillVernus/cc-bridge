@@ -61,11 +61,11 @@ func main() {
 		log.Printf("🛠️ Development environment is using PostgreSQL")
 	}
 
-	if envCfg.ProxyAccessKey == "your-proxy-access-key" {
+	if config.IsPlaceholderProxyAccessKey(envCfg.ProxyAccessKey) {
 		if os.Getenv("ALLOW_INSECURE_DEFAULT_KEY") == "true" && envCfg.IsDevelopment() {
-			log.Println("⚠️ Warning: Using default PROXY_ACCESS_KEY; local development only")
+			log.Println("⚠️ Warning: Using a sample PROXY_ACCESS_KEY; local development only")
 		} else {
-			log.Fatal("🚨 Security error: Default PROXY_ACCESS_KEY is not allowed. Set a strong key in .env, or set ALLOW_INSECURE_DEFAULT_KEY=true for development")
+			log.Fatal("🚨 Security error: PROXY_ACCESS_KEY is one of this repo's sample values and is publicly known. Set a strong key in .env, or set ALLOW_INSECURE_DEFAULT_KEY=true for development")
 		}
 	}
 	if len(envCfg.ProxyAccessKey) < 16 {
@@ -551,19 +551,25 @@ func main() {
 	var fpServer *forwardproxy.Server
 	if envCfg.ForwardProxyEnabled {
 		fpServer, err = forwardproxy.NewServer(forwardproxy.ServerConfig{
-			Port:              envCfg.ForwardProxyPort,
-			BindAddress:       envCfg.ForwardProxyBindAddress,
-			CertDir:           envCfg.ForwardProxyCertDir,
-			ConfigDir:         ".config",
-			InterceptDomains:  envCfg.ForwardProxyInterceptDomains,
-			Enabled:           true,
-			RequestLogManager: reqLogManager,
-			ConfigManager:     &fpConfigAdapter{cfgManager},
+			Port:             envCfg.ForwardProxyPort,
+			BindAddress:      envCfg.ForwardProxyBindAddress,
+			CertDir:          envCfg.ForwardProxyCertDir,
+			ConfigDir:        ".config",
+			InterceptDomains: envCfg.ForwardProxyInterceptDomains,
+			Enabled:          true,
+			// Destinations on loopback, RFC1918 and link-local (cloud metadata) are refused
+			// unless a deployment opts in, since the proxy has no client authentication.
+			AllowPrivateDestinations: envCfg.ForwardProxyAllowPrivateDestinations,
+			RequestLogManager:        reqLogManager,
+			ConfigManager:            &fpConfigAdapter{cfgManager},
 		})
 		if err != nil {
 			log.Printf("⚠️ Forward proxy initialization failed: %v", err)
 			fpServer = nil
 		} else {
+			if envCfg.ForwardProxyAllowPrivateDestinations {
+				log.Printf("⚠️ Forward proxy will relay to private and link-local addresses (FORWARD_PROXY_ALLOW_PRIVATE_DESTINATIONS=true); it has no client authentication, so restrict who can reach port %d", envCfg.ForwardProxyPort)
+			}
 			go func() {
 				log.Printf("✅ Forward proxy listening on :%d", envCfg.ForwardProxyPort)
 				if err := fpServer.ListenAndServe(); err != nil {
@@ -879,7 +885,7 @@ func main() {
 		v1Group.POST("/models/*action", handlers.GeminiHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
 		v1Group.POST("/messages", handlers.ProxyHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
 		v1Group.POST("/responses", handlers.ResponsesHandlerWithAPIKey(envCfg, cfgManager, sessionManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
-		v1Group.GET("/responses", handlers.ResponsesWebSocketHandler(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, failoverTracker, channelRateLimiter))
+		v1Group.GET("/responses", handlers.ResponsesWebSocketHandler(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, failoverTracker, channelRateLimiter, creditChecker, apiRateLimiter))
 		v1Group.POST("/chat/completions", handlers.ChatCompletionsHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
 
 		// Gemini incoming endpoint (passthrough mode)

@@ -34,7 +34,8 @@ func TestProxySSEResponse_RecordsFirstTokenForMITMPath(t *testing.T) {
 	}
 
 	s := &Server{
-		requestLogManager: reqLogManager,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", strings.NewReader(`{"stream":true}`))
@@ -97,7 +98,8 @@ func TestProxySSEResponse_ResponsesTerminalCompletedOutputDoesNotRecordFirstToke
 	}
 
 	s := &Server{
-		requestLogManager: reqLogManager,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/responses", strings.NewReader(`{"stream":true}`))
@@ -153,7 +155,8 @@ func TestProxySSEResponse_ResponsesFinalizationOnlyStreamDoesNotRecordFirstToken
 	}
 
 	s := &Server{
-		requestLogManager: reqLogManager,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/responses", strings.NewReader(`{"stream":true}`))
@@ -210,9 +213,10 @@ func TestHandleHTTPForward_RecordsFirstTokenForSSEPath(t *testing.T) {
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -273,9 +277,10 @@ func TestHandleHTTPForward_RecordsFirstTokenForZenMessagesThinkingStream(t *test
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -331,9 +336,10 @@ func TestHandleHTTPForward_RecordsFirstTokenForOpenAIToolCallStream(t *testing.T
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},

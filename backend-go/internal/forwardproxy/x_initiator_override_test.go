@@ -93,7 +93,7 @@ func TestValidateXInitiatorOverrideConfig(t *testing.T) {
 
 func TestGetConfig_XInitiatorOverrideDefaults(t *testing.T) {
 	t.Run("fills missing defaults", func(t *testing.T) {
-		s := &Server{}
+		s := &Server{allowPrivateDestinations: true}
 
 		cfg := s.GetConfig()
 
@@ -113,6 +113,7 @@ func TestGetConfig_XInitiatorOverrideDefaults(t *testing.T) {
 
 	t.Run("normalizes missing quota override times", func(t *testing.T) {
 		s := &Server{
+			allowPrivateDestinations: true,
 			xInitiatorOverride: XInitiatorOverrideConfig{
 				Enabled:         true,
 				Mode:            XInitiatorOverrideModeWindowedQuota,
@@ -132,6 +133,7 @@ func TestGetConfig_XInitiatorOverrideDefaults(t *testing.T) {
 
 	t.Run("normalizes missing windowed cost total cost", func(t *testing.T) {
 		s := &Server{
+			allowPrivateDestinations: true,
 			xInitiatorOverride: XInitiatorOverrideConfig{
 				Enabled:         true,
 				Mode:            XInitiatorOverrideModeWindowedCost,
@@ -160,7 +162,7 @@ func TestLoadConfig_XInitiatorOverrideCompatibility(t *testing.T) {
 			}
 		}`)
 
-		s := &Server{configPath: configPath}
+		s := &Server{allowPrivateDestinations: true, configPath: configPath}
 		if err := s.loadConfig(); err != nil {
 			t.Fatalf("expected legacy config to load, got %v", err)
 		}
@@ -183,7 +185,7 @@ func TestLoadConfig_XInitiatorOverrideCompatibility(t *testing.T) {
 			}
 		}`)
 
-		s := &Server{configPath: configPath}
+		s := &Server{allowPrivateDestinations: true, configPath: configPath}
 		if err := s.loadConfig(); err == nil {
 			t.Fatalf("expected persisted config with explicit zero overrideTimes to fail")
 		}
@@ -201,7 +203,7 @@ func TestLoadConfig_XInitiatorOverrideCompatibility(t *testing.T) {
 			}
 		}`)
 
-		s := &Server{configPath: configPath}
+		s := &Server{allowPrivateDestinations: true, configPath: configPath}
 		if err := s.loadConfig(); err == nil {
 			t.Fatalf("expected persisted config with explicit zero durationSeconds to fail")
 		}
@@ -219,7 +221,7 @@ func TestLoadConfig_XInitiatorOverrideCompatibility(t *testing.T) {
 			}
 		}`)
 
-		s := &Server{configPath: configPath}
+		s := &Server{allowPrivateDestinations: true, configPath: configPath}
 		if err := s.loadConfig(); err != nil {
 			t.Fatalf("expected legacy cost config to load, got %v", err)
 		}
@@ -242,7 +244,7 @@ func TestLoadConfig_XInitiatorOverrideCompatibility(t *testing.T) {
 			}
 		}`)
 
-		s := &Server{configPath: configPath}
+		s := &Server{allowPrivateDestinations: true, configPath: configPath}
 		if err := s.loadConfig(); err == nil {
 			t.Fatalf("expected persisted config with explicit zero totalCost to fail")
 		}
@@ -318,6 +320,7 @@ func writeForwardProxyConfigFile(t *testing.T, contents string) string {
 func TestApplyXInitiatorOverride_FixedWindowPerDomain(t *testing.T) {
 	current := time.Date(2026, 3, 26, 0, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeFixedWindow,
@@ -364,6 +367,7 @@ func TestApplyXInitiatorOverride_FixedWindowPerDomain(t *testing.T) {
 func TestApplyXInitiatorOverride_RelativeCountdownRefreshesPerDomain(t *testing.T) {
 	current := time.Date(2026, 3, 26, 0, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeRelativeCountdown,
@@ -413,6 +417,7 @@ func TestApplyXInitiatorOverride_RelativeCountdownRefreshesPerDomain(t *testing.
 func TestApplyXInitiatorOverride_WindowedQuotaPerDomain(t *testing.T) {
 	current := time.Date(2026, 3, 26, 0, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeWindowedQuota,
@@ -554,6 +559,7 @@ func TestApplyXInitiatorOverride_WindowedQuotaPerDomain(t *testing.T) {
 func TestApplyXInitiatorOverride_WindowedQuotaIgnoresNonUser(t *testing.T) {
 	current := time.Date(2026, 3, 26, 0, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeWindowedQuota,
@@ -600,6 +606,7 @@ func TestApplyXInitiatorOverride_WindowedQuotaIgnoresNonUser(t *testing.T) {
 func TestApplyXInitiatorOverride_WindowedCostPerDomain(t *testing.T) {
 	current := time.Date(2026, 3, 29, 0, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeWindowedCost,
@@ -649,6 +656,7 @@ func TestApplyXInitiatorOverride_WindowedCostPerDomain(t *testing.T) {
 func TestApplyXInitiatorOverride_WindowedCostIgnoresNonUser(t *testing.T) {
 	current := time.Date(2026, 3, 29, 0, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeWindowedCost,
@@ -703,6 +711,7 @@ func TestApplyXInitiatorOverride_WindowedCostIgnoresNonUser(t *testing.T) {
 func TestApplyXInitiatorOverride_WindowedCostExpiryReset(t *testing.T) {
 	current := time.Date(2026, 3, 29, 0, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeWindowedCost,
@@ -756,6 +765,7 @@ func TestApplyWindowedCostCompletion(t *testing.T) {
 	t.Run("counts trigger non-user and rewritten requests then resets on threshold crossing", func(t *testing.T) {
 		current := time.Date(2026, 3, 29, 0, 0, 0, 0, time.UTC)
 		s := &Server{
+			allowPrivateDestinations: true,
 			xInitiatorOverride: XInitiatorOverrideConfig{
 				Enabled:         true,
 				Mode:            XInitiatorOverrideModeWindowedCost,
@@ -855,6 +865,7 @@ func TestApplyWindowedCostCompletion(t *testing.T) {
 	t.Run("late completion after expiry does not revive stale state", func(t *testing.T) {
 		current := time.Date(2026, 3, 29, 1, 0, 0, 0, time.UTC)
 		s := &Server{
+			allowPrivateDestinations: true,
 			xInitiatorOverride: XInitiatorOverrideConfig{
 				Enabled:         true,
 				Mode:            XInitiatorOverrideModeWindowedCost,
@@ -903,6 +914,7 @@ func TestApplyWindowedCostCompletion(t *testing.T) {
 	t.Run("stale completion does not charge a newer window on the same host", func(t *testing.T) {
 		current := time.Date(2026, 3, 29, 2, 0, 0, 0, time.UTC)
 		s := &Server{
+			allowPrivateDestinations: true,
 			xInitiatorOverride: XInitiatorOverrideConfig{
 				Enabled:         true,
 				Mode:            XInitiatorOverrideModeWindowedCost,
@@ -962,6 +974,7 @@ func TestApplyWindowedCostCompletion(t *testing.T) {
 func TestApplyXInitiatorOverrideWithWindow_WindowedCostCapturesWindowAtomically(t *testing.T) {
 	current := time.Date(2026, 3, 29, 3, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeWindowedCost,
@@ -1037,6 +1050,7 @@ func TestApplyXInitiatorOverrideWithWindow_WindowedCostIgnoresStaleCompletionAft
 		},
 	}
 	s := &Server{
+		allowPrivateDestinations:   true,
 		configPath:                 configPath,
 		interceptDomains:           make(map[string]bool),
 		domainAliases:              make(map[string]string),
@@ -1111,8 +1125,9 @@ func TestHandleHTTPForward_XInitiatorOverride_OverridesLaterRequests(t *testing.
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		httpClient: upstream.Client(),
-		enabled:    true,
+		allowPrivateDestinations: true,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -1156,6 +1171,7 @@ func TestHandleHTTPForward_XInitiatorOverride_OverridesLaterRequests(t *testing.
 func TestGetXInitiatorOverrideRuntimeStatus_ReportsNearestExpiryAndActiveDomains(t *testing.T) {
 	current := time.Date(2026, 3, 26, 12, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeRelativeCountdown,
@@ -1215,6 +1231,7 @@ func TestGetXInitiatorOverrideRuntimeStatus_ReportsNearestExpiryAndActiveDomains
 func TestGetXInitiatorOverrideRuntimeStatus_WindowedQuotaSummary(t *testing.T) {
 	current := time.Date(2026, 3, 26, 12, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeWindowedQuota,
@@ -1278,6 +1295,7 @@ func TestGetXInitiatorOverrideRuntimeStatus_WindowedQuotaSummary(t *testing.T) {
 func TestGetXInitiatorOverrideRuntimeStatus_WindowedCostSummary(t *testing.T) {
 	current := time.Date(2026, 3, 29, 12, 0, 0, 0, time.UTC)
 	s := &Server{
+		allowPrivateDestinations: true,
 		xInitiatorOverride: XInitiatorOverrideConfig{
 			Enabled:         true,
 			Mode:            XInitiatorOverrideModeWindowedCost,
@@ -1337,7 +1355,8 @@ func TestGetXInitiatorOverrideRuntimeStatus_WindowedCostSummary(t *testing.T) {
 func TestGetForwardProxyConfigSnapshot_RuntimeMatchesConfig(t *testing.T) {
 	current := time.Date(2026, 3, 26, 12, 0, 0, 0, time.UTC)
 	s := &Server{
-		enabled: true,
+		allowPrivateDestinations: true,
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			"api.a.com": true,
 			"api.b.com": true,

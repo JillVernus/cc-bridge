@@ -73,3 +73,35 @@ func TestValidateProductionSafetyAllowsExplicitInsecureWebUIOverride(t *testing.
 		t.Fatalf("expected explicit insecure web UI override to be allowed, got %v", err)
 	}
 }
+
+// The Compose files used to substitute "your-super-strong-secret-key" whenever PROXY_ACCESS_KEY was
+// unset. At 27 characters it passed both the old equality check against the env default and the
+// 16-character floor, so a deployment could run a publicly known key that admits any client to
+// /v1* and authorises /admin/config/reload. Every sample value in the repo is pinned here.
+func TestIsPlaceholderProxyAccessKey(t *testing.T) {
+	tests := []struct {
+		key  string
+		want bool
+	}{
+		{"your-proxy-access-key", true},        // internal/config/env.go default
+		{"your-super-strong-secret-key", true}, // the Compose fallback that slipped through
+		{"your-secret-key", true},
+		{"changeme", true},
+		{"change-me", true},
+		// A value pasted into a deployment UI commonly picks up case or whitespace changes.
+		{"Your-Super-Strong-Secret-Key", true},
+		{"  your-proxy-access-key  ", true},
+		// Empty is unusable as authentication, so it is refused for the same reason.
+		{"", true},
+		{"   ", true},
+
+		{"s7Qw2xL9pR4vT6yB", false},
+		{"your-super-strong-secret-key-but-mine", false},
+	}
+
+	for _, tt := range tests {
+		if got := IsPlaceholderProxyAccessKey(tt.key); got != tt.want {
+			t.Errorf("IsPlaceholderProxyAccessKey(%q) = %v, want %v", tt.key, got, tt.want)
+		}
+	}
+}

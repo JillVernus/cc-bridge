@@ -35,14 +35,16 @@ type Config struct {
 
 // ServerConfig is passed to NewServer at startup.
 type ServerConfig struct {
-	Port              int
-	BindAddress       string // e.g. "0.0.0.0" or "127.0.0.1"
-	CertDir           string
-	ConfigDir         string // directory for forward-proxy.json (e.g. ".config")
-	InterceptDomains  []string
-	Enabled           bool
-	RequestLogManager *requestlog.Manager
-	ConfigManager     ConfigProvider // for debug log config
+	Port             int
+	BindAddress      string // e.g. "0.0.0.0" or "127.0.0.1"
+	CertDir          string
+	ConfigDir        string // directory for forward-proxy.json (e.g. ".config")
+	InterceptDomains []string
+	Enabled          bool
+	// AllowPrivateDestinations relaxes the destination screen; see Server.allowPrivateDestinations.
+	AllowPrivateDestinations bool
+	RequestLogManager        *requestlog.Manager
+	ConfigManager            ConfigProvider // for debug log config
 }
 
 // ConfigProvider is the interface needed for checking debug log config.
@@ -74,6 +76,10 @@ type Server struct {
 	enabled             bool
 	discoveryEnabled    bool
 	running             bool
+	// allowPrivateDestinations switches off the destination screen for operators who genuinely
+	// proxy to an internal host. Off by default: the screen is what stops this relay being used
+	// as a pivot into loopback, RFC1918 and cloud metadata.
+	allowPrivateDestinations bool
 
 	// Subscription usage observed on intercepted traffic, keyed by ChatGPT account ID.
 	// Guarded separately from mu: it is written from the capture path on every turn, while
@@ -143,6 +149,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		interceptDomains:           make(map[string]bool),
 		domainAliases:              make(map[string]string),
 		enabled:                    cfg.Enabled,
+		allowPrivateDestinations:   cfg.AllowPrivateDestinations,
 		xInitiatorDomainState:      make(map[string]time.Time),
 		xInitiatorQuotaDomainState: make(map[string]xInitiatorQuotaState),
 		xInitiatorCostDomainState:  make(map[string]xInitiatorCostState),
@@ -227,6 +234,14 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	hostOnly := targetHost
 	if h, _, err := net.SplitHostPort(targetHost); err == nil {
 		hostOnly = h
+	}
+
+	// Screened before anything is dialled: an unauthenticated proxy that will connect anywhere
+	// is a pivot into loopback, RFC1918 and the cloud metadata service.
+	if err := s.checkDestinationAllowed(r.Context(), hostOnly); err != nil {
+		log.Printf("[fwd-proxy] refused CONNECT to %s: %v", targetHost, err)
+		http.Error(w, "Destination not allowed", http.StatusForbidden)
+		return
 	}
 
 	s.mu.RLock()
@@ -315,6 +330,12 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 	port := r.URL.Port()
 	if port == "" {
 		port = "443"
+	}
+
+	if err := s.checkDestinationAllowed(r.Context(), hostOnly); err != nil {
+		log.Printf("[fwd-proxy] refused HTTP forward to %s: %v", hostOnly, err)
+		http.Error(w, "Destination not allowed", http.StatusForbidden)
+		return
 	}
 
 	s.mu.RLock()

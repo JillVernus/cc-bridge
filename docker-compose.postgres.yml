@@ -36,7 +36,7 @@ services:
       - ENV=production
       - ENABLE_WEB_UI=true
       - WEB_UI_TITLE=${WEB_UI_TITLE:-CC-Bridge}
-      - PROXY_ACCESS_KEY=${PROXY_ACCESS_KEY:-your-super-strong-secret-key}
+      - PROXY_ACCESS_KEY=${PROXY_ACCESS_KEY:?set a strong PROXY_ACCESS_KEY in .env - there is deliberately no default}
       # Required on first startup when no web portal admin exists.
       - CC_BRIDGE_ADMIN_USERNAME=${CC_BRIDGE_ADMIN_USERNAME:-admin}
       - CC_BRIDGE_ADMIN_PASSWORD=${CC_BRIDGE_ADMIN_PASSWORD:-}

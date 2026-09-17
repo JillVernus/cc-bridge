@@ -48,6 +48,8 @@ func ResponsesWebSocketHandler(
 	apiKeyManager *apikey.Manager,
 	failoverTracker *config.FailoverTracker,
 	channelRateLimiter *middleware.ChannelRateLimiter,
+	creditChecker middleware.CreditChecker,
+	apiRateLimiter *middleware.RateLimiter,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if cfgManager == nil {
@@ -80,6 +82,10 @@ func ResponsesWebSocketHandler(
 			}
 		}
 
+		// Built before the upgrade, while the gin context still holds the validated key and the
+		// rate-limit bucket identity; the relay then re-checks per request frame.
+		authorizer := newResponsesWebSocketRequestAuthorizer(c, creditChecker, apiRateLimiter)
+
 		upstream, selection, err := selectResponsesWebSocketUpstream(c, cfgManager, channelScheduler)
 		if err != nil {
 			c.JSON(http.StatusNotFound, gin.H{
@@ -93,7 +99,7 @@ func ResponsesWebSocketHandler(
 		// Composite channels route per model, which is only known once the client sends
 		// its first response.create frame. Upgrade first, then resolve and dial.
 		if config.IsCompositeChannel(upstream) {
-			serveCompositeResponsesWebSocket(c, envCfg, cfgManager, channelScheduler, reqLogManager, channelRateLimiter, selection)
+			serveCompositeResponsesWebSocket(c, envCfg, cfgManager, channelScheduler, reqLogManager, channelRateLimiter, selection, authorizer)
 			return
 		}
 
@@ -165,6 +171,7 @@ func ResponsesWebSocketHandler(
 				upstream:    upstream,
 				channelID:   channelIndex,
 				channelName: strings.TrimSpace(upstream.Name),
+				authorizer:  authorizer,
 			}
 			err = foldResponsesWebSocketFrames(fc, clientConn, upstreamConn)
 			// The fold performs its own per-round logging; skip the raw tracker's
@@ -176,7 +183,7 @@ func ResponsesWebSocketHandler(
 		}
 
 		logTracker := newResponsesWebSocketLogTracker(c, cfgManager, reqLogManager, upstream, selection, channelScheduler)
-		err = proxyResponsesWebSocketFrames(clientConn, upstreamConn, logTracker, nil)
+		err = proxyResponsesWebSocketFrames(clientConn, upstreamConn, logTracker, nil, authorizer)
 		logTracker.finish(err)
 
 		// Record connection-level failures when no individual requests were made
@@ -325,6 +332,7 @@ func serveCompositeResponsesWebSocket(
 	reqLogManager *requestlog.Manager,
 	channelRateLimiter *middleware.ChannelRateLimiter,
 	deferredSelection *scheduler.SelectionResult,
+	authorizer *responsesWebSocketRequestAuthorizer,
 ) {
 	if channelScheduler == nil || deferredSelection == nil || deferredSelection.Upstream == nil {
 		c.JSON(http.StatusNotFound, gin.H{
@@ -347,7 +355,7 @@ func serveCompositeResponsesWebSocket(
 
 	firstFrame, pendingFrames, err := readFirstResponsesCreateFrame(clientConn)
 	if err != nil {
-		_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, http.StatusBadRequest, "composite_route_unresolved", err.Error()))
+		_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, http.StatusBadRequest, "composite_route_unresolved", err.Error()))
 		return
 	}
 
@@ -369,7 +377,7 @@ func serveCompositeResponsesWebSocket(
 			code = "composite_no_route"
 		}
 		log.Printf("⚠️ [Composite/Responses WS] '%s' could not route model '%s': %v", composite.Name, model, err)
-		_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, status, code, err.Error()))
+		_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, status, code, err.Error()))
 		return
 	}
 
@@ -382,7 +390,7 @@ func serveCompositeResponsesWebSocket(
 			if result.Error != nil {
 				errText = result.Error.Error()
 			}
-			_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, http.StatusTooManyRequests, "rate_limited", errText))
+			_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, http.StatusTooManyRequests, "rate_limited", errText))
 			return
 		}
 	}
@@ -391,7 +399,7 @@ func serveCompositeResponsesWebSocket(
 	if buildErr != nil {
 		log.Printf("⚠️ [Composite/Responses WS] '%s' → target '%s' not connectable: %v", composite.Name, upstream.Name, buildErr)
 		channelScheduler.RecordFailure(compositeIndex, true)
-		_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, http.StatusBadGateway, "composite_target_unavailable",
+		_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, http.StatusBadGateway, "composite_target_unavailable",
 			fmt.Sprintf("composite channel '%s' could not connect its assigned channel for model '%s'", composite.Name, model)))
 		return
 	}
@@ -403,7 +411,7 @@ func serveCompositeResponsesWebSocket(
 		}
 		log.Printf("⚠️ [Composite/Responses WS] '%s' → target '%s' dial failed (status %d): %v", composite.Name, upstream.Name, status, dialErr)
 		channelScheduler.RecordFailure(compositeIndex, true)
-		_ = clientConn.WriteMessage(websocket.TextMessage, compositeWebSocketErrorFrame(sanitize, status, "composite_target_unavailable",
+		_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, status, "composite_target_unavailable",
 			fmt.Sprintf("composite channel '%s' could not reach its assigned channel for model '%s'", composite.Name, model)))
 		return
 	}
@@ -426,6 +434,12 @@ func serveCompositeResponsesWebSocket(
 	replayed := append(append([][]byte{}, pendingFrames...), firstFrame)
 	for _, frame := range replayed {
 		payload := sanitizeCodexOAuthWebSocketClientPayload(upstream, frame)
+		// These frames were buffered before the route was known, so they have not passed the
+		// relay's per-request authorization yet.
+		if errFrame, ok := authorizer.authorize(payload); !ok {
+			_ = clientConn.WriteMessage(websocket.TextMessage, errFrame)
+			return
+		}
 		if routed, errFrame, ok := guard.apply(payload); ok {
 			payload = routed
 		} else {
@@ -447,7 +461,7 @@ func serveCompositeResponsesWebSocket(
 		log.Printf("🎯 [Composite/Responses WS] session bound to '%s' for the rest of the connection", upstream.Name)
 	}
 
-	relayErr := proxyResponsesWebSocketFrames(clientConn, upstreamConn, logTracker, guard)
+	relayErr := proxyResponsesWebSocketFrames(clientConn, upstreamConn, logTracker, guard, authorizer)
 	logTracker.finish(relayErr)
 
 	if relayErr != nil && responsesWebSocketCloseStatus(relayErr) != 499 && !logTracker.hadAnyRequests() {
@@ -506,7 +520,7 @@ func (g *responsesWebSocketRouteGuard) apply(payload []byte) ([]byte, []byte, bo
 	// same thing here as it does on the HTTP path.
 	mapping, matched, _ := config.MatchCompositeMappingForModel(g.composite, model)
 	if !matched {
-		return nil, compositeWebSocketErrorFrame(g.sanitize, http.StatusBadRequest, "composite_no_route",
+		return nil, responsesWebSocketErrorFrame(g.sanitize, http.StatusBadRequest, "composite_no_route",
 			fmt.Sprintf("composite channel '%s' has no route for model '%s'", g.composite.Name, model)), false
 	}
 
@@ -518,7 +532,7 @@ func (g *responsesWebSocketRouteGuard) apply(payload []byte) ([]byte, []byte, bo
 		}
 	}
 	if !routable {
-		return nil, compositeWebSocketErrorFrame(g.sanitize, http.StatusConflict, "composite_reconnect_required",
+		return nil, responsesWebSocketErrorFrame(g.sanitize, http.StatusConflict, "composite_reconnect_required",
 			fmt.Sprintf("model '%s' routes to a different channel; reconnect to start a new session", model)), false
 	}
 
@@ -532,10 +546,10 @@ func (g *responsesWebSocketRouteGuard) apply(payload []byte) ([]byte, []byte, bo
 	return payload, nil, true
 }
 
-// compositeWebSocketErrorFrame builds a protocol-compatible error frame. Details are
+// responsesWebSocketErrorFrame builds a protocol-compatible error frame. Details are
 // suppressed for portal users so composite internals stay private; the machine-readable
 // code is always preserved so clients can react (for example, reconnect).
-func compositeWebSocketErrorFrame(sanitize bool, status int, code string, message string) []byte {
+func responsesWebSocketErrorFrame(sanitize bool, status int, code string, message string) []byte {
 	if sanitize {
 		message = upstreamErrorUserMessage
 	}
@@ -1238,7 +1252,7 @@ func responsesWebSocketCloseStatus(err error) int {
 	return http.StatusBadGateway
 }
 
-func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *websocket.Conn, logTracker *responsesWebSocketLogTracker, guard *responsesWebSocketRouteGuard) error {
+func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *websocket.Conn, logTracker *responsesWebSocketLogTracker, guard *responsesWebSocketRouteGuard, authorizer *responsesWebSocketRequestAuthorizer) error {
 	errCh := make(chan error, 2)
 	closeOnce := sync.Once{}
 	closeBoth := func() {
@@ -1285,6 +1299,17 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 			}
 			if logTracker != nil && src == clientConn {
 				payload = sanitizeCodexOAuthWebSocketClientPayload(logTracker.upstream, payload)
+			}
+			// Authorization runs before routing: a request the key may not make must be refused
+			// whether or not this connection could have carried it.
+			if authorizer != nil && src == clientConn {
+				if errFrame, ok := authorizer.authorize(payload); !ok {
+					if writeErr := writeToConn(clientConn, websocket.TextMessage, errFrame); writeErr != nil {
+						errCh <- &responsesWebSocketRelayError{side: "client", operation: "write", err: writeErr}
+						return
+					}
+					continue
+				}
 			}
 			if guard != nil && src == clientConn {
 				routed, errFrame, ok := guard.apply(payload)

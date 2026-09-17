@@ -26,11 +26,12 @@ func TestHandleHTTPForward_RecordsDiscoveryForBlindTunnelCandidate(t *testing.T)
 	}
 
 	s := &Server{
-		httpClient:       upstream.Client(),
-		enabled:          true,
-		discoveryEnabled: true,
-		interceptDomains: map[string]bool{},
-		discoveryStore:   discoveryStore,
+		allowPrivateDestinations: true,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
+		discoveryEnabled:         true,
+		interceptDomains:         map[string]bool{},
+		discoveryStore:           discoveryStore,
 	}
 
 	req := httptest.NewRequest(http.MethodGet, upstream.URL+"/health", nil)

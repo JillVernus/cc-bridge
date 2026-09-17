@@ -23,9 +23,24 @@ CC-Bridge is configured through environment variables and `.config/config.json`.
 | `CORS_ORIGIN` | Allowed CORS origin in production. | Empty |
 | `HEALTH_CHECK_PATH` | Public health check path. | `/health` |
 
+## Forward Proxy
+
+| Variable | Description | Default |
+|---|---|---|
+| `FORWARD_PROXY_ENABLED` | Starts the CONNECT/HTTP forward proxy listener. Set `false` to not run it at all — the intercept toggle in the web UI only controls MITM capture, not forwarding. | `true` |
+| `FORWARD_PROXY_PORT` | Forward proxy port. | `3001` |
+| `FORWARD_PROXY_BIND` | Listener bind address. | `0.0.0.0` |
+| `FORWARD_PROXY_INTERCEPT_DOMAINS` | Comma-separated domains to MITM-intercept. | `api.anthropic.com` |
+| `FORWARD_PROXY_CERT_DIR` | Directory for the generated CA and leaf certificates. | `.config/certs` |
+| `FORWARD_PROXY_ALLOW_PRIVATE_DESTINATIONS` | Allows relaying to loopback, RFC1918, link-local, and CGNAT addresses. Leave `false` unless a deployment genuinely proxies to an internal host. | `false` |
+
 ## Security Notes
 
 Use `ENV=production` for deployments. Set a strong `PROXY_ACCESS_KEY`, configure trusted proxies explicitly, and avoid legacy URL-path API key endpoints unless temporary compatibility requires them.
+
+`PROXY_ACCESS_KEY` has no default and must not be one of the repo's sample values (`your-proxy-access-key`, `your-super-strong-secret-key`, `changeme`, …): startup refuses them, since they are published here and would leave `/v1*` and `/admin/config/reload` open to anyone. The Compose files fail fast rather than substituting a default.
+
+**The forward proxy has no client authentication.** Anything that can reach `FORWARD_PROXY_PORT` can relay through it, so treat that port as trusted-network-only — bind it to an interface only your clients can reach, or firewall it. Destinations on loopback, RFC1918, link-local (including the cloud metadata address `169.254.169.254`), and CGNAT are refused by default so the proxy cannot be used as a pivot into internal services; `FORWARD_PROXY_ALLOW_PRIVATE_DESTINATIONS=true` lifts that, and should only be set when the port itself is restricted.
 
 For web portal authentication, set both `CC_BRIDGE_ADMIN_USERNAME` and `CC_BRIDGE_ADMIN_PASSWORD` before the first startup when no admin user exists. Existing API keys/request logs are backfilled to that admin during migration. Keep `CC_BRIDGE_ADMIN_RESET=false` during normal operation; set it to `true` only when intentionally resetting the bootstrap admin password.
 

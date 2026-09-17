@@ -112,7 +112,7 @@ func TestResponsesWebSocketHandlerReturnsNotFoundWhenDisabled(t *testing.T) {
 
 	cfgManager := newResponsesWebSocketTestConfigManager(t)
 	router := gin.New()
-	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, nil, nil, nil, nil, nil))
+	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, nil, nil, nil, nil, nil, nil, nil))
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	req.Header.Set("Connection", "Upgrade")
@@ -150,7 +150,7 @@ func TestResponsesWebSocketHandlerReturnsNotFoundWhenNoChannelEnabled(t *testing
 	)
 
 	router := gin.New()
-	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, sch, nil, nil, nil, nil))
+	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, sch, nil, nil, nil, nil, nil, nil))
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	req.Header.Set("Connection", "Upgrade")
@@ -307,7 +307,7 @@ func startResponsesWebSocketInvalidationBridge(t *testing.T, addRoutes func(*gin
 	)
 
 	router := gin.New()
-	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, sch, nil, nil, nil, nil))
+	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, sch, nil, nil, nil, nil, nil, nil))
 	addRoutes(router, cfgManager, sch)
 
 	bridge := httptest.NewServer(router)
@@ -480,7 +480,7 @@ func TestResponsesWebSocketHandlerProxiesOpenAIOAuthWebSocket(t *testing.T) {
 		MaxRequestBodyMB:  20,
 		RequestTimeout:    300000,
 		EnableRequestLogs: true,
-	}, cfgManager, sch, reqLogManager, nil, nil, nil))
+	}, cfgManager, sch, reqLogManager, nil, nil, nil, nil, nil))
 	bridge := httptest.NewServer(router)
 	defer bridge.Close()
 
@@ -816,7 +816,7 @@ func TestResponsesWebSocketContinueThinkingLogsHeldAndFoldedRows(t *testing.T) {
 
 	reqLogManager := newTestRequestLogManager(t)
 	router := gin.New()
-	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, nil, reqLogManager, nil, nil, nil))
+	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, nil, reqLogManager, nil, nil, nil, nil, nil))
 	bridge := httptest.NewServer(router)
 	defer bridge.Close()
 
@@ -949,7 +949,7 @@ func TestResponsesWebSocketHandlerProxiesAPIKeyResponsesWebSocket(t *testing.T) 
 	reqLogManager := newTestRequestLogManager(t)
 
 	router := gin.New()
-	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, sch, reqLogManager, nil, nil, nil))
+	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, sch, reqLogManager, nil, nil, nil, nil, nil))
 	bridge := httptest.NewServer(router)
 	defer bridge.Close()
 
@@ -1061,7 +1061,7 @@ func TestResponsesWebSocketFallbackRecordsFailureAfterUpstreamConnectBeforeFirst
 	reqLogManager := newTestRequestLogManager(t)
 
 	router := gin.New()
-	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, sch, reqLogManager, nil, nil, nil))
+	router.GET("/v1/responses", ResponsesWebSocketHandler(nil, cfgManager, sch, reqLogManager, nil, nil, nil, nil, nil))
 	bridge := httptest.NewServer(router)
 	defer bridge.Close()
 

@@ -60,9 +60,10 @@ func ensureForwardProxyTestPricingManager(t *testing.T) {
 
 func TestUpdateConfig_NormalizesDomainAliases(t *testing.T) {
 	s := &Server{
-		configPath:            filepath.Join(t.TempDir(), "forward-proxy.json"),
-		interceptDomains:      make(map[string]bool),
-		xInitiatorDomainState: make(map[string]time.Time),
+		allowPrivateDestinations: true,
+		configPath:               filepath.Join(t.TempDir(), "forward-proxy.json"),
+		interceptDomains:         make(map[string]bool),
+		xInitiatorDomainState:    make(map[string]time.Time),
 	}
 
 	err := s.UpdateConfig(Config{
@@ -108,9 +109,10 @@ func TestHandleHTTPForward_InterceptedUnknownEndpointCreatesMainLogRow(t *testin
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -175,9 +177,10 @@ func TestHandleHTTPForward_InterceptedResponsesJSONParsesUsage(t *testing.T) {
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -242,9 +245,10 @@ func TestHandleHTTPForward_InterceptedGeminiJSONParsesUsage(t *testing.T) {
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -303,9 +307,10 @@ func TestHandleHTTPForward_PersistsXInitiatorMetadata(t *testing.T) {
 
 	current := time.Date(2026, 3, 28, 10, 0, 0, 0, time.UTC)
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -406,9 +411,10 @@ func TestHandleHTTPForward_WindowedCostAccounting(t *testing.T) {
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -505,8 +511,9 @@ func TestProxyRequest_InterceptedResponsesEndpointCreatesCompletedLog(t *testing
 	reqLogManager := newForwardProxyTestRequestLogManager(t)
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		enabled:                  true,
 	}
 
 	upstreamConn, upstreamPeer := net.Pipe()
@@ -594,7 +601,8 @@ func TestProxySSEResponse_ResponsesSSECompletesLogAfterTerminalEventWithoutEOF(t
 	})
 
 	s := &Server{
-		requestLogManager: reqLogManager,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/responses", strings.NewReader(`{"model":"gpt-5","stream":true}`))
@@ -674,9 +682,10 @@ func TestHandleHTTPForward_ResponsesSSECompletesLogAfterTerminalEventWithoutEOF(
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -744,9 +753,10 @@ func TestHandleHTTPForward_UnknownSSEStreamStillParsesClaudeStyleUsage(t *testin
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},
@@ -807,9 +817,10 @@ func TestHandleHTTPForward_InterceptedOpenAIChatSSEParsesFinalUsageAndModel(t *t
 	hostOnly := strings.ToLower(upstreamURL.Hostname())
 
 	s := &Server{
-		requestLogManager: reqLogManager,
-		httpClient:        upstream.Client(),
-		enabled:           true,
+		allowPrivateDestinations: true,
+		requestLogManager:        reqLogManager,
+		httpClient:               upstream.Client(),
+		enabled:                  true,
 		interceptDomains: map[string]bool{
 			hostOnly: true,
 		},

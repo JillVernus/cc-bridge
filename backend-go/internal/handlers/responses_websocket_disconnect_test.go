@@ -49,7 +49,7 @@ func TestResponsesWebSocketDisconnectDirection(t *testing.T) {
 					}
 					defer upstream.Close()
 					close(relayReady)
-					result <- proxyResponsesWebSocketFrames(client, upstream, nil, nil)
+					result <- proxyResponsesWebSocketFrames(client, upstream, nil, nil, nil)
 				}))
 				defer relayServer.Close()
 				client := dialTestWebSocket(t, relayServer)

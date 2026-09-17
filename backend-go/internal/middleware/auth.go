@@ -318,6 +318,14 @@ func CreditBalanceMiddleware(checker CreditChecker) gin.HandlerFunc {
 	}
 }
 
+// IsNilCreditChecker reports whether credit enforcement is effectively absent, including the
+// typed-nil case a nil *Service stored in the interface produces. Exported for callers outside
+// the gin middleware chain — the Responses WebSocket relay re-checks credit per request frame
+// and needs the same "is this enforced at all?" answer the middleware uses.
+func IsNilCreditChecker(checker CreditChecker) bool {
+	return isNilCreditChecker(checker)
+}
+
 func isNilCreditChecker(checker CreditChecker) bool {
 	if checker == nil {
 		return true
