@@ -156,4 +156,4 @@ an operator would, rather than the policy being weakened to accommodate them.
 
 ## Commits
 
-[pending]
+- `e085604` - Steps 1-5 and 6a complete: #4, #2, #3, and #1's destination screen (v1.5.94)
