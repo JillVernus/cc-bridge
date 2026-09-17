@@ -154,5 +154,5 @@ what this project runs on.
 
 - `f176dd2` - Steps 1-3, 5-6: account identity from the token, usage endpoint observation,
   snapshot merge (v1.5.90). Step 4 held pending the observation log.
-- _pending_ - Step 4 resolved (Codex calls the endpoints itself, so the piggyback refresh is
+- `ff73e51` - Step 4 resolved (Codex calls the endpoints itself, so the piggyback refresh is
   dropped) and the PostgreSQL persistence fix the observation log exposed (v1.5.91).
