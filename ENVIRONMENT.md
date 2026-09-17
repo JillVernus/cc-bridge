@@ -54,6 +54,6 @@ For web portal authentication, set both `CC_BRIDGE_ADMIN_USERNAME` and `CC_BRIDG
 Portal roles:
 
 - `admin`: full Web UI administration, user management, all API-key pools, all/admin Logs and Report scope toggle, and channel details.
-- `user`: own API-key pool only, plus Logs and Report data scoped to requests made by owned keys. Channel/provider details are hidden.
+- `user`: own API-key pool only, plus Logs and Report data scoped to requests made by owned keys. Channel/provider details are hidden, as is the response model — the model an upstream answered with, which after a channel's model mapping or a composite target override is the model cc-bridge routed to — along with the flag saying the cost was priced by it. A user sees the model they requested; an admin sees both, since the pair is how a mapping is diagnosed. Upstream error text is reduced to a status code for the same reason. Debug log bodies are not redacted: a user can still read the full request and response of their own call when debug logging is enabled, and the upstream's own reply names its model there.
 
 Database migrations run automatically for SQLite and PostgreSQL at startup, including the web-auth user/session tables and API-key ownership backfill. For PostgreSQL production deployments, run the new version against a disposable copy or staging database before upgrading production.

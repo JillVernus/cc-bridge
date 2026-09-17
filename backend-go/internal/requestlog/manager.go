@@ -142,6 +142,15 @@ func redactLogForScope(record *RequestLog, filter *RequestLogFilter) {
 	record.ChannelName = ""
 	record.Domain = ""
 	record.ProviderName = GenericProviderLabel(record.Type, record.Endpoint)
+	// The model the upstream answered with, which is the model cc-bridge actually routed to
+	// once a channel's model mapping or a composite target override has been applied. It names
+	// an upstream's model lineup to someone who is not allowed to see the upstream at all, so it
+	// goes with the channel and provider. A scoped user sees the model they asked for.
+	record.ResponseModel = ""
+	// And the flag that says the cost was priced by that model: it does not name it, but it
+	// still discloses that the request was routed somewhere other than where it was addressed,
+	// which is the same fact in coarser form.
+	record.PricedByTargetModel = false
 }
 
 func redactRequestLogTextFields(record *RequestLog) {

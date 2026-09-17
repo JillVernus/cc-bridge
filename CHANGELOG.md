@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.98
+
+- feat: portal users no longer see the response model. It is the model the upstream answered with, which after a channel's model mapping or a composite target override is the model cc-bridge routed to — so it named an upstream's model lineup to a role that is not allowed to see the upstream at all. It now goes with the channel, provider and upstream error text that were already redacted for that scope. A user sees the model they asked for; an admin sees both, since the pair is how a mapping gets diagnosed.
+- Redacted server-side rather than hidden in the browser: the value never reaches a scoped user's JSON, on the REST reads and on the live SSE stream alike. Hiding it in the component would have left it in the payload for anyone who opened devtools.
+- The SSE redactor repeated the same field list across four branches — created and updated, each as a value and as a pointer. Each is now one call, because the response model is exactly the field that would have been extended into three of the four: a log is created while still pending, before the upstream has answered with any model, so in practice the response model arrives on the *updated* event. A redactor covering only creation would have leaked it while passing a test that only checked creation.
+- The `pricedByTargetModel` flag goes with it. It names no model, but the `T` badge on the cost column still said the request had been priced by a model it was not addressed to — the same disclosure in coarser form.
+- No display change was needed for either: with the field empty the table already falls back to the requested model and drops the `A → B` tooltip, the swap icon, and the "Requested model" detail row, and the badge is already conditional on the flag. Credit history never showed the badge — its query does not select the column — so nothing changes there.
+
 ## v1.5.97
 
 - feat: the reset instant now stands out in the Codex usage tooltip instead of arriving in the same grey as everything around it. A window row carries three facts of unequal weight — what is left, when it resets, and how long that is — and they were one joined string in one span, so none of them could be emphasised. They are now separate fields: the instant is near-white and medium weight, the countdown is dimmed to a footnote, and the percentage stays as it was since the chip already shows it.

@@ -312,38 +312,18 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 	redacted := *event
 	switch payload := event.Data.(type) {
 	case LogCreatedPayload:
-		redactLogCreatedPayloadTextFields(&payload)
-		payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
-		payload.ChannelID = 0
-		payload.ChannelUID = ""
-		payload.ChannelName = ""
-		payload.Domain = ""
+		redactLogCreatedPayload(&payload)
 		redacted.Data = payload
 	case *LogCreatedPayload:
 		cloned := *payload
-		redactLogCreatedPayloadTextFields(&cloned)
-		cloned.ProviderName = GenericProviderLabel(cloned.Type, cloned.Endpoint)
-		cloned.ChannelID = 0
-		cloned.ChannelUID = ""
-		cloned.ChannelName = ""
-		cloned.Domain = ""
+		redactLogCreatedPayload(&cloned)
 		redacted.Data = &cloned
 	case LogUpdatedPayload:
-		redactLogUpdatedPayloadTextFields(&payload)
-		payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
-		payload.ChannelID = 0
-		payload.ChannelUID = ""
-		payload.ChannelName = ""
-		payload.Domain = ""
+		redactLogUpdatedPayload(&payload)
 		redacted.Data = payload
 	case *LogUpdatedPayload:
 		cloned := *payload
-		redactLogUpdatedPayloadTextFields(&cloned)
-		cloned.ProviderName = GenericProviderLabel(cloned.Type, cloned.Endpoint)
-		cloned.ChannelID = 0
-		cloned.ChannelUID = ""
-		cloned.ChannelName = ""
-		cloned.Domain = ""
+		redactLogUpdatedPayload(&cloned)
 		redacted.Data = &cloned
 	case StatsPayload:
 		payload.ByProvider = map[string]ProviderStats{}
@@ -356,18 +336,40 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 	return &redacted
 }
 
-func redactLogCreatedPayloadTextFields(payload *LogCreatedPayload) {
+// The two payloads carry the same disclosing fields and must be redacted identically. Each is
+// stripped in one function rather than at its four call sites (value and pointer, created and
+// updated), because the same list written four times is a list that gets extended in three of
+// them — and ResponseModel is exactly the field that would have been missed on the updated
+// event, which is the one that carries it in practice: a log is created while pending, before
+// the upstream has answered with a model at all.
+//
+// These mirror redactLogForScope in manager.go, which does the same job for the REST reads.
+func redactLogCreatedPayload(payload *LogCreatedPayload) {
 	if payload == nil {
 		return
 	}
 	redactErrorDetails(payload.HTTPStatus, &payload.Error, &payload.UpstreamError, &payload.FailoverInfo)
+	payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
+	payload.ChannelID = 0
+	payload.ChannelUID = ""
+	payload.ChannelName = ""
+	payload.Domain = ""
+	payload.ResponseModel = ""
+	payload.PricedByTargetModel = false
 }
 
-func redactLogUpdatedPayloadTextFields(payload *LogUpdatedPayload) {
+func redactLogUpdatedPayload(payload *LogUpdatedPayload) {
 	if payload == nil {
 		return
 	}
 	redactErrorDetails(payload.HTTPStatus, &payload.Error, &payload.UpstreamError, &payload.FailoverInfo)
+	payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
+	payload.ChannelID = 0
+	payload.ChannelUID = ""
+	payload.ChannelName = ""
+	payload.Domain = ""
+	payload.ResponseModel = ""
+	payload.PricedByTargetModel = false
 }
 
 // ToSSE formats the event as an SSE message
