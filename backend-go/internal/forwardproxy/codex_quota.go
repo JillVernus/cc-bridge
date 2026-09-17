@@ -229,7 +229,7 @@ func (s *Server) loadInterceptedCodexQuotas() error {
 
 	var raw string
 	err := s.requestLogManager.GetDB().QueryRow(
-		`SELECT value FROM settings WHERE key = '` + codexQuotaSettingsKey + `' AND category = 'forward_proxy'`,
+		loadSettingsRowQuery(s.requestLogManager.Dialect()), codexQuotaSettingsKey,
 	).Scan(&raw)
 	if err == sql.ErrNoRows {
 		return os.ErrNotExist
@@ -270,14 +270,7 @@ func (s *Server) saveInterceptedCodexQuotas(entries map[string]InterceptedCodexQ
 		return err
 	}
 
-	// Same statement shape as saveState in server.go, including its SQLite-only
-	// ON CONFLICT syntax.
-	_, err = s.requestLogManager.GetDB().Exec(`
-		INSERT INTO settings (key, value, category, updated_at)
-		VALUES ('`+codexQuotaSettingsKey+`', ?, 'forward_proxy', CURRENT_TIMESTAMP)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-	`, string(data))
-	return err
+	return s.saveSettingsRow(codexQuotaSettingsKey, string(data))
 }
 
 // maskCodexAccountID shortens an account ID for display, matching the format the OAuth status

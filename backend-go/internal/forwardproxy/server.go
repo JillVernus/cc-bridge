@@ -859,6 +859,8 @@ func (s *Server) loadConfig() error {
 	return nil
 }
 
+const xInitiatorStateSettingsKey = "forward_proxy_state"
+
 type xInitiatorPersistedState struct {
 	DomainState      map[string]time.Time            `json:"domainState"`
 	QuotaDomainState map[string]xInitiatorQuotaState `json:"quotaDomainState"`
@@ -873,7 +875,9 @@ func (s *Server) loadState() error {
 
 	db := s.requestLogManager.GetDB()
 	var stateJSON string
-	err := db.QueryRow(`SELECT value FROM settings WHERE key = 'forward_proxy_state' AND category = 'forward_proxy'`).Scan(&stateJSON)
+	err := db.QueryRow(
+		loadSettingsRowQuery(s.requestLogManager.Dialect()), xInitiatorStateSettingsKey,
+	).Scan(&stateJSON)
 	if err == sql.ErrNoRows {
 		// No state yet, initialize empty
 		return os.ErrNotExist
@@ -918,13 +922,13 @@ func (s *Server) saveState() error {
 		return err
 	}
 
-	db := s.requestLogManager.GetDB()
-	_, err = db.Exec(`
-		INSERT INTO settings (key, value, category, updated_at)
-		VALUES ('forward_proxy_state', ?, 'forward_proxy', CURRENT_TIMESTAMP)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-	`, string(data))
-	return err
+	if err := s.saveSettingsRow(xInitiatorStateSettingsKey, string(data)); err != nil {
+		// Every caller fires and forgets, so this log is the only signal that the state is not
+		// actually surviving a restart.
+		log.Printf("[fwd-proxy] failed to persist x-initiator state: %v", err)
+		return err
+	}
+	return nil
 }
 
 func shouldDefaultLegacyQuotaOverrideTimes(cfg XInitiatorOverrideConfig, raw json.RawMessage) bool {

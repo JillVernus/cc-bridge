@@ -79,7 +79,8 @@ Three layers, cheapest first, no credential ever retained:
       single deploy also answers "does Codex call these?"
 - [x] Step 3: UI — banked resets (available / total, expiry) in the settings card and the
       action-bar chip tooltip
-- [ ] Step 4: Piggyback refresh button, pending Step 2's findings
+- [x] Step 4: Piggyback refresh button — **not needed, dropped.** Step 2's log answered the
+      question: Codex calls both endpoints itself (see below)
 - [x] Step 5: `make test` + `bun run type-check` + `bun test`
 - [x] Step 6: Version bookkeeping
 
@@ -109,13 +110,49 @@ Not covered: the absolute-URL forward path (`handleHTTPForward`). Codex reaches 
 CONNECT, so the MITM path is the one that matters; adding it there is a two-line follow-up if a
 client ever needs it.
 
-### Step 4 notes (pending)
+### Step 4 notes — resolved, dropped
 
-Held until the Step 2 log says whether Codex calls these endpoints on its own. Look for
-`[fwd-proxy] observed Codex usage endpoint ...` after running Codex, including `/status`. If it
-stays quiet, the piggyback refresh is required; if it fires, the button is optional polish.
+**Codex calls both endpoints on its own**, verified on the deployment 2026-09-17:
+
+```
+[fwd-proxy] MITM intercept for chatgpt.com
+[fwd-proxy] observed Codex usage endpoint /backend-api/wham/usage for 00000000...0001: 1468 bytes, banked resets: 3
+[fwd-proxy] observed Codex reset-credits endpoint /backend-api/wham/rate-limit-reset-credits for 00000000...0001: 2038 bytes, banked resets: 3/3
+```
+
+Both fire unprompted at startup, so the passive path in Step 2 delivers the banked resets with no
+request of our own and no credential held. The piggyback refresh in Step 3 of the Approach has no
+remaining job and is dropped rather than deferred — it would add a way to hold a live bearer in
+order to fetch data that already arrives for free.
+
+### PostgreSQL persistence (v1.5.91)
+
+The same logs showed every observation followed by:
+
+```
+[fwd-proxy] failed to persist Codex quota for 00000000...0001: pq: syntax error at or near "," at position 3:41 (42601)
+```
+
+The caveat recorded below — "SQLite-only `ON CONFLICT` plus `?` placeholders, inherited from
+`forward_proxy_state`" — was not theoretical: this deployment runs PostgreSQL, where `?` is a
+syntax error rather than a parameter. Neither row was ever written. Snapshots survived only in
+memory, and `forward_proxy_state` had been failing the same way since it was added, unnoticed
+because all five of its callers discard the error.
+
+Both now go through `forwardProxySettingUpsertQuery` / `loadSettingsRowQuery` in
+`internal/forwardproxy/settings_store.go`, which run `database.ConvertPlaceholders` over the
+statement using the dialect from a new `requestlog.Manager.Dialect()` accessor. The key is bound
+as a parameter instead of concatenated in. Nothing else in the tree had this bug: every other
+caller goes through `database.DB`, whose `Exec`/`Query` convert placeholders already — the raw
+`*sql.DB` from `GetDB()` is the one path that does not.
+
+The tests run on SQLite and so cannot fail on PostgreSQL syntax; `settings_store_test.go` asserts
+the generated query per dialect instead, and `AGENTS.md` now states outright that PostgreSQL is
+what this project runs on.
 
 ## Commits
 
 - `f176dd2` - Steps 1-3, 5-6: account identity from the token, usage endpoint observation,
   snapshot merge (v1.5.90). Step 4 held pending the observation log.
+- _pending_ - Step 4 resolved (Codex calls the endpoints itself, so the piggyback refresh is
+  dropped) and the PostgreSQL persistence fix the observation log exposed (v1.5.91).

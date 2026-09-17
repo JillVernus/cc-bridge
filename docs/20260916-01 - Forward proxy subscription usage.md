@@ -211,10 +211,12 @@ category `forward_proxy`), mirroring `saveState`/`loadState`, while still reusin
 `quota.CodexQuotaInfo` and its parsers. The abandoned design left
 `interceptedCodexAccount.quotaChannelUID()` behind; it was removed rather than kept unused.
 
-Known caveat, inherited not introduced: that persistence SQL uses SQLite-only `ON CONFLICT`
+~~Known caveat, inherited not introduced: that persistence SQL uses SQLite-only `ON CONFLICT`
 plus `?` placeholders against the raw `*sql.DB` from `requestLogManager.GetDB()`, exactly like
 the existing `forward_proxy_state` row. Both would need the same treatment to support
-PostgreSQL.
+PostgreSQL.~~ **Fixed in v1.5.91** — and it was not a caveat but a live defect: the deployment
+runs PostgreSQL, where `?` is a syntax error, so neither row was ever written. See
+`20260917-01` § PostgreSQL persistence.
 
 An unresolved account is dropped rather than recorded under a shared key: two accounts do run
 through this proxy at once (personal + company), and merging their windows would report numbers
@@ -314,8 +316,8 @@ unreliable for eight hours a day in this timezone.
   dialog still carries its own `formatWindowDuration` / `getRemainingColor` /
   `getEffectiveUsedPercent`. Mechanical, but it touches a tested component, so it deserves its
   own change.
-- **PostgreSQL support for the forward proxy's `settings` writes** — `forward_proxy_state` and
-  `forward_proxy_codex_quota` both use SQLite-only SQL.
+- ~~**PostgreSQL support for the forward proxy's `settings` writes**~~ — done in v1.5.91; both
+  rows share one dialect-aware statement in `internal/forwardproxy/settings_store.go`.
 
 ## Commits
 

@@ -2529,6 +2529,12 @@ func (m *Manager) GetDB() *sql.DB {
 	return m.db
 }
 
+// Dialect returns the SQL dialect of the shared connection, so callers that write their own
+// statements against GetDB() can adapt placeholders instead of assuming SQLite.
+func (m *Manager) Dialect() database.Dialect {
+	return m.dialect
+}
+
 // GetBroadcaster returns the SSE broadcaster for real-time updates
 func (m *Manager) GetBroadcaster() *Broadcaster {
 	return m.broadcaster

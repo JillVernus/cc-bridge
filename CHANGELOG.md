@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.91
+
+- fix: forward-proxy state was never actually persisted on PostgreSQL. Both settings rows — the new Codex quota snapshots and the pre-existing x-initiator override state — were written with SQLite-only SQL against the raw `*sql.DB` from `requestLogManager.GetDB()`, which does no placeholder conversion. PostgreSQL rejects `?` outright, so every save failed with `pq: syntax error at or near ","` and the rows simply never appeared. Quota snapshots worked in memory but vanished on restart; the x-initiator state had been failing the same way, silently, since it was added.
+- Both rows now share one dialect-aware statement (`internal/forwardproxy/settings_store.go`), with the key bound as a parameter rather than concatenated into the SQL. A unit test pins the generated query for both dialects, because the tests run on SQLite and therefore cannot catch a PostgreSQL syntax error by executing it.
+- `saveState` now logs its failures. All five of its callers fire and forget, which is why this went unnoticed for so long.
+- docs: `AGENTS.md`, `backend-go/AGENTS.md`, and `CLAUDE.md` now say plainly that this project runs on PostgreSQL and that SQLite is a legacy fallback used by the tests. The old wording ("SQLite by default") is what kept producing SQLite-only SQL.
+
 ## v1.5.90
 
 - feat: forward-proxied Codex accounts now show who they belong to, read straight from the token cc-bridge already decodes. The access token carries a namespaced `https://api.openai.com/profile` claim with `email`, `email_verified`, and `name` — so the real account identity needs no upstream call at all. This corrects an assumption from v1.5.87: the *standard* `email` claim is id_token-only, but the namespaced profile claim rides the access token. The email is masked at the moment it is read (`j***@example.com`), so the full address never reaches the snapshot store, the API, or a log line. Display order is alias → name → masked email → plan → masked account ID.

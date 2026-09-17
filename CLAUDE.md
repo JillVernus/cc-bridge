@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **CC-Bridge** — Multi-vendor AI proxy server exposing four API surfaces (Claude Messages, Codex/OpenAI Responses, Gemini, OpenAI Chat Completions) with protocol conversion between formats, channel-based load balancing, and a web admin UI. Forked from BenedictKing/claude-proxy v2.0.44.
 
-**Tech Stack**: Go 1.25+ (Gin) + Vue 3 + Vuetify 3 + Vite (Bun) + SQLite (default)/PostgreSQL + Docker
+**Tech Stack**: Go 1.25+ (Gin) + Vue 3 + Vuetify 3 + Vite (Bun) + PostgreSQL (SQLite = legacy fallback) + Docker
 
 Single binary: the Go service embeds the production frontend via `go:embed`. Build order matters: frontend first (`make embed-frontend` copies `frontend/dist` → `backend-go/frontend/dist`), then the Go build.
 
@@ -69,7 +69,7 @@ Any pool can serve any upstream `serviceType`: `claude`, `openai`, `openaiold`, 
 
 **Scheduler** (`internal/scheduler/channel_scheduler.go`): priority order → trace affinity (sticky user→channel) → circuit breaker (≥50% failures in a 10-request window suspends a channel; disabled when failover mode is enabled) → fallback rotation. Channel status/promotion/suspension feed back through the same selection path.
 
-**Persistence** (`internal/database/`): all runtime state lives in the DB — SQLite by default, PostgreSQL via `DATABASE_TYPE=postgresql` + `DB_*`/`DATABASE_URL` env vars. Migrations apply automatically at startup; `cmd/dbmigrate` is a standalone migration CLI. Request logs, quotas, pricing, users, sessions, forward-proxy state are all DB-backed.
+**Persistence** (`internal/database/`): all runtime state lives in the DB. **This project runs on PostgreSQL** (`DATABASE_TYPE=postgresql` + `DB_*`/`DATABASE_URL`); SQLite is a legacy fallback from the early versions and what the tests use, so never write SQLite-only SQL (`?` placeholders are a syntax error on PostgreSQL) — see [`backend-go/AGENTS.md`](backend-go/AGENTS.md) § DATABASE. Migrations apply automatically at startup; `cmd/dbmigrate` is a standalone migration CLI. Request logs, quotas, pricing, users, sessions, forward-proxy state are all DB-backed.
 
 **Config**: `.config/config.json` hot-reloads via fsnotify (`internal/config/`) without restart; `ENV_FILE` changes require restart. Static JSON files (`config.json`, `model-aliases.json`, `ratelimit.json`) hold configuration, never runtime state.
 

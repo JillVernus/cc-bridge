@@ -119,7 +119,16 @@ cd frontend && bun run type-check      # TypeScript check
 ### Shared Conventions
 
 **Database:**
-- Migrations: `cmd/dbmigrate/` (SQLite)
+- **PostgreSQL is the database this project runs on** (`DATABASE_TYPE=postgresql`). SQLite is a
+  legacy fallback kept from the early versions — do not assume it, and never write SQLite-only SQL.
+- Practical consequences when writing SQL by hand against `requestLogManager.GetDB()`:
+  - PostgreSQL needs `$1`/`$2` placeholders, not `?`. A `?` is a hard syntax error
+    (`pq: syntax error at or near ","`), so a SQLite-shaped statement fails on every call.
+  - Adapt with `database.ConvertPlaceholders(query, dialect)` or `database.NewDialectHelper`;
+    read the dialect from `requestLogManager.Dialect()` or `db.Dialect()`.
+  - Errors from silent writes must be logged — a broken statement otherwise looks like it worked.
+- Tests use SQLite in-memory, so **passing tests do not prove the SQL runs in production**.
+- Migrations: `cmd/dbmigrate/` (runs against both dialects)
 - Schema: versioned, reversible
 - **ALL runtime state uses database, NOT JSON files**
 - Channels, model pricing, channel quota, request logs, forward proxy state → DB `settings` table

@@ -16,7 +16,7 @@ backend-go/
 │   ├── scheduler/       # Channel selection, circuit breaker
 │   ├── session/         # Responses API session tracking
 │   ├── metrics/         # Channel health, sliding window
-│   ├── requestlog/      # SQLite request logging
+│   ├── requestlog/      # Request logging (PostgreSQL in production, see DATABASE)
 │   ├── apikey/          # API key permissions, quotas
 │   ├── quota/           # Usage tracking per channel
 │   └── pricing/         # Token cost calculation
@@ -60,6 +60,26 @@ type Provider interface {
 - `ConfigManager.Watch()` uses fsnotify
 - Changes to `.config/config.json` auto-reload
 - Env changes (`.env`) require restart
+
+## DATABASE
+
+**This project runs on PostgreSQL** (`DATABASE_TYPE=postgresql`). SQLite is a legacy fallback from
+the early versions and is what the tests use — assuming it is the reason hand-written SQL keeps
+shipping broken.
+
+- PostgreSQL needs `$1`/`$2` placeholders. A `?` is a syntax error there
+  (`pq: syntax error at or near ","`), so SQLite-shaped SQL fails on every execution.
+- Writing SQL against the raw `*sql.DB` from `requestLogManager.GetDB()` makes the dialect your
+  problem. Adapt the statement:
+  ```go
+  query := database.ConvertPlaceholders(`INSERT ... VALUES (?, ?)`, s.requestLogManager.Dialect())
+  ```
+  or use `database.NewDialectHelper(dialect)` for types, `ON CONFLICT`, `LIMIT/OFFSET`, and
+  `CURRENT_TIMESTAMP`. Prefer an existing storage layer that already does this over new raw SQL.
+- **Always log a persistence error.** Fire-and-forget saves make a dialect bug invisible.
+- Tests run on in-memory SQLite, so **green tests do not prove the SQL works in production**.
+  Verify a new statement against PostgreSQL, or keep the query in a helper that is unit-tested for
+  both dialects (see `internal/forwardproxy/settings_store.go`).
 
 ## TESTING
 
