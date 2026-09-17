@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.96
+
+- fix: the Codex window rows named a countdown but never the instant it counted down to, so `4h 12m` sitting directly above `Observed 6m ago` read as "4h 12m as of that observation" and invited arithmetic that was never owed. The countdown was already live — the reset timestamp is absolute and the views recompute against a clock that ticks every second — but nothing on screen said so. Both rows now lead with the reset instant: `88% available · Resets 9:40 PM (in 4h 12m)`.
+- The date appears only when the reset is not today, so a 5h window reads as a time and a weekly window as a date and time — including a 5h window that happens to cross midnight, which a per-window format would have got wrong.
+- The absolute time leads and the countdown follows in parentheses. The other order, which the settings card used, still reads as observation-relative and so did not fix anything. The card and the tooltip now share one helper and one phrasing rather than each formatting the same reading its own way; the card also stops printing seconds on a reset time.
+
 ## v1.5.95
 
 - feat: the forward proxy now has a real off switch. The existing toggle is interception only — its label has always read "Intercept Enabled" — so turning it off left the proxy blind-tunnelling everything, and the only way to stop forwarding was `FORWARD_PROXY_ENABLED=false` plus a restart. The new Forwarding switch closes the listener, so the port is no longer bound and nothing can connect.

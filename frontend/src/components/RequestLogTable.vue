@@ -1884,6 +1884,7 @@ import {
   formatCodexObservedAge,
   formatCodexPercent,
   formatCodexResetCountdown,
+  formatCodexResetTarget,
   formatCodexWindowDuration,
   summarizeCodexResetCredits,
   summarizeCodexUsage
@@ -3879,11 +3880,20 @@ const codexUsageAccountRows = computed(() =>
         const available = t('forwardProxy.codexUsageAvailablePercent', {
           percent: formatCodexPercent(window.availablePercent)
         })
+        // The reset instant, not just the countdown: the tooltip states the snapshot's age right
+        // below this, which made a bare "4h 12m" look like it was measured then.
         const countdown = formatCodexResetCountdown(window.resetAt, overrideClockNow.value)
+        const resetTarget = formatCodexResetTarget(window.resetAt, overrideClockNow.value)
+        let reset = ''
+        if (resetTarget) {
+          reset = countdown
+            ? t('forwardProxy.codexUsageResetsAtIn', { time: resetTarget, countdown })
+            : t('forwardProxy.codexUsageResetsAt', { time: resetTarget })
+        }
         return {
           key: `${account.accountId}-${key}`,
           label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
-          value: countdown ? `${available} · ${countdown}` : available
+          value: reset ? `${available} · ${reset}` : available
         }
       }
 

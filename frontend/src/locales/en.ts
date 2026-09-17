@@ -1408,7 +1408,10 @@ export default {
     codexUsageWindowLabel: '{label} ({window})',
     codexUsageAvailablePercent: '{percent}% available',
     codexUsageResetsAt: 'Resets {time}',
-    codexUsageResetsIn: 'Resets in {countdown} ({time})',
+    // The reset instant leads and the countdown follows in parentheses: the instant is the fact,
+    // the countdown is the convenience. The other order reads as "4h 12m measured at the
+    // observation time", which sends the reader off doing subtraction they do not owe.
+    codexUsageResetsAtIn: 'Resets {time} (in {countdown})',
     codexUsageResetUnknown: 'Reset time not reported',
     codexUsageObservedAge: 'Observed {age} ago',
     codexUsageSourceWebSocket: 'WebSocket frame',

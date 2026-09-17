@@ -10,6 +10,7 @@ import {
   formatCodexObservedAge,
   formatCodexPercent,
   formatCodexResetCountdown,
+  formatCodexResetTarget,
   formatCodexWindowDuration,
   parseCodexResetTimestamp,
   summarizeCodexUsage
@@ -57,6 +58,31 @@ describe('codexQuotaDisplay', () => {
     expect(formatCodexResetCountdown('2026-09-16T12:00:00Z', now)).toBe('')
     expect(formatCodexResetCountdown('2026-09-16T11:59:00Z', now)).toBe('')
     expect(formatCodexResetCountdown(undefined, now)).toBe('')
+  })
+
+  test('names the reset instant, with the date only when it is not today', () => {
+    // Asserted against the same formatter rather than a literal, because the output is
+    // locale-dependent and the test would otherwise only pass in one timezone.
+    const sameDay = new Date(Date.parse('2026-09-16T17:40:00Z'))
+    const nextWeek = new Date(Date.parse('2026-09-23T17:40:00Z'))
+
+    // A 5h window resets within the day, where the time alone is what a reader wants.
+    if (new Date(now).toDateString() === sameDay.toDateString()) {
+      expect(formatCodexResetTarget('2026-09-16T17:40:00Z', now)).toBe(
+        sameDay.toLocaleTimeString(undefined, { timeStyle: 'short' })
+      )
+    }
+
+    // A weekly window resets days out: a bare time would be a lie by omission.
+    expect(formatCodexResetTarget('2026-09-23T17:40:00Z', now)).toBe(
+      nextWeek.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    )
+    expect(formatCodexResetTarget('2026-09-23T17:40:00Z', now)).toContain(
+      nextWeek.toLocaleDateString(undefined, { dateStyle: 'medium' })
+    )
+
+    expect(formatCodexResetTarget(undefined, now)).toBe('')
+    expect(formatCodexResetTarget('not a date', now)).toBe('')
   })
 
   test('reports how stale an observation is', () => {

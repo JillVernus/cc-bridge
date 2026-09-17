@@ -65,6 +65,27 @@ export const formatCodexResetCountdown = (resetAt: string | undefined, now: numb
   return formatDurationSeconds((resetTimestamp - now) / 1000)
 }
 
+// formatCodexResetTarget renders the clock time a window resets at — the thing a reader can act
+// on without doing arithmetic.
+//
+// A countdown on its own invites exactly the mistake it looks like it prevents. The snapshot is
+// observed at a point in time and the views say so on the next line ("Observed 6m ago"), so
+// "4h 12m" reads as "4h 12m as of that observation" and the reader subtracts the age themselves.
+// They shouldn't: the reset instant is absolute and does not go stale between observations, and
+// the countdown is recomputed against a ticking clock. Naming the instant removes the doubt.
+//
+// The date appears only when the reset is not today. A bare "9:40 PM" is what a 5h window wants,
+// but a weekly window resets days out, where the time alone would be a lie by omission.
+export const formatCodexResetTarget = (resetAt: string | undefined, now: number): string => {
+  const timestamp = parseCodexResetTimestamp(resetAt)
+  if (timestamp === null) return ''
+  const reset = new Date(timestamp)
+  if (new Date(now).toDateString() === reset.toDateString()) {
+    return reset.toLocaleTimeString(undefined, { timeStyle: 'short' })
+  }
+  return reset.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
 // codexAccountDisplayName picks the shortest label that still identifies an account.
 //
 // An operator-assigned alias wins, then the identity carried by the intercepted access token's

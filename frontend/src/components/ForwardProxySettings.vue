@@ -361,6 +361,7 @@ import {
   formatCodexObservedAge,
   formatCodexPercent,
   formatCodexResetCountdown,
+  formatCodexResetTarget,
   formatCodexWindowDuration,
   summarizeCodexResetCredits,
   summarizeCodexUsage,
@@ -471,10 +472,13 @@ type CodexUsageWindowRow = {
 
 const codexUsageResetText = (resetAt?: string) => {
   if (!resetAt) return t('forwardProxy.codexUsageResetUnknown')
-  const time = new Date(resetAt).toLocaleString()
+  // Same helper and same wording as the log table's tooltip: one reading of one snapshot should
+  // not be phrased two ways depending on which view it is read in.
+  const time = formatCodexResetTarget(resetAt, quotaClock.value)
+  if (!time) return t('forwardProxy.codexUsageResetUnknown')
   const countdown = formatCodexResetCountdown(resetAt, quotaClock.value)
   if (!countdown) return t('forwardProxy.codexUsageResetsAt', { time })
-  return t('forwardProxy.codexUsageResetsIn', { countdown, time })
+  return t('forwardProxy.codexUsageResetsAtIn', { time, countdown })
 }
 
 // Banked resets are absent until Codex asks the usage endpoint for them, so the card
