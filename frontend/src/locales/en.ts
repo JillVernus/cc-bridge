@@ -1409,6 +1409,11 @@ export default {
     codexUsageSourceHeaders: 'Response headers',
     codexUsageRefresh: 'Refresh',
     codexUsageLoadFailed: 'Failed to load Codex subscription usage',
+    codexUsageBankedResets: 'Banked resets',
+    codexUsageBankedResetsValue: '{available} of {total}',
+    codexUsageBankedResetsAvailable: '{available} available',
+    codexUsageBankedResetsExpiry: 'expires {time}',
+    codexUsageBankedResetsUnknown: 'Not reported yet — seen only when Codex fetches usage',
     codexUsageAliasLabel: 'Account label',
     codexUsageAliasPlaceholder: 'e.g. Personal',
     codexUsageAliasDescription:

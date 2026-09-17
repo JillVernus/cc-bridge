@@ -18,6 +18,16 @@ type JWTClaims struct {
 
 	// OpenAI-specific claims
 	CodexAuthInfo *CodexAuthInfo `json:"https://api.openai.com/auth"`
+	// Profile rides the access token, unlike the standard `email` claim above which appears
+	// only on the id_token. It is the one place an access token names its owner.
+	Profile *CodexProfileInfo `json:"https://api.openai.com/profile"`
+}
+
+// CodexProfileInfo is the namespaced profile claim: who the token belongs to.
+type CodexProfileInfo struct {
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
 }
 
 // CodexAuthInfo contains OpenAI/Codex-specific authentication information

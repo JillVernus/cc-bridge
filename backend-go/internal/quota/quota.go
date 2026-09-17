@@ -449,12 +449,22 @@ func mergeCodexQuotaRefresh(status *QuotaStatus, refreshed *CodexQuotaInfo) {
 	if status == nil || refreshed == nil {
 		return
 	}
+	status.CodexQuota = MergeCodexQuotaSnapshots(status.CodexQuota, refreshed)
+}
 
-	existing := status.CodexQuota
-	status.CodexQuota = refreshed
-
+// MergeCodexQuotaSnapshots returns refreshed with any field its source could not supply carried
+// over from existing, and is the single definition of "what a partial refresh must not erase".
+//
+// Every Codex quota source is partial in a different way: response headers alone carry
+// ActiveLimit and DetailedLimits, while only the usage endpoints carry banked reset credits. A
+// caller that replaces instead of merging makes the UI flicker as sources alternate — or, worse,
+// silently drops banked resets the next time model traffic reports the windows.
+func MergeCodexQuotaSnapshots(existing *CodexQuotaInfo, refreshed *CodexQuotaInfo) *CodexQuotaInfo {
+	if refreshed == nil {
+		return existing
+	}
 	if existing == nil {
-		return
+		return refreshed
 	}
 
 	if refreshed.ActiveLimit == "" && existing.ActiveLimit != "" {
@@ -466,6 +476,24 @@ func mergeCodexQuotaRefresh(status *QuotaStatus, refreshed *CodexQuotaInfo) {
 	if refreshed.RateLimitResetCredits == nil && existing.RateLimitResetCredits != nil {
 		refreshed.RateLimitResetCredits = existing.RateLimitResetCredits
 	}
+	if refreshed.PlanType == "" && existing.PlanType != "" {
+		refreshed.PlanType = existing.PlanType
+	}
+	// A source that reports only credits leaves the windows at zero; keep the observed ones
+	// rather than reporting a fully available subscription.
+	if refreshed.PrimaryWindowMinutes == 0 && existing.PrimaryWindowMinutes != 0 {
+		refreshed.PrimaryUsedPercent = existing.PrimaryUsedPercent
+		refreshed.PrimaryUsedPercentExact = existing.PrimaryUsedPercentExact
+		refreshed.PrimaryWindowMinutes = existing.PrimaryWindowMinutes
+		refreshed.PrimaryResetAt = existing.PrimaryResetAt
+	}
+	if refreshed.SecondaryWindowMinutes == 0 && existing.SecondaryWindowMinutes != 0 {
+		refreshed.SecondaryUsedPercent = existing.SecondaryUsedPercent
+		refreshed.SecondaryUsedPercentExact = existing.SecondaryUsedPercentExact
+		refreshed.SecondaryWindowMinutes = existing.SecondaryWindowMinutes
+		refreshed.SecondaryResetAt = existing.SecondaryResetAt
+	}
+	return refreshed
 }
 
 // getOrCreateStatus returns existing status or creates a new one (must be called with lock held)

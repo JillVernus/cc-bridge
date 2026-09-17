@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   codexAccountDisplayName,
+  summarizeCodexResetCredits,
   codexUsageColor,
   effectiveCodexUsedPercent,
   formatCodexObservedAge,
@@ -113,16 +114,52 @@ describe('codexQuotaDisplay', () => {
   test('labels an account with the shortest thing that still identifies it', () => {
     const account = {
       alias: 'Personal',
+      name: 'Demo User',
+      maskedEmail: 'j***@example.com',
       planType: 'plus',
       maskedAccountId: '00000000...0001',
       accountId: '00000000-0000-4000-8000-000000000001'
     }
 
     expect(codexAccountDisplayName(account)).toBe('Personal')
-    expect(codexAccountDisplayName({ ...account, alias: '   ' })).toBe('plus')
-    expect(codexAccountDisplayName({ ...account, alias: undefined, planType: undefined })).toBe('00000000...0001')
+    expect(codexAccountDisplayName({ ...account, alias: '   ' })).toBe('Demo User')
+    expect(codexAccountDisplayName({ ...account, alias: undefined, name: undefined })).toBe('j***@example.com')
+    expect(codexAccountDisplayName({ planType: 'plus', maskedAccountId: '00000000...0001' })).toBe('plus')
+    expect(codexAccountDisplayName({ maskedAccountId: '00000000...0001' })).toBe('00000000...0001')
     expect(codexAccountDisplayName({ accountId: 'raw-id' })).toBe('raw-id')
     expect(codexAccountDisplayName({})).toBe('')
+  })
+
+  test('summarizes banked reset credits, falling back to a per-credit expiry', () => {
+    expect(
+      summarizeCodexResetCredits({
+        rate_limit_reset_credits: {
+          available_count: 2,
+          total_earned_count: 3,
+          expires_at: '2026-09-21T14:00:00Z'
+        }
+      })
+    ).toEqual({ availableCount: 2, totalEarnedCount: 3, expiresAt: '2026-09-21T14:00:00Z' })
+
+    expect(
+      summarizeCodexResetCredits({
+        rate_limit_reset_credits: {
+          available_count: 1,
+          credits: [{}, { expires_at: '2026-09-22T09:00:00Z' }]
+        }
+      })
+    ).toEqual({ availableCount: 1, totalEarnedCount: 2, expiresAt: '2026-09-22T09:00:00Z' })
+
+    // Spent down to zero is a real reading, not a missing one.
+    expect(summarizeCodexResetCredits({ rate_limit_reset_credits: { available_count: 0 } })).toEqual({
+      availableCount: 0,
+      totalEarnedCount: 0,
+      expiresAt: undefined
+    })
+
+    // Only the usage endpoints report these, so absent is the normal case.
+    expect(summarizeCodexResetCredits({})).toBeNull()
+    expect(summarizeCodexResetCredits(undefined)).toBeNull()
   })
 
   test('parses reset timestamps defensively', () => {

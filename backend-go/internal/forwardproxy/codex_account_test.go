@@ -21,6 +21,11 @@ const testCodexAccessTokenClaims = `{
 		"chatgpt_account_id": "00000000-0000-4000-8000-000000000001",
 		"chatgpt_plan_type": "team",
 		"chatgpt_user_id": "user-demo"
+	},
+	"https://api.openai.com/profile": {
+		"email": "someone@example.com",
+		"email_verified": true,
+		"name": "Demo User"
 	}
 }`
 
@@ -204,5 +209,55 @@ func TestMaskCodexAccountID(t *testing.T) {
 				t.Fatalf("maskCodexAccountID(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// The profile claim is the only place an access token names its owner, and it must never come
+// back out unmasked.
+func TestCodexAccountFromRequestHeaders_ReadsTheProfileClaimMasked(t *testing.T) {
+	account, ok := codexAccountFromRequestHeaders(http.Header{
+		"Authorization": []string{"Bearer " + testJWT(testCodexAccessTokenClaims)},
+	})
+	if !ok {
+		t.Fatal("expected the account to resolve")
+	}
+	if account.Email != "s***@example.com" {
+		t.Fatalf("Email = %q, want the masked form", account.Email)
+	}
+	if account.Name != "Demo User" {
+		t.Fatalf("Name = %q, want Demo User", account.Name)
+	}
+
+	// A token without the claim resolves without an identity rather than failing.
+	bare, ok := codexAccountFromRequestHeaders(http.Header{
+		"Authorization": []string{"Bearer " + testJWT(`{"https://api.openai.com/auth":{"chatgpt_account_id":"acct"}}`)},
+	})
+	if !ok || bare.AccountID != "acct" {
+		t.Fatalf("expected a bare token to still resolve, got %+v ok=%v", bare, ok)
+	}
+	if bare.Email != "" || bare.Name != "" {
+		t.Fatalf("expected no identity from a profile-less token, got %+v", bare)
+	}
+}
+
+func TestMaskCodexEmail(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"someone@example.com", "s***@example.com"},
+		{"  demo@example.com  ", "d***@example.com"},
+		{"a@b.co", "a***@b.co"},
+		// Not an address: dropped rather than guessed at, so nothing leaks through unmasked.
+		{"not-an-email", ""},
+		{"@example.com", ""},
+		{"trailing@", ""},
+		{"", ""},
+	}
+
+	for _, tt := range tests {
+		if got := maskCodexEmail(tt.in); got != tt.want {
+			t.Fatalf("maskCodexEmail(%q) = %q, want %q", tt.in, got, tt.want)
+		}
 	}
 }

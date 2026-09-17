@@ -56,13 +56,17 @@ type InterceptedCodexQuota struct {
 	MaskedAccountID string `json:"maskedAccountId"`
 	// Alias is resolved from config when the snapshot is read, never stored with it, so
 	// renaming an account takes effect immediately instead of at the next observation.
-	Alias     string                `json:"alias,omitempty"`
-	PlanType  string                `json:"planType,omitempty"`
-	UserID    string                `json:"userId,omitempty"`
-	Domain    string                `json:"domain,omitempty"`
-	Source    string                `json:"source,omitempty"`
-	Quota     *quota.CodexQuotaInfo `json:"quota,omitempty"`
-	UpdatedAt time.Time             `json:"updatedAt"`
+	Alias string `json:"alias,omitempty"`
+	// MaskedEmail and Name come from the intercepted token's profile claim. The email is
+	// already masked when it is read; the full address is never stored.
+	MaskedEmail string                `json:"maskedEmail,omitempty"`
+	Name        string                `json:"name,omitempty"`
+	PlanType    string                `json:"planType,omitempty"`
+	UserID      string                `json:"userId,omitempty"`
+	Domain      string                `json:"domain,omitempty"`
+	Source      string                `json:"source,omitempty"`
+	Quota       *quota.CodexQuotaInfo `json:"quota,omitempty"`
+	UpdatedAt   time.Time             `json:"updatedAt"`
 }
 
 // observeCodexRateLimitsFrame records the limits carried by one codex.rate_limits frame.
@@ -121,17 +125,30 @@ func (s *Server) recordInterceptedCodexQuota(account interceptedCodexAccount, ho
 		MaskedAccountID: maskCodexAccountID(account.AccountID),
 		// The frame reports the plan too; prefer it, since the token's copy can predate a
 		// plan change while the frame is always current.
-		PlanType:  firstNonEmptyString(strings.TrimSpace(info.PlanType), account.PlanType),
-		UserID:    account.UserID,
-		Domain:    strings.TrimSpace(hostOnly),
-		Source:    source,
-		Quota:     info,
-		UpdatedAt: info.UpdatedAt,
+		PlanType:    firstNonEmptyString(strings.TrimSpace(info.PlanType), account.PlanType),
+		UserID:      account.UserID,
+		MaskedEmail: account.Email,
+		Name:        account.Name,
+		Domain:      strings.TrimSpace(hostOnly),
+		Source:      source,
+		Quota:       info,
+		UpdatedAt:   info.UpdatedAt,
 	}
 
 	s.codexQuotaMu.Lock()
 	if s.codexQuota == nil {
 		s.codexQuota = make(map[string]InterceptedCodexQuota)
+	}
+	// Merge rather than replace: each source is partial in its own way, and a WS frame arriving
+	// after a usage-endpoint read would otherwise wipe the banked resets only that endpoint
+	// reports. Keep the identity fields that the newer observation actually knows.
+	if previous, ok := s.codexQuota[account.AccountID]; ok {
+		entry.Quota = quota.MergeCodexQuotaSnapshots(previous.Quota, entry.Quota)
+		entry.PlanType = firstNonEmptyString(entry.PlanType, previous.PlanType)
+		entry.MaskedEmail = firstNonEmptyString(entry.MaskedEmail, previous.MaskedEmail)
+		entry.Name = firstNonEmptyString(entry.Name, previous.Name)
+		entry.UserID = firstNonEmptyString(entry.UserID, previous.UserID)
+		entry.Domain = firstNonEmptyString(entry.Domain, previous.Domain)
 	}
 	s.codexQuota[account.AccountID] = entry
 	pruneInterceptedCodexQuotas(s.codexQuota)

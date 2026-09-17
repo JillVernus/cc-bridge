@@ -70,6 +70,9 @@
             >
               <div class="d-flex align-center flex-wrap ga-2 mb-2">
                 <span class="text-body-2 font-weight-medium">{{ codexAccountDisplayName(account) }}</span>
+                <v-chip v-if="account.maskedEmail" size="x-small" variant="text" class="px-0">
+                  {{ account.maskedEmail }}
+                </v-chip>
                 <v-chip v-if="account.planType" size="x-small" color="primary" variant="tonal">
                   {{ account.planType }}
                 </v-chip>
@@ -120,6 +123,23 @@
                   rounded
                 />
                 <div class="text-caption text-medium-emphasis mt-1">{{ window.resetText }}</div>
+              </div>
+
+              <!-- Banked rate-limit resets, which only the ChatGPT usage endpoints report -->
+              <div class="d-flex justify-space-between text-caption">
+                <span>{{ t('forwardProxy.codexUsageBankedResets') }}</span>
+                <span v-if="codexResetCredits(account)">
+                  {{
+                    t('forwardProxy.codexUsageBankedResetsValue', {
+                      available: codexResetCredits(account)!.availableCount,
+                      total: codexResetCredits(account)!.totalEarnedCount
+                    })
+                  }}
+                  <span v-if="codexResetCreditsExpiry(account)" class="text-medium-emphasis">
+                    · {{ codexResetCreditsExpiry(account) }}
+                  </span>
+                </span>
+                <span v-else class="text-medium-emphasis">{{ t('forwardProxy.codexUsageBankedResetsUnknown') }}</span>
               </div>
             </div>
           </v-card>
@@ -304,6 +324,7 @@ import {
   formatCodexPercent,
   formatCodexResetCountdown,
   formatCodexWindowDuration,
+  summarizeCodexResetCredits,
   summarizeCodexUsage,
   type CodexUsageWindowSummary
 } from '../utils/codexQuotaDisplay'
@@ -412,6 +433,16 @@ const codexUsageResetText = (resetAt?: string) => {
   const countdown = formatCodexResetCountdown(resetAt, quotaClock.value)
   if (!countdown) return t('forwardProxy.codexUsageResetsAt', { time })
   return t('forwardProxy.codexUsageResetsIn', { countdown, time })
+}
+
+// Banked resets are absent until Codex asks the usage endpoint for them, so the card
+// distinguishes "none banked" from "not reported yet".
+const codexResetCredits = (account: ForwardProxyCodexUsageAccount) => summarizeCodexResetCredits(account.quota)
+
+const codexResetCreditsExpiry = (account: ForwardProxyCodexUsageAccount) => {
+  const expiresAt = codexResetCredits(account)?.expiresAt
+  if (!expiresAt) return ''
+  return t('forwardProxy.codexUsageBankedResetsExpiry', { time: new Date(expiresAt).toLocaleString() })
 }
 
 const codexUsageWindows = (account: ForwardProxyCodexUsageAccount): CodexUsageWindowRow[] => {

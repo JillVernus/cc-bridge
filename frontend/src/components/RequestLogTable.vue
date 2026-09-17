@@ -897,6 +897,12 @@
               <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
               <span class="forward-proxy-override-tooltip-value">{{ window.value }}</span>
             </div>
+            <div v-if="account.bankedResets" class="forward-proxy-override-tooltip-row">
+              <span class="forward-proxy-override-tooltip-domain">
+                {{ t('forwardProxy.codexUsageBankedResets') }}
+              </span>
+              <span class="forward-proxy-override-tooltip-value">{{ account.bankedResets }}</span>
+            </div>
           </div>
         </div>
       </v-tooltip>
@@ -1865,6 +1871,7 @@ import {
   formatCodexPercent,
   formatCodexResetCountdown,
   formatCodexWindowDuration,
+  summarizeCodexResetCredits,
   summarizeCodexUsage
 } from '../utils/codexQuotaDisplay'
 
@@ -3870,9 +3877,28 @@ const codexUsageAccountRows = computed(() =>
       // account even before anyone names it.
       const displayName = codexAccountDisplayName(account)
       const maskedID = account.maskedAccountId || account.accountId
+      // Banked resets only exist once a usage endpoint has been observed, so the row is omitted
+      // rather than shown as zero when nothing has reported them.
+      const credits = summarizeCodexResetCredits(account.quota)
+      const creditsExpiry = credits?.expiresAt
+        ? t('forwardProxy.codexUsageBankedResetsExpiry', { time: new Date(credits.expiresAt).toLocaleString() })
+        : ''
+      const bankedResets = credits
+        ? [
+            t('forwardProxy.codexUsageBankedResetsValue', {
+              available: credits.availableCount,
+              total: credits.totalEarnedCount
+            }),
+            creditsExpiry
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : ''
+
       return {
         accountId: account.accountId,
         color: codexUsageColor(summary.worstUsedPercent),
+        bankedResets,
         chipLabel: t('forwardProxy.codexUsageChipLabel', {
           account: displayName,
           primary: formatCodexPercent(summary.primary.availablePercent),

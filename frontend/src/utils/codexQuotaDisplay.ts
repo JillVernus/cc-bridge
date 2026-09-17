@@ -67,21 +67,54 @@ export const formatCodexResetCountdown = (resetAt: string | undefined, now: numb
 
 // codexAccountDisplayName picks the shortest label that still identifies an account.
 //
-// The access token carries no name or email — those live in the id_token, which never leaves
-// the client — so an operator-assigned alias is the only human label available. Falling back to
-// the plan keeps the common two-account case ("plus" vs "team") readable without any setup, and
-// the masked ID is the last resort.
+// An operator-assigned alias wins, then the identity carried by the intercepted access token's
+// profile claim (name, then masked email). The plan keeps the two-account case readable if a
+// token predates that claim, and the masked ID is the last resort.
 export const codexAccountDisplayName = (account: {
   alias?: string
+  name?: string
+  maskedEmail?: string
   planType?: string
   maskedAccountId?: string
   accountId?: string
 }): string => {
-  const alias = account.alias?.trim()
-  if (alias) return alias
-  const plan = account.planType?.trim()
-  if (plan) return plan
-  return account.maskedAccountId?.trim() || account.accountId?.trim() || ''
+  return (
+    account.alias?.trim() ||
+    account.name?.trim() ||
+    account.maskedEmail?.trim() ||
+    account.planType?.trim() ||
+    account.maskedAccountId?.trim() ||
+    account.accountId?.trim() ||
+    ''
+  )
+}
+
+// Banked rate-limit reset credits, reduced to what a view renders. Only the ChatGPT usage
+// endpoints report these, so they can be absent while the windows are known.
+export interface CodexResetCreditsSummary {
+  availableCount: number
+  totalEarnedCount: number
+  expiresAt?: string
+}
+
+export const summarizeCodexResetCredits = (quota?: {
+  rate_limit_reset_credits?: {
+    available_count?: number
+    total_earned_count?: number
+    expires_at?: string
+    credits?: Array<{ expires_at?: string }>
+  }
+}): CodexResetCreditsSummary | null => {
+  const credits = quota?.rate_limit_reset_credits
+  if (!credits) return null
+
+  const availableCount = credits.available_count ?? 0
+  return {
+    availableCount,
+    totalEarnedCount: credits.total_earned_count ?? credits.credits?.length ?? 0,
+    // The per-credit expiry is the fallback, matching how the OAuth status dialog reads it.
+    expiresAt: credits.expires_at || credits.credits?.find(credit => credit.expires_at)?.expires_at
+  }
 }
 
 // One window of a snapshot, already reduced to what a view needs to render it.

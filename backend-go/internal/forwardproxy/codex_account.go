@@ -19,6 +19,9 @@ type interceptedCodexAccount struct {
 	AccountID string
 	PlanType  string
 	UserID    string
+	// Email is already masked: the full address is never kept, since it is only ever displayed.
+	Email string
+	Name  string
 }
 
 // codexAccountFromRequestHeaders derives the ChatGPT account behind an intercepted request.
@@ -67,9 +70,37 @@ func codexAccountFromBearer(headerValue string) interceptedCodexAccount {
 		return interceptedCodexAccount{}
 	}
 
-	return interceptedCodexAccount{
+	account := interceptedCodexAccount{
 		AccountID: strings.TrimSpace(claims.CodexAuthInfo.ChatGPTAccountID),
 		PlanType:  strings.TrimSpace(claims.CodexAuthInfo.ChatGPTPlanType),
 		UserID:    strings.TrimSpace(claims.CodexAuthInfo.ChatGPTUserID),
 	}
+
+	// The profile claim names the account without any upstream call. Masked immediately so the
+	// full address never reaches the snapshot store, the API, or a log line.
+	if claims.Profile != nil {
+		account.Email = maskCodexEmail(claims.Profile.Email)
+		account.Name = strings.TrimSpace(claims.Profile.Name)
+	}
+	if account.Email == "" {
+		account.Email = maskCodexEmail(claims.Email)
+	}
+	return account
+}
+
+// maskCodexEmail keeps an address recognisable without reproducing it: one leading character of
+// the local part, then the domain. Anything that is not an address is dropped rather than
+// guessed at, so a malformed claim cannot leak through unmasked.
+func maskCodexEmail(email string) string {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return ""
+	}
+
+	at := strings.LastIndex(email, "@")
+	if at <= 0 || at == len(email)-1 {
+		return ""
+	}
+	local, domain := email[:at], email[at+1:]
+	return local[:1] + "***@" + domain
 }

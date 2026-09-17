@@ -296,7 +296,29 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 			return err
 		}
 		defer resp.Body.Close()
+
+		// One exception: ChatGPT's quota endpoints are the only source of banked rate-limit
+		// reset credits, and they are small JSON. Read them off a tee so the client still gets
+		// the bytes verbatim. Never the /consume endpoint — see detectCodexUsageEndpoint.
+		//
+		// Re-checked against s.enabled for the same reason the capture path below does: a
+		// tunnel opened while interception was on outlives the switch being turned off.
+		usageKind := codexUsageEndpointNone
+		if s.IsEnabled() {
+			usageKind = detectCodexUsageEndpoint(req.URL.Path)
+		}
+		if usageKind == codexUsageEndpointNone {
+			s.forwardResponse(clientConn, resp)
+			return nil
+		}
+
+		var usageBody bytes.Buffer
+		decoder := newDecodingTee(responseContentEncoding(resp.Header),
+			&limitedWriter{w: &usageBody, remaining: maxCodexUsageEndpointBody})
+		resp.Body = &teeReadCloser{Reader: io.TeeReader(resp.Body, decoder), Closer: resp.Body}
 		s.forwardResponse(clientConn, resp)
+		_ = decoder.Close()
+		s.observeCodexUsageEndpointResponse(usageKind, req.Header, hostOnly, req.URL.Path, resp.StatusCode, usageBody.Bytes())
 		return nil
 	}
 

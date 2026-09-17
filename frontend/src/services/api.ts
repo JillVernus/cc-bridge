@@ -2316,6 +2316,9 @@ export interface ForwardProxyCodexUsageAccount {
   maskedAccountId: string
   // Resolved from config on read, so a rename shows up without waiting for new traffic.
   alias?: string
+  // From the intercepted token's profile claim; the email arrives already masked.
+  maskedEmail?: string
+  name?: string
   planType?: string
   userId?: string
   domain?: string
