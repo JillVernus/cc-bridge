@@ -117,4 +117,5 @@ stays quiet, the piggyback refresh is required; if it fires, the button is optio
 
 ## Commits
 
-[Added after each commit]
+- `f176dd2` - Steps 1-3, 5-6: account identity from the token, usage endpoint observation,
+  snapshot merge (v1.5.90). Step 4 held pending the observation log.
