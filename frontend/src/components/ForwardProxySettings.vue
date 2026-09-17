@@ -150,7 +150,7 @@
                 class="d-flex justify-space-between text-caption text-medium-emphasis"
               >
                 <span>{{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}</span>
-                <span>{{ new Date(expiry).toLocaleString() }}</span>
+                <span>{{ formatCodexExpiry(expiry) }}</span>
               </div>
               <div v-if="codexResetCreditsMissingExpiry(account)" class="text-caption text-medium-emphasis">
                 {{ t('forwardProxy.codexUsageBankedResetsNoExpiry') }}
@@ -335,6 +335,7 @@ import {
   codexAccountDisplayName,
   codexAccountPlanLabel,
   codexUsageColor,
+  formatCodexExpiry,
   formatCodexObservedAge,
   formatCodexPercent,
   formatCodexResetCountdown,
@@ -461,7 +462,7 @@ const codexResetCredits = (account: ForwardProxyCodexUsageAccount) => summarizeC
 const codexResetCreditsExpiry = (account: ForwardProxyCodexUsageAccount) => {
   const expiresAt = codexResetCredits(account)?.expiresAt
   if (!expiresAt) return ''
-  return t('forwardProxy.codexUsageBankedResetsExpiry', { time: new Date(expiresAt).toLocaleString() })
+  return t('forwardProxy.codexUsageBankedResetsExpiry', { time: formatCodexExpiry(expiresAt) })
 }
 
 // The soonest expiry rides on the count line; the remaining ones get a row each.

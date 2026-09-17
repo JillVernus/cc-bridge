@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.93
+
+- fix: the Codex usage tooltip squeezed its own labels. The row label carried `white-space: nowrap` plus an ellipsis while the value never shrank, so at 360px the label was always what lost the space — visible as soon as the plan and expiry rows landed in v1.5.92. The tooltip is now 520px wide, a long label wraps instead of being clipped, and a 280px floor keeps short rows aligned.
+- Banked reset expiries lost their seconds: `Sep 24, 2026, 8:00 PM` rather than `9/24/2026, 8:00:00 PM`. A credit expires on a day, not at an instant, and the full timestamp was most of the overflow. The settings card and the tooltip now share one `formatCodexExpiry` instead of each calling `toLocaleString()` their own way.
+
 ## v1.5.92
 
 - fix: banked reset expiry dates were being erased by the next usage read. Codex reports banked resets from two endpoints with different detail — `/backend-api/*/usage` carries the counts with no dates, `/backend-api/*/rate-limit-reset-credits` carries the individual credits *and* their expiries — and `MergeCodexQuotaSnapshots` replaced the whole block whenever the newer source had one. So the dates arrived, then vanished the next time Codex called `/usage`, leaving the counts on their own. The counts now always come from the newer reading while the dated credits carry forward, and the OAuth channel's refresh gets the same fix since it shares the helper.

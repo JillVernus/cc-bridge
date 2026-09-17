@@ -148,6 +148,17 @@ export const summarizeCodexResetCredits = (quota?: {
   }
 }
 
+// formatCodexExpiry renders a banked-reset expiry for a single tooltip or card row.
+//
+// Seconds are dropped deliberately: a credit expires on a day, not at an instant, and the full
+// locale timestamp was wide enough to push the row's label into an ellipsis. An unparseable value
+// is passed through rather than hidden — it is still what the upstream reported.
+export const formatCodexExpiry = (expiresAt: string): string => {
+  const timestamp = parseCodexResetTimestamp(expiresAt)
+  if (timestamp === null) return expiresAt
+  return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
 // One window of a snapshot, already reduced to what a view needs to render it.
 export interface CodexUsageWindowSummary {
   usedPercent: number

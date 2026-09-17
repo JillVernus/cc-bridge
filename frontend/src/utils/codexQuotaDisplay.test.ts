@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   codexAccountDisplayName,
   codexAccountPlanLabel,
+  formatCodexExpiry,
   summarizeCodexResetCredits,
   codexUsageColor,
   effectiveCodexUsedPercent,
@@ -201,6 +202,15 @@ describe('codexQuotaDisplay', () => {
     expect(codexAccountPlanLabel({ planType: 'plus', maskedAccountId: '00000000...0001' })).toBe('')
     expect(codexAccountPlanLabel({ name: 'Demo User' })).toBe('')
     expect(codexAccountPlanLabel({})).toBe('')
+  })
+
+  test('formats expiries without seconds so a tooltip row stays on one line', () => {
+    const formatted = formatCodexExpiry('2026-09-24T12:00:00Z')
+    expect(formatted).toContain('2026')
+    // Seconds are what made the row wide enough to ellipsise its own label.
+    expect(formatted).not.toMatch(/:\d{2}:\d{2}/)
+    // An unparseable value is still what upstream reported, so it passes through untouched.
+    expect(formatCodexExpiry('whenever')).toBe('whenever')
   })
 
   test('parses reset timestamps defensively', () => {

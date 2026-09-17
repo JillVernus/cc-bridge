@@ -334,6 +334,17 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(source).toContain('v-for="expiry in account.creditsExpiryRows"')
   })
 
+  test('gives the tooltip room for a label, a percentage and a date on one row', async () => {
+    const source = await readRequestLogTableSource()
+
+    // At 360px the row's label was the part that got ellipsised away.
+    expect(source).toContain(
+      'v-for="account in codexUsageAccountRows" :key="account.accountId" location="top" max-width="520"'
+    )
+    expect(source).toContain('class="forward-proxy-override-tooltip codex-usage-tooltip"')
+    expect(source).toContain('.codex-usage-tooltip .forward-proxy-override-tooltip-domain {')
+  })
+
   test('refreshes off forward-proxied traffic rather than a poll of its own', async () => {
     const source = await readRequestLogTableSource()
 

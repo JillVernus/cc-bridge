@@ -879,14 +879,16 @@
       </v-btn>
       <v-spacer />
       <!-- One chip per observed ChatGPT account, so switching accounts is visible at a glance -->
-      <v-tooltip v-for="account in codexUsageAccountRows" :key="account.accountId" location="top" max-width="360">
+      <!-- Wider than the X-Initiator tooltip below: these rows carry a label, a full percentage
+           and a date, and at 360px the label was the part that lost the fight -->
+      <v-tooltip v-for="account in codexUsageAccountRows" :key="account.accountId" location="top" max-width="520">
         <template v-slot:activator="{ props }">
           <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" :color="account.color">
             <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
             {{ account.chipLabel }}
           </v-chip>
         </template>
-        <div class="forward-proxy-override-tooltip">
+        <div class="forward-proxy-override-tooltip codex-usage-tooltip">
           <div>{{ t('forwardProxy.codexUsageChipTooltip') }}</div>
           <div class="forward-proxy-override-tooltip-list">
             <div class="forward-proxy-override-tooltip-row">
@@ -1878,6 +1880,7 @@ import {
   codexAccountDisplayName,
   codexAccountPlanLabel,
   codexUsageColor,
+  formatCodexExpiry,
   formatCodexObservedAge,
   formatCodexPercent,
   formatCodexResetCountdown,
@@ -3895,13 +3898,13 @@ const codexUsageAccountRows = computed(() =>
       // rather than shown as zero when nothing has reported them.
       const credits = summarizeCodexResetCredits(account.quota)
       const creditsExpiry = credits?.expiresAt
-        ? t('forwardProxy.codexUsageBankedResetsExpiry', { time: new Date(credits.expiresAt).toLocaleString() })
+        ? t('forwardProxy.codexUsageBankedResetsExpiry', { time: formatCodexExpiry(credits.expiresAt) })
         : ''
       // ChatGPT dates each credit separately, so the remaining expiries get their own rows rather
       // than being collapsed into the soonest one.
       const creditsExpiryRows = (credits?.expiries ?? []).slice(1).map((expiry, index) => ({
         key: `${account.accountId}-expiry-${index}`,
-        value: new Date(expiry).toLocaleString()
+        value: formatCodexExpiry(expiry)
       }))
       const bankedResets = credits
         ? [
@@ -5177,6 +5180,18 @@ const silentRefresh = async () => {
   flex-shrink: 0;
   color: rgba(255, 255, 255, 0.72);
   white-space: nowrap;
+}
+
+/* The Codex usage rows are label + reading, and the reading is the part worth keeping whole. Give
+   the tooltip a floor so short rows still line up, and let a long label wrap onto a second line
+   rather than being cut off — an ellipsised "Banked resets" says less than two lines do. */
+.codex-usage-tooltip {
+  min-width: 280px;
+}
+
+.codex-usage-tooltip .forward-proxy-override-tooltip-domain {
+  overflow: visible;
+  white-space: normal;
 }
 
 .id-cell {
