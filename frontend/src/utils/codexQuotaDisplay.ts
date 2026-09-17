@@ -65,6 +65,25 @@ export const formatCodexResetCountdown = (resetAt: string | undefined, now: numb
   return formatDurationSeconds((resetTimestamp - now) / 1000)
 }
 
+// codexAccountDisplayName picks the shortest label that still identifies an account.
+//
+// The access token carries no name or email — those live in the id_token, which never leaves
+// the client — so an operator-assigned alias is the only human label available. Falling back to
+// the plan keeps the common two-account case ("plus" vs "team") readable without any setup, and
+// the masked ID is the last resort.
+export const codexAccountDisplayName = (account: {
+  alias?: string
+  planType?: string
+  maskedAccountId?: string
+  accountId?: string
+}): string => {
+  const alias = account.alias?.trim()
+  if (alias) return alias
+  const plan = account.planType?.trim()
+  if (plan) return plan
+  return account.maskedAccountId?.trim() || account.accountId?.trim() || ''
+}
+
 // One window of a snapshot, already reduced to what a view needs to render it.
 export interface CodexUsageWindowSummary {
   usedPercent: number

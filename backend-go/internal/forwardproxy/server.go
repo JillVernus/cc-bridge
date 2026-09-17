@@ -22,11 +22,15 @@ import (
 
 // Config holds the forward proxy runtime configuration, persisted as JSON.
 type Config struct {
-	Enabled            bool                     `json:"enabled"`
-	DiscoveryEnabled   bool                     `json:"discoveryEnabled"`
-	InterceptDomains   []string                 `json:"interceptDomains"`
-	DomainAliases      map[string]string        `json:"domainAliases"`
-	XInitiatorOverride XInitiatorOverrideConfig `json:"xInitiatorOverride"`
+	Enabled          bool              `json:"enabled"`
+	DiscoveryEnabled bool              `json:"discoveryEnabled"`
+	InterceptDomains []string          `json:"interceptDomains"`
+	DomainAliases    map[string]string `json:"domainAliases"`
+	// CodexAccountAliases gives each ChatGPT account ID a human label. The access token has no
+	// name or email in it (those live in the id_token, which never leaves the client), so a
+	// user-supplied alias is the only way to show "Personal" instead of a UUID.
+	CodexAccountAliases map[string]string        `json:"codexAccountAliases"`
+	XInitiatorOverride  XInitiatorOverrideConfig `json:"xInitiatorOverride"`
 }
 
 // ServerConfig is passed to NewServer at startup.
@@ -65,9 +69,11 @@ type Server struct {
 	mu               sync.RWMutex
 	interceptDomains map[string]bool
 	domainAliases    map[string]string
-	enabled          bool
-	discoveryEnabled bool
-	running          bool
+	// codexAccountAliases maps a ChatGPT account ID to the label the operator gave it.
+	codexAccountAliases map[string]string
+	enabled             bool
+	discoveryEnabled    bool
+	running             bool
 
 	// Subscription usage observed on intercepted traffic, keyed by ChatGPT account ID.
 	// Guarded separately from mu: it is written from the capture path on every turn, while
@@ -572,11 +578,12 @@ func (s *Server) getConfigLocked() Config {
 	sort.Strings(domains)
 	overrideCfg := normalizeXInitiatorOverrideConfig(s.xInitiatorOverride)
 	return Config{
-		Enabled:            s.enabled,
-		DiscoveryEnabled:   s.discoveryEnabled,
-		InterceptDomains:   domains,
-		DomainAliases:      cloneDomainAliases(s.domainAliases),
-		XInitiatorOverride: overrideCfg,
+		Enabled:             s.enabled,
+		DiscoveryEnabled:    s.discoveryEnabled,
+		InterceptDomains:    domains,
+		DomainAliases:       cloneAliasMap(s.domainAliases),
+		CodexAccountAliases: cloneAliasMap(s.codexAccountAliases),
+		XInitiatorOverride:  overrideCfg,
 	}
 }
 
@@ -609,14 +616,16 @@ func (s *Server) UpdateConfig(cfg Config) error {
 	}
 	sort.Strings(cleanedDomains)
 	normalizedAliases := normalizeDomainAliases(cfg.DomainAliases)
+	normalizedAccountAliases := normalizeCodexAccountAliases(cfg.CodexAccountAliases)
 
 	// Persist the new config to disk first (from immutable snapshot, no lock needed)
 	persistCfg := Config{
-		Enabled:            cfg.Enabled,
-		DiscoveryEnabled:   cfg.DiscoveryEnabled,
-		InterceptDomains:   cleanedDomains,
-		DomainAliases:      normalizedAliases,
-		XInitiatorOverride: cfg.XInitiatorOverride,
+		Enabled:             cfg.Enabled,
+		DiscoveryEnabled:    cfg.DiscoveryEnabled,
+		InterceptDomains:    cleanedDomains,
+		DomainAliases:       normalizedAliases,
+		CodexAccountAliases: normalizedAccountAliases,
+		XInitiatorOverride:  cfg.XInitiatorOverride,
 	}
 	if err := validateXInitiatorOverrideConfig(persistCfg.XInitiatorOverride); err != nil {
 		return err
@@ -631,7 +640,8 @@ func (s *Server) UpdateConfig(cfg Config) error {
 	s.enabled = cfg.Enabled
 	s.discoveryEnabled = cfg.DiscoveryEnabled
 	s.interceptDomains = newDomains
-	s.domainAliases = cloneDomainAliases(normalizedAliases)
+	s.domainAliases = cloneAliasMap(normalizedAliases)
+	s.codexAccountAliases = cloneAliasMap(normalizedAccountAliases)
 	s.xInitiatorOverride = persistCfg.XInitiatorOverride
 	s.xInitiatorDomainState = make(map[string]time.Time)
 	s.xInitiatorQuotaDomainState = make(map[string]xInitiatorQuotaState)
@@ -680,7 +690,28 @@ func normalizeDomainAliases(aliases map[string]string) map[string]string {
 	return normalized
 }
 
-func cloneDomainAliases(aliases map[string]string) map[string]string {
+// normalizeCodexAccountAliases keeps account IDs verbatim (they are opaque UUIDs, not hosts, so
+// lower-casing them would be wrong) and drops blank entries, which is how the UI deletes one.
+func normalizeCodexAccountAliases(aliases map[string]string) map[string]string {
+	normalized := make(map[string]string)
+	for accountID, alias := range aliases {
+		trimmedID := strings.TrimSpace(accountID)
+		trimmedAlias := strings.TrimSpace(alias)
+		if trimmedID == "" || trimmedAlias == "" {
+			continue
+		}
+		// Cut by runes, not bytes: a byte cut can split a multi-byte character and leave
+		// invalid UTF-8 in the config file.
+		if runes := []rune(trimmedAlias); len(runes) > maxCodexAccountAliasLength {
+			trimmedAlias = string(runes[:maxCodexAccountAliasLength])
+		}
+		normalized[trimmedID] = trimmedAlias
+	}
+	return normalized
+}
+
+// cloneAliasMap copies any string map used for labels — domains and Codex account IDs alike.
+func cloneAliasMap(aliases map[string]string) map[string]string {
 	if len(aliases) == 0 {
 		return map[string]string{}
 	}
@@ -804,6 +835,7 @@ func (s *Server) loadConfig() error {
 		}
 	}
 	s.domainAliases = normalizeDomainAliases(cfg.DomainAliases)
+	s.codexAccountAliases = normalizeCodexAccountAliases(cfg.CodexAccountAliases)
 	if shouldDefaultLegacyQuotaOverrideTimes(cfg.XInitiatorOverride, raw.XInitiatorOverride) {
 		cfg.XInitiatorOverride.OverrideTimes = 1
 	}

@@ -2279,6 +2279,9 @@ export interface ForwardProxyConfig {
   discoveryEnabled: boolean
   interceptDomains: string[]
   domainAliases: Record<string, string>
+  // Human labels for ChatGPT account IDs seen on forward-proxied traffic. The access token
+  // carries no name or email, so these are operator-assigned.
+  codexAccountAliases: Record<string, string>
   xInitiatorOverride: XInitiatorOverrideConfig
   xInitiatorOverrideRuntime: XInitiatorOverrideRuntimeStatus
   running: boolean
@@ -2311,6 +2314,8 @@ export interface ForwardProxyDiscoveryResponse {
 export interface ForwardProxyCodexUsageAccount {
   accountId: string
   maskedAccountId: string
+  // Resolved from config on read, so a rename shows up without waiting for new traffic.
+  alias?: string
   planType?: string
   userId?: string
   domain?: string

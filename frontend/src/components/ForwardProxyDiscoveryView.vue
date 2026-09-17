@@ -184,6 +184,7 @@ const defaultForwardProxyConfig = (): ForwardProxyConfig => ({
   discoveryEnabled: false,
   interceptDomains: [],
   domainAliases: {},
+  codexAccountAliases: {},
   xInitiatorOverride: {
     enabled: false,
     mode: 'fixed_window',

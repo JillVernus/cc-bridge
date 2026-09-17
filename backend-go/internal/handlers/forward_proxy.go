@@ -13,10 +13,11 @@ func GetForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if fpServer == nil {
 			c.JSON(http.StatusOK, gin.H{
-				"enabled":          false,
-				"discoveryEnabled": false,
-				"interceptDomains": []string{},
-				"domainAliases":    map[string]string{},
+				"enabled":             false,
+				"discoveryEnabled":    false,
+				"interceptDomains":    []string{},
+				"domainAliases":       map[string]string{},
+				"codexAccountAliases": map[string]string{},
 				"xInitiatorOverride": forwardproxy.XInitiatorOverrideConfig{
 					Enabled:         false,
 					Mode:            forwardproxy.XInitiatorOverrideModeFixedWindow,
@@ -38,6 +39,7 @@ func GetForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 			"discoveryEnabled":          snapshot.Config.DiscoveryEnabled,
 			"interceptDomains":          snapshot.Config.InterceptDomains,
 			"domainAliases":             snapshot.Config.DomainAliases,
+			"codexAccountAliases":       snapshot.Config.CodexAccountAliases,
 			"xInitiatorOverride":        snapshot.Config.XInitiatorOverride,
 			"xInitiatorOverrideRuntime": snapshot.Runtime,
 			"running":                   snapshot.Running,
@@ -55,11 +57,12 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 		}
 
 		var req struct {
-			Enabled            *bool                                  `json:"enabled"`
-			DiscoveryEnabled   *bool                                  `json:"discoveryEnabled"`
-			InterceptDomains   []string                               `json:"interceptDomains"`
-			DomainAliases      map[string]string                      `json:"domainAliases"`
-			XInitiatorOverride *forwardproxy.XInitiatorOverrideConfig `json:"xInitiatorOverride"`
+			Enabled             *bool                                  `json:"enabled"`
+			DiscoveryEnabled    *bool                                  `json:"discoveryEnabled"`
+			InterceptDomains    []string                               `json:"interceptDomains"`
+			DomainAliases       map[string]string                      `json:"domainAliases"`
+			CodexAccountAliases map[string]string                      `json:"codexAccountAliases"`
+			XInitiatorOverride  *forwardproxy.XInitiatorOverrideConfig `json:"xInitiatorOverride"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body: " + err.Error()})
@@ -78,6 +81,9 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 		}
 		if req.DomainAliases != nil {
 			cfg.DomainAliases = req.DomainAliases
+		}
+		if req.CodexAccountAliases != nil {
+			cfg.CodexAccountAliases = req.CodexAccountAliases
 		}
 		if req.XInitiatorOverride != nil {
 			cfg.XInitiatorOverride = *req.XInitiatorOverride
@@ -100,6 +106,7 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 			"discoveryEnabled":          snapshot.Config.DiscoveryEnabled,
 			"interceptDomains":          snapshot.Config.InterceptDomains,
 			"domainAliases":             snapshot.Config.DomainAliases,
+			"codexAccountAliases":       snapshot.Config.CodexAccountAliases,
 			"xInitiatorOverride":        snapshot.Config.XInitiatorOverride,
 			"xInitiatorOverrideRuntime": snapshot.Runtime,
 			"running":                   snapshot.Running,

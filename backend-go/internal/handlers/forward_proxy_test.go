@@ -18,14 +18,15 @@ import (
 )
 
 type forwardProxyConfigResponse struct {
-	Enabled            bool                                         `json:"enabled"`
-	InterceptDomains   []string                                     `json:"interceptDomains"`
-	DomainAliases      map[string]string                            `json:"domainAliases"`
-	XInitiatorOverride forwardproxy.XInitiatorOverrideConfig        `json:"xInitiatorOverride"`
-	Runtime            forwardproxy.XInitiatorOverrideRuntimeStatus `json:"xInitiatorOverrideRuntime"`
-	Running            bool                                         `json:"running"`
-	Port               int                                          `json:"port"`
-	Message            string                                       `json:"message"`
+	Enabled             bool                                         `json:"enabled"`
+	InterceptDomains    []string                                     `json:"interceptDomains"`
+	DomainAliases       map[string]string                            `json:"domainAliases"`
+	CodexAccountAliases map[string]string                            `json:"codexAccountAliases"`
+	XInitiatorOverride  forwardproxy.XInitiatorOverrideConfig        `json:"xInitiatorOverride"`
+	Runtime             forwardproxy.XInitiatorOverrideRuntimeStatus `json:"xInitiatorOverrideRuntime"`
+	Running             bool                                         `json:"running"`
+	Port                int                                          `json:"port"`
+	Message             string                                       `json:"message"`
 }
 
 func TestForwardProxyConfig_GetDefaults(t *testing.T) {
@@ -543,4 +544,64 @@ func newTestForwardProxyServer(t *testing.T, persistedConfig string) *forwardpro
 	}
 
 	return fpServer
+}
+
+func TestForwardProxyCodexAccountAliases(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	fpServer := newTestForwardProxyServer(t, "")
+	accountID := "00000000-0000-4000-8000-000000000001"
+	setUnexportedField(t, fpServer, "codexQuota", map[string]forwardproxy.InterceptedCodexQuota{
+		accountID: {
+			AccountID:       accountID,
+			MaskedAccountID: "00000000...0001",
+			PlanType:        "team",
+			Quota:           &quota.CodexQuotaInfo{PrimaryUsedPercent: 12, SecondaryUsedPercent: 34},
+			UpdatedAt:       time.Now(),
+		},
+	})
+
+	r := gin.New()
+	r.PUT("/forward-proxy", UpdateForwardProxyConfig(fpServer))
+	r.GET("/forward-proxy/codex-usage", GetForwardProxyCodexUsage(fpServer))
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/forward-proxy",
+		strings.NewReader(`{"codexAccountAliases":{"`+accountID+`":"Company"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 from the config update, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var saved forwardProxyConfigResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil {
+		t.Fatalf("failed to decode config response: %v", err)
+	}
+	if saved.CodexAccountAliases[accountID] != "Company" {
+		t.Fatalf("expected the alias in the config response, got %#v", saved.CodexAccountAliases)
+	}
+
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/forward-proxy/codex-usage", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 from the usage endpoint, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var usage struct {
+		Accounts []forwardproxy.InterceptedCodexQuota `json:"accounts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &usage); err != nil {
+		t.Fatalf("failed to decode usage response: %v", err)
+	}
+	if len(usage.Accounts) != 1 {
+		t.Fatalf("expected 1 account, got %d", len(usage.Accounts))
+	}
+	if usage.Accounts[0].Alias != "Company" {
+		t.Fatalf("expected the usage entry to carry the alias, got %#v", usage.Accounts[0])
+	}
+	// The alias labels the account; it must not replace what identifies it.
+	if usage.Accounts[0].MaskedAccountID != "00000000...0001" || usage.Accounts[0].PlanType != "team" {
+		t.Fatalf("unexpected account identity: %#v", usage.Accounts[0])
+	}
 }

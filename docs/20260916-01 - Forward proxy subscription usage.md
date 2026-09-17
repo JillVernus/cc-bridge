@@ -259,6 +259,19 @@ tooltip rows go through an explicit `canViewCodexUsage` gate. A demoted session 
 snapshot it had already fetched. The window mapping was extracted to `summarizeCodexUsage` so
 the card, chip, and tooltip share one definition.
 
+Follow-up in v1.5.89, answering "does it only support one account, and can it show a name?":
+multi-account was already supported at every layer (per-account keying, the API list, one card
+per account), so the only real gap was the chip collapsing to the newest account with nothing
+identifying it. The bar now carries one chip per account.
+
+On names: there is none on the wire. The access token's claims are account ID, plan, and user
+ID; the email is in the `id_token`, which never leaves the client. So accounts gained an
+operator-assigned alias, stored in `forward-proxy.json` beside `domainAliases` (configuration,
+not runtime state, so the config file is the right home). `codexAccountDisplayName` falls back
+alias → plan → masked ID, which means the two-account case reads correctly before anyone
+configures anything. Aliases resolve on read, not at write, so a rename applies immediately;
+they are capped at 64 *runes* because a byte cut would split multi-byte labels.
+
 ### Step 7 notes
 
 Not implemented, and not merely deferred. Fetching the account email means calling
@@ -308,3 +321,4 @@ unreliable for eight hours a day in this timezone.
 
 - `3ae876b` - Steps 1-9 complete (v1.5.87); Step 7 deliberately not implemented
 - `ce8e91a` - Action bar chip + admin-only gating (v1.5.88)
+- `PENDING` - Per-account chips + account aliases (v1.5.89)

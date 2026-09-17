@@ -1409,7 +1409,11 @@ export default {
     codexUsageSourceHeaders: 'Response headers',
     codexUsageRefresh: 'Refresh',
     codexUsageLoadFailed: 'Failed to load Codex subscription usage',
-    codexUsageChipLabel: '5h {primary}% · wk {secondary}%',
+    codexUsageAliasLabel: 'Account label',
+    codexUsageAliasPlaceholder: 'e.g. Personal',
+    codexUsageAliasDescription:
+      'Codex access tokens carry no name or email, so accounts are identified by ID. Give each one a label and it is used in the account list and on the request log indicator.',
+    codexUsageChipLabel: '{account} 5h {primary}% · wk {secondary}%',
     codexUsageChipTooltip: 'Codex subscription available, from forward-proxied traffic',
     codexUsageChipAccounts: '{count} accounts observed',
     caCertSection: 'CA Certificate',

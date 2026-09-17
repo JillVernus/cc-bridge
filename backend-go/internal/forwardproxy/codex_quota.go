@@ -34,6 +34,10 @@ const (
 // category as forward_proxy_state.
 const codexQuotaSettingsKey = "forward_proxy_codex_quota"
 
+// maxCodexAccountAliasLength bounds an operator-supplied account label. Long enough for
+// "Company (billing) — EU", short enough that it cannot bloat the config file.
+const maxCodexAccountAliasLength = 64
+
 // maxInterceptedCodexQuotaAccounts bounds the snapshot set. The account ID can come from a
 // client-supplied Chatgpt-Account-Id header, so without a cap a client that varies it would
 // grow this settings row without limit. A real setup switches between a handful of accounts.
@@ -48,14 +52,17 @@ const maxInterceptedCodexQuotaAccounts = 16
 // is empty — hijacking a real channel's quota row. The CodexQuotaInfo type and its parser are
 // still reused; only the keying is ours.
 type InterceptedCodexQuota struct {
-	AccountID       string                `json:"accountId"`
-	MaskedAccountID string                `json:"maskedAccountId"`
-	PlanType        string                `json:"planType,omitempty"`
-	UserID          string                `json:"userId,omitempty"`
-	Domain          string                `json:"domain,omitempty"`
-	Source          string                `json:"source,omitempty"`
-	Quota           *quota.CodexQuotaInfo `json:"quota,omitempty"`
-	UpdatedAt       time.Time             `json:"updatedAt"`
+	AccountID       string `json:"accountId"`
+	MaskedAccountID string `json:"maskedAccountId"`
+	// Alias is resolved from config when the snapshot is read, never stored with it, so
+	// renaming an account takes effect immediately instead of at the next observation.
+	Alias     string                `json:"alias,omitempty"`
+	PlanType  string                `json:"planType,omitempty"`
+	UserID    string                `json:"userId,omitempty"`
+	Domain    string                `json:"domain,omitempty"`
+	Source    string                `json:"source,omitempty"`
+	Quota     *quota.CodexQuotaInfo `json:"quota,omitempty"`
+	UpdatedAt time.Time             `json:"updatedAt"`
 }
 
 // observeCodexRateLimitsFrame records the limits carried by one codex.rate_limits frame.
@@ -137,17 +144,21 @@ func (s *Server) recordInterceptedCodexQuota(account interceptedCodexAccount, ho
 	}
 }
 
-// InterceptedCodexQuotas returns every account's snapshot, newest first.
+// InterceptedCodexQuotas returns every account's snapshot, newest first, with the operator's
+// alias filled in.
 func (s *Server) InterceptedCodexQuotas() []InterceptedCodexQuota {
 	if s == nil {
 		return nil
 	}
 
+	aliases := s.codexAccountAliasMap()
+
 	s.codexQuotaMu.RLock()
 	defer s.codexQuotaMu.RUnlock()
 
 	entries := make([]InterceptedCodexQuota, 0, len(s.codexQuota))
-	for _, entry := range s.codexQuota {
+	for accountID, entry := range s.codexQuota {
+		entry.Alias = aliases[accountID]
 		entries = append(entries, entry)
 	}
 	sort.Slice(entries, func(i, j int) bool {
@@ -173,6 +184,14 @@ func pruneInterceptedCodexQuotas(entries map[string]InterceptedCodexQuota) {
 		}
 		delete(entries, oldestID)
 	}
+}
+
+// codexAccountAliasMap snapshots the configured labels under the config lock, so the quota
+// lock is never held while waiting on it.
+func (s *Server) codexAccountAliasMap() map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneAliasMap(s.codexAccountAliases)
 }
 
 func cloneInterceptedCodexQuotas(entries map[string]InterceptedCodexQuota) map[string]InterceptedCodexQuota {

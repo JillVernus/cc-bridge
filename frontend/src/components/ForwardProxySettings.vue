@@ -59,6 +59,7 @@
           </div>
           <v-card variant="outlined" class="mb-4 pa-3">
             <div class="text-caption text-grey mb-3">{{ t('forwardProxy.codexUsageDescription') }}</div>
+            <div class="text-caption text-grey mb-3">{{ t('forwardProxy.codexUsageAliasDescription') }}</div>
             <div v-if="codexUsageAccounts.length === 0" class="text-caption text-medium-emphasis">
               {{ t('forwardProxy.codexUsageEmpty') }}
             </div>
@@ -68,9 +69,7 @@
               :class="index > 0 ? 'mt-4' : ''"
             >
               <div class="d-flex align-center flex-wrap ga-2 mb-2">
-                <span class="text-body-2 font-weight-medium">
-                  {{ t('forwardProxy.codexUsageAccount', { id: account.maskedAccountId || account.accountId }) }}
-                </span>
+                <span class="text-body-2 font-weight-medium">{{ codexAccountDisplayName(account) }}</span>
                 <v-chip v-if="account.planType" size="x-small" color="primary" variant="tonal">
                   {{ account.planType }}
                 </v-chip>
@@ -84,6 +83,22 @@
                       age: formatCodexObservedAge(account.updatedAt, quotaClock)
                     })
                   }}
+                </span>
+              </div>
+
+              <div class="d-flex align-center ga-2 mb-2 flex-wrap">
+                <v-text-field
+                  :model-value="codexAccountAliasDraft(account.accountId)"
+                  @update:model-value="setCodexAccountAlias(account.accountId, $event)"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  max-width="220"
+                  :label="t('forwardProxy.codexUsageAliasLabel')"
+                  :placeholder="t('forwardProxy.codexUsageAliasPlaceholder')"
+                />
+                <span class="text-caption text-medium-emphasis">
+                  {{ t('forwardProxy.codexUsageAccount', { id: account.maskedAccountId || account.accountId }) }}
                 </span>
               </div>
 
@@ -283,6 +298,7 @@ import { ref, watch, computed, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type ForwardProxyCodexUsageAccount, type ForwardProxyConfig } from '../services/api'
 import {
+  codexAccountDisplayName,
   codexUsageColor,
   formatCodexObservedAge,
   formatCodexPercent,
@@ -336,6 +352,28 @@ const xInitiatorOverrideModeHint = computed(() => {
 
 const codexUsageAccounts = ref<ForwardProxyCodexUsageAccount[]>([])
 const codexUsageLoading = ref(false)
+
+// Alias edits are staged here and written with the dialog's save button, like every other field
+// in this dialog — typing a label should not fire a config write per keystroke.
+const codexAccountAliasDrafts = ref<Record<string, string>>({})
+
+const codexAccountAliasDraft = (accountId: string) => codexAccountAliasDrafts.value[accountId] ?? ''
+
+const setCodexAccountAlias = (accountId: string, alias: string) => {
+  codexAccountAliasDrafts.value = { ...codexAccountAliasDrafts.value, [accountId]: alias }
+}
+
+// Blank drafts are dropped rather than saved as empty strings, which is how an alias is deleted.
+const cleanedCodexAccountAliases = () => {
+  const cleaned: Record<string, string> = {}
+  for (const [accountId, alias] of Object.entries(codexAccountAliasDrafts.value)) {
+    const trimmed = alias.trim()
+    if (accountId.trim() && trimmed) {
+      cleaned[accountId] = trimmed
+    }
+  }
+  return cleaned
+}
 
 // Countdowns and observation ages need to tick while the dialog is open; the snapshots
 // themselves never change on their own, so only the clock is refreshed.
@@ -401,11 +439,33 @@ const codexUsageWindows = (account: ForwardProxyCodexUsageAccount): CodexUsageWi
   ]
 }
 
+// syncCodexAccountAliasDrafts seeds a draft for every account that has either a saved alias or an
+// observed snapshot, so a newly seen account gets an empty field to type into.
+//
+// Only missing keys are filled: the Refresh button reloads snapshots mid-edit, and re-seeding
+// everything would silently discard a label the user was still typing. Drafts are cleared when
+// the dialog opens, which is where a genuine reset belongs.
+const syncCodexAccountAliasDrafts = () => {
+  const drafts: Record<string, string> = { ...codexAccountAliasDrafts.value }
+  for (const [accountId, alias] of Object.entries(config.value?.codexAccountAliases ?? {})) {
+    if (drafts[accountId] === undefined) {
+      drafts[accountId] = alias
+    }
+  }
+  for (const account of codexUsageAccounts.value) {
+    if (drafts[account.accountId] === undefined) {
+      drafts[account.accountId] = account.alias ?? ''
+    }
+  }
+  codexAccountAliasDrafts.value = drafts
+}
+
 const loadCodexUsage = async () => {
   codexUsageLoading.value = true
   try {
     const response = await api.getForwardProxyCodexUsage()
     codexUsageAccounts.value = response.accounts ?? []
+    syncCodexAccountAliasDrafts()
   } catch (error) {
     console.error('Failed to load forward proxy Codex usage:', error)
     showSnackbar(t('forwardProxy.codexUsageLoadFailed'), 'error')
@@ -436,6 +496,7 @@ const defaultForwardProxyConfig = (): ForwardProxyConfig => ({
   discoveryEnabled: false,
   interceptDomains: [],
   domainAliases: {},
+  codexAccountAliases: {},
   xInitiatorOverride: {
     enabled: false,
     mode: 'fixed_window',
@@ -479,6 +540,8 @@ watch(
   () => props.modelValue,
   newVal => {
     if (newVal) {
+      // A fresh open starts from what is saved, not from a previous session's typing.
+      codexAccountAliasDrafts.value = {}
       loadConfig()
       loadCodexUsage()
       startQuotaClock()
@@ -499,6 +562,7 @@ const loadConfig = async () => {
         ...defaultForwardProxyConfig().domainAliases,
         ...(loaded.domainAliases ?? {})
       },
+      codexAccountAliases: { ...(loaded.codexAccountAliases ?? {}) },
       xInitiatorOverride: {
         ...defaultForwardProxyConfig().xInitiatorOverride,
         ...loaded.xInitiatorOverride
@@ -510,6 +574,7 @@ const loadConfig = async () => {
       }
     }
     syncInterceptDomainRows(config.value)
+    syncCodexAccountAliasDrafts()
   } catch (error) {
     console.error('Failed to load forward proxy config:', error)
     showSnackbar(t('forwardProxy.loadFailed'), 'error')
@@ -535,6 +600,9 @@ const saveConfig = async () => {
   config.value.interceptDomains = [...new Set(interceptDomains)].sort((a, b) => a.localeCompare(b))
   config.value.domainAliases = cleanedDomainAliases
 
+  const cleanedAccountAliases = cleanedCodexAccountAliases()
+  config.value.codexAccountAliases = cleanedAccountAliases
+
   const durationSeconds = clampPositiveInt(config.value.xInitiatorOverride.durationSeconds, 300)
   const overrideTimes = clampPositiveInt(config.value.xInitiatorOverride.overrideTimes, 1)
   const totalCost = clampPositiveNumber(config.value.xInitiatorOverride.totalCost, 1)
@@ -549,6 +617,7 @@ const saveConfig = async () => {
       enabled: config.value.enabled,
       interceptDomains: config.value.interceptDomains,
       domainAliases: cleanedDomainAliases,
+      codexAccountAliases: cleanedAccountAliases,
       xInitiatorOverride: {
         ...config.value.xInitiatorOverride,
         durationSeconds,

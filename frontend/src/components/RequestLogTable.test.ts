@@ -286,7 +286,7 @@ describe('RequestLogTable Codex subscription usage chip', () => {
 
     expectSourceOrder(source, [
       '<v-spacer />',
-      "t('forwardProxy.codexUsageChipTooltip')",
+      'v-for="account in codexUsageAccountRows"',
       'v-if="forwardProxyOverrideBadgeLabel"',
       "t('requestLog.totalRecords'"
     ])
@@ -300,9 +300,10 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(source).toContain(
       'const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))'
     )
-    expect(source).toContain('if (!canViewCodexUsage.value) return null')
+    // Every chip and tooltip row comes from this one gated list, so there is no second path
+    // that could render usage for a non-admin.
     expect(source).toContain('(canViewCodexUsage.value ? codexUsageAccounts.value : [])')
-    expect(source).toContain('v-if="codexUsageChip"')
+    expect(source).toContain('v-for="account in codexUsageAccountRows"')
 
     const usageFetch = source.slice(
       source.indexOf('const refreshForwardProxyCodexUsage = async () => {'),

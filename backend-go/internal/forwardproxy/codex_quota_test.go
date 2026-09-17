@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/JillVernus/cc-bridge/internal/quota"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
@@ -427,4 +429,112 @@ func TestInterceptedCodexQuotasSortNewestFirst(t *testing.T) {
 	if len(entries) != 2 || entries[0].AccountID != "newest" {
 		t.Fatalf("expected the newest snapshot first, got %+v", entries)
 	}
+}
+
+func TestInterceptedCodexQuotasResolveAccountAliases(t *testing.T) {
+	manager := newForwardProxyTestRequestLogManager(t)
+	s := newAliasTestServer(t, manager)
+
+	account := interceptedCodexAccount{AccountID: "00000000-0000-4000-8000-000000000001", PlanType: "team"}
+	s.observeCodexRateLimitsFrame(account, "chatgpt.com", []byte(codexRateLimitsFrame))
+
+	if got := s.InterceptedCodexQuotas()[0].Alias; got != "" {
+		t.Fatalf("Alias = %q before one is configured, want empty", got)
+	}
+
+	cfg := s.GetConfig()
+	cfg.CodexAccountAliases = map[string]string{account.AccountID: "  Company  "}
+	if err := s.UpdateConfig(cfg); err != nil {
+		t.Fatalf("UpdateConfig failed: %v", err)
+	}
+
+	// Resolved on read, so renaming takes effect without waiting for the next observation.
+	entry := s.InterceptedCodexQuotas()[0]
+	if entry.Alias != "Company" {
+		t.Fatalf("Alias = %q, want the trimmed configured label", entry.Alias)
+	}
+	if entry.MaskedAccountID != "00000000...0001" || entry.PlanType != "team" {
+		t.Fatalf("aliasing must not disturb the rest of the entry: %+v", entry)
+	}
+
+	// Blank is how the UI deletes an alias.
+	cfg = s.GetConfig()
+	cfg.CodexAccountAliases = map[string]string{account.AccountID: "   "}
+	if err := s.UpdateConfig(cfg); err != nil {
+		t.Fatalf("UpdateConfig failed: %v", err)
+	}
+	if got := s.InterceptedCodexQuotas()[0].Alias; got != "" {
+		t.Fatalf("Alias = %q after clearing, want empty", got)
+	}
+}
+
+func TestCodexAccountAliasesSurviveAConfigReload(t *testing.T) {
+	manager := newForwardProxyTestRequestLogManager(t)
+	s := newAliasTestServer(t, manager)
+
+	cfg := s.GetConfig()
+	cfg.CodexAccountAliases = map[string]string{
+		"account-one":   "Personal",
+		"":              "dropped: no account",
+		"account-two":   "   ",
+		"account-three": strings.Repeat("x", maxCodexAccountAliasLength+10),
+		// Multi-byte label: truncation must cut runes, not bytes, or the config file ends up
+		// holding invalid UTF-8.
+		"account-four": strings.Repeat("é", maxCodexAccountAliasLength+10),
+	}
+	if err := s.UpdateConfig(cfg); err != nil {
+		t.Fatalf("UpdateConfig failed: %v", err)
+	}
+
+	reloaded := s.GetConfig().CodexAccountAliases
+	if reloaded["account-one"] != "Personal" {
+		t.Fatalf("expected the alias to round-trip, got %+v", reloaded)
+	}
+	if _, ok := reloaded[""]; ok {
+		t.Fatalf("a blank account ID must be dropped, got %+v", reloaded)
+	}
+	if _, ok := reloaded["account-two"]; ok {
+		t.Fatalf("a blank alias must be dropped, got %+v", reloaded)
+	}
+	if len(reloaded["account-three"]) != maxCodexAccountAliasLength {
+		t.Fatalf("expected the alias to be capped at %d, got %d",
+			maxCodexAccountAliasLength, len(reloaded["account-three"]))
+	}
+
+	if got := []rune(reloaded["account-four"]); len(got) != maxCodexAccountAliasLength {
+		t.Fatalf("expected the alias capped at %d runes, got %d", maxCodexAccountAliasLength, len(got))
+	}
+	if !utf8.ValidString(reloaded["account-four"]) {
+		t.Fatalf("truncation produced invalid UTF-8: %q", reloaded["account-four"])
+	}
+
+	// Account IDs are opaque; unlike hosts they must not be lower-cased.
+	mixedCase := "B285CB27-B88E"
+	cfg = s.GetConfig()
+	cfg.CodexAccountAliases = map[string]string{mixedCase: "Mixed"}
+	if err := s.UpdateConfig(cfg); err != nil {
+		t.Fatalf("UpdateConfig failed: %v", err)
+	}
+	if s.GetConfig().CodexAccountAliases[mixedCase] != "Mixed" {
+		t.Fatalf("account IDs must keep their case, got %+v", s.GetConfig().CodexAccountAliases)
+	}
+}
+
+// newAliasTestServer builds a server with a real config file, so UpdateConfig can persist.
+func newAliasTestServer(t *testing.T, manager *requestlog.Manager) *Server {
+	t.Helper()
+
+	baseDir := t.TempDir()
+	s, err := NewServer(ServerConfig{
+		Port:              8443,
+		BindAddress:       "127.0.0.1",
+		CertDir:           filepath.Join(baseDir, "certs"),
+		ConfigDir:         filepath.Join(baseDir, "config"),
+		RequestLogManager: manager,
+		Enabled:           true,
+	})
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+	return s
 }

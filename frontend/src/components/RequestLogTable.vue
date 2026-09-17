@@ -878,28 +878,24 @@
         {{ autoRefreshEnabled ? t('requestLog.autoRefreshing') : t('requestLog.autoRefreshOff') }}
       </v-btn>
       <v-spacer />
-      <v-tooltip v-if="codexUsageChip" location="top" max-width="360">
+      <!-- One chip per observed ChatGPT account, so switching accounts is visible at a glance -->
+      <v-tooltip v-for="account in codexUsageAccountRows" :key="account.accountId" location="top" max-width="360">
         <template v-slot:activator="{ props }">
-          <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" :color="codexUsageChip.color">
+          <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" :color="account.color">
             <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
-            {{ codexUsageChip.label }}
+            {{ account.chipLabel }}
           </v-chip>
         </template>
         <div class="forward-proxy-override-tooltip">
           <div>{{ t('forwardProxy.codexUsageChipTooltip') }}</div>
-          <div v-if="codexUsageAccountRows.length > 1">
-            {{ t('forwardProxy.codexUsageChipAccounts', { count: codexUsageAccountRows.length }) }}
-          </div>
           <div class="forward-proxy-override-tooltip-list">
-            <div v-for="account in codexUsageAccountRows" :key="account.accountId">
-              <div class="forward-proxy-override-tooltip-row">
-                <span class="forward-proxy-override-tooltip-domain">{{ account.title }}</span>
-                <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
-              </div>
-              <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
-                <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
-                <span class="forward-proxy-override-tooltip-value">{{ window.value }}</span>
-              </div>
+            <div class="forward-proxy-override-tooltip-row">
+              <span class="forward-proxy-override-tooltip-domain">{{ account.title }}</span>
+              <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
+            </div>
+            <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
+              <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
+              <span class="forward-proxy-override-tooltip-value">{{ window.value }}</span>
             </div>
           </div>
         </div>
@@ -1863,6 +1859,7 @@ import {
 } from '../utils/pointerResize'
 import { canLoadForwardProxyConfig } from '../utils/authNavigation'
 import {
+  codexAccountDisplayName,
   codexUsageColor,
   formatCodexObservedAge,
   formatCodexPercent,
@@ -3847,23 +3844,8 @@ const scheduleForwardProxyConfigRefresh = () => {
 // contribute to the numbers.
 const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))
 
-// The chip reports the newest account; the tooltip lists every account observed, since two
-// subscriptions commonly share one proxy.
-const codexUsageChip = computed(() => {
-  if (!canViewCodexUsage.value) return null
-  const account = codexUsageAccounts.value.find(entry => entry.quota)
-  if (!account) return null
-
-  const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
-  return {
-    label: t('forwardProxy.codexUsageChipLabel', {
-      primary: formatCodexPercent(summary.primary.availablePercent),
-      secondary: formatCodexPercent(summary.secondary.availablePercent)
-    }),
-    color: codexUsageColor(summary.worstUsedPercent)
-  }
-})
-
+// One row — and one chip — per observed account, newest first, since two subscriptions commonly
+// share one proxy and the whole point is seeing which one is running low.
 const codexUsageAccountRows = computed(() =>
   (canViewCodexUsage.value ? codexUsageAccounts.value : [])
     .filter(account => account.quota)
@@ -3884,11 +3866,19 @@ const codexUsageAccountRows = computed(() =>
         }
       }
 
+      // The label falls back plan → masked ID when no alias is set, so the chip identifies the
+      // account even before anyone names it.
+      const displayName = codexAccountDisplayName(account)
+      const maskedID = account.maskedAccountId || account.accountId
       return {
         accountId: account.accountId,
-        title: account.planType
-          ? `${account.maskedAccountId || account.accountId} (${account.planType})`
-          : account.maskedAccountId || account.accountId,
+        color: codexUsageColor(summary.worstUsedPercent),
+        chipLabel: t('forwardProxy.codexUsageChipLabel', {
+          account: displayName,
+          primary: formatCodexPercent(summary.primary.availablePercent),
+          secondary: formatCodexPercent(summary.secondary.availablePercent)
+        }),
+        title: displayName === maskedID ? maskedID : `${displayName} · ${maskedID}`,
         observedAge: t('forwardProxy.codexUsageObservedAge', {
           age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
         }),

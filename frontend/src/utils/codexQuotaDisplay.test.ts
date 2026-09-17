@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  codexAccountDisplayName,
   codexUsageColor,
   effectiveCodexUsedPercent,
   formatCodexObservedAge,
@@ -107,6 +108,21 @@ describe('codexQuotaDisplay', () => {
     expect(summary.primary.availablePercent).toBe(100)
     expect(summary.secondary.availablePercent).toBe(100)
     expect(summary.worstUsedPercent).toBe(0)
+  })
+
+  test('labels an account with the shortest thing that still identifies it', () => {
+    const account = {
+      alias: 'Personal',
+      planType: 'plus',
+      maskedAccountId: '00000000...0001',
+      accountId: '00000000-0000-4000-8000-000000000001'
+    }
+
+    expect(codexAccountDisplayName(account)).toBe('Personal')
+    expect(codexAccountDisplayName({ ...account, alias: '   ' })).toBe('plus')
+    expect(codexAccountDisplayName({ ...account, alias: undefined, planType: undefined })).toBe('00000000...0001')
+    expect(codexAccountDisplayName({ accountId: 'raw-id' })).toBe('raw-id')
+    expect(codexAccountDisplayName({})).toBe('')
   })
 
   test('parses reset timestamps defensively', () => {

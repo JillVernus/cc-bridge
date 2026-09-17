@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.89
+
+- feat: name your Codex accounts, and show one action-bar chip per account. Multi-account was already supported end to end — snapshots are keyed per ChatGPT account, the API returns all of them, and the settings dialog renders a card each — but the single chip collapsed to the newest account with nothing identifying it. Two accounts now read `Personal 5h 88% · wk 56%` and `Company 5h 41% · wk 72%` side by side, each with its own tooltip and its own colour, so it is obvious which subscription is running low.
+- The label comes from a new per-account alias, editable in the forward proxy dialog and persisted in `forward-proxy.json` next to the existing domain aliases. Codex access tokens carry no name or email — those live in the `id_token`, which never leaves the client — so an operator-assigned label is the only human identifier available. Without one, the label falls back to the plan (`team` / `plus`) and then to the masked account ID, so the chip identifies the account before anyone names it. The masked ID stays visible beside the field, since the alias is a label and not an identity.
+- Aliases are resolved when a snapshot is read rather than stored with it, so renaming an account takes effect immediately instead of at the next observation. Blank clears an alias; account IDs keep their case (unlike host aliases, they are opaque); labels are capped at 64 runes, cut on rune boundaries so truncation cannot leave invalid UTF-8 in the config.
+- Alias edits are staged and written by the dialog's save button rather than per keystroke, and the Refresh button no longer discards a label being typed — only missing drafts are seeded, with a real reset when the dialog opens.
+
 ## v1.5.88
 
 - feat: surface the Codex subscription windows on the request log action bar, so the numbers are visible without opening the forward proxy dialog. The chip reads `5h 88% · wk 56%` (availability, matching the dialog and the OAuth status view) and takes its colour from whichever window is closest to its limit; its tooltip lists every observed account with masked ID, plan, both windows with their reset countdowns, and how long ago each reading was observed. It renders nothing at all until traffic has been seen, rather than showing an empty placeholder.
