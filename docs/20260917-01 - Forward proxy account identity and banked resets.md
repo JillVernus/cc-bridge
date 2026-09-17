@@ -183,3 +183,4 @@ what this project runs on.
   snapshot merge (v1.5.90). Step 4 held pending the observation log.
 - `ff73e51` - Step 4 resolved (Codex calls the endpoints itself, so the piggyback refresh is
   dropped) and the PostgreSQL persistence fix the observation log exposed (v1.5.91).
+- `3ab067c` - Banked reset expiry merge fix and the plan label beside the account name (v1.5.92).
