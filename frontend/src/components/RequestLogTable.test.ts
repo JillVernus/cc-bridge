@@ -345,6 +345,19 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(source).toContain('.codex-usage-tooltip .forward-proxy-override-tooltip-domain {')
   })
 
+  test('weights the reset instant above the rest of a window row', async () => {
+    const source = await readRequestLogTableSource()
+
+    // The row's three facts are separate fields, not one joined string: as one string they all
+    // rendered in the same grey, and the instant is the one thing the tooltip is read for.
+    expect(source).toContain('<span class="codex-usage-tooltip-reset">{{ window.reset }}</span>')
+    expect(source).toContain('.codex-usage-tooltip .codex-usage-tooltip-reset {')
+    expect(source).toContain('.codex-usage-tooltip .codex-usage-tooltip-countdown {')
+    // Hue stays reserved for how close a window is to its limit, which is what the chip colour
+    // already means; the emphasis here is brightness and weight.
+    expect(source).toContain('font-weight: 500;')
+  })
+
   test('refreshes off forward-proxied traffic rather than a poll of its own', async () => {
     const source = await readRequestLogTableSource()
 

@@ -1408,6 +1408,9 @@ export default {
     codexUsageWindowLabel: '{label} ({window})',
     codexUsageAvailablePercent: '{percent}% available',
     codexUsageResetsAt: 'Resets {time}',
+    // The tooltip weights the instant and the countdown differently, so it needs them as two
+    // pieces; the settings card renders one sentence and uses the joined key below.
+    codexUsageResetCountdown: '(in {countdown})',
     // The reset instant leads and the countdown follows in parentheses: the instant is the fact,
     // the countdown is the convenience. The other order reads as "4h 12m measured at the
     // observation time", which sends the reader off doing subtraction they do not owe.

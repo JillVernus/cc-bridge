@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.97
+
+- feat: the reset instant now stands out in the Codex usage tooltip instead of arriving in the same grey as everything around it. A window row carries three facts of unequal weight — what is left, when it resets, and how long that is — and they were one joined string in one span, so none of them could be emphasised. They are now separate fields: the instant is near-white and medium weight, the countdown is dimmed to a footnote, and the percentage stays as it was since the chip already shows it.
+- The emphasis is brightness and weight, not a hue, deliberately: hue already means something here — the chip takes success/warning/error from how close a window is to its limit — so tinting text would put a second, unrelated meaning on the same channel.
+- The reading column can now wrap and stays right-aligned. It was `nowrap` and non-shrinking, so a locale that renders the weekly reset date at full length would have pushed the row past the tooltip's width.
+
 ## v1.5.96
 
 - fix: the Codex window rows named a countdown but never the instant it counted down to, so `4h 12m` sitting directly above `Observed 6m ago` read as "4h 12m as of that observation" and invited arithmetic that was never owed. The countdown was already live — the reset timestamp is absolute and the views recompute against a clock that ticks every second — but nothing on screen said so. Both rows now lead with the reset instant: `88% available · Resets 9:40 PM (in 4h 12m)`.

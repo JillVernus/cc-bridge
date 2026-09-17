@@ -897,7 +897,14 @@
             </div>
             <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
               <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
-              <span class="forward-proxy-override-tooltip-value">{{ window.value }}</span>
+              <span class="forward-proxy-override-tooltip-value">
+                <span>{{ window.available }}</span>
+                <template v-if="window.reset">
+                  <span class="codex-usage-tooltip-sep">·</span>
+                  <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
+                  <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
+                </template>
+              </span>
             </div>
             <div v-if="account.bankedResets" class="forward-proxy-override-tooltip-row">
               <span class="forward-proxy-override-tooltip-domain">
@@ -3882,18 +3889,18 @@ const codexUsageAccountRows = computed(() =>
         })
         // The reset instant, not just the countdown: the tooltip states the snapshot's age right
         // below this, which made a bare "4h 12m" look like it was measured then.
+        //
+        // Kept as three separate fields rather than one joined string so the template can weight
+        // them differently — the row carries three facts of unequal importance, and as one string
+        // they all arrived in the same grey.
         const countdown = formatCodexResetCountdown(window.resetAt, overrideClockNow.value)
         const resetTarget = formatCodexResetTarget(window.resetAt, overrideClockNow.value)
-        let reset = ''
-        if (resetTarget) {
-          reset = countdown
-            ? t('forwardProxy.codexUsageResetsAtIn', { time: resetTarget, countdown })
-            : t('forwardProxy.codexUsageResetsAt', { time: resetTarget })
-        }
         return {
           key: `${account.accountId}-${key}`,
           label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
-          value: reset ? `${available} · ${reset}` : available
+          available,
+          reset: resetTarget ? t('forwardProxy.codexUsageResetsAt', { time: resetTarget }) : '',
+          countdown: resetTarget && countdown ? t('forwardProxy.codexUsageResetCountdown', { countdown }) : ''
         }
       }
 
@@ -5202,6 +5209,34 @@ const silentRefresh = async () => {
 .codex-usage-tooltip .forward-proxy-override-tooltip-domain {
   overflow: visible;
   white-space: normal;
+}
+
+/* The reading is now long enough that "when it resets" can wrap rather than push the row wide,
+   and the wrapped remainder still belongs to the right-hand column. */
+.codex-usage-tooltip .forward-proxy-override-tooltip-value {
+  white-space: normal;
+  text-align: right;
+}
+
+/* Three facts of unequal weight, so they are weighted: the reset instant is the one thing a
+   reader came for, the percentage is already on the chip itself, and the countdown is a
+   convenience restating the instant.
+   Brightness and weight rather than a hue, deliberately: hue already means something in this
+   feature — the chip takes success/warning/error from how close the window is to its limit — so
+   tinting text here would be a second, unrelated meaning on the same channel. */
+.codex-usage-tooltip .codex-usage-tooltip-reset {
+  color: rgba(255, 255, 255, 0.98);
+  font-weight: 500;
+}
+
+.codex-usage-tooltip .codex-usage-tooltip-countdown {
+  color: rgba(255, 255, 255, 0.55);
+  margin-left: 4px;
+}
+
+.codex-usage-tooltip .codex-usage-tooltip-sep {
+  color: rgba(255, 255, 255, 0.38);
+  margin: 0 4px;
 }
 
 .id-cell {
