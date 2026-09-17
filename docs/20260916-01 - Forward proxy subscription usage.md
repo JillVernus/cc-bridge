@@ -321,4 +321,4 @@ unreliable for eight hours a day in this timezone.
 
 - `3ae876b` - Steps 1-9 complete (v1.5.87); Step 7 deliberately not implemented
 - `ce8e91a` - Action bar chip + admin-only gating (v1.5.88)
-- `PENDING` - Per-account chips + account aliases (v1.5.89)
+- `aae21ea` - Per-account chips + account aliases (v1.5.89)
