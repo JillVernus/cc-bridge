@@ -194,3 +194,4 @@ environment and restart" — both report `running: false`.
 ## Commits
 
 - `e085604` - Steps 1-5 and 6a complete: #4, #2, #3, and #1's destination screen (v1.5.94)
+- `c703831` - Step 6b: the forward proxy master switch, in place of proxy authentication (v1.5.95)
