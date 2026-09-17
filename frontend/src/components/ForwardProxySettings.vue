@@ -25,12 +25,34 @@
           <v-progress-circular indeterminate size="24" />
         </div>
         <div v-else-if="config">
-          <!-- Server status -->
-          <v-alert v-if="!config.running" type="warning" variant="tonal" density="compact" class="mb-4">
+          <!-- Server status. Three distinct reasons the proxy may not be listening, and only one
+               of them is fixable from here. -->
+          <v-alert v-if="!config.available" type="warning" variant="tonal" density="compact" class="mb-4">
             {{ t('forwardProxy.notRunning') }}
           </v-alert>
+          <v-alert v-else-if="!config.forwardingEnabled" type="info" variant="tonal" density="compact" class="mb-4">
+            {{ t('forwardProxy.forwardingOff') }}
+          </v-alert>
+          <v-alert v-else-if="!config.running" type="warning" variant="tonal" density="compact" class="mb-4">
+            {{ t('forwardProxy.notListening') }}
+          </v-alert>
 
-          <!-- Enable/Disable Toggle -->
+          <!-- Master switch: off closes the listener, so it must stay usable while not running -->
+          <v-card variant="outlined" class="mb-4 pa-3">
+            <v-switch
+              v-model="config.forwardingEnabled"
+              :label="
+                config.forwardingEnabled ? t('forwardProxy.forwardingEnabled') : t('forwardProxy.forwardingDisabled')
+              "
+              color="primary"
+              density="compact"
+              hide-details
+              :disabled="!config.available"
+            />
+            <div class="text-caption text-grey mt-2">{{ t('forwardProxy.forwardingDescription') }}</div>
+          </v-card>
+
+          <!-- Intercept toggle -->
           <v-card variant="outlined" class="mb-4 pa-3">
             <v-switch
               v-model="config.enabled"
@@ -38,7 +60,7 @@
               color="primary"
               density="compact"
               hide-details
-              :disabled="!config.running"
+              :disabled="!config.running || !config.forwardingEnabled"
             />
             <div class="text-caption text-grey mt-2">{{ t('forwardProxy.enableDescription') }}</div>
           </v-card>
@@ -554,7 +576,9 @@ const clampPositiveNumber = (value: unknown, fallback: number) => {
 }
 
 const defaultForwardProxyConfig = (): ForwardProxyConfig => ({
+  available: false,
   enabled: false,
+  forwardingEnabled: false,
   discoveryEnabled: false,
   interceptDomains: [],
   domainAliases: {},
@@ -677,6 +701,7 @@ const saveConfig = async () => {
   try {
     await api.updateForwardProxyConfig({
       enabled: config.value.enabled,
+      forwardingEnabled: config.value.forwardingEnabled,
       interceptDomains: config.value.interceptDomains,
       domainAliases: cleanedDomainAliases,
       codexAccountAliases: cleanedAccountAliases,

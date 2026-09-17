@@ -22,10 +22,17 @@ import (
 
 // Config holds the forward proxy runtime configuration, persisted as JSON.
 type Config struct {
-	Enabled          bool              `json:"enabled"`
-	DiscoveryEnabled bool              `json:"discoveryEnabled"`
-	InterceptDomains []string          `json:"interceptDomains"`
-	DomainAliases    map[string]string `json:"domainAliases"`
+	Enabled bool `json:"enabled"`
+	// ForwardingEnabled is the master switch. Enabled above only decides whether a matching
+	// domain is MITM-intercepted — with it off the proxy still tunnels everything, which is why
+	// the UI calls it "Intercept". This one closes the listener, so nothing can connect at all.
+	//
+	// Absent from configs written before it existed, where it must read as true: those
+	// deployments were forwarding, and an upgrade is not the place to cut them off.
+	ForwardingEnabled bool              `json:"forwardingEnabled"`
+	DiscoveryEnabled  bool              `json:"discoveryEnabled"`
+	InterceptDomains  []string          `json:"interceptDomains"`
+	DomainAliases     map[string]string `json:"domainAliases"`
 	// CodexAccountAliases gives each ChatGPT account ID a human label. The access token has no
 	// name or email in it (those live in the id_token, which never leaves the client), so a
 	// user-supplied alias is the only way to show "Personal" instead of a UUID.
@@ -76,6 +83,10 @@ type Server struct {
 	enabled             bool
 	discoveryEnabled    bool
 	running             bool
+	// forwardingEnabled is the master switch; see Config.ForwardingEnabled. It is read when
+	// deciding whether to open the listener, never on the request path — a closed listener is
+	// the enforcement, so there is no per-request check to forget.
+	forwardingEnabled bool
 	// allowPrivateDestinations switches off the destination screen for operators who genuinely
 	// proxy to an internal host. Off by default: the screen is what stops this relay being used
 	// as a pivot into loopback, RFC1918 and cloud metadata.
@@ -86,6 +97,11 @@ type Server struct {
 	// mu is held across config reads and persistence.
 	codexQuotaMu sync.RWMutex
 	codexQuota   map[string]InterceptedCodexQuota
+
+	// Listener lifecycle, guarded separately from mu: Serve blocks for as long as the listener
+	// lives, and mu is taken on every request that passes through it.
+	listenerMu sync.Mutex
+	httpServer *http.Server
 
 	xInitiatorOverride         XInitiatorOverrideConfig
 	xInitiatorDomainState      map[string]time.Time
@@ -143,12 +159,16 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 				ForceAttemptHTTP2:     true,
 			},
 		},
-		port:                       cfg.Port,
-		bindAddress:                bindAddr,
-		configPath:                 configPath,
-		interceptDomains:           make(map[string]bool),
-		domainAliases:              make(map[string]string),
-		enabled:                    cfg.Enabled,
+		port:             cfg.Port,
+		bindAddress:      bindAddr,
+		configPath:       configPath,
+		interceptDomains: make(map[string]bool),
+		domainAliases:    make(map[string]string),
+		enabled:          cfg.Enabled,
+		// On by default: reaching here at all means FORWARD_PROXY_ENABLED was not false, and
+		// that env var is what decides whether the proxy exists. A persisted config may switch
+		// this off below.
+		forwardingEnabled:          true,
 		allowPrivateDestinations:   cfg.AllowPrivateDestinations,
 		xInitiatorDomainState:      make(map[string]time.Time),
 		xInitiatorQuotaDomainState: make(map[string]xInitiatorQuotaState),
@@ -186,26 +206,6 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 
 	return s, nil
-}
-
-// ListenAndServe starts the forward proxy on the configured port.
-func (s *Server) ListenAndServe() error {
-	addr := fmt.Sprintf("%s:%d", s.bindAddress, s.port)
-	srv := &http.Server{
-		Addr:         addr,
-		Handler:      s,
-		ReadTimeout:  5 * time.Minute,
-		WriteTimeout: 10 * time.Minute,
-		IdleTimeout:  2 * time.Minute,
-	}
-	s.mu.Lock()
-	s.running = true
-	s.mu.Unlock()
-	err := srv.ListenAndServe()
-	s.mu.Lock()
-	s.running = false
-	s.mu.Unlock()
-	return err
 }
 
 // ServeHTTP handles incoming proxy requests.
@@ -600,6 +600,7 @@ func (s *Server) getConfigLocked() Config {
 	overrideCfg := normalizeXInitiatorOverrideConfig(s.xInitiatorOverride)
 	return Config{
 		Enabled:             s.enabled,
+		ForwardingEnabled:   s.forwardingEnabled,
 		DiscoveryEnabled:    s.discoveryEnabled,
 		InterceptDomains:    domains,
 		DomainAliases:       cloneAliasMap(s.domainAliases),
@@ -642,6 +643,7 @@ func (s *Server) UpdateConfig(cfg Config) error {
 	// Persist the new config to disk first (from immutable snapshot, no lock needed)
 	persistCfg := Config{
 		Enabled:             cfg.Enabled,
+		ForwardingEnabled:   cfg.ForwardingEnabled,
 		DiscoveryEnabled:    cfg.DiscoveryEnabled,
 		InterceptDomains:    cleanedDomains,
 		DomainAliases:       normalizedAliases,
@@ -658,7 +660,9 @@ func (s *Server) UpdateConfig(cfg Config) error {
 
 	// Persist succeeded — now swap in-memory state
 	s.mu.Lock()
+	forwardingChanged := s.forwardingEnabled != cfg.ForwardingEnabled
 	s.enabled = cfg.Enabled
+	s.forwardingEnabled = cfg.ForwardingEnabled
 	s.discoveryEnabled = cfg.DiscoveryEnabled
 	s.interceptDomains = newDomains
 	s.domainAliases = cloneAliasMap(normalizedAliases)
@@ -668,6 +672,16 @@ func (s *Server) UpdateConfig(cfg Config) error {
 	s.xInitiatorQuotaDomainState = make(map[string]xInitiatorQuotaState)
 	s.xInitiatorCostDomainState = make(map[string]xInitiatorCostState)
 	s.mu.Unlock()
+
+	// Outside the lock: opening a listener and closing one both block, and stopForwarding waits
+	// on connections that are themselves taking mu.
+	if forwardingChanged {
+		if cfg.ForwardingEnabled {
+			s.startForwarding()
+		} else {
+			s.stopForwarding()
+		}
+	}
 	return nil
 }
 
@@ -812,6 +826,17 @@ func (s *Server) IsEnabled() bool {
 	return s.enabled
 }
 
+// IsForwardingEnabled returns whether the master switch is on, i.e. whether the proxy should be
+// listening at all. IsEnabled above is about interception, not about forwarding.
+func (s *Server) IsForwardingEnabled() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.forwardingEnabled
+}
+
 // IsDiscoveryEnabled returns whether discovery recording is enabled.
 func (s *Server) IsDiscoveryEnabled() bool {
 	s.mu.RLock()
@@ -838,6 +863,9 @@ func (s *Server) loadConfig() error {
 	}
 	var raw struct {
 		XInitiatorOverride json.RawMessage `json:"xInitiatorOverride"`
+		// A pointer, so an absent key is distinguishable from a stored false. Configs written
+		// before the master switch existed have no key and must come back as enabled.
+		ForwardingEnabled *bool `json:"forwardingEnabled"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -847,6 +875,7 @@ func (s *Server) loadConfig() error {
 		return err
 	}
 	s.enabled = cfg.Enabled
+	s.forwardingEnabled = raw.ForwardingEnabled == nil || *raw.ForwardingEnabled
 	s.discoveryEnabled = cfg.DiscoveryEnabled
 	s.interceptDomains = make(map[string]bool)
 	for _, d := range cfg.InterceptDomains {

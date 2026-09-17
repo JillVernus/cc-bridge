@@ -2275,7 +2275,13 @@ export interface XInitiatorOverrideRuntimeStatus {
 }
 
 export interface ForwardProxyConfig {
+  // False when FORWARD_PROXY_ENABLED=false: there is no proxy to configure, so nothing here can
+  // be switched on from the UI. Distinct from forwardingEnabled, which the UI does control.
+  available: boolean
+  // enabled is interception only — with it off the proxy still relays everything.
   enabled: boolean
+  // forwardingEnabled is the master switch: off closes the listener, so nothing can connect.
+  forwardingEnabled: boolean
   discoveryEnabled: boolean
   interceptDomains: string[]
   domainAliases: Record<string, string>

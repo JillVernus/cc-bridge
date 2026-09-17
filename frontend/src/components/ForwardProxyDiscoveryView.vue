@@ -180,7 +180,9 @@ const loading = ref(false)
 const clearing = ref(false)
 const error = ref('')
 const defaultForwardProxyConfig = (): ForwardProxyConfig => ({
+  available: false,
   enabled: false,
+  forwardingEnabled: false,
   discoveryEnabled: false,
   interceptDomains: [],
   domainAliases: {},

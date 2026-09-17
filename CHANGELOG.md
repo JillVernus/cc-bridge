@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.95
+
+- feat: the forward proxy now has a real off switch. The existing toggle is interception only — its label has always read "Intercept Enabled" — so turning it off left the proxy blind-tunnelling everything, and the only way to stop forwarding was `FORWARD_PROXY_ENABLED=false` plus a restart. The new Forwarding switch closes the listener, so the port is no longer bound and nothing can connect.
+- Closing the listener is the whole enforcement, deliberately: the proxy asks clients for no credentials, so a bound port that answers with a refusal is still a service to probe, and a per-request check is one more thing to forget on a new code path. There is no request-path check at all. It uses `Close`, not `Shutdown` — `Shutdown` waits for in-flight requests, and here those are CONNECT tunnels a Codex session holds open for hours, so the switch would have looked broken.
+- The switch is persisted, survives a restart, and reopens the port when switched back on. A config written before it existed has no such key and reads as enabled, so an upgrade does not cut off a deployment that was forwarding. Two enables cannot race into two binds, which would have surfaced as a spurious "address already in use".
+- The settings dialog now separates the three reasons the proxy may not be listening, only one of which is fixable there: `FORWARD_PROXY_ENABLED=false` (nothing to configure — a new `available` flag in the API, since this and a flipped switch both reported `running: false`), forwarding switched off here, or a bind error in the server log.
+- `Proxy-Authorization` support was considered and dropped: this proxy is reached only by the deployment's own clients, and the credential would have to sit in plaintext in every client's environment and travel before the tunnel's TLS starts. The portal login would also have been the wrong credential — it is bcrypt-verified, so checking it per CONNECT would cost ~50-100ms and make the port a CPU-exhaustion target.
+
 ## v1.5.94
 
 Four high-priority findings from a security review of this repo. All four were verified against the source before anything was changed; none was a false positive, and two were worse than reported. See `docs/20260917-02 - Security review fixes.md`.

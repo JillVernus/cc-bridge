@@ -1342,6 +1342,12 @@ export default {
     addToInterceptDomains: 'Add to Intercept',
     alreadyIntercepted: 'Already Intercepted',
     notRunning: 'Forward proxy is not running. Set FORWARD_PROXY_ENABLED=true in .env and restart.',
+    notListening: 'Forwarding is on, but the proxy is not listening. Check the server log for a bind error.',
+    forwardingOff: 'Forwarding is off: the port is not bound, so no client can connect. Turn it on below to reopen it.',
+    forwardingEnabled: 'Forwarding Enabled',
+    forwardingDisabled: 'Forwarding Disabled',
+    forwardingDescription:
+      'The master switch. Turning it off closes the listener and every connection through it, so nothing can reach the proxy — it does not just stop interception. The setting survives a restart.',
     interceptEnabled: 'Intercept Enabled',
     interceptDisabled: 'Intercept Disabled',
     enableDescription: 'When enabled, intercepted domains will have their traffic parsed for request logging.',

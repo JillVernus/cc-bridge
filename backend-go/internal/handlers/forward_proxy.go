@@ -13,7 +13,15 @@ func GetForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if fpServer == nil {
 			c.JSON(http.StatusOK, gin.H{
-				"enabled":             false,
+				// available=false means FORWARD_PROXY_ENABLED=false, i.e. there is no proxy to
+				// configure and no switch the UI can flip; the operator has to change the
+				// environment and restart. It is what distinguishes that from forwarding being
+				// switched off here, which reports available=true.
+				"available": false,
+				"enabled":   false,
+				// No server at all, so forwarding is off in the only sense that matters: the
+				// port was never bound.
+				"forwardingEnabled":   false,
 				"discoveryEnabled":    false,
 				"interceptDomains":    []string{},
 				"domainAliases":       map[string]string{},
@@ -35,7 +43,9 @@ func GetForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 		}
 		snapshot := fpServer.GetConfigSnapshot()
 		c.JSON(http.StatusOK, gin.H{
+			"available":                 true,
 			"enabled":                   snapshot.Config.Enabled,
+			"forwardingEnabled":         snapshot.Config.ForwardingEnabled,
 			"discoveryEnabled":          snapshot.Config.DiscoveryEnabled,
 			"interceptDomains":          snapshot.Config.InterceptDomains,
 			"domainAliases":             snapshot.Config.DomainAliases,
@@ -58,6 +68,7 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 
 		var req struct {
 			Enabled             *bool                                  `json:"enabled"`
+			ForwardingEnabled   *bool                                  `json:"forwardingEnabled"`
 			DiscoveryEnabled    *bool                                  `json:"discoveryEnabled"`
 			InterceptDomains    []string                               `json:"interceptDomains"`
 			DomainAliases       map[string]string                      `json:"domainAliases"`
@@ -72,6 +83,9 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 		cfg := fpServer.GetConfig()
 		if req.Enabled != nil {
 			cfg.Enabled = *req.Enabled
+		}
+		if req.ForwardingEnabled != nil {
+			cfg.ForwardingEnabled = *req.ForwardingEnabled
 		}
 		if req.DiscoveryEnabled != nil {
 			cfg.DiscoveryEnabled = *req.DiscoveryEnabled
@@ -102,7 +116,9 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 		snapshot := fpServer.GetConfigSnapshot()
 		c.JSON(http.StatusOK, gin.H{
 			"message":                   "Forward proxy config updated",
+			"available":                 true,
 			"enabled":                   snapshot.Config.Enabled,
+			"forwardingEnabled":         snapshot.Config.ForwardingEnabled,
 			"discoveryEnabled":          snapshot.Config.DiscoveryEnabled,
 			"interceptDomains":          snapshot.Config.InterceptDomains,
 			"domainAliases":             snapshot.Config.DomainAliases,

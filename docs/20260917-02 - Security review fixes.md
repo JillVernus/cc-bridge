@@ -8,7 +8,7 @@ worse than reported.
 
 | # | Finding | Verified at | Status |
 | - | ------- | ----------- | ------ |
-| 1 | Forward proxy accepts any destination with no authentication | `forwardproxy/server.go:207`, `config/env.go:101` | Destination screen done; authentication and bind default still need a deployment decision |
+| 1 | Forward proxy accepts any destination with no authentication | `forwardproxy/server.go:207`, `config/env.go:101` | Destination screen + master switch done; authentication dropped by decision (internal use only) |
 | 2 | WebSocket requests bypass the API key's model permissions | `apikey/permissions.go:26` has no WS call site | Done |
 | 3 | Open WebSockets bypass later credit and rate-limit checks | `main.go:871`, `responses_websocket.go` relay loops | Done |
 | 4 | Compose files silently supply a publicly known master key | `docker-compose.yml:25`, `main.go:64` | Done |
@@ -85,7 +85,8 @@ the others open:
       re-check across frames, rate-limit re-check, and the no-op/typed-nil fast paths
 - [x] Step 5: `go build ./...`, `go vet`, `make test`
 - [x] Step 6a: #1 part 1 — destination screen in front of both entry points, with an opt-out
-- [ ] Step 6b: #1 parts 2 and 3 — proxy authentication and the bind default (need a decision)
+- [x] Step 6b: #1 part 2 — decided against `Proxy-Authorization`; a runtime master switch that
+      closes the listener instead
 - [ ] Step 7: Version bookkeeping
 
 ### Step 2 notes
@@ -124,9 +125,10 @@ landed separately rather than as one change:
    internal traffic away from the proxy. **Done, see below.**
 2. **Proxy authentication** (`Proxy-Authorization`) — would require configuring credentials in
    each proxy client to avoid HTTP 407 responses.
+   **Dropped by decision; a runtime master switch was built instead, see below.**
 3. **Bind default** — must stay configurable; `127.0.0.1` as a default would cut off the clients
-   that reach the proxy across the Docker bridge. Recommended as documentation plus a startup
-   warning when bound to `0.0.0.0`, not as a changed default.
+   that reach the proxy across the Docker bridge. Documented in `ENVIRONMENT.md` rather than
+   changed, which is now backed by a switch that closes the port outright.
 
 #### Step 6a — the destination screen
 
@@ -153,6 +155,41 @@ proxies to an internal host, and logs a startup warning when set. The existing
 `TestHandleHTTPForward*` fixtures serve from `httptest` on loopback, so they set
 `allowPrivateDestinations: true` on their `&Server{}` literals — the fixtures opt out the same way
 an operator would, rather than the policy being weakened to accommodate them.
+
+#### Step 6b — a master switch instead of proxy authentication
+
+`Proxy-Authorization` was dropped by decision: the proxy is reachable only from this deployment's
+own clients, and the credential would have to sit in plaintext in every client's environment and
+go over the wire before the tunnel's TLS starts. It was also the wrong credential domain — the
+portal login is bcrypt-verified (`webauth/service.go:43`), so checking it on every CONNECT would
+cost ~50-100ms per connection and make the proxy port a CPU-exhaustion target.
+
+What the deployment actually wanted was a reliable off switch, which it did not have: the existing
+UI toggle is interception only (its label is `forwardProxy.interceptEnabled`), and turning it off
+leaves the proxy blind-tunnelling everything. The only way to stop forwarding was
+`FORWARD_PROXY_ENABLED=false` plus a container restart.
+
+So `Config.ForwardingEnabled` is a second, separate switch, and **off closes the listener**
+(`internal/forwardproxy/listener.go`). Three things made that the right shape rather than a
+per-request 403:
+
+- With no authentication, a bound port that answers is still a service to probe. Closing it means
+  there is nothing to connect to, which is what "disabled" has to mean here.
+- A per-request check is one more thing to forget on a new code path — the same failure mode as
+  #2 and #3 above. There is no request-path check at all: the closed listener is the enforcement.
+- `srv.Close()`, not `Shutdown()`: `Shutdown` waits for in-flight requests, and here those are
+  CONNECT tunnels a Codex session holds open for hours, so the switch would appear not to work.
+
+Details that decide whether it behaves: the listener is opened under `listenerMu` so two enables
+cannot race into two binds (the loser would fail with "address already in use" and read as a port
+conflict); `ListenAndServe` returns `nil` for a deliberate close, so the master switch never looks
+like a startup failure; and an absent `forwardingEnabled` key reads as **true**, because configs
+written before this switch existed belong to deployments that were forwarding, and an upgrade is
+not the place to cut them off.
+
+The API now also returns `available`, which is `false` only when `FORWARD_PROXY_ENABLED=false`.
+Without it the UI cannot tell "switched off here, flip it back" from "no proxy exists, change the
+environment and restart" — both report `running: false`.
 
 ## Commits
 

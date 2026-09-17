@@ -570,8 +570,9 @@ func main() {
 			if envCfg.ForwardProxyAllowPrivateDestinations {
 				log.Printf("⚠️ Forward proxy will relay to private and link-local addresses (FORWARD_PROXY_ALLOW_PRIVATE_DESTINATIONS=true); it has no client authentication, so restrict who can reach port %d", envCfg.ForwardProxyPort)
 			}
+			// The "listening" line belongs to the server: forwarding can be switched off in the
+			// settings, in which case no port is bound and this goroutine returns at once.
 			go func() {
-				log.Printf("✅ Forward proxy listening on :%d", envCfg.ForwardProxyPort)
 				if err := fpServer.ListenAndServe(); err != nil {
 					log.Printf("⚠️ Forward proxy error: %v", err)
 				}
@@ -949,7 +950,14 @@ func main() {
 	fmt.Printf("💚 Health check: GET %s\n", envCfg.HealthCheckPath)
 	fmt.Printf("📊 Environment: %s\n", envCfg.Env)
 	if fpServer != nil {
-		fmt.Printf("🔀 Forward Proxy: http://localhost:%d (MITM intercept enabled)\n", envCfg.ForwardProxyPort)
+		switch {
+		case !fpServer.IsForwardingEnabled():
+			fmt.Printf("🔀 Forward Proxy: switched off in the forward proxy settings (no port bound)\n")
+		case fpServer.IsEnabled():
+			fmt.Printf("🔀 Forward Proxy: http://localhost:%d (MITM intercept enabled)\n", envCfg.ForwardProxyPort)
+		default:
+			fmt.Printf("🔀 Forward Proxy: http://localhost:%d (forwarding only, intercept disabled)\n", envCfg.ForwardProxyPort)
+		}
 	}
 	if envCfg.ProxyAccessKey == "your-proxy-access-key" {
 		fmt.Printf("🔑 Access key: your-proxy-access-key (default value; change it via .env)\n")
