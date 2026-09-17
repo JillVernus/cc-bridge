@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   codexAccountDisplayName,
+  codexAccountPlanLabel,
   summarizeCodexResetCredits,
   codexUsageColor,
   effectiveCodexUsedPercent,
@@ -139,7 +140,12 @@ describe('codexQuotaDisplay', () => {
           expires_at: '2026-09-21T14:00:00Z'
         }
       })
-    ).toEqual({ availableCount: 2, totalEarnedCount: 3, expiresAt: '2026-09-21T14:00:00Z' })
+    ).toEqual({
+      availableCount: 2,
+      totalEarnedCount: 3,
+      expiresAt: '2026-09-21T14:00:00Z',
+      expiries: ['2026-09-21T14:00:00Z']
+    })
 
     expect(
       summarizeCodexResetCredits({
@@ -148,18 +154,53 @@ describe('codexQuotaDisplay', () => {
           credits: [{}, { expires_at: '2026-09-22T09:00:00Z' }]
         }
       })
-    ).toEqual({ availableCount: 1, totalEarnedCount: 2, expiresAt: '2026-09-22T09:00:00Z' })
+    ).toEqual({
+      availableCount: 1,
+      totalEarnedCount: 2,
+      expiresAt: '2026-09-22T09:00:00Z',
+      expiries: ['2026-09-22T09:00:00Z']
+    })
 
     // Spent down to zero is a real reading, not a missing one.
     expect(summarizeCodexResetCredits({ rate_limit_reset_credits: { available_count: 0 } })).toEqual({
       availableCount: 0,
       totalEarnedCount: 0,
-      expiresAt: undefined
+      expiresAt: undefined,
+      expiries: []
     })
 
     // Only the usage endpoints report these, so absent is the normal case.
     expect(summarizeCodexResetCredits({})).toBeNull()
     expect(summarizeCodexResetCredits(undefined)).toBeNull()
+  })
+
+  test('orders banked reset expiries soonest first and de-duplicates them', () => {
+    const credits = summarizeCodexResetCredits({
+      rate_limit_reset_credits: {
+        available_count: 3,
+        credits: [
+          { expires_at: '2026-10-01T12:00:00Z' },
+          { expires_at: '2026-09-24T12:00:00Z' },
+          { expires_at: '2026-10-01T12:00:00Z' },
+          { expires_at: 'not-a-date' }
+        ]
+      }
+    })
+
+    // The soonest expiry is the one a single line should name — it is the credit you lose next.
+    expect(credits?.expiresAt).toBe('2026-09-24T12:00:00Z')
+    // An unparseable date sorts last rather than vanishing: it is still a reported expiry.
+    expect(credits?.expiries).toEqual(['2026-09-24T12:00:00Z', '2026-10-01T12:00:00Z', 'not-a-date'])
+  })
+
+  test('shows the plan beside the name, but never in place of itself', () => {
+    expect(codexAccountPlanLabel({ name: 'Demo User', planType: 'team' })).toBe('team')
+    expect(codexAccountPlanLabel({ alias: 'Company', planType: 'team' })).toBe('team')
+    expect(codexAccountPlanLabel({ maskedEmail: 'j***@example.com', planType: 'plus' })).toBe('plus')
+    // With nothing else to go on, the display name *is* the plan, so `plus (plus)` is suppressed.
+    expect(codexAccountPlanLabel({ planType: 'plus', maskedAccountId: '00000000...0001' })).toBe('')
+    expect(codexAccountPlanLabel({ name: 'Demo User' })).toBe('')
+    expect(codexAccountPlanLabel({})).toBe('')
   })
 
   test('parses reset timestamps defensively', () => {

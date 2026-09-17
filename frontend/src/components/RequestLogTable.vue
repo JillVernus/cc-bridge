@@ -903,6 +903,16 @@
               </span>
               <span class="forward-proxy-override-tooltip-value">{{ account.bankedResets }}</span>
             </div>
+            <div
+              v-for="expiry in account.creditsExpiryRows"
+              :key="expiry.key"
+              class="forward-proxy-override-tooltip-row"
+            >
+              <span class="forward-proxy-override-tooltip-domain">
+                {{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}
+              </span>
+              <span class="forward-proxy-override-tooltip-value">{{ expiry.value }}</span>
+            </div>
           </div>
         </div>
       </v-tooltip>
@@ -1866,6 +1876,7 @@ import {
 import { canLoadForwardProxyConfig } from '../utils/authNavigation'
 import {
   codexAccountDisplayName,
+  codexAccountPlanLabel,
   codexUsageColor,
   formatCodexObservedAge,
   formatCodexPercent,
@@ -3874,8 +3885,11 @@ const codexUsageAccountRows = computed(() =>
       }
 
       // The label falls back plan → masked ID when no alias is set, so the chip identifies the
-      // account even before anyone names it.
+      // account even before anyone names it. The plan rides along with the name rather than only
+      // standing in for it: which subscription tier an account is on is part of reading its quota.
       const displayName = codexAccountDisplayName(account)
+      const plan = codexAccountPlanLabel(account)
+      const label = plan ? t('forwardProxy.codexUsageAccountWithPlan', { account: displayName, plan }) : displayName
       const maskedID = account.maskedAccountId || account.accountId
       // Banked resets only exist once a usage endpoint has been observed, so the row is omitted
       // rather than shown as zero when nothing has reported them.
@@ -3883,6 +3897,12 @@ const codexUsageAccountRows = computed(() =>
       const creditsExpiry = credits?.expiresAt
         ? t('forwardProxy.codexUsageBankedResetsExpiry', { time: new Date(credits.expiresAt).toLocaleString() })
         : ''
+      // ChatGPT dates each credit separately, so the remaining expiries get their own rows rather
+      // than being collapsed into the soonest one.
+      const creditsExpiryRows = (credits?.expiries ?? []).slice(1).map((expiry, index) => ({
+        key: `${account.accountId}-expiry-${index}`,
+        value: new Date(expiry).toLocaleString()
+      }))
       const bankedResets = credits
         ? [
             t('forwardProxy.codexUsageBankedResetsValue', {
@@ -3899,12 +3919,13 @@ const codexUsageAccountRows = computed(() =>
         accountId: account.accountId,
         color: codexUsageColor(summary.worstUsedPercent),
         bankedResets,
+        creditsExpiryRows,
         chipLabel: t('forwardProxy.codexUsageChipLabel', {
-          account: displayName,
+          account: label,
           primary: formatCodexPercent(summary.primary.availablePercent),
           secondary: formatCodexPercent(summary.secondary.availablePercent)
         }),
-        title: displayName === maskedID ? maskedID : `${displayName} · ${maskedID}`,
+        title: label === maskedID ? maskedID : `${label} · ${maskedID}`,
         observedAge: t('forwardProxy.codexUsageObservedAge', {
           age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
         }),

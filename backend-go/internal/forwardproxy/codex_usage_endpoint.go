@@ -1,9 +1,11 @@
 package forwardproxy
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -116,6 +118,14 @@ func (s *Server) observeCodexUsageEndpointResponse(
 	log.Printf("[fwd-proxy] observed Codex %s endpoint %s for %s: %d bytes, banked resets: %s",
 		kind, path, masked, len(body), credits)
 
+	// Banked resets with a count but no date cannot be told apart from a parser that is looking
+	// under the wrong key, so name the keys the payload actually carries. Keys only: the values are
+	// the reading itself and there is no reason to copy them into a log.
+	if info.RateLimitResetCredits != nil && earliestCodexResetCreditExpiry(info.RateLimitResetCredits) == nil {
+		log.Printf("[fwd-proxy] Codex %s endpoint reported banked resets with no expiry; payload keys: %s",
+			kind, describeCodexPayloadKeys(body))
+	}
+
 	s.recordInterceptedCodexQuota(account, hostOnly, codexQuotaSourceUsageEndpoint, info)
 }
 
@@ -146,8 +156,64 @@ func formatCodexResetCreditSummary(credits *quota.CodexRateLimitResetCreditsInfo
 	if credits.TotalEarnedCount > 0 {
 		summary += "/" + strconv.Itoa(credits.TotalEarnedCount)
 	}
-	if credits.ExpiresAt != nil {
-		summary += " expiring " + credits.ExpiresAt.Format(time.RFC3339)
+	// ChatGPT usually dates each credit rather than the account, so the earliest per-credit expiry
+	// stands in when there is no account-level one. Saying which of the two is missing is the point
+	// of logging it: an expiry the UI cannot show is either absent upstream or lost in here.
+	if expiry := earliestCodexResetCreditExpiry(credits); expiry != nil {
+		summary += " expiring " + expiry.Format(time.RFC3339)
+	} else {
+		summary += " with no expiry reported"
+	}
+	if len(credits.Credits) > 0 {
+		summary += " (" + strconv.Itoa(len(credits.Credits)) + " dated credits)"
 	}
 	return summary
+}
+
+// describeCodexPayloadKeys names the top-level keys of a JSON payload, plus those of the first
+// entry of any array it holds, so an unrecognised field shape is visible without logging values.
+func describeCodexPayloadKeys(body []byte) string {
+	var root map[string]any
+	if err := json.Unmarshal(body, &root); err != nil {
+		return "unparseable"
+	}
+	if len(root) == 0 {
+		return "none"
+	}
+
+	keys := make([]string, 0, len(root))
+	for key, value := range root {
+		if entries, ok := value.([]any); ok && len(entries) > 0 {
+			if first, ok := entries[0].(map[string]any); ok {
+				nested := make([]string, 0, len(first))
+				for nestedKey := range first {
+					nested = append(nested, nestedKey)
+				}
+				sort.Strings(nested)
+				keys = append(keys, key+"[0]{"+strings.Join(nested, ",")+"}")
+				continue
+			}
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ",")
+}
+
+// earliestCodexResetCreditExpiry returns the soonest expiry across the account-level value and the
+// individual credits — the one you lose next.
+func earliestCodexResetCreditExpiry(credits *quota.CodexRateLimitResetCreditsInfo) *time.Time {
+	if credits == nil {
+		return nil
+	}
+	earliest := credits.ExpiresAt
+	for _, credit := range credits.Credits {
+		if credit.ExpiresAt == nil {
+			continue
+		}
+		if earliest == nil || credit.ExpiresAt.Before(*earliest) {
+			earliest = credit.ExpiresAt
+		}
+	}
+	return earliest
 }

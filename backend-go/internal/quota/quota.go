@@ -473,9 +473,7 @@ func MergeCodexQuotaSnapshots(existing *CodexQuotaInfo, refreshed *CodexQuotaInf
 	if len(refreshed.DetailedLimits) == 0 && len(existing.DetailedLimits) > 0 {
 		refreshed.DetailedLimits = existing.DetailedLimits
 	}
-	if refreshed.RateLimitResetCredits == nil && existing.RateLimitResetCredits != nil {
-		refreshed.RateLimitResetCredits = existing.RateLimitResetCredits
-	}
+	refreshed.RateLimitResetCredits = mergeCodexResetCredits(existing.RateLimitResetCredits, refreshed.RateLimitResetCredits)
 	if refreshed.PlanType == "" && existing.PlanType != "" {
 		refreshed.PlanType = existing.PlanType
 	}
@@ -494,6 +492,40 @@ func MergeCodexQuotaSnapshots(existing *CodexQuotaInfo, refreshed *CodexQuotaInf
 		refreshed.SecondaryResetAt = existing.SecondaryResetAt
 	}
 	return refreshed
+}
+
+// mergeCodexResetCredits keeps the banked-reset detail that a partial source omits.
+//
+// The two sources disagree about detail, not just presence: `/usage` reports the counts inside its
+// `rate_limit_reset_credits` block with no dates, while `/rate-limit-reset-credits` reports the
+// individual credits and their expiries. Replacing wholesale means whichever ChatGPT happens to
+// call last decides whether an expiry date exists at all — the counts stay, the dates come and go.
+//
+// The counts always come from the newer reading. A carried-over credit list can name a credit that
+// has since been spent, which is the lesser evil: a slightly stale date still says roughly when
+// resets expire, where no date says nothing.
+func mergeCodexResetCredits(existing, refreshed *CodexRateLimitResetCreditsInfo) *CodexRateLimitResetCreditsInfo {
+	if refreshed == nil {
+		return existing
+	}
+	if existing == nil {
+		return refreshed
+	}
+
+	merged := *refreshed
+	if merged.ExpiresAt == nil {
+		merged.ExpiresAt = existing.ExpiresAt
+	}
+	if merged.CreatedAt == nil {
+		merged.CreatedAt = existing.CreatedAt
+	}
+	if len(merged.Credits) == 0 {
+		merged.Credits = existing.Credits
+	}
+	if merged.TotalEarnedCount == 0 {
+		merged.TotalEarnedCount = existing.TotalEarnedCount
+	}
+	return &merged
 }
 
 // getOrCreateStatus returns existing status or creates a new one (must be called with lock held)

@@ -1124,3 +1124,67 @@ func TestSetExceededForChannel_StableIDUpdatesExistingEntryWithoutDestroyingCurr
 		t.Fatalf("expected exceeded stable-id row to carry current identity, got %+v", exceededStatus)
 	}
 }
+
+// Codex reports banked resets from two endpoints with different detail: /usage carries the counts
+// with no dates, /rate-limit-reset-credits carries the individual credits and their expiries.
+// Whichever ChatGPT calls last must not decide whether an expiry exists at all.
+func TestMergeCodexQuotaSnapshots_KeepsBankedResetDetail(t *testing.T) {
+	expiry := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
+
+	existing := &CodexQuotaInfo{
+		PrimaryUsedPercent:   12,
+		PrimaryWindowMinutes: 300,
+		RateLimitResetCredits: &CodexRateLimitResetCreditsInfo{
+			AvailableCount:   3,
+			TotalEarnedCount: 3,
+			Credits:          []CodexRateLimitResetCredit{{ID: "credit-a", ExpiresAt: &expiry}},
+		},
+	}
+	// A /usage read: the counts moved, the dates were never in the payload.
+	refreshed := &CodexQuotaInfo{
+		PrimaryUsedPercent:    40,
+		PrimaryWindowMinutes:  300,
+		RateLimitResetCredits: &CodexRateLimitResetCreditsInfo{AvailableCount: 2},
+	}
+
+	merged := MergeCodexQuotaSnapshots(existing, refreshed)
+
+	credits := merged.RateLimitResetCredits
+	if credits == nil {
+		t.Fatal("expected banked resets to survive the merge")
+	}
+	// The counts always come from the newer reading.
+	if credits.AvailableCount != 2 {
+		t.Fatalf("AvailableCount = %d, want the refreshed 2", credits.AvailableCount)
+	}
+	if credits.TotalEarnedCount != 3 {
+		t.Fatalf("TotalEarnedCount = %d, want the carried-over 3", credits.TotalEarnedCount)
+	}
+	if len(credits.Credits) != 1 || credits.Credits[0].ExpiresAt == nil {
+		t.Fatalf("expected the dated credits to be carried over, got %+v", credits.Credits)
+	}
+	if !credits.Credits[0].ExpiresAt.Equal(expiry) {
+		t.Fatalf("ExpiresAt = %v, want %v", credits.Credits[0].ExpiresAt, expiry)
+	}
+}
+
+// The reverse direction: a detailed read replaces a counts-only one outright.
+func TestMergeCodexQuotaSnapshots_DetailedBankedResetsWin(t *testing.T) {
+	expiry := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+
+	existing := &CodexQuotaInfo{
+		RateLimitResetCredits: &CodexRateLimitResetCreditsInfo{AvailableCount: 1, TotalEarnedCount: 1},
+	}
+	refreshed := &CodexQuotaInfo{
+		RateLimitResetCredits: &CodexRateLimitResetCreditsInfo{
+			AvailableCount:   3,
+			TotalEarnedCount: 3,
+			Credits:          []CodexRateLimitResetCredit{{ID: "credit-b", ExpiresAt: &expiry}},
+		},
+	}
+
+	credits := MergeCodexQuotaSnapshots(existing, refreshed).RateLimitResetCredits
+	if credits.AvailableCount != 3 || credits.TotalEarnedCount != 3 || len(credits.Credits) != 1 {
+		t.Fatalf("expected the detailed reading to win, got %+v", credits)
+	}
+}

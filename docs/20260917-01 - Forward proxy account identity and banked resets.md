@@ -125,6 +125,33 @@ request of our own and no credential held. The piggyback refresh in Step 3 of th
 remaining job and is dropped rather than deferred — it would add a way to hold a live bearer in
 order to fetch data that already arrives for free.
 
+### Banked reset expiries and the plan label (v1.5.92)
+
+Two gaps reported from the deployment: the plan disappeared once an account had a name, and no
+expiry date ever appeared beside the banked reset count.
+
+The plan was a display-precedence artefact — `codexAccountDisplayName` falls back *to* the plan, so
+a named account lost it. `codexAccountPlanLabel` now returns the plan for display beside the name,
+and returns `''` in exactly the case where the name already is the plan.
+
+The missing expiry was a merge defect of the same family as the one Step 2 introduced the merge to
+fix, one level deeper. The two sources disagree about *detail*, not just presence: `/usage` reports
+`rate_limit_reset_credits` as counts with no dates, while `/rate-limit-reset-credits` reports the
+individual credits and their expiries. `MergeCodexQuotaSnapshots` substituted only when the
+refreshed block was nil, so a later `/usage` read replaced the dated credits with counts — the
+dates arrived and then vanished. `mergeCodexResetCredits` now takes the counts from the newer
+reading and carries the credit list, expiry, and earned total forward. A carried-over list can name
+a credit since spent, which beats showing no date at all.
+
+The UI also assumed one expiry per account. ChatGPT dates each credit, so the soonest is named on
+the count line and the rest get a row each, in both the card and the chip tooltip.
+
+Should a date still not appear, the log now says which side is at fault: `expiring <date>` versus
+`with no expiry reported`, the count of dated credits, and — when counts arrive with no date at all
+— the payload's key shape (keys only, never values), e.g.
+`available_count,credits[0]{id,valid_until}`. That distinguishes an upstream omission from a
+parser looking under the wrong field name, in one run rather than several.
+
 ### PostgreSQL persistence (v1.5.91)
 
 The same logs showed every observation followed by:

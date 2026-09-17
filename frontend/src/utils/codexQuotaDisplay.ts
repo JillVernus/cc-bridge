@@ -94,7 +94,26 @@ export const codexAccountDisplayName = (account: {
 export interface CodexResetCreditsSummary {
   availableCount: number
   totalEarnedCount: number
+  // The soonest expiry — the credit you lose next, and so the one a single line should name.
   expiresAt?: string
+  // Every distinct expiry, soonest first. ChatGPT reports the dates per credit rather than as one
+  // account-level value, so several banked resets can expire on different days.
+  expiries: string[]
+}
+
+// codexAccountPlanLabel returns the plan to show beside the display name, or '' when that would be
+// redundant: the display name itself falls back to the plan, and `plus (plus)` reads as a bug.
+export const codexAccountPlanLabel = (account: {
+  alias?: string
+  name?: string
+  maskedEmail?: string
+  planType?: string
+  maskedAccountId?: string
+  accountId?: string
+}): string => {
+  const plan = account.planType?.trim() ?? ''
+  if (!plan) return ''
+  return codexAccountDisplayName(account) === plan ? '' : plan
 }
 
 export const summarizeCodexResetCredits = (quota?: {
@@ -108,12 +127,24 @@ export const summarizeCodexResetCredits = (quota?: {
   const credits = quota?.rate_limit_reset_credits
   if (!credits) return null
 
+  // The account-level `expires_at` is usually absent and the dates arrive on the individual
+  // credits instead, which is how the OAuth status dialog lists them.
+  const expiries = [credits.expires_at, ...(credits.credits ?? []).map(credit => credit.expires_at)]
+    .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+    .filter((value, index, all) => all.indexOf(value) === index)
+    // An unparseable date sorts last rather than being dropped: it is still a reported expiry.
+    .sort(
+      (a, b) =>
+        (parseCodexResetTimestamp(a) ?? Number.MAX_SAFE_INTEGER) -
+        (parseCodexResetTimestamp(b) ?? Number.MAX_SAFE_INTEGER)
+    )
+
   const availableCount = credits.available_count ?? 0
   return {
     availableCount,
     totalEarnedCount: credits.total_earned_count ?? credits.credits?.length ?? 0,
-    // The per-credit expiry is the fallback, matching how the OAuth status dialog reads it.
-    expiresAt: credits.expires_at || credits.credits?.find(credit => credit.expires_at)?.expires_at
+    expiresAt: expiries[0],
+    expiries
   }
 }
 

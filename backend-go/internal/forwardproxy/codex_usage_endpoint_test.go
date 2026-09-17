@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JillVernus/cc-bridge/internal/quota"
 )
 
 // The shape /backend-api/wham/usage returns, per the OAuth channel's parser.
@@ -59,6 +61,79 @@ func TestDetectCodexUsageEndpoint(t *testing.T) {
 		if got := detectCodexUsageEndpoint(tt.path); got != tt.want {
 			t.Fatalf("detectCodexUsageEndpoint(%q) = %v, want %v", tt.path, got, tt.want)
 		}
+	}
+}
+
+// The observation log is the only place the expiry is visible before the UI renders it, so it has
+// to distinguish "ChatGPT reported no expiry" from "an expiry arrived and we dropped it" — dates
+// usually ride on the individual credits rather than on the account.
+func TestFormatCodexResetCreditSummary(t *testing.T) {
+	account := time.Date(2026, 9, 21, 14, 0, 0, 0, time.UTC)
+	soonest := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
+	latest := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name    string
+		credits *quota.CodexRateLimitResetCreditsInfo
+		want    string
+	}{
+		{"nothing reported", nil, "none"},
+		{
+			"account level expiry",
+			&quota.CodexRateLimitResetCreditsInfo{AvailableCount: 2, TotalEarnedCount: 3, ExpiresAt: &account},
+			"2/3 expiring 2026-09-21T14:00:00Z",
+		},
+		{
+			"per credit expiries report the soonest",
+			&quota.CodexRateLimitResetCreditsInfo{
+				AvailableCount:   3,
+				TotalEarnedCount: 3,
+				Credits: []quota.CodexRateLimitResetCredit{
+					{ExpiresAt: &latest},
+					{ExpiresAt: &soonest},
+					{ID: "no-date"},
+				},
+			},
+			"3/3 expiring 2026-09-24T12:00:00Z (3 dated credits)",
+		},
+		{
+			"counts without any expiry say so",
+			&quota.CodexRateLimitResetCreditsInfo{AvailableCount: 3, TotalEarnedCount: 3},
+			"3/3 with no expiry reported",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatCodexResetCreditSummary(tt.credits); got != tt.want {
+				t.Fatalf("formatCodexResetCreditSummary() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDescribeCodexPayloadKeys(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			"names array element keys so an unexpected field shape is visible",
+			`{"available_count": 3, "credits": [{"id": "a", "valid_until": "2026-09-24T12:00:00Z"}]}`,
+			"available_count,credits[0]{id,valid_until}",
+		},
+		{"flat payload", `{"total_earned_count": 3, "available_count": 3}`, "available_count,total_earned_count"},
+		{"empty object", `{}`, "none"},
+		{"not an object", `<html>nope</html>`, "unparseable"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := describeCodexPayloadKeys([]byte(tt.body)); got != tt.want {
+				t.Fatalf("describeCodexPayloadKeys() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

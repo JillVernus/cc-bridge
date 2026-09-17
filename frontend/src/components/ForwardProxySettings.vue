@@ -73,8 +73,10 @@
                 <v-chip v-if="account.maskedEmail" size="x-small" variant="text" class="px-0">
                   {{ account.maskedEmail }}
                 </v-chip>
-                <v-chip v-if="account.planType" size="x-small" color="primary" variant="tonal">
-                  {{ account.planType }}
+                <!-- Skipped when the display name already *is* the plan, which it is until an
+                     account has a label or a profile claim -->
+                <v-chip v-if="codexAccountPlanLabel(account)" size="x-small" color="primary" variant="tonal">
+                  {{ codexAccountPlanLabel(account) }}
                 </v-chip>
                 <v-chip v-if="account.source" size="x-small" variant="tonal">
                   {{ codexUsageSourceLabel(account.source) }}
@@ -140,6 +142,18 @@
                   </span>
                 </span>
                 <span v-else class="text-medium-emphasis">{{ t('forwardProxy.codexUsageBankedResetsUnknown') }}</span>
+              </div>
+              <!-- ChatGPT dates each banked reset separately, so the rest get a line each -->
+              <div
+                v-for="expiry in codexResetCreditsExtraExpiries(account)"
+                :key="expiry"
+                class="d-flex justify-space-between text-caption text-medium-emphasis"
+              >
+                <span>{{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}</span>
+                <span>{{ new Date(expiry).toLocaleString() }}</span>
+              </div>
+              <div v-if="codexResetCreditsMissingExpiry(account)" class="text-caption text-medium-emphasis">
+                {{ t('forwardProxy.codexUsageBankedResetsNoExpiry') }}
               </div>
             </div>
           </v-card>
@@ -319,6 +333,7 @@ import { useI18n } from 'vue-i18n'
 import { api, type ForwardProxyCodexUsageAccount, type ForwardProxyConfig } from '../services/api'
 import {
   codexAccountDisplayName,
+  codexAccountPlanLabel,
   codexUsageColor,
   formatCodexObservedAge,
   formatCodexPercent,
@@ -417,8 +432,12 @@ const stopQuotaClock = () => {
 
 onUnmounted(stopQuotaClock)
 
-const codexUsageSourceLabel = (source: string) =>
-  source === 'websocket' ? t('forwardProxy.codexUsageSourceWebSocket') : t('forwardProxy.codexUsageSourceHeaders')
+const codexUsageSourceLabel = (source: string) => {
+  if (source === 'websocket') return t('forwardProxy.codexUsageSourceWebSocket')
+  // Added in v1.5.90: a quota endpoint read, which is the only source of banked resets.
+  if (source === 'usage-endpoint') return t('forwardProxy.codexUsageSourceUsageEndpoint')
+  return t('forwardProxy.codexUsageSourceHeaders')
+}
 
 type CodexUsageWindowRow = {
   key: string
@@ -443,6 +462,17 @@ const codexResetCreditsExpiry = (account: ForwardProxyCodexUsageAccount) => {
   const expiresAt = codexResetCredits(account)?.expiresAt
   if (!expiresAt) return ''
   return t('forwardProxy.codexUsageBankedResetsExpiry', { time: new Date(expiresAt).toLocaleString() })
+}
+
+// The soonest expiry rides on the count line; the remaining ones get a row each.
+const codexResetCreditsExtraExpiries = (account: ForwardProxyCodexUsageAccount) =>
+  codexResetCredits(account)?.expiries.slice(1) ?? []
+
+// Banked resets with no date at all is a distinct state from none banked, and worth saying out
+// loud: it means ChatGPT reported the count without an expiry rather than that we dropped it.
+const codexResetCreditsMissingExpiry = (account: ForwardProxyCodexUsageAccount) => {
+  const credits = codexResetCredits(account)
+  return credits !== null && credits.availableCount > 0 && credits.expiries.length === 0
 }
 
 const codexUsageWindows = (account: ForwardProxyCodexUsageAccount): CodexUsageWindowRow[] => {

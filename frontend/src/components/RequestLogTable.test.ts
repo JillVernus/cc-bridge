@@ -313,6 +313,27 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(usageFetch).toContain('codexUsageAccounts.value = []')
   })
 
+  test('labels the chip with the plan as well as the name', async () => {
+    const source = await readRequestLogTableSource()
+
+    // codexAccountDisplayName falls back *to* the plan, so a named account would otherwise lose
+    // it — and which tier an account is on is part of reading its quota.
+    expect(source).toContain('const plan = codexAccountPlanLabel(account)')
+    expect(source).toContain("t('forwardProxy.codexUsageAccountWithPlan', { account: displayName, plan })")
+    expect(source).toContain("t('forwardProxy.codexUsageChipLabel', {\n          account: label,")
+    // The masked ID stays in the tooltip title beside the label.
+    expect(source).toContain('title: label === maskedID ? maskedID : `${label} · ${maskedID}`')
+  })
+
+  test('lists every banked reset expiry, not just the soonest', async () => {
+    const source = await readRequestLogTableSource()
+
+    // ChatGPT dates each credit separately, so the count line names the soonest and the rest get
+    // a row each rather than being dropped.
+    expect(source).toContain('const creditsExpiryRows = (credits?.expiries ?? []).slice(1)')
+    expect(source).toContain('v-for="expiry in account.creditsExpiryRows"')
+  })
+
   test('refreshes off forward-proxied traffic rather than a poll of its own', async () => {
     const source = await readRequestLogTableSource()
 

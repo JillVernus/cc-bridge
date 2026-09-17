@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.92
+
+- fix: banked reset expiry dates were being erased by the next usage read. Codex reports banked resets from two endpoints with different detail — `/backend-api/*/usage` carries the counts with no dates, `/backend-api/*/rate-limit-reset-credits` carries the individual credits *and* their expiries — and `MergeCodexQuotaSnapshots` replaced the whole block whenever the newer source had one. So the dates arrived, then vanished the next time Codex called `/usage`, leaving the counts on their own. The counts now always come from the newer reading while the dated credits carry forward, and the OAuth channel's refresh gets the same fix since it shares the helper.
+- feat: the plan rides alongside the account name instead of only standing in for it. `codexAccountDisplayName` falls back *to* the plan, so naming an account hid its tier; the action-bar chip now reads `Demo User (team) 5h 88% · wk 56%`, and the settings card's plan chip is suppressed only when it would repeat the display name.
+- feat: every banked reset expiry is shown, not just one. ChatGPT dates each credit separately, so the soonest expiry sits on the count line and the rest get a row each, in the settings card and the chip tooltip alike.
+- The observation log now distinguishes `expiring <date>` from `with no expiry reported` and names how many dated credits arrived. When counts arrive with no date anywhere, it logs the payload's key shape (keys only, never values) — so an unrecognised field name is visible in one run instead of being indistinguishable from an upstream omission.
+- fix: snapshots read from a quota endpoint were labelled "Response headers" in the settings card, and the account-label help text still said Codex tokens carry no name or email — untrue since v1.5.90, which reads both from the access token's profile claim.
+
 ## v1.5.91
 
 - fix: forward-proxy state was never actually persisted on PostgreSQL. Both settings rows — the new Codex quota snapshots and the pre-existing x-initiator override state — were written with SQLite-only SQL against the raw `*sql.DB` from `requestLogManager.GetDB()`, which does no placeholder conversion. PostgreSQL rejects `?` outright, so every save failed with `pq: syntax error at or near ","` and the rows simply never appeared. Quota snapshots worked in memory but vanished on restart; the x-initiator state had been failing the same way, silently, since it was added.
