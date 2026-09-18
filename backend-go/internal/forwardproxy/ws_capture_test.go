@@ -242,6 +242,7 @@ func TestRelayUpgradedConnectionCapturesCodexWebSocketTurn(t *testing.T) {
 	if record.ChannelUID != forwardProxyChannelUID {
 		t.Errorf("ChannelUID = %q, want %q", record.ChannelUID, forwardProxyChannelUID)
 	}
+	// This handshake carries no credential, so there is no subscription to name.
 	if record.ChannelName != forwardProxyChannelName {
 		t.Errorf("ChannelName = %q, want %q", record.ChannelName, forwardProxyChannelName)
 	}
@@ -581,7 +582,8 @@ func TestWSCaptureTrackerNamesTheAccountOnBothRows(t *testing.T) {
 	tracker := newWSCaptureTracker(server, handshake, "chatgpt.com", xInitiatorCostWindowRef{})
 	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5.6-luna"}`))
 
-	const want = "Forward Proxied - Demo User (team)"
+	// The handshake carries the Codex bearer, so every row on this socket names that plan.
+	const want = "ChatGPT (team)"
 	pending := waitForLog(t, manager, func(r *requestlog.RequestLog) bool {
 		return r.Status == requestlog.StatusPending
 	})

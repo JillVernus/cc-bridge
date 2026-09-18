@@ -544,8 +544,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 			firstTokenTime = parser.GetFirstTokenTime()
 		}
 
-		account, _ := codexAccountFromRequestHeaders(r.Header)
-		record := createInterceptedCompletionRecord(r.URL.Path, account, usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), firstTokenTime)
+		record := createInterceptedCompletionRecord(r.URL.Path, forwardProxyChannelNameForRequest(r), usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), firstTokenTime)
 		s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 		if s.requestLogManager != nil && pendingLogID != "" {
 			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes())
@@ -565,8 +564,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		requestModel, _ := extractInterceptedRequestMeta(kind.logType, r.URL.Path, reqBody)
 		usage := parseInterceptedJSONResponse(r.URL.Path, requestModel, respCapture.Bytes())
 
-		account, _ := codexAccountFromRequestHeaders(r.Header)
-		record := createInterceptedCompletionRecord(r.URL.Path, account, usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), nil)
+		record := createInterceptedCompletionRecord(r.URL.Path, forwardProxyChannelNameForRequest(r), usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), nil)
 		record.Stream = false
 		s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 		if s.requestLogManager != nil && pendingLogID != "" {

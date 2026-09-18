@@ -36,6 +36,9 @@ type wsCaptureTracker struct {
 	// account is resolved once from the handshake, since individual frames carry no
 	// credentials and the socket serves a single account for its whole life.
 	account interceptedCodexAccount
+	// channelName is resolved from the same handshake and for the same reason: the label names
+	// the subscription behind the socket, and frames cannot name it.
+	channelName string
 
 	requestLogID string
 	startTime    time.Time
@@ -60,6 +63,7 @@ func newWSCaptureTracker(s *Server, req *http.Request, hostOnly string, costWind
 		providerName:    s.resolveInterceptedProviderName(hostOnly),
 		costWindow:      costWindow,
 		account:         account,
+		channelName:     forwardProxyChannelNameForRequest(req),
 	}
 }
 
@@ -105,7 +109,7 @@ func (t *wsCaptureTracker) observeClientMessage(payload []byte) {
 		Domain:          t.hostOnly,
 		ChannelID:       0,
 		ChannelUID:      forwardProxyChannelUID,
-		ChannelName:     forwardProxyChannelNameForAccount(t.account),
+		ChannelName:     t.channelName,
 		ClientID:        clientID,
 		SessionID:       sessionID,
 		CreatedAt:       time.Now(),
@@ -201,7 +205,7 @@ func (t *wsCaptureTracker) completeLocked(payload []byte) {
 
 	usage := parseResponsesJSONUsage(payload, t.model)
 	record := createInterceptedCompletionRecord(
-		t.endpoint, t.account, usage, http.StatusOK, t.startTime, endTime, t.providerName, firstTokenTime,
+		t.endpoint, t.channelName, usage, http.StatusOK, t.startTime, endTime, t.providerName, firstTokenTime,
 	)
 	record.Model = t.model
 	record.Stream = true
@@ -228,7 +232,7 @@ func (t *wsCaptureTracker) completeErrorLocked(status int, message string) {
 		Transport:    "ws",
 		Endpoint:     t.endpoint,
 		ChannelUID:   forwardProxyChannelUID,
-		ChannelName:  forwardProxyChannelNameForAccount(t.account),
+		ChannelName:  t.channelName,
 	}
 	if err := t.server.requestLogManager.Update(t.requestLogID, record); err != nil {
 		log.Printf("[fwd-proxy] failed to fail WebSocket request log: %v", err)

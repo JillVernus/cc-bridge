@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.104
+
+- fix: the summary card can finally separate one forward-proxied subscription from another. Every by-provider aggregate grouped on the provider name, which for these rows is the intercepted domain's display label — one bucket for every subscription that shares a host, so both ChatGPT accounts were summed as one row that could not be split, while the log table below named them individually.
+- Forward-proxied rows now group by their channel name, through one shared SQL expression used by the summary stats *and* both provider history queries behind the charts. Fixing only the card would have left the chart merging what the card separates, which is the same complaint moved one panel over.
+- feat: the channel label names the subscription rather than repeating what the icon says. `Forward Proxied - Demo User (team)` becomes `ChatGPT (team)`; Claude Code reads `Anthropic Subscription`. Every one of these rows already carries the shield icon that says "forward proxied", and the account name was the same person on both subscriptions, so the width went to the part that actually differs.
+- The Claude case tests the credential, not just the path. A `/v1/messages` call authenticated with an API key is not a subscription, and labelling it one would be a claim the summary card then totals up; Claude Code is recognised by its `sk-ant-oat…` OAuth bearer or by the oauth beta it negotiates, either signal alone being enough. Traffic that names no subscription — API-key Claude, Gemini, anything unrecognised — keeps the bare `Forward Proxied`.
+- A Codex account whose token carries no plan claim is still labelled `ChatGPT`: it is a subscription, it just cannot say which.
+- feat: the action-bar chip leads with the plan — `team 5h 45% · wk 36%`. The account name and masked ID stay in the tooltip, where identity belongs; the chip is a gauge, and the name was the part that did not vary between the two accounts.
+- Labels are written at capture time, so rows already stored keep their old label and the summary lists old and new keys side by side until those rows age out of the window in view. Folding them together would mean rewriting history, which this does not do.
+
 ## v1.5.103
 
 - feat: the usage tooltips now weight what they say. The label column — `5-hour limit`, `Banked resets`, repeated on every row and naming what the reading beside it already says — was the brightest text in the tooltip, putting the emphasis on the part carrying the least. It now sits behind the readings it labels.

@@ -1934,12 +1934,13 @@ func (m *Manager) GetStats(filter *RequestLogFilter) (*RequestLogStats, error) {
 			COALESCE(SUM(CASE WHEN output_tokens > 0 AND duration_ms > 0 THEN 1 ELSE 0 END), 0)`
 
 	if !filter.RedactChannel {
-		// Get stats by provider (group by provider_name, the actual channel name)
+		// Get stats by provider — the channel name for forward-proxied rows, the provider name
+		// otherwise. See providerGroupExpr.
 		providerQuery := m.convertQuery(fmt.Sprintf(`
-			SELECT COALESCE(provider_name, provider), %s
+			SELECT %s, %s
 			FROM request_logs %s
-			GROUP BY COALESCE(provider_name, provider)
-		`, groupSelectCols, whereClause))
+			GROUP BY %s
+		`, providerGroupExpr, groupSelectCols, whereClause, providerGroupExpr))
 
 		providerRows, err := m.db.Query(providerQuery, args...)
 		if err != nil {
@@ -3166,12 +3167,12 @@ func (m *Manager) GetProviderStatsHistory(duration string, endpoint string, filt
 	baselineConditions, baselineArgs = appendAPIKeyScope(baselineConditions, baselineArgs, filter, "api_key_id")
 	baselineQuery := fmt.Sprintf(`
 		SELECT
-			COALESCE(provider_name, provider) as provider,
+			`+providerGroupExpr+` as provider,
 			COALESCE(SUM(price), 0) as cost
 		FROM request_logs
 		WHERE %s
 	`, strings.Join(baselineConditions, " AND "))
-	baselineQuery += ` GROUP BY COALESCE(provider_name, provider)`
+	baselineQuery += ` GROUP BY ` + providerGroupExpr
 
 	baselineRows, err := m.db.Query(m.convertQuery(baselineQuery), baselineArgs...)
 	if err != nil {
@@ -3199,7 +3200,7 @@ func (m *Manager) GetProviderStatsHistory(duration string, endpoint string, filt
 			SELECT
 				initial_time,
 				status,
-				COALESCE(provider_name, provider) as provider,
+				`+providerGroupExpr+` as provider,
 				COALESCE(duration_ms, 0) as duration_ms,
 				COALESCE(input_tokens, 0) as input_tokens,
 				COALESCE(output_tokens, 0) as output_tokens,
@@ -3470,12 +3471,12 @@ func (m *Manager) GetProviderStatsHistoryRange(duration string, from, to time.Ti
 		baselineConditions, baselineArgs = appendAPIKeyScope(baselineConditions, baselineArgs, filter, "api_key_id")
 		baselineQuery := fmt.Sprintf(`
 			SELECT
-				COALESCE(provider_name, provider) as provider,
+				`+providerGroupExpr+` as provider,
 				COALESCE(SUM(price), 0) as cost
 			FROM request_logs
 			WHERE %s
 		`, strings.Join(baselineConditions, " AND "))
-		baselineQuery += ` GROUP BY COALESCE(provider_name, provider)`
+		baselineQuery += ` GROUP BY ` + providerGroupExpr
 
 		baselineRows, err := m.db.Query(m.convertQuery(baselineQuery), baselineArgs...)
 		if err != nil {
@@ -3503,7 +3504,7 @@ func (m *Manager) GetProviderStatsHistoryRange(duration string, from, to time.Ti
 			SELECT
 				initial_time,
 				status,
-				COALESCE(provider_name, provider) as provider,
+				`+providerGroupExpr+` as provider,
 				COALESCE(duration_ms, 0) as duration_ms,
 				COALESCE(input_tokens, 0) as input_tokens,
 				COALESCE(output_tokens, 0) as output_tokens,

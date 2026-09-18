@@ -343,7 +343,10 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     // it — and which tier an account is on is part of reading its quota.
     expect(source).toContain('const plan = codexAccountPlanLabel(account)')
     expect(source).toContain("t('forwardProxy.codexUsageAccountWithPlan', { account: displayName, plan })")
-    expect(source).toContain("t('forwardProxy.codexUsageChipLabel', {\n          account: label,")
+    // The chip carries the plan alone; the name and masked ID stay in the tooltip, which is
+    // where identity belongs — the chip is a gauge.
+    expect(source).toContain('const chipAccount = plan || displayName')
+    expect(source).toContain("t('forwardProxy.codexUsageChipLabel', {\n          account: chipAccount,")
     // The masked ID stays in the tooltip title beside the label.
     expect(source).toContain('title: label === maskedID ? maskedID : `${label} · ${maskedID}`')
   })

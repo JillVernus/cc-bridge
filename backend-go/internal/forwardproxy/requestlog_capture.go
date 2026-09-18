@@ -34,42 +34,92 @@ const forwardProxyLogType = "forward-proxy"
 
 // forwardProxyChannelUID is the stable identifier the admin UI keys off to classify a row as
 // forward-proxied traffic. Unlike forwardProxyChannelName it must not change.
-const forwardProxyChannelUID = "subscription:forward-proxy"
+//
+// Defined in requestlog because the by-provider aggregates there match on it too, and a second
+// copy of the literal is a second thing to keep in step.
+const forwardProxyChannelUID = requestlog.ForwardProxyChannelUID
 
-// forwardProxyChannelNameForAccount labels a row with the subscription behind it, so two
-// accounts relayed through the same proxy can be told apart in the channel column — and
-// filtered on, since the log filter's options are built from this string.
+// The subscriptions this proxy relays, named by vendor and plan rather than by the host the
+// traffic was addressed to. Both ChatGPT accounts reach the same domain, so the domain cannot
+// tell them apart — and it is the subscription, not the host, that the summary card totals.
+const (
+	anthropicSubscriptionChannelName = "Anthropic Subscription"
+	chatGPTChannelName               = "ChatGPT"
+)
+
+// forwardProxyChannelNameForRequest labels a row with the subscription behind it, so two accounts
+// relayed through the same proxy can be told apart in the channel column, filtered on, and summed
+// separately — the log filter's options and the by-provider aggregates are both built from this
+// string.
 //
-// The fallback chain mirrors codexAccountDisplayName in the frontend's codexQuotaDisplay.ts, so
-// the column and the usage tooltip never disagree on what an account is called. Traffic with no
-// ChatGPT account behind it — Claude and Gemini also pass through this proxy — keeps the bare
-// label rather than claiming an account that was never read.
+// The words "Forward Proxied" are not repeated here: every one of these rows already carries the
+// shield icon that says so, and the space is better spent on which subscription it was.
 //
-// The name is resolved at write time and persisted, which is why the operator's alias is not
-// used: renaming an account would leave older rows on the old alias and split one account across
-// two filter entries. What the token said is true of the request forever.
-func forwardProxyChannelNameForAccount(account interceptedCodexAccount) string {
-	if strings.TrimSpace(account.AccountID) == "" {
+// Resolved at write time and persisted, which is why the operator's account alias is not used:
+// renaming an account would leave older rows on the old alias and split one account across two
+// filter entries. What the credential said is true of the request forever.
+func forwardProxyChannelNameForRequest(req *http.Request) string {
+	if req == nil {
 		return forwardProxyChannelName
 	}
-
-	name := firstNonEmptyString(account.Name, account.Email, maskCodexAccountID(account.AccountID))
-	plan := strings.TrimSpace(account.PlanType)
-	switch {
-	case name == "":
-		return forwardProxyChannelName
-	case plan == "":
-		return forwardProxyChannelName + " - " + name
-	default:
-		return forwardProxyChannelName + " - " + name + " (" + plan + ")"
-	}
+	return forwardProxyChannelNameFor(detectInterceptedRequestKind(req.URL.Path).logType, req.Header)
 }
 
-// forwardProxyChannelNameForRequest is the same label derived straight from an intercepted
-// request's headers, for the paths that hold a request rather than an already-resolved account.
-func forwardProxyChannelNameForRequest(h http.Header) string {
-	account, _ := codexAccountFromRequestHeaders(h)
-	return forwardProxyChannelNameForAccount(account)
+// forwardProxyChannelNameFor names the subscription from the traffic's protocol and its
+// credential. Traffic that names no subscription — API-key Claude, Gemini, anything unrecognised —
+// keeps the bare label rather than claiming one that was never read.
+func forwardProxyChannelNameFor(logType string, h http.Header) string {
+	if logType == "claude" {
+		// The credential, not just the path: a /v1/messages call authenticated with an API key is
+		// not a subscription, and labelling it one would be a lie the summary card then totals.
+		if isAnthropicSubscriptionRequest(h) {
+			return anthropicSubscriptionChannelName
+		}
+		return forwardProxyChannelName
+	}
+
+	account, ok := codexAccountFromRequestHeaders(h)
+	if !ok {
+		return forwardProxyChannelName
+	}
+	if plan := strings.TrimSpace(account.PlanType); plan != "" {
+		return chatGPTChannelName + " (" + plan + ")"
+	}
+	// An account with no plan claim is still a ChatGPT subscription; it just cannot say which.
+	return chatGPTChannelName
+}
+
+// anthropicOAuthTokenPrefix is what a Claude Code access token looks like. API keys are `sk-ant-api…`
+// and arrive in x-api-key instead, so the prefix distinguishes the two without reading the secret.
+const anthropicOAuthTokenPrefix = "sk-ant-oat"
+
+// isAnthropicSubscriptionRequest reports whether Claude traffic is authenticated by a subscription
+// rather than by an API key.
+//
+// Two independent signals, because either alone can be absent: the OAuth access token's prefix,
+// and the oauth beta Claude Code negotiates in Anthropic-Beta. Neither is verified here — this
+// labels traffic that is being relayed regardless, it authenticates nothing.
+func isAnthropicSubscriptionRequest(h http.Header) bool {
+	if h == nil {
+		return false
+	}
+
+	token := strings.TrimSpace(h.Get("Authorization"))
+	if idx := strings.IndexByte(token, ' '); idx > 0 {
+		token = strings.TrimSpace(token[idx+1:])
+	}
+	if strings.HasPrefix(strings.ToLower(token), anthropicOAuthTokenPrefix) {
+		return true
+	}
+
+	for _, beta := range h.Values("Anthropic-Beta") {
+		for _, feature := range strings.Split(beta, ",") {
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(feature)), "oauth-") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func detectInterceptedRequestKind(path string) interceptedRequestKind {
@@ -138,7 +188,7 @@ func createInterceptedPendingLog(
 		Domain:              hostOnly,
 		ChannelID:           0,
 		ChannelUID:          forwardProxyChannelUID,
-		ChannelName:         forwardProxyChannelNameForRequest(req.Header),
+		ChannelName:         forwardProxyChannelNameForRequest(req),
 		ClientID:            clientID,
 		SessionID:           sessionID,
 		OriginalXInitiator:  strings.TrimSpace(originalXInitiator),
@@ -147,10 +197,10 @@ func createInterceptedPendingLog(
 	}
 }
 
-// createInterceptedCompletionRecord takes the account rather than resolving it the way the
-// pending log does: the WebSocket transport's frames carry no credentials at all, so its tracker
-// resolves the account once from the handshake and hands the same value to every response.
-func createInterceptedCompletionRecord(path string, account interceptedCodexAccount, usage *utils.StreamUsage, httpStatus int, startTime, endTime time.Time, providerDisplayName string, firstTokenTime *time.Time) *requestlog.RequestLog {
+// createInterceptedCompletionRecord takes the resolved channel label rather than deriving it the
+// way the pending log does: the WebSocket transport's frames carry no credentials at all, so its
+// tracker resolves the label once from the handshake and hands the same value to every response.
+func createInterceptedCompletionRecord(path string, channelName string, usage *utils.StreamUsage, httpStatus int, startTime, endTime time.Time, providerDisplayName string, firstTokenTime *time.Time) *requestlog.RequestLog {
 	kind := detectInterceptedRequestKind(path)
 	if usage == nil {
 		usage = &utils.StreamUsage{}
@@ -211,7 +261,7 @@ func createInterceptedCompletionRecord(path string, account interceptedCodexAcco
 		CacheReadCost:            cacheReadCost,
 		HTTPStatus:               httpStatus,
 		ChannelUID:               forwardProxyChannelUID,
-		ChannelName:              forwardProxyChannelNameForAccount(account),
+		ChannelName:              channelName,
 	}
 }
 

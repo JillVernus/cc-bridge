@@ -927,55 +927,126 @@ func (b *blockingReadCloser) Close() error {
 	return nil
 }
 
-func TestForwardProxyChannelNameForAccount(t *testing.T) {
+func TestForwardProxyChannelNameFor(t *testing.T) {
+	codexBearer := http.Header{"Authorization": []string{"Bearer " + testJWT(testCodexAccessTokenClaims)}}
+
 	tests := []struct {
 		name    string
-		account interceptedCodexAccount
+		logType string
+		headers http.Header
 		want    string
 	}{
 		{
-			// Claude and Gemini also pass through this proxy, and neither carries a ChatGPT
-			// account: those rows must not claim one.
-			name:    "no account keeps the bare label",
-			account: interceptedCodexAccount{},
+			// The plan is what differs between the two subscriptions sharing this proxy, and the
+			// shield icon on every one of these rows already says "forward proxied".
+			name:    "codex names the vendor and the plan",
+			logType: "responses",
+			headers: codexBearer,
+			want:    "ChatGPT (team)",
+		},
+		{
+			// The Chatgpt-Account-Id fallback: a subscription whose plan we could not read.
+			name:    "codex without a plan claim still names the vendor",
+			logType: "responses",
+			headers: http.Header{"Chatgpt-Account-Id": []string{"acct-from-header"}},
+			want:    "ChatGPT",
+		},
+		{
+			name:    "chat completions carrying a ChatGPT account is the same subscription",
+			logType: "openai",
+			headers: codexBearer,
+			want:    "ChatGPT (team)",
+		},
+		{
+			name:    "claude code's oauth bearer names the Anthropic subscription",
+			logType: "claude",
+			headers: http.Header{"Authorization": []string{"Bearer sk-ant-oat01-abcdef"}},
+			want:    "Anthropic Subscription",
+		},
+		{
+			// Claude Code negotiates the oauth beta, which identifies it even where the bearer
+			// does not reach this code.
+			name:    "the oauth beta identifies claude code too",
+			logType: "claude",
+			headers: http.Header{
+				"Anthropic-Beta": []string{"claude-code-20250219,oauth-2025-04-20,effort-2025-11-24"},
+			},
+			want: "Anthropic Subscription",
+		},
+		{
+			// An API-key call is not a subscription, and labelling it one would be a claim the
+			// summary card then totals up.
+			name:    "an api key is not a subscription",
+			logType: "claude",
+			headers: http.Header{"X-Api-Key": []string{"sk-ant-api03-secret"}},
 			want:    "Forward Proxied",
 		},
 		{
-			name: "profile name and plan",
-			account: interceptedCodexAccount{
-				AccountID: "00000000-0000-4000-8000-000000000001",
-				PlanType:  "team",
-				Name:      "Demo User",
-				Email:     "s***@example.com",
-			},
-			want: "Forward Proxied - Demo User (team)",
+			name:    "a bearer api key is not a subscription either",
+			logType: "claude",
+			headers: http.Header{"Authorization": []string{"Bearer sk-ant-api03-secret"}},
+			want:    "Forward Proxied",
 		},
 		{
-			name: "masked email stands in for a missing name",
-			account: interceptedCodexAccount{
-				AccountID: "00000000-0000-4000-8000-000000000001",
-				PlanType:  "plus",
-				Email:     "s***@example.com",
-			},
-			want: "Forward Proxied - s***@example.com (plus)",
+			name:    "gemini names no subscription",
+			logType: "gemini",
+			headers: http.Header{"Authorization": []string{"Bearer something"}},
+			want:    "Forward Proxied",
 		},
 		{
-			// The Chatgpt-Account-Id fallback: an account with no readable token behind it.
-			name:    "masked account ID is the last resort",
-			account: interceptedCodexAccount{AccountID: "00000000-0000-4000-8000-000000000001"},
-			want:    "Forward Proxied - 00000000...0001",
-		},
-		{
-			name:    "plan alone drops the parens rather than printing an empty pair",
-			account: interceptedCodexAccount{AccountID: "acct-short", Name: "Demo User"},
-			want:    "Forward Proxied - Demo User",
+			name:    "no headers at all",
+			logType: "responses",
+			headers: nil,
+			want:    "Forward Proxied",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := forwardProxyChannelNameForAccount(tt.account); got != tt.want {
-				t.Errorf("forwardProxyChannelNameForAccount() = %q, want %q", got, tt.want)
+			if got := forwardProxyChannelNameFor(tt.logType, tt.headers); got != tt.want {
+				t.Errorf("forwardProxyChannelNameFor(%q) = %q, want %q", tt.logType, got, tt.want)
+			}
+		})
+	}
+}
+
+// The label is derived from the path as well as the credential, so the request-level helper has
+// to classify the protocol the same way the log row's type does.
+func TestForwardProxyChannelNameForRequest(t *testing.T) {
+	tests := []struct {
+		name string
+		req  *http.Request
+		want string
+	}{
+		{
+			name: "codex responses",
+			req: func() *http.Request {
+				r := httptest.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", nil)
+				r.Header.Set("Authorization", "Bearer "+testJWT(testCodexAccessTokenClaims))
+				return r
+			}(),
+			want: "ChatGPT (team)",
+		},
+		{
+			name: "claude messages",
+			req: func() *http.Request {
+				r := httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", nil)
+				r.Header.Set("Authorization", "Bearer sk-ant-oat01-abcdef")
+				return r
+			}(),
+			want: "Anthropic Subscription",
+		},
+		{
+			name: "no request",
+			req:  nil,
+			want: "Forward Proxied",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := forwardProxyChannelNameForRequest(tt.req); got != tt.want {
+				t.Errorf("forwardProxyChannelNameForRequest() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -993,7 +1064,7 @@ func TestCreateInterceptedPendingLogNamesTheAccount(t *testing.T) {
 		{
 			name:          "bearer names the subscription",
 			authorization: "Bearer " + testJWT(testCodexAccessTokenClaims),
-			want:          "Forward Proxied - Demo User (team)",
+			want:          "ChatGPT (team)",
 		},
 		{
 			name: "unauthenticated traffic keeps the bare label",
@@ -1020,16 +1091,12 @@ func TestCreateInterceptedPendingLogNamesTheAccount(t *testing.T) {
 	}
 }
 
-func TestCreateInterceptedCompletionRecordNamesTheAccount(t *testing.T) {
-	account := interceptedCodexAccount{
-		AccountID: "00000000-0000-4000-8000-000000000001",
-		PlanType:  "plus",
-		Name:      "Demo User",
-	}
-
-	record := createInterceptedCompletionRecord("/v1/responses", account, nil, http.StatusOK, time.Now().Add(-time.Second), time.Now(), "chatgpt.com", nil)
-	if record.ChannelName != "Forward Proxied - Demo User (plus)" {
-		t.Errorf("ChannelName = %q, want %q", record.ChannelName, "Forward Proxied - Demo User (plus)")
+func TestCreateInterceptedCompletionRecordCarriesTheResolvedLabel(t *testing.T) {
+	// The completion takes the label the pending row was written with rather than re-deriving it,
+	// so a turn cannot start under one subscription and finish under another.
+	record := createInterceptedCompletionRecord("/v1/responses", "ChatGPT (plus)", nil, http.StatusOK, time.Now().Add(-time.Second), time.Now(), "chatgpt.com", nil)
+	if record.ChannelName != "ChatGPT (plus)" {
+		t.Errorf("ChannelName = %q, want %q", record.ChannelName, "ChatGPT (plus)")
 	}
 	if record.ChannelUID != forwardProxyChannelUID {
 		t.Errorf("ChannelUID = %q, want %q", record.ChannelUID, forwardProxyChannelUID)

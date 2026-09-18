@@ -25,6 +25,26 @@ const (
 	FailoverActionReturnErr  = "return_error"
 )
 
+// ForwardProxyChannelUID is the stable identifier a forward-proxied row carries in place of a
+// channel ID. The forward proxy writes it; the aggregates below read it. It lives here because
+// forwardproxy imports this package and not the other way round.
+const ForwardProxyChannelUID = "subscription:forward-proxy"
+
+// providerGroupExpr names the bucket a row is counted under in every by-provider aggregate.
+//
+// Forward-proxied rows group by their channel name rather than their provider name. The provider
+// name for those is the intercepted domain's display name — one label for every subscription that
+// shares a host — so two ChatGPT accounts relayed through chatgpt.com collapsed into a single row
+// that could not be told apart, while the log table below it named them individually.
+//
+// One expression rather than a copy per query, so the summary card and the provider charts cannot
+// disagree about what a subscription is. Rows written before channel_uid existed do not match and
+// keep grouping by provider name; they predate forward-proxy capture having a stable identifier.
+const providerGroupExpr = `CASE
+		WHEN channel_uid = '` + ForwardProxyChannelUID + `' AND TRIM(COALESCE(channel_name, '')) != '' THEN channel_name
+		ELSE COALESCE(provider_name, provider)
+	END`
+
 // FormatFailoverInfo creates a formatted failover info string
 // Format: "429:QUOTA_EXHAUSTED > suspended > Failover to channel 2"
 func FormatFailoverInfo(httpStatus int, subtype string, action string, details string) string {

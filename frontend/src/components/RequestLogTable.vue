@@ -3975,6 +3975,10 @@ const codexUsageAccountRows = computed(() =>
       const displayName = codexAccountDisplayName(account)
       const plan = codexAccountPlanLabel(account)
       const label = plan ? t('forwardProxy.codexUsageAccountWithPlan', { account: displayName, plan }) : displayName
+      // The chip is a gauge, so it leads with the plan — the part that actually differs between
+      // the subscriptions sharing this proxy — and leaves the name and masked ID to the tooltip.
+      // Without a plan the display name stands in, since a chip with no label names nothing.
+      const chipAccount = plan || displayName
       const maskedID = account.maskedAccountId || account.accountId
       // Banked resets only exist once a usage endpoint has been observed, so the row is omitted
       // rather than shown as zero when nothing has reported them.
@@ -4016,7 +4020,7 @@ const codexUsageAccountRows = computed(() =>
         bankedResets,
         creditsExpiryRows,
         chipLabel: t('forwardProxy.codexUsageChipLabel', {
-          account: label,
+          account: chipAccount,
           primary: formatCodexPercent(summary.primary.availablePercent),
           secondary: formatCodexPercent(summary.secondary.availablePercent)
         }),

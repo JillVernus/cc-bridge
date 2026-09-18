@@ -596,3 +596,99 @@ func TestGetDailyStats_ExcludesRetryWaitAndRespectsEndpoint(t *testing.T) {
 		t.Fatalf("expected day2 totals for messages endpoint only, got %+v", day2)
 	}
 }
+
+// The summary card's whole purpose here is separating one subscription from another. Both ChatGPT
+// accounts relay through the same intercepted domain, so grouping on the provider name — the
+// domain's display label — reported them as one row that could not be split.
+func TestGetStats_GroupsForwardProxiedRowsByChannelName(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "request_logs_forward_proxy_stats.db")
+	manager, err := NewManager(dbPath)
+	if err != nil {
+		t.Fatalf("failed to create manager: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = manager.Close()
+	})
+
+	base := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	forwardProxied := func(offset time.Duration, channelName string, price float64) *RequestLog {
+		return &RequestLog{
+			Status:      StatusCompleted,
+			InitialTime: base.Add(offset),
+			Type:        "responses",
+			// Every forward-proxied row shares this: it is the intercepted domain's display name.
+			ProviderName: "ChatGPT",
+			Model:        "gpt-6-astra",
+			OutputTokens: 10,
+			DurationMs:   1000,
+			HTTPStatus:   200,
+			ChannelID:    0,
+			ChannelUID:   ForwardProxyChannelUID,
+			ChannelName:  channelName,
+			Endpoint:     "/backend-api/codex/responses",
+			Price:        price,
+		}
+	}
+
+	records := []*RequestLog{
+		forwardProxied(0, "ChatGPT (plus)", 0.10),
+		forwardProxied(time.Second, "ChatGPT (team)", 0.20),
+		forwardProxied(2*time.Second, "ChatGPT (team)", 0.05),
+		forwardProxied(3*time.Second, "Anthropic Subscription", 0.40),
+		{
+			// A normal channel keeps grouping by its provider name.
+			Status:       StatusCompleted,
+			InitialTime:  base.Add(4 * time.Second),
+			Type:         "claude",
+			ProviderName: "messages-primary",
+			Model:        "claude-opus-5",
+			OutputTokens: 10,
+			DurationMs:   1000,
+			HTTPStatus:   200,
+			ChannelID:    3,
+			ChannelUID:   "channel-3",
+			ChannelName:  "messages-primary",
+			Endpoint:     "/v1/messages",
+			Price:        0.80,
+		},
+	}
+	for _, record := range records {
+		if err := manager.Add(record); err != nil {
+			t.Fatalf("failed to add record: %v", err)
+		}
+	}
+
+	stats, err := manager.GetStats(&RequestLogFilter{})
+	if err != nil {
+		t.Fatalf("GetStats: %v", err)
+	}
+
+	team, ok := stats.ByProvider["ChatGPT (team)"]
+	if !ok {
+		t.Fatalf("expected a row per subscription, got %#v", stats.ByProvider)
+	}
+	if team.Count != 2 {
+		t.Errorf("team count = %d, want 2", team.Count)
+	}
+	if math.Abs(team.Cost-0.25) > 1e-9 {
+		t.Errorf("team cost = %f, want 0.25", team.Cost)
+	}
+
+	plus, ok := stats.ByProvider["ChatGPT (plus)"]
+	if !ok || plus.Count != 1 {
+		t.Fatalf("plus row = %#v, want one request of its own", plus)
+	}
+
+	if anthropic, ok := stats.ByProvider["Anthropic Subscription"]; !ok || anthropic.Count != 1 {
+		t.Fatalf("Anthropic row = %#v, want one request of its own", anthropic)
+	}
+
+	// The provider name every forward-proxied row shares must not survive as a bucket of its own.
+	if shared, ok := stats.ByProvider["ChatGPT"]; ok {
+		t.Errorf("forward-proxied rows still collapsed under the domain label: %#v", shared)
+	}
+
+	if channel, ok := stats.ByProvider["messages-primary"]; !ok || channel.Count != 1 {
+		t.Fatalf("a normal channel must still group by provider name, got %#v", channel)
+	}
+}
