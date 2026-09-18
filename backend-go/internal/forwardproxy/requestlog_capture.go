@@ -132,6 +132,7 @@ func createInterceptedPendingLog(
 		Type:                kind.logType,
 		ProviderName:        providerDisplayName,
 		Model:               model,
+		ReasoningEffort:     extractInterceptedReasoningEffort(kind.logType, reqBody),
 		Stream:              stream,
 		Endpoint:            req.URL.Path,
 		Domain:              hostOnly,
@@ -275,6 +276,73 @@ func extractInterceptedClientSession(logType string, body []byte) (clientID, ses
 	}
 
 	return clientID, sessionID
+}
+
+// maxInterceptedReasoningEffort bounds a client-supplied effort before it reaches the log column,
+// matching what the hook-ingest handler already accepts.
+const maxInterceptedReasoningEffort = 32
+
+// extractInterceptedReasoningEffort reads the reasoning effort a captured request asked for, so
+// the log's effort badge works on proxied traffic and not only on the Responses WebSocket, which
+// until now was the one path that recorded it.
+//
+// Values are not whitelisted. The set grows — Claude's own `effort` parameter arrived with the
+// effort-2025-11-24 beta — and dropping an unrecognised value would silently blank the badge for
+// the newest one; the frontend already styles anything it does not know as neutral.
+func extractInterceptedReasoningEffort(logType string, body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+
+	switch logType {
+	case "claude":
+		return claudeInterceptedReasoningEffort(body)
+	case "responses":
+		return normalizeInterceptedReasoningEffort(gjson.GetBytes(body, "reasoning.effort").String())
+	case "openai":
+		return normalizeInterceptedReasoningEffort(gjson.GetBytes(body, "reasoning_effort").String())
+	default:
+		return ""
+	}
+}
+
+// claudeInterceptedReasoningEffort reads Claude's effort, which a current client states outright
+// and an older one only implies.
+//
+// Claude Code negotiates the effort-2025-11-24 beta and sends `output_config.effort` alongside
+// adaptive thinking. Before that parameter existed the same intent was expressed as a thinking
+// budget, so a budget is bucketed back into an effort using the inverse of the mapping
+// convertReasoningEffortToThinking already applies in the other direction — rather than a second,
+// independently invented table that could disagree with it.
+func claudeInterceptedReasoningEffort(body []byte) string {
+	if effort := normalizeInterceptedReasoningEffort(gjson.GetBytes(body, "output_config.effort").String()); effort != "" {
+		return effort
+	}
+
+	// Thinking turned off is not an effort level: the badge would claim a reasoning setting for a
+	// request that asked for none.
+	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "thinking.type").String()), "disabled") {
+		return ""
+	}
+
+	switch budget := gjson.GetBytes(body, "thinking.budget_tokens").Int(); {
+	case budget >= 20000:
+		return "high"
+	case budget >= 10000:
+		return "medium"
+	case budget > 0:
+		return "low"
+	default:
+		return ""
+	}
+}
+
+func normalizeInterceptedReasoningEffort(effort string) string {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if len(effort) > maxInterceptedReasoningEffort {
+		return effort[:maxInterceptedReasoningEffort]
+	}
+	return effort
 }
 
 func extractInterceptedRequestMeta(logType string, path string, body []byte) (model string, stream bool) {

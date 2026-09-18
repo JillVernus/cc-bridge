@@ -98,7 +98,7 @@ func (t *wsCaptureTracker) observeClientMessage(payload []byte) {
 		Type:            "responses",
 		ProviderName:    t.providerName,
 		Model:           t.model,
-		ReasoningEffort: strings.TrimSpace(gjson.GetBytes(payload, "reasoning.effort").String()),
+		ReasoningEffort: extractInterceptedReasoningEffort("responses", payload),
 		Stream:          true,
 		Transport:       "ws",
 		Endpoint:        t.endpoint,

@@ -1035,3 +1035,135 @@ func TestCreateInterceptedCompletionRecordNamesTheAccount(t *testing.T) {
 		t.Errorf("ChannelUID = %q, want %q", record.ChannelUID, forwardProxyChannelUID)
 	}
 }
+
+func TestExtractInterceptedReasoningEffort(t *testing.T) {
+	tests := []struct {
+		name    string
+		logType string
+		body    string
+		want    string
+	}{
+		{
+			// The shape Claude Code 2.1.272 actually sends, taken from a captured request on the
+			// deployment: adaptive thinking plus an explicit effort under output_config.
+			name:    "claude states the effort outright",
+			logType: "claude",
+			body:    `{"model":"claude-opus-5","max_tokens":64000,"thinking":{"type":"adaptive","display":"updates"},"output_config":{"effort":"high"}}`,
+			want:    "high",
+		},
+		{
+			name:    "claude budget of 20000 buckets to high",
+			logType: "claude",
+			body:    `{"model":"claude-opus-5","thinking":{"type":"enabled","budget_tokens":20000}}`,
+			want:    "high",
+		},
+		{
+			name:    "claude budget of 10000 buckets to medium",
+			logType: "claude",
+			body:    `{"thinking":{"type":"enabled","budget_tokens":10000}}`,
+			want:    "medium",
+		},
+		{
+			name:    "claude budget below medium buckets to low",
+			logType: "claude",
+			body:    `{"thinking":{"type":"enabled","budget_tokens":4000}}`,
+			want:    "low",
+		},
+		{
+			// Thinking off is not an effort level — badging it would claim a reasoning setting
+			// for a request that asked for none.
+			name:    "claude disabled thinking reports nothing",
+			logType: "claude",
+			body:    `{"thinking":{"type":"disabled","budget_tokens":20000}}`,
+			want:    "",
+		},
+		{
+			name:    "claude without any thinking config reports nothing",
+			logType: "claude",
+			body:    `{"model":"claude-opus-5","max_tokens":8192}`,
+			want:    "",
+		},
+		{
+			// output_config wins over a budget that is also present: it is what the client asked
+			// for, the budget is a consequence.
+			name:    "claude prefers the stated effort over the budget",
+			logType: "claude",
+			body:    `{"output_config":{"effort":"low"},"thinking":{"type":"enabled","budget_tokens":31999}}`,
+			want:    "low",
+		},
+		{
+			name:    "responses reads reasoning.effort",
+			logType: "responses",
+			body:    `{"model":"gpt-6-astra","reasoning":{"effort":"Medium"}}`,
+			want:    "medium",
+		},
+		{
+			name:    "openai reads reasoning_effort",
+			logType: "openai",
+			body:    `{"model":"gpt-6","reasoning_effort":"xhigh"}`,
+			want:    "xhigh",
+		},
+		{
+			// Gemini and unclassified paths have no effort concept here.
+			name:    "gemini reports nothing",
+			logType: "gemini",
+			body:    `{"generationConfig":{"thinkingConfig":{"thinkingBudget":8000}}}`,
+			want:    "",
+		},
+		{
+			name:    "empty body reports nothing",
+			logType: "claude",
+			body:    "",
+			want:    "",
+		},
+		{
+			// An unrecognised value is kept rather than dropped: the set grows, and the frontend
+			// already styles what it does not know as neutral.
+			name:    "unknown effort survives",
+			logType: "claude",
+			body:    `{"output_config":{"effort":"blistering"}}`,
+			want:    "blistering",
+		},
+		{
+			name:    "an oversized value is capped rather than stored whole",
+			logType: "claude",
+			body:    `{"output_config":{"effort":"` + strings.Repeat("h", 100) + `"}}`,
+			want:    strings.Repeat("h", 32),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := extractInterceptedReasoningEffort(tt.logType, []byte(tt.body)); got != tt.want {
+				t.Errorf("extractInterceptedReasoningEffort() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// The effort has to land on the pending row: that is the only row that sees the request body, and
+// the completion record never rewrites the field.
+func TestCreateInterceptedPendingLogRecordsReasoningEffort(t *testing.T) {
+	body := []byte(`{"model":"claude-opus-5","thinking":{"type":"adaptive","display":"updates"},"output_config":{"effort":"high"},"stream":true}`)
+	req := httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(body))
+
+	pending := createInterceptedPendingLog(req, time.Now(), "api.anthropic.com", body, "", "", "api.anthropic.com")
+	if pending.Type != "claude" {
+		t.Fatalf("Type = %q, want claude", pending.Type)
+	}
+	if pending.ReasoningEffort != "high" {
+		t.Errorf("ReasoningEffort = %q, want high", pending.ReasoningEffort)
+	}
+}
+
+// Codex over HTTP had the same blank badge as Claude, for the same reason: only the WebSocket
+// tracker ever read an effort.
+func TestCreateInterceptedPendingLogRecordsResponsesReasoningEffort(t *testing.T) {
+	body := []byte(`{"model":"gpt-6-astra","reasoning":{"effort":"medium"},"stream":true}`)
+	req := httptest.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", bytes.NewReader(body))
+
+	pending := createInterceptedPendingLog(req, time.Now(), "chatgpt.com", body, "", "", "chatgpt.com")
+	if pending.ReasoningEffort != "medium" {
+		t.Errorf("ReasoningEffort = %q, want medium", pending.ReasoningEffort)
+	}
+}

@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.100
+
+- feat: forward-proxied Claude rows now carry the reasoning-effort badge that Codex rows have always had. The badge itself was never Codex-specific — it renders whenever the field is set — but the field was filled in exactly one place on the capture path, the Responses WebSocket, so Claude traffic always left it empty.
+- Claude states the effort outright rather than implying it: a client on the `effort-2025-11-24` beta sends `output_config.effort` alongside adaptive thinking, which is what current Claude Code does. That is read directly, confirmed against a captured request rather than guessed at.
+- Clients predating that parameter expressed the same intent as a thinking budget, so `thinking.budget_tokens` is bucketed back into an effort — high at 20000, medium at 10000, low above zero. The thresholds are the inverse of the effort → budget table `convertReasoningEffortToThinking` already applies in the other direction, rather than a second table that could disagree with it. `thinking.type: "disabled"` reports nothing at all: a request that asked for no reasoning should not be badged with a reasoning level.
+- Codex captured over HTTP had the same blank badge for the same reason — only the WebSocket tracker read an effort — so the new extractor covers `reasoning.effort` and Chat Completions' `reasoning_effort` too, and both transports now share it. That also puts a length cap on the value the WebSocket path was writing unbounded.
+- Effort values are lowercased and capped but deliberately not whitelisted. The set grows — Claude's own `effort` parameter is itself new — and dropping an unrecognised value would silently blank the badge for the newest one, while the table already styles anything it does not recognise as neutral.
+- The effort is recorded on the pending row, the only one that sees the request body; the completion never rewrites the field. No display change was needed, and Gemini's thinking budget is untouched.
+
 ## v1.5.99
 
 - feat: forward-proxied log rows now name the subscription behind them — `Forward Proxied - Demo User (team)` instead of the one hardcoded `Forward Proxied` every captured row shared. Two ChatGPT accounts run through this proxy and the action bar already told them apart, so the usage numbers could be attributed per account while the traffic that produced them could not.
