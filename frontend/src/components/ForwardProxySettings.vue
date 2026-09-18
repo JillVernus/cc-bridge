@@ -159,7 +159,14 @@
                       total: codexResetCredits(account)!.totalEarnedCount
                     })
                   }}
-                  <span v-if="codexResetCreditsExpiry(account)" class="text-medium-emphasis">
+                  <span
+                    v-if="codexResetCreditsExpiry(account)"
+                    :class="
+                      codexExpiringSoon(codexResetCredits(account)?.expiresAt)
+                        ? 'codex-expiring-soon'
+                        : 'text-medium-emphasis'
+                    "
+                  >
                     · {{ codexResetCreditsExpiry(account) }}
                   </span>
                 </span>
@@ -172,7 +179,9 @@
                 class="d-flex justify-space-between text-caption text-medium-emphasis"
               >
                 <span>{{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}</span>
-                <span>{{ formatCodexExpiry(expiry) }}</span>
+                <span :class="{ 'codex-expiring-soon': codexExpiringSoon(expiry) }">{{
+                  codexExpiryRowText(expiry)
+                }}</span>
               </div>
               <div v-if="codexResetCreditsMissingExpiry(account)" class="text-caption text-medium-emphasis">
                 {{ t('forwardProxy.codexUsageBankedResetsNoExpiry') }}
@@ -363,6 +372,7 @@ import {
   formatCodexResetCountdown,
   formatCodexResetTarget,
   formatCodexWindowDuration,
+  isCodexCreditExpiringSoon,
   summarizeCodexResetCredits,
   summarizeCodexUsage,
   type CodexUsageWindowSummary
@@ -488,8 +498,27 @@ const codexResetCredits = (account: ForwardProxyCodexUsageAccount) => summarizeC
 const codexResetCreditsExpiry = (account: ForwardProxyCodexUsageAccount) => {
   const expiresAt = codexResetCredits(account)?.expiresAt
   if (!expiresAt) return ''
-  return t('forwardProxy.codexUsageBankedResetsExpiry', { time: formatCodexExpiry(expiresAt) })
+  return codexExpiryText(expiresAt)
 }
+
+// Same reading as the log table's tooltip, so the card does not state a lapse date while the
+// tooltip states a lapse date and the time left: a banked reset is use-it-or-lose-it, and how
+// long is left is the part that decides whether to spend it.
+const codexExpiryText = (expiresAt: string) => {
+  const expiry = t('forwardProxy.codexUsageBankedResetsExpiry', { time: formatCodexExpiry(expiresAt) })
+  const countdown = formatCodexResetCountdown(expiresAt, quotaClock.value)
+  if (!countdown) return expiry
+  return `${expiry} ${t('forwardProxy.codexUsageResetCountdown', { countdown })}`
+}
+
+const codexExpiryRowText = (expiresAt: string) => {
+  const countdown = formatCodexResetCountdown(expiresAt, quotaClock.value)
+  const time = formatCodexExpiry(expiresAt)
+  if (!countdown) return time
+  return `${time} ${t('forwardProxy.codexUsageResetCountdown', { countdown })}`
+}
+
+const codexExpiringSoon = (expiresAt?: string) => isCodexCreditExpiringSoon(expiresAt, quotaClock.value)
 
 // The soonest expiry rides on the count line; the remaining ones get a row each.
 const codexResetCreditsExtraExpiries = (account: ForwardProxyCodexUsageAccount) =>
@@ -772,5 +801,14 @@ const downloadCACert = async () => {
   font-weight: 600;
   font-size: 0.9rem;
   color: rgb(var(--v-theme-primary));
+}
+
+/* A banked reset lapsing within days is the same "act on this" the usage bars say in amber when a
+   window nears its limit, so it reuses that meaning rather than inventing a signal. The theme
+   token rather than the tooltip's fixed amber: this card renders on a light surface too, where a
+   hex tuned for a dark tooltip would be unreadable. */
+.codex-expiring-soon {
+  color: rgb(var(--v-theme-warning));
+  font-weight: 500;
 }
 </style>

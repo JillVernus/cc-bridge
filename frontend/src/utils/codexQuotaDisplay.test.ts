@@ -12,6 +12,7 @@ import {
   formatCodexResetCountdown,
   formatCodexResetTarget,
   formatCodexWindowDuration,
+  isCodexCreditExpiringSoon,
   parseCodexResetTimestamp,
   summarizeCodexUsage
 } from './codexQuotaDisplay'
@@ -237,6 +238,31 @@ describe('codexQuotaDisplay', () => {
     expect(formatted).not.toMatch(/:\d{2}:\d{2}/)
     // An unparseable value is still what upstream reported, so it passes through untouched.
     expect(formatCodexExpiry('whenever')).toBe('whenever')
+  })
+
+  test('flags a banked reset only while it is both unspent and close', () => {
+    // Inside the window: worth drawing attention to, since a banked reset is use-it-or-lose-it.
+    expect(isCodexCreditExpiringSoon('2026-09-18T12:00:00Z', now)).toBe(true)
+    expect(isCodexCreditExpiringSoon('2026-09-19T11:59:00Z', now)).toBe(true)
+
+    // Outside it: still banked, nothing to act on yet.
+    expect(isCodexCreditExpiringSoon('2026-09-24T12:00:00Z', now)).toBe(false)
+
+    // Already lapsed is not urgent — the credit is gone, not expiring.
+    expect(isCodexCreditExpiringSoon('2026-09-15T12:00:00Z', now)).toBe(false)
+    // Exactly now counts as lapsed, not as the most urgent case there is.
+    expect(isCodexCreditExpiringSoon('2026-09-16T12:00:00Z', now)).toBe(false)
+
+    // A date that cannot be read is not guessed at.
+    expect(isCodexCreditExpiringSoon('whenever', now)).toBe(false)
+    expect(isCodexCreditExpiringSoon(undefined, now)).toBe(false)
+  })
+
+  test('counts down to a banked reset expiry with the same helper as a window reset', () => {
+    // The expiries the tooltip renders are ISO strings like any other instant here, so the time
+    // left comes from one implementation rather than a second one for credits.
+    expect(formatCodexResetCountdown('2026-09-18T18:00:00Z', now)).toBe('2d 6h')
+    expect(formatCodexResetCountdown('2026-09-15T12:00:00Z', now)).toBe('')
   })
 
   test('parses reset timestamps defensively', () => {

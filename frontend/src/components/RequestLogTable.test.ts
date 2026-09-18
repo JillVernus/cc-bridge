@@ -357,6 +357,26 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(source).toContain('v-for="expiry in account.creditsExpiryRows"')
   })
 
+  test('says how long a banked reset has left, not only the date it lapses', async () => {
+    const source = await readRequestLogTableSource()
+
+    // A banked reset is use-it-or-lose-it, so every expiry — the soonest on the count line and
+    // each of the rest — carries the time left beside it, from the same helper the window rows use.
+    expect(source).toContain('const countdown = formatCodexResetCountdown(expiresAt, overrideClockNow.value)')
+    expect(source).toContain('countdown: expiryCountdown(expiry)')
+    expect(source).toContain('countdown: expiryCountdown(credits.expiresAt)')
+
+    // Split into fields rather than one joined string, so the date can be weighted apart from the
+    // count and the countdown.
+    expect(source).toContain('{{ account.bankedResets.value }}')
+    expect(source).toContain('{{ expiry.countdown }}')
+
+    // An expiry inside the urgency window is the one place this tooltip spends a hue.
+    expect(source).toContain('expiringSoon: isCodexCreditExpiringSoon(expiry, overrideClockNow.value)')
+    expect(source).toContain("'codex-usage-tooltip-expiring': expiry.expiringSoon")
+    expect(source).toContain('.codex-usage-tooltip .codex-usage-tooltip-expiring {')
+  })
+
   test('gives the tooltip room for a label, a percentage and a date on one row', async () => {
     const source = await readRequestLogTableSource()
 

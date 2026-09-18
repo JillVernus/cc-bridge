@@ -180,6 +180,22 @@ export const formatCodexExpiry = (expiresAt: string): string => {
   return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+// How close an expiry has to be before it is worth drawing attention to.
+//
+// Three days is the point where a banked reset stops being a reserve and becomes use-it-or-lose-it:
+// it is long enough not to nag, short enough that there is still time to spend the credit.
+export const codexCreditExpiringSoonMs = 3 * 24 * 60 * 60 * 1000
+
+// isCodexCreditExpiringSoon reports whether a banked reset lapses soon enough to flag.
+//
+// An expiry that has already passed is not urgent — the credit is gone, and the upstream stops
+// listing it — and an unparseable date is not flagged rather than being guessed at.
+export const isCodexCreditExpiringSoon = (expiresAt: string | undefined, now: number): boolean => {
+  const timestamp = parseCodexResetTimestamp(expiresAt)
+  if (timestamp === null || timestamp <= now) return false
+  return timestamp - now <= codexCreditExpiringSoonMs
+}
+
 // One window of a snapshot, already reduced to what a view needs to render it.
 export interface CodexUsageWindowSummary {
   usedPercent: number

@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.102
+
+- feat: banked Codex resets now say how long they have left, not only the date they lapse — `3 of 3 · expires Sep 21, 6:20 AM (in 2d 13h)`, and a countdown on each of the remaining credits' rows too. A banked reset is the one reading in this tooltip that is use-it-or-lose-it, and it was the only one stating an instant without the time to it, which is exactly the arithmetic v1.5.96 removed from the window rows.
+- The time left comes from the helper the window rows already use rather than a second countdown written for credits, so both tick against the same clock and cannot round differently.
+- The banked-resets line is now three fields instead of one joined string — count, lapse date, time left — for the reason the window rows were split in v1.5.97: joined, all three arrive in the same grey and none can be weighted.
+- An expiry within three days is drawn in amber, the one place this tooltip spends a hue. Everything else here is weighted by brightness because hue already carries severity in this feature, and an expiring credit *is* that meaning: the same "act on this" the chip says when a window nears its limit. It reuses the shade of the high reasoning-effort badge so one colour does not arrive in two tones, and the countdown beside it states the same thing in words, so the colour is emphasis rather than the only carrier. Three days is long enough not to nag and short enough to leave time to spend the credit.
+- The forward-proxy settings card renders the same expiries and gets the same countdown and the same urgency, so the two views cannot state one reading two ways. It takes the `warning` theme token rather than the tooltip's fixed amber, since that card also renders on a light surface where a shade tuned for a dark tooltip would be unreadable.
+
 ## v1.5.101
 
 - feat: the action bar now carries a Claude subscription chip beside the Codex ones — 5h and weekly percentage remaining, each with the instant it resets. Claude traffic goes through the same forward proxy and Anthropic reports the same two windows on every response, so the only thing missing was reading them.

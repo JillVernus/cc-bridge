@@ -910,7 +910,20 @@
               <span class="forward-proxy-override-tooltip-domain">
                 {{ t('forwardProxy.codexUsageBankedResets') }}
               </span>
-              <span class="forward-proxy-override-tooltip-value">{{ account.bankedResets }}</span>
+              <span class="forward-proxy-override-tooltip-value">
+                <span>{{ account.bankedResets.value }}</span>
+                <template v-if="account.bankedResets.expiry">
+                  <span class="codex-usage-tooltip-sep">·</span>
+                  <span
+                    class="codex-usage-tooltip-reset"
+                    :class="{ 'codex-usage-tooltip-expiring': account.bankedResets.expiringSoon }"
+                    >{{ account.bankedResets.expiry }}</span
+                  >
+                  <span v-if="account.bankedResets.countdown" class="codex-usage-tooltip-countdown">{{
+                    account.bankedResets.countdown
+                  }}</span>
+                </template>
+              </span>
             </div>
             <div
               v-for="expiry in account.creditsExpiryRows"
@@ -920,7 +933,14 @@
               <span class="forward-proxy-override-tooltip-domain">
                 {{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}
               </span>
-              <span class="forward-proxy-override-tooltip-value">{{ expiry.value }}</span>
+              <span class="forward-proxy-override-tooltip-value">
+                <span
+                  class="codex-usage-tooltip-reset"
+                  :class="{ 'codex-usage-tooltip-expiring': expiry.expiringSoon }"
+                  >{{ expiry.value }}</span
+                >
+                <span v-if="expiry.countdown" class="codex-usage-tooltip-countdown">{{ expiry.countdown }}</span>
+              </span>
             </div>
           </div>
         </div>
@@ -1924,6 +1944,7 @@ import {
   formatCodexResetCountdown,
   formatCodexResetTarget,
   formatCodexWindowDuration,
+  isCodexCreditExpiringSoon,
   summarizeCodexResetCredits,
   summarizeCodexUsage
 } from '../utils/codexQuotaDisplay'
@@ -3950,26 +3971,36 @@ const codexUsageAccountRows = computed(() =>
       // Banked resets only exist once a usage endpoint has been observed, so the row is omitted
       // rather than shown as zero when nothing has reported them.
       const credits = summarizeCodexResetCredits(account.quota)
-      const creditsExpiry = credits?.expiresAt
-        ? t('forwardProxy.codexUsageBankedResetsExpiry', { time: formatCodexExpiry(credits.expiresAt) })
-        : ''
+      // How long a credit has left, not only the date it lapses: a banked reset is
+      // use-it-or-lose-it, and "Oct 4" answers a different question than "in 15d" does.
+      const expiryCountdown = (expiresAt?: string) => {
+        const countdown = formatCodexResetCountdown(expiresAt, overrideClockNow.value)
+        return countdown ? t('forwardProxy.codexUsageResetCountdown', { countdown }) : ''
+      }
       // ChatGPT dates each credit separately, so the remaining expiries get their own rows rather
       // than being collapsed into the soonest one.
       const creditsExpiryRows = (credits?.expiries ?? []).slice(1).map((expiry, index) => ({
         key: `${account.accountId}-expiry-${index}`,
-        value: formatCodexExpiry(expiry)
+        value: formatCodexExpiry(expiry),
+        countdown: expiryCountdown(expiry),
+        expiringSoon: isCodexCreditExpiringSoon(expiry, overrideClockNow.value)
       }))
+      // Kept as fields rather than one joined string, for the same reason the window rows were
+      // split in v1.5.97: the count, the date it lapses and the time left are three facts of
+      // unequal weight, and joined they all arrive in the same grey.
       const bankedResets = credits
-        ? [
-            t('forwardProxy.codexUsageBankedResetsValue', {
+        ? {
+            value: t('forwardProxy.codexUsageBankedResetsValue', {
               available: credits.availableCount,
               total: credits.totalEarnedCount
             }),
-            creditsExpiry
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        : ''
+            expiry: credits.expiresAt
+              ? t('forwardProxy.codexUsageBankedResetsExpiry', { time: formatCodexExpiry(credits.expiresAt) })
+              : '',
+            countdown: expiryCountdown(credits.expiresAt),
+            expiringSoon: isCodexCreditExpiringSoon(credits.expiresAt, overrideClockNow.value)
+          }
+        : null
 
       return {
         accountId: account.accountId,
@@ -5325,6 +5356,16 @@ const silentRefresh = async () => {
 .codex-usage-tooltip .codex-usage-tooltip-sep {
   color: rgba(255, 255, 255, 0.38);
   margin: 0 4px;
+}
+
+/* The one place a hue is earned in this tooltip. Everything above is weighted by brightness
+   because hue already means severity here — and this *is* that meaning: a banked reset lapsing
+   within days is the same "act on this" the chip's amber says about a window near its limit. The
+   shade is the amber already used for the high reasoning-effort badge, so one colour does not
+   arrive in two tones. The countdown beside it says the same thing in words, so the colour is
+   emphasis rather than the only carrier. */
+.codex-usage-tooltip .codex-usage-tooltip-expiring {
+  color: #ffb74d;
 }
 
 .id-cell {
