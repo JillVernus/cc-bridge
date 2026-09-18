@@ -567,3 +567,40 @@ func TestRelayUpgradedConnectionDegradesWhenUpgradeRefused(t *testing.T) {
 		t.Errorf("logged %d rows for a refused upgrade, want 0", len(listed.Requests))
 	}
 }
+
+// The WebSocket transport is where the two subscriptions actually show up — Codex uses it for
+// every turn — and its frames carry no credentials, so the label has to come from the account the
+// tracker resolved once from the handshake.
+func TestWSCaptureTrackerNamesTheAccountOnBothRows(t *testing.T) {
+	manager := newForwardProxyTestRequestLogManager(t)
+	server := &Server{requestLogManager: manager}
+
+	handshake := httptest.NewRequest(http.MethodGet, "https://chatgpt.com/backend-api/codex/responses", nil)
+	handshake.Header.Set("Authorization", "Bearer "+testJWT(testCodexAccessTokenClaims))
+
+	tracker := newWSCaptureTracker(server, handshake, "chatgpt.com", xInitiatorCostWindowRef{})
+	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5.6-luna"}`))
+
+	const want = "Forward Proxied - Demo User (team)"
+	pending := waitForLog(t, manager, func(r *requestlog.RequestLog) bool {
+		return r.Status == requestlog.StatusPending
+	})
+	if pending == nil {
+		t.Fatal("no pending row was written for the WebSocket turn")
+	}
+	if pending.ChannelName != want {
+		t.Errorf("pending ChannelName = %q, want %q", pending.ChannelName, want)
+	}
+
+	tracker.observeUpstreamMessage([]byte(`{"type":"response.completed","response":{"model":"gpt-5.6-luna","usage":{"input_tokens":10,"output_tokens":2}}}`))
+
+	completed := waitForLog(t, manager, func(r *requestlog.RequestLog) bool {
+		return r.Status == requestlog.StatusCompleted
+	})
+	if completed == nil {
+		t.Fatal("no completed row was written for the WebSocket turn")
+	}
+	if completed.ChannelName != want {
+		t.Errorf("completed ChannelName = %q, want %q", completed.ChannelName, want)
+	}
+}

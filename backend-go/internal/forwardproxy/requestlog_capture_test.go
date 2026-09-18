@@ -926,3 +926,112 @@ func (b *blockingReadCloser) Close() error {
 	})
 	return nil
 }
+
+func TestForwardProxyChannelNameForAccount(t *testing.T) {
+	tests := []struct {
+		name    string
+		account interceptedCodexAccount
+		want    string
+	}{
+		{
+			// Claude and Gemini also pass through this proxy, and neither carries a ChatGPT
+			// account: those rows must not claim one.
+			name:    "no account keeps the bare label",
+			account: interceptedCodexAccount{},
+			want:    "Forward Proxied",
+		},
+		{
+			name: "profile name and plan",
+			account: interceptedCodexAccount{
+				AccountID: "00000000-0000-4000-8000-000000000001",
+				PlanType:  "team",
+				Name:      "Demo User",
+				Email:     "s***@example.com",
+			},
+			want: "Forward Proxied - Demo User (team)",
+		},
+		{
+			name: "masked email stands in for a missing name",
+			account: interceptedCodexAccount{
+				AccountID: "00000000-0000-4000-8000-000000000001",
+				PlanType:  "plus",
+				Email:     "s***@example.com",
+			},
+			want: "Forward Proxied - s***@example.com (plus)",
+		},
+		{
+			// The Chatgpt-Account-Id fallback: an account with no readable token behind it.
+			name:    "masked account ID is the last resort",
+			account: interceptedCodexAccount{AccountID: "00000000-0000-4000-8000-000000000001"},
+			want:    "Forward Proxied - 00000000...0001",
+		},
+		{
+			name:    "plan alone drops the parens rather than printing an empty pair",
+			account: interceptedCodexAccount{AccountID: "acct-short", Name: "Demo User"},
+			want:    "Forward Proxied - Demo User",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := forwardProxyChannelNameForAccount(tt.account); got != tt.want {
+				t.Errorf("forwardProxyChannelNameForAccount() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// The two subscriptions this exists for are told apart by the label the row is written with, so
+// the pending row — the one the UI shows while the request is still in flight — has to carry it
+// too, not just the completion.
+func TestCreateInterceptedPendingLogNamesTheAccount(t *testing.T) {
+	tests := []struct {
+		name          string
+		authorization string
+		want          string
+	}{
+		{
+			name:          "bearer names the subscription",
+			authorization: "Bearer " + testJWT(testCodexAccessTokenClaims),
+			want:          "Forward Proxied - Demo User (team)",
+		},
+		{
+			name: "unauthenticated traffic keeps the bare label",
+			want: "Forward Proxied",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", strings.NewReader(`{"model":"gpt-5"}`))
+			if tt.authorization != "" {
+				req.Header.Set("Authorization", tt.authorization)
+			}
+
+			pending := createInterceptedPendingLog(req, time.Now(), "chatgpt.com", []byte(`{"model":"gpt-5"}`), "", "", "chatgpt.com")
+			if pending.ChannelName != tt.want {
+				t.Errorf("ChannelName = %q, want %q", pending.ChannelName, tt.want)
+			}
+			// The stable identifier the admin UI classifies rows on must not move with the label.
+			if pending.ChannelUID != forwardProxyChannelUID {
+				t.Errorf("ChannelUID = %q, want %q", pending.ChannelUID, forwardProxyChannelUID)
+			}
+		})
+	}
+}
+
+func TestCreateInterceptedCompletionRecordNamesTheAccount(t *testing.T) {
+	account := interceptedCodexAccount{
+		AccountID: "00000000-0000-4000-8000-000000000001",
+		PlanType:  "plus",
+		Name:      "Demo User",
+	}
+
+	record := createInterceptedCompletionRecord("/v1/responses", account, nil, http.StatusOK, time.Now().Add(-time.Second), time.Now(), "chatgpt.com", nil)
+	if record.ChannelName != "Forward Proxied - Demo User (plus)" {
+		t.Errorf("ChannelName = %q, want %q", record.ChannelName, "Forward Proxied - Demo User (plus)")
+	}
+	if record.ChannelUID != forwardProxyChannelUID {
+		t.Errorf("ChannelUID = %q, want %q", record.ChannelUID, forwardProxyChannelUID)
+	}
+}

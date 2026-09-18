@@ -105,7 +105,7 @@ func (t *wsCaptureTracker) observeClientMessage(payload []byte) {
 		Domain:          t.hostOnly,
 		ChannelID:       0,
 		ChannelUID:      forwardProxyChannelUID,
-		ChannelName:     forwardProxyChannelName,
+		ChannelName:     forwardProxyChannelNameForAccount(t.account),
 		ClientID:        clientID,
 		SessionID:       sessionID,
 		CreatedAt:       time.Now(),
@@ -201,7 +201,7 @@ func (t *wsCaptureTracker) completeLocked(payload []byte) {
 
 	usage := parseResponsesJSONUsage(payload, t.model)
 	record := createInterceptedCompletionRecord(
-		t.endpoint, usage, http.StatusOK, t.startTime, endTime, t.providerName, firstTokenTime,
+		t.endpoint, t.account, usage, http.StatusOK, t.startTime, endTime, t.providerName, firstTokenTime,
 	)
 	record.Model = t.model
 	record.Stream = true
@@ -228,7 +228,7 @@ func (t *wsCaptureTracker) completeErrorLocked(status int, message string) {
 		Transport:    "ws",
 		Endpoint:     t.endpoint,
 		ChannelUID:   forwardProxyChannelUID,
-		ChannelName:  forwardProxyChannelName,
+		ChannelName:  forwardProxyChannelNameForAccount(t.account),
 	}
 	if err := t.server.requestLogManager.Update(t.requestLogID, record); err != nil {
 		log.Printf("[fwd-proxy] failed to fail WebSocket request log: %v", err)

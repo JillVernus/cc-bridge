@@ -36,6 +36,42 @@ const forwardProxyLogType = "forward-proxy"
 // forward-proxied traffic. Unlike forwardProxyChannelName it must not change.
 const forwardProxyChannelUID = "subscription:forward-proxy"
 
+// forwardProxyChannelNameForAccount labels a row with the subscription behind it, so two
+// accounts relayed through the same proxy can be told apart in the channel column — and
+// filtered on, since the log filter's options are built from this string.
+//
+// The fallback chain mirrors codexAccountDisplayName in the frontend's codexQuotaDisplay.ts, so
+// the column and the usage tooltip never disagree on what an account is called. Traffic with no
+// ChatGPT account behind it — Claude and Gemini also pass through this proxy — keeps the bare
+// label rather than claiming an account that was never read.
+//
+// The name is resolved at write time and persisted, which is why the operator's alias is not
+// used: renaming an account would leave older rows on the old alias and split one account across
+// two filter entries. What the token said is true of the request forever.
+func forwardProxyChannelNameForAccount(account interceptedCodexAccount) string {
+	if strings.TrimSpace(account.AccountID) == "" {
+		return forwardProxyChannelName
+	}
+
+	name := firstNonEmptyString(account.Name, account.Email, maskCodexAccountID(account.AccountID))
+	plan := strings.TrimSpace(account.PlanType)
+	switch {
+	case name == "":
+		return forwardProxyChannelName
+	case plan == "":
+		return forwardProxyChannelName + " - " + name
+	default:
+		return forwardProxyChannelName + " - " + name + " (" + plan + ")"
+	}
+}
+
+// forwardProxyChannelNameForRequest is the same label derived straight from an intercepted
+// request's headers, for the paths that hold a request rather than an already-resolved account.
+func forwardProxyChannelNameForRequest(h http.Header) string {
+	account, _ := codexAccountFromRequestHeaders(h)
+	return forwardProxyChannelNameForAccount(account)
+}
+
 func detectInterceptedRequestKind(path string) interceptedRequestKind {
 	lowerPath := strings.ToLower(strings.TrimSpace(path))
 
@@ -101,7 +137,7 @@ func createInterceptedPendingLog(
 		Domain:              hostOnly,
 		ChannelID:           0,
 		ChannelUID:          forwardProxyChannelUID,
-		ChannelName:         forwardProxyChannelName,
+		ChannelName:         forwardProxyChannelNameForRequest(req.Header),
 		ClientID:            clientID,
 		SessionID:           sessionID,
 		OriginalXInitiator:  strings.TrimSpace(originalXInitiator),
@@ -110,7 +146,10 @@ func createInterceptedPendingLog(
 	}
 }
 
-func createInterceptedCompletionRecord(path string, usage *utils.StreamUsage, httpStatus int, startTime, endTime time.Time, providerDisplayName string, firstTokenTime *time.Time) *requestlog.RequestLog {
+// createInterceptedCompletionRecord takes the account rather than resolving it the way the
+// pending log does: the WebSocket transport's frames carry no credentials at all, so its tracker
+// resolves the account once from the handshake and hands the same value to every response.
+func createInterceptedCompletionRecord(path string, account interceptedCodexAccount, usage *utils.StreamUsage, httpStatus int, startTime, endTime time.Time, providerDisplayName string, firstTokenTime *time.Time) *requestlog.RequestLog {
 	kind := detectInterceptedRequestKind(path)
 	if usage == nil {
 		usage = &utils.StreamUsage{}
@@ -171,7 +210,7 @@ func createInterceptedCompletionRecord(path string, usage *utils.StreamUsage, ht
 		CacheReadCost:            cacheReadCost,
 		HTTPStatus:               httpStatus,
 		ChannelUID:               forwardProxyChannelUID,
-		ChannelName:              forwardProxyChannelName,
+		ChannelName:              forwardProxyChannelNameForAccount(account),
 	}
 }
 

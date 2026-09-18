@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.99
+
+- feat: forward-proxied log rows now name the subscription behind them — `Forward Proxied - Demo User (team)` instead of the one hardcoded `Forward Proxied` every captured row shared. Two ChatGPT accounts run through this proxy and the action bar already told them apart, so the usage numbers could be attributed per account while the traffic that produced them could not.
+- Nothing new is observed: the account, plan, profile name and masked email are already read off the intercepted bearer for the quota snapshots, and the WebSocket tracker already resolves them once per socket. The label just carries what was known. Traffic with no ChatGPT account behind it — Claude and Gemini pass through the same proxy — keeps the bare label rather than claiming an account that was never read, and an account with no plan drops the parens instead of printing `Demo User ()`.
+- The name falls back profile name → masked email → masked account ID, mirroring the usage tooltip's own resolution so the two never disagree on what an account is called. The full email address is still never stored; it is masked at parse time.
+- The operator alias is deliberately not used here. The label is written into the row and persisted, so a later rename would leave older rows on the old alias and split one account across two entries in the channel filter — while what the token said stays true of the request forever. Aliases keep doing their job in the usage tooltip, where they are resolved on read.
+- `ChannelUID` is untouched, so rows are still classified as forward-proxied off the stable identifier rather than the display string, and no frontend change was needed: the channel column already rendered the stored name verbatim. The log filter picks up the per-account names for free, which is the part worth having — a pool of captured traffic can now be narrowed to one subscription.
+- Labels are per row, so existing rows keep the plain `Forward Proxied`; only traffic captured from here on is named.
+
 ## v1.5.98
 
 - feat: portal users no longer see the response model. It is the model the upstream answered with, which after a channel's model mapping or a composite target override is the model cc-bridge routed to — so it named an upstream's model lineup to a role that is not allowed to see the upstream at all. It now goes with the channel, provider and upstream error text that were already redacted for that scope. A user sees the model they asked for; an admin sees both, since the pair is how a mapping gets diagnosed.
