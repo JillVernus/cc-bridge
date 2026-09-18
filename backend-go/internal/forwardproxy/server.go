@@ -98,6 +98,12 @@ type Server struct {
 	codexQuotaMu sync.RWMutex
 	codexQuota   map[string]InterceptedCodexQuota
 
+	// The same, for Claude traffic, keyed by Anthropic organization ID. Its own lock rather
+	// than sharing the Codex one: the two are written independently, on responses from
+	// different upstreams.
+	claudeQuotaMu sync.RWMutex
+	claudeQuota   map[string]InterceptedClaudeQuota
+
 	// Listener lifecycle, guarded separately from mu: Serve blocks for as long as the listener
 	// lives, and mu is taken on every request that passes through it.
 	listenerMu sync.Mutex
@@ -203,6 +209,9 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	// the next intercepted turn repopulates it.
 	if err := s.loadInterceptedCodexQuotas(); err != nil && !os.IsNotExist(err) {
 		log.Printf("[fwd-proxy] failed to load Codex quota snapshots: %v", err)
+	}
+	if err := s.loadInterceptedClaudeQuotas(); err != nil && !os.IsNotExist(err) {
+		log.Printf("[fwd-proxy] failed to load Claude quota snapshots: %v", err)
 	}
 
 	return s, nil
@@ -476,6 +485,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.observeCodexQuotaHeaders(r.Header, resp.Header, hostOnly)
+	s.observeAnthropicQuotaHeaders(resp.Header, hostOnly)
 
 	// Intercepted — tee the response for metric extraction
 	isSSE := strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream")

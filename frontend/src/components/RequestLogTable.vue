@@ -925,6 +925,36 @@
           </div>
         </div>
       </v-tooltip>
+      <!-- Same markup as the Codex chips above: Anthropic reports the same two windows, and a
+           reader scanning the toolbar should not have to learn two layouts for one reading -->
+      <v-tooltip v-for="account in claudeUsageAccountRows" :key="account.organizationId" location="top" max-width="520">
+        <template v-slot:activator="{ props }">
+          <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" :color="account.color">
+            <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
+            {{ account.chipLabel }}
+          </v-chip>
+        </template>
+        <div class="forward-proxy-override-tooltip codex-usage-tooltip">
+          <div>{{ t('forwardProxy.claudeUsageChipTooltip') }}</div>
+          <div class="forward-proxy-override-tooltip-list">
+            <div class="forward-proxy-override-tooltip-row">
+              <span class="forward-proxy-override-tooltip-domain">{{ account.title }}</span>
+              <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
+            </div>
+            <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
+              <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
+              <span class="forward-proxy-override-tooltip-value">
+                <span>{{ window.available }}</span>
+                <template v-if="window.reset">
+                  <span class="codex-usage-tooltip-sep">·</span>
+                  <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
+                  <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
+                </template>
+              </span>
+            </div>
+          </div>
+        </div>
+      </v-tooltip>
       <v-tooltip v-if="forwardProxyOverrideBadgeLabel" location="top" max-width="320">
         <template v-slot:activator="{ props }">
           <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" color="info">
@@ -1857,6 +1887,7 @@ import {
   type ActiveSession,
   type APIKey,
   type ForwardProxyCodexUsageAccount,
+  type ForwardProxyClaudeUsageAccount,
   type ForwardProxyConfig,
   type PortalDataScope,
   type XInitiatorOverrideDomainStatus
@@ -1996,6 +2027,7 @@ const selectedLogItem = ref<RequestLog | null>(null)
 const apiKeys = ref<APIKey[]>([])
 const forwardProxyConfig = ref<ForwardProxyConfig | null>(null)
 const codexUsageAccounts = ref<ForwardProxyCodexUsageAccount[]>([])
+const claudeUsageAccounts = ref<ForwardProxyClaudeUsageAccount[]>([])
 const overrideClockNow = ref(Date.now())
 let overrideClockTimer: ReturnType<typeof setInterval> | null = null
 let forwardProxyConfigRefreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -3849,12 +3881,16 @@ const refreshForwardProxyCodexUsage = async () => {
   if (!canLoadForwardProxyConfig(props.currentUserRole)) {
     // Drop anything fetched before the role changed, so a demoted session keeps no copy.
     codexUsageAccounts.value = []
+    claudeUsageAccounts.value = []
     return
   }
   try {
-    codexUsageAccounts.value = (await api.getForwardProxyCodexUsage()).accounts ?? []
+    // One request carries both vendors' snapshots, since both are drawn as one row of chips.
+    const usage = await api.getForwardProxyCodexUsage()
+    codexUsageAccounts.value = usage.accounts ?? []
+    claudeUsageAccounts.value = usage.claudeAccounts ?? []
   } catch (error) {
-    console.warn('Failed to load forward proxy Codex usage:', error)
+    console.warn('Failed to load forward proxy subscription usage:', error)
   }
 }
 
@@ -3946,6 +3982,58 @@ const codexUsageAccountRows = computed(() =>
           secondary: formatCodexPercent(summary.secondary.availablePercent)
         }),
         title: label === maskedID ? maskedID : `${label} · ${maskedID}`,
+        observedAge: t('forwardProxy.codexUsageObservedAge', {
+          age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
+        }),
+        windows: [
+          windowRow('primary', 'forwardProxy.codexUsagePrimaryWindow'),
+          windowRow('secondary', 'forwardProxy.codexUsageSecondaryWindow')
+        ]
+      }
+    })
+)
+
+// One chip per observed Anthropic organization, built from the same helpers as the Codex rows
+// above: Anthropic reports the same two windows, so the summary, the colour thresholds and the
+// reset formatting are shared rather than re-derived per vendor.
+//
+// Only what the headers actually carry and the chip is for: percentage left in each window and
+// when each resets. Anthropic's fallback, overage and representative-claim headers are not shown,
+// and it reports no Opus-specific window at all.
+const claudeUsageAccountRows = computed(() =>
+  (canViewCodexUsage.value ? claudeUsageAccounts.value : [])
+    .filter(account => account.quota)
+    .map(account => {
+      const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
+      const windowRow = (key: 'primary' | 'secondary', labelKey: string) => {
+        const window = summary[key]
+        const label = t(labelKey)
+        const duration = formatCodexWindowDuration(window.windowMinutes)
+        const available = t('forwardProxy.codexUsageAvailablePercent', {
+          percent: formatCodexPercent(window.availablePercent)
+        })
+        // Reset instants render in the viewer's own timezone, as the Codex chips beside these do.
+        const countdown = formatCodexResetCountdown(window.resetAt, overrideClockNow.value)
+        const resetTarget = formatCodexResetTarget(window.resetAt, overrideClockNow.value)
+        return {
+          key: `${account.organizationId}-${key}`,
+          label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
+          available,
+          reset: resetTarget ? t('forwardProxy.codexUsageResetsAt', { time: resetTarget }) : '',
+          countdown: resetTarget && countdown ? t('forwardProxy.codexUsageResetCountdown', { countdown }) : ''
+        }
+      }
+
+      return {
+        organizationId: account.organizationId,
+        color: codexUsageColor(summary.worstUsedPercent),
+        chipLabel: t('forwardProxy.codexUsageChipLabel', {
+          account: t('forwardProxy.claudeUsageAccountLabel'),
+          primary: formatCodexPercent(summary.primary.availablePercent),
+          secondary: formatCodexPercent(summary.secondary.availablePercent)
+        }),
+        // The organization is the only identity an opaque Claude Code bearer leaves us.
+        title: account.maskedOrganizationId || account.organizationId,
         observedAge: t('forwardProxy.codexUsageObservedAge', {
           age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
         }),

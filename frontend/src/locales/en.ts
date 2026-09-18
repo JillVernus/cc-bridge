@@ -1437,6 +1437,10 @@ export default {
     codexUsageChipLabel: '{account} 5h {primary}% · wk {secondary}%',
     codexUsageChipTooltip: 'Codex subscription available, from forward-proxied traffic',
     codexUsageChipAccounts: '{count} accounts observed',
+    // Claude's chips reuse the window, percentage and reset strings above — the wording is about
+    // the reading, not the vendor — and add only what names the subscription itself.
+    claudeUsageAccountLabel: 'Claude',
+    claudeUsageChipTooltip: 'Claude subscription available, from forward-proxied traffic',
     caCertSection: 'CA Certificate',
     caCertDescription:
       'Download the CA certificate and install it on clients that use this proxy. Required for HTTPS interception to work without certificate errors.',

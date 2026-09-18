@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.101
+
+- feat: the action bar now carries a Claude subscription chip beside the Codex ones — 5h and weekly percentage remaining, each with the instant it resets. Claude traffic goes through the same forward proxy and Anthropic reports the same two windows on every response, so the only thing missing was reading them.
+- Nothing is polled for this. The unified rate-limit headers (`Anthropic-Ratelimit-Unified-5h-Utilization`, `-5h-Reset`, and the `7d` pair) ride on every Messages response the proxy already relays, exactly as the Codex numbers do; the chip is only ever as fresh as the last relayed request, and the tooltip says how long ago that was.
+- Two conversions the headers force: Anthropic reports utilization as a 0..1 fraction where the shared shape stores a percentage, and it reports when a window resets but never how long the window is — so the 5h and weekly lengths are named after the windows the headers themselves name. Both were checked against live traffic, where consecutive 5h resets sat exactly five hours apart.
+- A response carrying no rate-limit headers records nothing rather than a snapshot reading zero. That is a real case, not a defensive one: a `count_tokens` reply names the organization and workspace but carries no limits at all. A reading with no organization is dropped too, since attributing it to a shared key would average two subscriptions into numbers belonging to neither.
+- The two-window type is now shared under a name that describes it (`quota.SubscriptionWindows`, an alias of the Codex struct) rather than copied. Everything downstream — the persisted snapshot, the usage endpoint, the chip and its tooltip — already speaks that JSON, so a parallel struct would have had to match it field for field and would then have been free to drift out of step. The frontend needed no new display logic as a result: the same summary, colour thresholds and reset formatting render both vendors, so one reading cannot be shown two ways.
+- Only what was asked for and what is actually reported. Anthropic's fallback, overage and representative-claim headers are captured by nothing, and there is no Opus-specific weekly window in these headers at all — the account observed reports org-level limits only.
+- Claude Code authenticates with an opaque bearer rather than a JWT, so unlike a ChatGPT account there is no plan, name or email to label with: the chip reads `Claude` and the tooltip shows the masked organization ID. Snapshots are keyed per organization and survive a restart.
+
 ## v1.5.100
 
 - feat: forward-proxied Claude rows now carry the reasoning-effort badge that Codex rows have always had. The badge itself was never Codex-specific — it renders whenever the field is set — but the field was filled in exactly one place on the capture path, the Responses WebSocket, so Claude traffic always left it empty.

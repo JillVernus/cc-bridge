@@ -313,6 +313,29 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(usageFetch).toContain('codexUsageAccounts.value = []')
   })
 
+  test('shows Claude subscription windows through the same gate and helpers', async () => {
+    const source = await readRequestLogTableSource()
+
+    // Claude usage is a whole subscription's limits, like Codex's, so it goes through the same
+    // admin gate rather than a second, laxer path.
+    expect(source).toContain('(canViewCodexUsage.value ? claudeUsageAccounts.value : [])')
+    expect(source).toContain('v-for="account in claudeUsageAccountRows"')
+
+    // The same summary and reset formatting as the Codex chips: Anthropic reports the same two
+    // windows, and two renderings of one reading could disagree.
+    expect(source).toContain('const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)')
+    expect(source).toContain("windowRow('primary', 'forwardProxy.codexUsagePrimaryWindow')")
+    expect(source).toContain("windowRow('secondary', 'forwardProxy.codexUsageSecondaryWindow')")
+
+    // A demoted session must keep no copy of either vendor's snapshot.
+    const usageFetch = source.slice(
+      source.indexOf('const refreshForwardProxyCodexUsage = async () => {'),
+      source.indexOf('const scheduleForwardProxyConfigRefresh =')
+    )
+    expect(usageFetch).toContain('claudeUsageAccounts.value = []')
+    expect(usageFetch).toContain('claudeUsageAccounts.value = usage.claudeAccounts ?? []')
+  })
+
   test('labels the chip with the plan as well as the name', async () => {
     const source = await readRequestLogTableSource()
 

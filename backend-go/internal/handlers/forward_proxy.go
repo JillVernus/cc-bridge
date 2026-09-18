@@ -169,8 +169,13 @@ func GetForwardProxyDiscovery(fpServer *forwardproxy.Server) gin.HandlerFunc {
 	}
 }
 
-// GetForwardProxyCodexUsage returns the subscription usage observed on forward-proxied Codex
-// traffic, one entry per ChatGPT account, newest first.
+// GetForwardProxyCodexUsage returns the subscription usage observed on forward-proxied traffic:
+// `accounts` per ChatGPT account and `claudeAccounts` per Anthropic organization, each newest
+// first.
+//
+// Both live on this route rather than one each. The two are read together on every refresh, and
+// the caller is a toolbar that renders them as one row of chips; splitting them would double the
+// round trips to draw a single line. The route keeps its Codex-era name so the URL stays stable.
 //
 // Unlike an OAuth channel there is nothing to poll here: the numbers only exist because a
 // relayed request carried them, so an empty list means "no traffic seen yet", not an error.
@@ -178,8 +183,9 @@ func GetForwardProxyCodexUsage(fpServer *forwardproxy.Server) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if fpServer == nil {
 			c.JSON(http.StatusOK, gin.H{
-				"accounts": []forwardproxy.InterceptedCodexQuota{},
-				"running":  false,
+				"accounts":       []forwardproxy.InterceptedCodexQuota{},
+				"claudeAccounts": []forwardproxy.InterceptedClaudeQuota{},
+				"running":        false,
 			})
 			return
 		}
@@ -188,9 +194,14 @@ func GetForwardProxyCodexUsage(fpServer *forwardproxy.Server) gin.HandlerFunc {
 		if accounts == nil {
 			accounts = []forwardproxy.InterceptedCodexQuota{}
 		}
+		claudeAccounts := fpServer.InterceptedClaudeQuotas()
+		if claudeAccounts == nil {
+			claudeAccounts = []forwardproxy.InterceptedClaudeQuota{}
+		}
 		c.JSON(http.StatusOK, gin.H{
-			"accounts": accounts,
-			"running":  fpServer.IsRunning(),
+			"accounts":       accounts,
+			"claudeAccounts": claudeAccounts,
+			"running":        fpServer.IsRunning(),
 		})
 	}
 }

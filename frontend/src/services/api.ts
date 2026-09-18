@@ -2333,8 +2333,22 @@ export interface ForwardProxyCodexUsageAccount {
   updatedAt: string
 }
 
+// One Anthropic organization's observed windows. Claude Code authenticates with an opaque
+// bearer rather than a JWT, so unlike a ChatGPT account there is no plan, name or email here —
+// the organization and workspace the response names are the whole identity.
+export interface ForwardProxyClaudeUsageAccount {
+  organizationId: string
+  maskedOrganizationId: string
+  workspaceId?: string
+  domain?: string
+  // The same two-window shape as Codex: Anthropic's 5h window is the primary, its 7d the secondary.
+  quota?: CodexQuotaInfo
+  updatedAt: string
+}
+
 export interface ForwardProxyCodexUsageResponse {
   accounts: ForwardProxyCodexUsageAccount[]
+  claudeAccounts?: ForwardProxyClaudeUsageAccount[]
   running: boolean
 }
 
