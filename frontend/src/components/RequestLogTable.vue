@@ -892,13 +892,15 @@
           <div>{{ t('forwardProxy.codexUsageChipTooltip') }}</div>
           <div class="forward-proxy-override-tooltip-list">
             <div class="forward-proxy-override-tooltip-row">
-              <span class="forward-proxy-override-tooltip-domain">{{ account.title }}</span>
+              <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{ account.title }}</span>
               <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
             </div>
             <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
               <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
               <span class="forward-proxy-override-tooltip-value">
-                <span>{{ window.available }}</span>
+                <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
+                  window.available
+                }}</span>
                 <template v-if="window.reset">
                   <span class="codex-usage-tooltip-sep">·</span>
                   <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
@@ -958,13 +960,15 @@
           <div>{{ t('forwardProxy.claudeUsageChipTooltip') }}</div>
           <div class="forward-proxy-override-tooltip-list">
             <div class="forward-proxy-override-tooltip-row">
-              <span class="forward-proxy-override-tooltip-domain">{{ account.title }}</span>
+              <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{ account.title }}</span>
               <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
             </div>
             <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
               <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
               <span class="forward-proxy-override-tooltip-value">
-                <span>{{ window.available }}</span>
+                <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
+                  window.available
+                }}</span>
                 <template v-if="window.reset">
                   <span class="codex-usage-tooltip-sep">·</span>
                   <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
@@ -3956,6 +3960,10 @@ const codexUsageAccountRows = computed(() =>
           key: `${account.accountId}-${key}`,
           label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
           available,
+          // Per window, where the chip can only colour the worse of the two: inside the tooltip
+          // the point is seeing *which* window is the tight one. Same thresholds as the chip, so
+          // one reading cannot be amber in one place and green in the other.
+          severity: codexUsageColor(window.usedPercent),
           reset: resetTarget ? t('forwardProxy.codexUsageResetsAt', { time: resetTarget }) : '',
           countdown: resetTarget && countdown ? t('forwardProxy.codexUsageResetCountdown', { countdown }) : ''
         }
@@ -4050,6 +4058,7 @@ const claudeUsageAccountRows = computed(() =>
           key: `${account.organizationId}-${key}`,
           label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
           available,
+          severity: codexUsageColor(window.usedPercent),
           reset: resetTarget ? t('forwardProxy.codexUsageResetsAt', { time: resetTarget }) : '',
           countdown: resetTarget && countdown ? t('forwardProxy.codexUsageResetCountdown', { countdown }) : ''
         }
@@ -5325,9 +5334,20 @@ const silentRefresh = async () => {
   min-width: 280px;
 }
 
+/* The label column is structure: it repeats on every row and names what is already obvious from
+   the reading beside it. It was the brightest text in the tooltip, which put the emphasis on the
+   part carrying the least, so it is pushed back behind the readings it labels. */
 .codex-usage-tooltip .forward-proxy-override-tooltip-domain {
   overflow: visible;
   white-space: normal;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* Except the first row, which is not a label but the tooltip's header: which subscription all of
+   this is about. Two accounts commonly share one proxy, so it stays legible at a glance. */
+.codex-usage-tooltip .codex-usage-tooltip-account {
+  color: rgba(255, 255, 255, 0.95);
+  font-weight: 500;
 }
 
 /* The reading is now long enough that "when it resets" can wrap rather than push the row wide,
@@ -5346,6 +5366,23 @@ const silentRefresh = async () => {
 .codex-usage-tooltip .codex-usage-tooltip-reset {
   color: rgba(255, 255, 255, 0.98);
   font-weight: 500;
+}
+
+/* The percentage carries the hue the chip already assigns, at the same thresholds — but per
+   window, since the chip can only show the worse of the two and the tooltip is where you find out
+   which one that was. Reusing the chip's meaning rather than adding a signal: amber here says the
+   same thing amber says out there. The shades are the ones the reasoning-effort tooltip already
+   uses on this surface, so the dark tooltips share one palette. */
+.codex-usage-tooltip .codex-usage-tooltip-available.is-success {
+  color: #4caf50;
+}
+
+.codex-usage-tooltip .codex-usage-tooltip-available.is-warning {
+  color: #ffb74d;
+}
+
+.codex-usage-tooltip .codex-usage-tooltip-available.is-error {
+  color: #ef5350;
 }
 
 .codex-usage-tooltip .codex-usage-tooltip-countdown {

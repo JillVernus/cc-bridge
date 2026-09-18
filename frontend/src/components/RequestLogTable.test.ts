@@ -357,6 +357,23 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(source).toContain('v-for="expiry in account.creditsExpiryRows"')
   })
 
+  test('weights the tooltip so the readings lead and the labels recede', async () => {
+    const source = await readRequestLogTableSource()
+
+    // The label column repeats on every row and names what the reading already says, so it sits
+    // behind the reading rather than in front of it.
+    expect(source).toContain('.codex-usage-tooltip .forward-proxy-override-tooltip-domain {')
+    expect(source).toContain('color: rgba(255, 255, 255, 0.6);')
+    // The first row is the tooltip's header, not a label: which subscription this is.
+    expect(source).toContain('.codex-usage-tooltip .codex-usage-tooltip-account {')
+
+    // Each window's percentage takes the chip's own severity, per window — the chip can only
+    // colour the worse of the two, and which one that was is the reason to open the tooltip.
+    expect(source).toContain('severity: codexUsageColor(window.usedPercent)')
+    expect(source).toContain('class="codex-usage-tooltip-available" :class="`is-${window.severity}`"')
+    expect(source).toContain('.codex-usage-tooltip .codex-usage-tooltip-available.is-error {')
+  })
+
   test('says how long a banked reset has left, not only the date it lapses', async () => {
     const source = await readRequestLogTableSource()
 

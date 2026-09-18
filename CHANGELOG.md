@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.103
+
+- feat: the usage tooltips now weight what they say. The label column — `5-hour limit`, `Banked resets`, repeated on every row and naming what the reading beside it already says — was the brightest text in the tooltip, putting the emphasis on the part carrying the least. It now sits behind the readings it labels.
+- Each window's percentage takes the hue the chip already assigns, at the same thresholds, but per window: the chip can only colour the worse of the two windows, and which one that was is the reason to open the tooltip at all. Amber here means what amber means out there, rather than being a new signal.
+- The shades are the ones the reasoning-effort tooltip already uses on this surface, so every dark tooltip in the log table draws from one palette instead of each picking its own green.
+- The first row keeps full brightness: it is not a label but the tooltip's header, naming which subscription the rest of the rows are about — and two subscriptions commonly share one proxy.
+- The snapshot's age was the other candidate for a hue and was deliberately left plain. On an idle proxy every reading is stale, so the colour would be on most of the time and would stop meaning anything — which is what makes a colour worthless everywhere else it is used.
+- Applies to both vendors' chips, since both render through the same rows.
+
 ## v1.5.102
 
 - feat: banked Codex resets now say how long they have left, not only the date they lapse — `3 of 3 · expires Sep 21, 6:20 AM (in 2d 13h)`, and a countdown on each of the remaining credits' rows too. A banked reset is the one reading in this tooltip that is use-it-or-lose-it, and it was the only one stating an instant without the time to it, which is exactly the arithmetic v1.5.96 removed from the window rows.
