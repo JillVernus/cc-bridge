@@ -961,7 +961,7 @@ func TestForwardProxyChannelNameFor(t *testing.T) {
 			name:    "claude code's oauth bearer names the Anthropic subscription",
 			logType: "claude",
 			headers: http.Header{"Authorization": []string{"Bearer sk-ant-oat01-abcdef"}},
-			want:    "Anthropic Subscription",
+			want:    "Official Claude",
 		},
 		{
 			// Claude Code negotiates the oauth beta, which identifies it even where the bearer
@@ -971,7 +971,7 @@ func TestForwardProxyChannelNameFor(t *testing.T) {
 			headers: http.Header{
 				"Anthropic-Beta": []string{"claude-code-20250219,oauth-2025-04-20,effort-2025-11-24"},
 			},
-			want: "Anthropic Subscription",
+			want: "Official Claude",
 		},
 		{
 			// An API-key call is not a subscription, and labelling it one would be a claim the
@@ -1034,7 +1034,7 @@ func TestForwardProxyChannelNameForRequest(t *testing.T) {
 				r.Header.Set("Authorization", "Bearer sk-ant-oat01-abcdef")
 				return r
 			}(),
-			want: "Anthropic Subscription",
+			want: "Official Claude",
 		},
 		{
 			name: "no request",

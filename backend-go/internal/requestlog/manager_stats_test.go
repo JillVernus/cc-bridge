@@ -634,7 +634,7 @@ func TestGetStats_GroupsForwardProxiedRowsByChannelName(t *testing.T) {
 		forwardProxied(0, "ChatGPT (plus)", 0.10),
 		forwardProxied(time.Second, "ChatGPT (team)", 0.20),
 		forwardProxied(2*time.Second, "ChatGPT (team)", 0.05),
-		forwardProxied(3*time.Second, "Anthropic Subscription", 0.40),
+		forwardProxied(3*time.Second, "Official Claude", 0.40),
 		{
 			// A normal channel keeps grouping by its provider name.
 			Status:       StatusCompleted,
@@ -679,7 +679,7 @@ func TestGetStats_GroupsForwardProxiedRowsByChannelName(t *testing.T) {
 		t.Fatalf("plus row = %#v, want one request of its own", plus)
 	}
 
-	if anthropic, ok := stats.ByProvider["Anthropic Subscription"]; !ok || anthropic.Count != 1 {
+	if anthropic, ok := stats.ByProvider["Official Claude"]; !ok || anthropic.Count != 1 {
 		t.Fatalf("Anthropic row = %#v, want one request of its own", anthropic)
 	}
 

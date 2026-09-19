@@ -43,7 +43,10 @@ const forwardProxyChannelUID = requestlog.ForwardProxyChannelUID
 // traffic was addressed to. Both ChatGPT accounts reach the same domain, so the domain cannot
 // tell them apart — and it is the subscription, not the host, that the summary card totals.
 const (
-	anthropicSubscriptionChannelName = "Anthropic Subscription"
+	// "Official Claude" rather than the plan, which this traffic never names: the OAuth bearer is
+	// opaque and the unified headers report utilization without limits, so pro/max/team is only
+	// readable from a profile call the proxy may never see. Short enough to leave the column room.
+	anthropicSubscriptionChannelName = "Official Claude"
 	chatGPTChannelName               = "ChatGPT"
 )
 

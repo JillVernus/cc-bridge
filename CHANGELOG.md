@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.106
+
+- Forward-proxied Claude Code rows are labelled `Official Claude` rather than `Anthropic Subscription`. Shorter, and it says the same thing: what distinguishes these rows is that they are the real subscription client rather than an API key.
+- The plan is still not part of the label, because this traffic never states it. The OAuth bearer is opaque — there is no `chatgpt_plan_type` equivalent to read — and the unified rate-limit headers report utilization without absolute limits, so pro/max/team cannot be inferred from the quota either. It is only readable from a profile call the proxy may go days without seeing, so the label claims nothing rather than guessing.
+- Labels are written at capture time, so stored rows keep the old name and the channel filter and summary totals list both until those rows age out of the window in view — as with the v1.5.104 rename.
+
 ## v1.5.105
 
 - The X-Initiator override indicator is gone from the action bar. The feature it reported is forbidden here, and a chip counting down its runtime state advertises it whether or not anyone acts on it.
