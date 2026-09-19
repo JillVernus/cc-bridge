@@ -429,6 +429,12 @@ const nextUid = () => ++uidCounter
 const rules = reactive<EditableRule[]>([])
 const expanded = ref<number | null>(null)
 
+// Numeric-aware so "codex-2" sorts before "codex-10" rather than after it.
+const targetNameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+// Sorted by name rather than left in pool order: this list feeds the primary, backup and
+// unmatched-fallback pickers alike, and pool order is priority order, which shuffles under the
+// admin as channels are reprioritised. A name is the only stable thing to hunt a channel by.
 const availableTargets = computed(() =>
   props.responsesChannels
     .filter(channel => !!channel.id && responsesCompatibleTypes.includes(channel.serviceType))
@@ -437,6 +443,7 @@ const availableTargets = computed(() =>
       name: channel.name,
       status: channel.status || 'active'
     }))
+    .sort((a, b) => targetNameCollator.compare(a.name, b.name))
 )
 
 const targetNames = computed(() => new Map(availableTargets.value.map(target => [target.channelId, target.name])))

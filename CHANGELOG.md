@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.110
+
+- The channel pickers in the Codex routing rules — primary, backup and unmatched fallback alike — are sorted by name instead of pool order. Pool order is priority order, so it shuffles under the admin whenever channels are reprioritised; a name is the only stable thing to hunt a channel by. Sorting is numeric-aware, so `codex-2` comes before `codex-10`.
+
 ## v1.5.109
 
 - Fixed: a Codex routing rule's backup channels and its "Accept these models back" list were discarded when the channel was saved. The rule editor held both correctly, so the settings looked right until the channel was reloaded and came back empty — which reads as a load failure but was a save one.
