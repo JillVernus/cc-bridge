@@ -280,14 +280,39 @@ describe('RequestLogTable token metrics', () => {
   })
 })
 
+describe('RequestLogTable action bar', () => {
+  test('carries no X-Initiator override indicator', async () => {
+    const source = await readRequestLogTableSource()
+
+    // The override is a forbidden feature, so neither the chip nor the state it read may come back.
+    expect(source).not.toContain('forwardProxyOverrideBadgeLabel')
+    expect(source).not.toContain('xInitiatorOverrideRuntime')
+    expect(source).not.toContain("t('forwardProxy.xInitiatorOverride")
+  })
+
+  test('toggles auto-refresh from a small chip like the live indicator', async () => {
+    const source = await readRequestLogTableSource()
+    const actionBarStart = source.indexOf('<div class="action-bar mb-4">')
+    const actionBar = source.slice(actionBarStart, source.indexOf('<v-spacer />', actionBarStart))
+
+    // One chip, no icon+text button: the wording lives in the tooltip so the bar stays narrow.
+    expect(actionBar).toContain('class="mr-2 clickable-chip auto-refresh-chip"')
+    expect(actionBar).toContain('@click="toggleAutoRefresh"')
+    expect(actionBar).not.toContain("'neo-btn-active': autoRefreshEnabled")
+    expect(actionBar).toContain(
+      ":text=\"autoRefreshEnabled ? t('requestLog.autoRefreshing') : t('requestLog.autoRefreshOff')\""
+    )
+  })
+})
+
 describe('RequestLogTable Codex subscription usage chip', () => {
-  test('sits in the action bar next to the X-Initiator indicator', async () => {
+  test('sits in the action bar ahead of the record count', async () => {
     const source = await readRequestLogTableSource()
 
     expectSourceOrder(source, [
       '<v-spacer />',
       'v-for="account in codexUsageAccountRows"',
-      'v-if="forwardProxyOverrideBadgeLabel"',
+      'v-for="account in claudeUsageAccountRows"',
       "t('requestLog.totalRecords'"
     ])
   })
@@ -307,7 +332,7 @@ describe('RequestLogTable Codex subscription usage chip', () => {
 
     const usageFetch = source.slice(
       source.indexOf('const refreshForwardProxyCodexUsage = async () => {'),
-      source.indexOf('const forwardProxyOverrideRuntime =')
+      source.indexOf('const scheduleForwardProxyConfigRefresh =')
     )
     expect(usageFetch).toContain('if (!canLoadForwardProxyConfig(props.currentUserRole)) {')
     expect(usageFetch).toContain('codexUsageAccounts.value = []')

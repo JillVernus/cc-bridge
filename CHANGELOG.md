@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## v1.5.105
+
+- The X-Initiator override indicator is gone from the action bar. The feature it reported is forbidden here, and a chip counting down its runtime state advertises it whether or not anyone acts on it.
+- Removing the chip took the eleven computeds and sixteen strings that existed only to render it. Leaving them would have left the whole reading assembled and one `v-if` away from returning. The forward-proxy config fetch stays, since the log table still reads domain aliases from it; the settings card and the backend are untouched, so nothing about how the proxy behaves changed.
+- feat: auto-refresh is now the same small clickable chip as the Live indicator beside it. Two controls doing the same kind of job — toggle a refresh mechanism, show which one is running — were drawn at two scales, and the wider one was the button spelling out `Auto-refreshing...` in a bar that later has to fit a subscription chip per account.
+- The state is carried by the icon that already distinguished it (`mdi-sync` spinning, `mdi-sync-off` at rest) plus the chip's fill, with the wording moved into the tooltip where the Live indicator already keeps its explanation. The label also stays as an `aria-label`, so what left the bar did not leave the accessibility tree.
+- feat: the header nav renders icon-only and unfurls a tab's label on hover. Nine tabs at icon+text set the width of the whole header, and the icons are already the thing being aimed at — each one is per-vendor and distinct, so the text was confirming a choice the reader had made before reading it.
+- Labels are clipped to zero width rather than removed from the DOM, so screen readers and keyboard focus still get them; `:focus-visible` unfurls the label too, since a keyboard user never hovers. The retro theme's 80px tab minimum and the 70px mobile one were written around a label and would have held the old width around an icon.
+- The collapse targets a named `.nav-label`, not a bare span. The four custom vendor icons are rendered as spans by the icon set, and Vuetify makes that span the `v-icon` root, so it carries the same scope attribute the labels do — collapsing on the element name hid Codex, Claude, Gemini and Chat until hover.
+- Which tab is active is left to the toggle's active styling, as it was before — the label was never what marked it.
+
 ## v1.5.104
 
 - fix: the summary card can finally separate one forward-proxied subscription from another. Every by-provider aggregate grouped on the provider name, which for these rows is the intercepted domain's display label — one bucket for every subscription that shares a host, so both ChatGPT accounts were summed as one row that could not be split, while the log table below named them individually.

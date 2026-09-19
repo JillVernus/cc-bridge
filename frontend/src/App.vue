@@ -91,7 +91,7 @@
             :size="$vuetify.display.mobile ? 'small' : 'default'"
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-format-list-bulleted</v-icon>
-            <span>Logs</span>
+            <span class="nav-label">Logs</span>
           </v-btn>
           <v-btn
             v-if="canAccessTab('responses')"
@@ -100,7 +100,7 @@
             :size="$vuetify.display.mobile ? 'small' : 'default'"
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20" icon="custom:codex" />
-            <span>Codex</span>
+            <span class="nav-label">Codex</span>
           </v-btn>
           <v-btn
             v-if="canAccessTab('messages')"
@@ -109,7 +109,7 @@
             :size="$vuetify.display.mobile ? 'small' : 'default'"
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20" icon="custom:claude" />
-            <span>Claude</span>
+            <span class="nav-label">Claude</span>
           </v-btn>
           <v-btn
             v-if="canAccessTab('gemini')"
@@ -118,7 +118,7 @@
             :size="$vuetify.display.mobile ? 'small' : 'default'"
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20" icon="custom:gemini" />
-            <span>Gemini</span>
+            <span class="nav-label">Gemini</span>
           </v-btn>
           <v-btn
             v-if="canAccessTab('chat')"
@@ -127,7 +127,7 @@
             :size="$vuetify.display.mobile ? 'small' : 'default'"
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20" icon="custom:openai" />
-            <span>Chat</span>
+            <span class="nav-label">Chat</span>
           </v-btn>
           <v-btn
             v-if="canAccessTab('apikeys')"
@@ -136,7 +136,7 @@
             :size="$vuetify.display.mobile ? 'small' : 'default'"
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-key-variant</v-icon>
-            <span>{{ t('apiKeys.tabTitle') }}</span>
+            <span class="nav-label">{{ t('apiKeys.tabTitle') }}</span>
           </v-btn>
           <v-btn
             v-if="canAccessTab('report')"
@@ -145,7 +145,7 @@
             :size="$vuetify.display.mobile ? 'small' : 'default'"
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-chart-box-outline</v-icon>
-            <span>{{ t('report.tabTitle') }}</span>
+            <span class="nav-label">{{ t('report.tabTitle') }}</span>
           </v-btn>
           <v-btn
             v-if="canAccessTab('credits')"
@@ -154,7 +154,7 @@
             :size="$vuetify.display.mobile ? 'small' : 'default'"
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-wallet-outline</v-icon>
-            <span>{{ t('credits.title') }}</span>
+            <span class="nav-label">{{ t('credits.title') }}</span>
           </v-btn>
           <v-btn
             v-if="canAccessTab('forward-proxy-discovery')"
@@ -163,7 +163,7 @@
             :size="$vuetify.display.mobile ? 'small' : 'default'"
           >
             <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-radar</v-icon>
-            <span>{{ t('forwardProxy.discoveryTabTitle') }}</span>
+            <span class="nav-label">{{ t('forwardProxy.discoveryTabTitle') }}</span>
           </v-btn>
         </v-btn-toggle>
       </div>
@@ -1705,7 +1705,7 @@ onUnmounted(() => {
   font-weight: 600 !important;
   letter-spacing: 0 !important;
   border: none !important;
-  min-width: 80px !important;
+  min-width: 0 !important;
 }
 
 .theme-retro .nav-btn:not(:last-child) {
@@ -1723,6 +1723,43 @@ onUnmounted(() => {
 
 .theme-retro .nav-toggle .nav-btn:not(.v-btn--active):hover {
   background: rgba(var(--v-theme-primary), 0.1) !important;
+}
+
+/* Nav tabs read as icons only and unfurl their label on hover, so nine tabs stop eating the
+   header. The label is clipped rather than removed, so screen readers still announce it. */
+.nav-toggle .nav-btn {
+  min-width: 0;
+  padding-inline: 12px;
+}
+
+/* Named rather than matched as a bare span: the custom vendor icons render as spans too, and
+   VIcon makes them its own root, so they carry this component's scope attribute as well. */
+.nav-toggle .nav-btn .nav-label {
+  display: inline-block;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  white-space: nowrap;
+  transition:
+    max-width 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.nav-toggle .nav-btn:hover .nav-label,
+.nav-toggle .nav-btn:focus-visible .nav-label {
+  max-width: 140px;
+  opacity: 1;
+}
+
+/* The icon's trailing gap belongs to the label, so it appears with it */
+.nav-toggle .nav-btn :deep(.v-icon--start) {
+  margin-inline-end: 0;
+  transition: margin-inline-end 0.2s ease;
+}
+
+.nav-toggle .nav-btn:hover :deep(.v-icon--start),
+.nav-toggle .nav-btn:focus-visible :deep(.v-icon--start) {
+  margin-inline-end: 8px;
 }
 
 .theme-retro .version-badge {
@@ -2229,7 +2266,7 @@ onUnmounted(() => {
   }
 
   .theme-retro .nav-btn {
-    min-width: 70px !important;
+    min-width: 0 !important;
     padding: 0 8px !important;
     min-height: 44px !important; /* Touch-friendly */
   }

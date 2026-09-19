@@ -42,6 +42,33 @@ describe('App navigation tabs', () => {
     ])
   })
 
+  test('collapses every tab to its icon and unfurls the label on hover', async () => {
+    const source = await readAppSource()
+    const navStyles = source.slice(
+      source.indexOf('.nav-toggle .nav-btn {'),
+      source.indexOf('.theme-retro .version-badge {')
+    )
+
+    // Clipped, not removed: the label still has to reach screen readers.
+    expect(navStyles).toMatch(/\.nav-toggle \.nav-btn \.nav-label \{[^}]*max-width: 0;/)
+    expect(navStyles).toMatch(
+      /\.nav-toggle \.nav-btn:hover \.nav-label,\s*\.nav-toggle \.nav-btn:focus-visible \.nav-label \{/
+    )
+    expect(navStyles).not.toContain('display: none')
+
+    // Collapsing on a bare span also hides the four custom vendor icons: they render as spans and
+    // VIcon makes them its root, so they carry App.vue's scope attribute like the labels do.
+    expect(navStyles).not.toMatch(/\.nav-toggle \.nav-btn span[\s,{]/)
+
+    // Every tab still ships a label, so hover has something to reveal.
+    const toggle = source.match(/<v-btn-toggle[\s\S]*?<\/v-btn-toggle>/)![0]
+    const buttons = toggle.match(/<v-btn[\s\S]*?<\/v-btn>/g)!
+    expect(buttons).toHaveLength(9)
+    for (const button of buttons) {
+      expect(button).toMatch(/<span class="nav-label">.+<\/span>/)
+    }
+  })
+
   test('defaults to the Logs tab', async () => {
     const source = await readAppSource()
 

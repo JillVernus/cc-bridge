@@ -865,18 +865,28 @@
           </v-chip>
         </template>
       </v-tooltip>
-      <v-btn
-        variant="text"
-        size="small"
-        class="neo-btn"
-        :class="{ 'neo-btn-active': autoRefreshEnabled }"
-        @click="toggleAutoRefresh"
+      <!-- Auto-refresh toggle: same small clickable chip as the live indicator, so the state reads
+           as one icon and the wording moves into the tooltip -->
+      <v-tooltip
+        :text="autoRefreshEnabled ? t('requestLog.autoRefreshing') : t('requestLog.autoRefreshOff')"
+        location="top"
       >
-        <v-icon size="18" class="mr-1" :class="{ spin: autoRefreshEnabled && !isSSEConnected }">{{
-          autoRefreshEnabled ? 'mdi-sync' : 'mdi-sync-off'
-        }}</v-icon>
-        {{ autoRefreshEnabled ? t('requestLog.autoRefreshing') : t('requestLog.autoRefreshOff') }}
-      </v-btn>
+        <template v-slot:activator="{ props }">
+          <v-chip
+            v-bind="props"
+            :color="autoRefreshEnabled ? 'info' : 'grey'"
+            size="small"
+            :variant="autoRefreshEnabled ? 'flat' : 'tonal'"
+            class="mr-2 clickable-chip auto-refresh-chip"
+            :aria-label="autoRefreshEnabled ? t('requestLog.autoRefreshing') : t('requestLog.autoRefreshOff')"
+            @click="toggleAutoRefresh"
+          >
+            <v-icon size="14" :class="{ spin: autoRefreshEnabled && !isSSEConnected }">{{
+              autoRefreshEnabled ? 'mdi-sync' : 'mdi-sync-off'
+            }}</v-icon>
+          </v-chip>
+        </template>
+      </v-tooltip>
       <v-spacer />
       <!-- One chip per observed ChatGPT account, so switching accounts is visible at a glance -->
       <!-- Wider than the X-Initiator tooltip below: these rows carry a label, a full percentage
@@ -973,77 +983,6 @@
                   <span class="codex-usage-tooltip-sep">·</span>
                   <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
                   <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
-                </template>
-              </span>
-            </div>
-          </div>
-        </div>
-      </v-tooltip>
-      <v-tooltip v-if="forwardProxyOverrideBadgeLabel" location="top" max-width="320">
-        <template v-slot:activator="{ props }">
-          <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" color="info">
-            <v-icon size="14" class="mr-1">mdi-timer-sand</v-icon>
-            {{ forwardProxyOverrideBadgeLabel }}
-          </v-chip>
-        </template>
-        <div class="forward-proxy-override-tooltip">
-          <div>{{ t('forwardProxy.xInitiatorOverrideToolbarTooltip') }}</div>
-          <div>
-            {{
-              t('forwardProxy.xInitiatorOverrideActiveDomains', {
-                count: forwardProxyOverrideRuntime?.activeDomains ?? 0
-              })
-            }}
-          </div>
-          <div v-if="(forwardProxyOverrideRuntime?.activeDomains ?? 0) > 0">
-            {{
-              t('forwardProxy.xInitiatorOverrideToolbarRemaining', { seconds: forwardProxyOverrideRemainingSeconds })
-            }}
-          </div>
-          <div v-if="forwardProxyOverrideRuntimeDomains.length > 0" class="forward-proxy-override-tooltip-list">
-            <div
-              v-for="domain in forwardProxyOverrideRuntimeDomains"
-              :key="domain.domain"
-              class="forward-proxy-override-tooltip-row"
-            >
-              <span class="forward-proxy-override-tooltip-domain">{{ domain.displayName }}</span>
-              <span class="forward-proxy-override-tooltip-value">
-                <template
-                  v-if="
-                    forwardProxyOverrideIsQuotaMode &&
-                    typeof domain.remainingOverrides === 'number' &&
-                    typeof domain.totalOverrides === 'number'
-                  "
-                >
-                  {{
-                    t('forwardProxy.xInitiatorOverrideTooltipDomainQuotaTime', {
-                      remaining: domain.remainingOverrides,
-                      total: domain.totalOverrides,
-                      seconds: getForwardProxyOverrideDomainRemainingSeconds(domain)
-                    })
-                  }}
-                </template>
-                <template
-                  v-else-if="
-                    forwardProxyOverrideIsCostMode &&
-                    typeof domain.accumulatedCost === 'number' &&
-                    typeof domain.budgetCost === 'number'
-                  "
-                >
-                  {{
-                    t('forwardProxy.xInitiatorOverrideTooltipDomainCostTime', {
-                      used: formatForwardProxyOverrideCost(domain.accumulatedCost),
-                      total: formatForwardProxyOverrideCost(domain.budgetCost),
-                      seconds: getForwardProxyOverrideDomainRemainingSeconds(domain)
-                    })
-                  }}
-                </template>
-                <template v-else>
-                  {{
-                    t('forwardProxy.xInitiatorOverrideTooltipDomainTime', {
-                      seconds: getForwardProxyOverrideDomainRemainingSeconds(domain)
-                    })
-                  }}
                 </template>
               </span>
             </div>
@@ -1913,8 +1852,7 @@ import {
   type ForwardProxyCodexUsageAccount,
   type ForwardProxyClaudeUsageAccount,
   type ForwardProxyConfig,
-  type PortalDataScope,
-  type XInitiatorOverrideDomainStatus
+  type PortalDataScope
 } from '../services/api'
 import RequestDebugModal from './RequestDebugModal.vue'
 import {
@@ -4089,94 +4027,6 @@ const claudeUsageAccountRows = computed(() =>
     })
 )
 
-const forwardProxyOverrideRuntime = computed(() => forwardProxyConfig.value?.xInitiatorOverrideRuntime ?? null)
-
-const forwardProxyOverrideRuntimeDomains = computed(() => forwardProxyOverrideRuntime.value?.domains ?? [])
-
-const forwardProxyOverrideNearestDomain = computed(() => forwardProxyOverrideRuntimeDomains.value[0] ?? null)
-
-const getForwardProxyOverrideDomainRemainingSeconds = (domain: { expiresAt: string; remainingSeconds: number }) => {
-  if (!domain.expiresAt) return Math.max(0, domain.remainingSeconds || 0)
-
-  const expiryMs = new Date(domain.expiresAt).getTime()
-  if (Number.isNaN(expiryMs)) return Math.max(0, domain.remainingSeconds || 0)
-
-  return Math.max(0, Math.ceil((expiryMs - overrideClockNow.value) / 1000))
-}
-
-const forwardProxyOverrideRemainingSeconds = computed(() => {
-  const runtime = forwardProxyOverrideRuntime.value
-  if (!runtime?.enabled) return 0
-  if (!runtime.nearestExpiryAt) return Math.max(0, runtime.nearestRemainingSeconds || 0)
-
-  const expiryMs = new Date(runtime.nearestExpiryAt).getTime()
-  if (Number.isNaN(expiryMs)) return Math.max(0, runtime.nearestRemainingSeconds || 0)
-
-  return Math.max(0, Math.ceil((expiryMs - overrideClockNow.value) / 1000))
-})
-
-const forwardProxyOverrideModeLabel = computed(() => {
-  const mode = forwardProxyOverrideRuntime.value?.mode || forwardProxyConfig.value?.xInitiatorOverride?.mode
-  if (mode === 'relative_countdown') return t('forwardProxy.xInitiatorOverrideModeRelativeShort')
-  if (mode === 'windowed_quota') return t('forwardProxy.xInitiatorOverrideModeWindowedQuotaShort')
-  if (mode === 'windowed_cost') return t('forwardProxy.xInitiatorOverrideModeWindowedCostShort')
-  return t('forwardProxy.xInitiatorOverrideModeFixedShort')
-})
-
-const forwardProxyOverrideIsQuotaMode = computed(() => {
-  const mode = forwardProxyOverrideRuntime.value?.mode || forwardProxyConfig.value?.xInitiatorOverride?.mode
-  return mode === 'windowed_quota'
-})
-
-const forwardProxyOverrideIsCostMode = computed(() => {
-  const mode = forwardProxyOverrideRuntime.value?.mode || forwardProxyConfig.value?.xInitiatorOverride?.mode
-  return mode === 'windowed_cost'
-})
-
-const formatForwardProxyOverrideCost = (value: number) => value.toFixed(2)
-
-const hasForwardProxyOverrideCostDetails = (domain: XInitiatorOverrideDomainStatus | null) => {
-  return !!domain && typeof domain.accumulatedCost === 'number' && typeof domain.budgetCost === 'number'
-}
-
-const forwardProxyOverrideBadgeLabel = computed(() => {
-  const cfg = forwardProxyConfig.value
-  if (!cfg) return ''
-  if (!cfg.xInitiatorOverride.enabled) {
-    return t('forwardProxy.xInitiatorOverrideOffShort')
-  }
-
-  if (forwardProxyOverrideRuntime.value?.activeDomains) {
-    if (
-      forwardProxyOverrideIsQuotaMode.value &&
-      forwardProxyOverrideNearestDomain.value &&
-      typeof forwardProxyOverrideNearestDomain.value.remainingOverrides === 'number' &&
-      typeof forwardProxyOverrideNearestDomain.value.totalOverrides === 'number'
-    ) {
-      return t('forwardProxy.xInitiatorOverrideToolbarQuotaRemaining', {
-        remaining: forwardProxyOverrideNearestDomain.value.remainingOverrides,
-        total: forwardProxyOverrideNearestDomain.value.totalOverrides,
-        seconds: getForwardProxyOverrideDomainRemainingSeconds(forwardProxyOverrideNearestDomain.value)
-      })
-    }
-
-    if (
-      forwardProxyOverrideIsCostMode.value &&
-      hasForwardProxyOverrideCostDetails(forwardProxyOverrideNearestDomain.value)
-    ) {
-      return t('forwardProxy.xInitiatorOverrideToolbarCostRemaining', {
-        used: formatForwardProxyOverrideCost(forwardProxyOverrideNearestDomain.value.accumulatedCost!),
-        total: formatForwardProxyOverrideCost(forwardProxyOverrideNearestDomain.value.budgetCost!),
-        seconds: getForwardProxyOverrideDomainRemainingSeconds(forwardProxyOverrideNearestDomain.value)
-      })
-    }
-
-    return `${forwardProxyOverrideModeLabel.value} ${forwardProxyOverrideRemainingSeconds.value}s`
-  }
-
-  return `${forwardProxyOverrideModeLabel.value} ${t('forwardProxy.xInitiatorOverrideIdle')}`
-})
-
 const refreshLogs = async () => {
   const generation = logScopeGeneration
   const scope = currentLogScope()
@@ -5188,6 +5038,11 @@ const silentRefresh = async () => {
 
 .clickable-chip:hover {
   opacity: 0.8;
+}
+
+/* Icon-only chip: the default chip padding is sized for a label */
+.auto-refresh-chip {
+  padding-inline: 6px;
 }
 
 .pulse-icon {
