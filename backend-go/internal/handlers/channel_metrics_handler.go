@@ -162,7 +162,38 @@ func GetSchedulerStats(sch *scheduler.ChannelScheduler) gin.HandlerFunc {
 			"circuitRecoveryTime": metricsManager.GetCircuitRecoveryTime().String(),
 		}
 
+		// Channels being routed around after a substituted model. This is the endpoint the
+		// debugging guide already points at for "why was this channel not picked", so the
+		// answer belongs here rather than behind a concept of its own. Never nil, so the
+		// client can render an empty list without a special case.
+		cooling := sch.ModelCooldown().Active()
+		if cooling == nil {
+			cooling = []scheduler.ModelCooldownEntry{}
+		}
+		stats["modelCooldowns"] = cooling
+		stats["modelMismatchCooldownSeconds"] = int(sch.ModelMismatchCooldown() / time.Second)
+
 		c.JSON(200, stats)
+	}
+}
+
+// ClearModelCooldown resumes channels held back after a substituted model, at three
+// granularities: one channel and model, every model on a channel, or everything. Admins
+// reach for it when they know an upstream recovered before its cooldown lapses — until now
+// the only way to do that was to restart the service.
+func ClearModelCooldown(sch *scheduler.ChannelScheduler) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		channelID := strings.TrimSpace(c.Query("channelId"))
+		model := strings.TrimSpace(c.Query("model"))
+
+		// A model without a channel would clear that model across every channel, which no
+		// admin workflow asks for and which silently does more than it looks like it does.
+		if channelID == "" && model != "" {
+			c.JSON(400, gin.H{"error": "model requires channelId"})
+			return
+		}
+
+		c.JSON(200, gin.H{"cleared": sch.ModelCooldown().Clear(channelID, model)})
 	}
 }
 

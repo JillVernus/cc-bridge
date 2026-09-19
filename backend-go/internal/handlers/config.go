@@ -1158,9 +1158,10 @@ func TestResponsesCompositeMapping(cfgManager *config.ConfigManager) gin.Handler
 			return
 		}
 
-		// A rule routes to exactly one channel, so the preview describes one target.
-		// Legacy records may still carry a chain; only their first (primary) target is
-		// shown, which is the one a request would actually be sent to first.
+		// The preview answers "where does this model go", so it describes the primary — the
+		// channel a request is actually sent to first. A rule's backups are deliberately
+		// not listed here: they are where the request lands only if the primary fails, and
+		// the rule editor already shows them in order.
 		var target gin.H
 		targets := config.CompositeMappingChain(upstream, mapping)
 		if len(targets) > 0 {
@@ -1356,6 +1357,7 @@ func UpdateResponsesUpstream(cfgManager *config.ConfigManager, sch *scheduler.Ch
 		}
 
 		cfg, revision := cfgManager.GetConfigWithRevision()
+		clearModelCooldownForEditedChannel(sch, cfg.ResponsesUpstream, id, updates.CompositeMappings != nil)
 		writeConfigRevisionETag(c, revision)
 		identity := channelIdentity(cfg.ResponsesUpstream, id)
 
@@ -1704,6 +1706,34 @@ func SetResponsesChannelStatus(cfgManager *config.ConfigManager, sch *scheduler.
 			"status":  req.Status,
 		})
 	}
+}
+
+// clearModelCooldownForEditedChannel resumes channels held back by a substituted-model
+// cooldown when an admin edits the configuration around them. Editing is usually the act of
+// responding to the problem, and leaving stale state behind would only produce "I changed
+// it, why is it still routing away".
+//
+// Editing a composite's rules clears every channel those rules name, since the rules are
+// what decides which answer counts as a substitution. Editing any other channel clears its
+// own.
+func clearModelCooldownForEditedChannel(sch *scheduler.ChannelScheduler, upstreams []config.UpstreamConfig, channelIndex int, rulesChanged bool) {
+	if sch == nil || channelIndex < 0 || channelIndex >= len(upstreams) {
+		return
+	}
+
+	upstream := &upstreams[channelIndex]
+	cooldown := sch.ModelCooldown()
+
+	if rulesChanged && config.IsCompositeChannel(upstream) {
+		for i := range upstream.CompositeMappings {
+			for _, target := range config.CompositeMappingChain(upstream, &upstream.CompositeMappings[i]) {
+				cooldown.Clear(target.ChannelID, "")
+			}
+		}
+		return
+	}
+
+	cooldown.Clear(strings.TrimSpace(upstream.ID), "")
 }
 
 func clearTraceAffinityForTakenDownChannel(sch *scheduler.ChannelScheduler, channelIndex int, status string) {
@@ -2167,6 +2197,9 @@ func GetFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		c.JSON(http.StatusOK, gin.H{
 			"enabled": cfg.Enabled,
 			"rules":   cfg.Rules,
+			// Returned so the editor round-trips it. Without this the dialog would open
+			// showing no cooldown and save that back, silently resetting it.
+			"modelMismatchCooldownSeconds": cfg.ModelMismatchCooldownSeconds,
 		})
 	}
 }
@@ -2174,8 +2207,9 @@ func GetFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 func UpdateFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			Enabled *bool                 `json:"enabled"`
-			Rules   []config.FailoverRule `json:"rules"`
+			Enabled                      *bool                 `json:"enabled"`
+			Rules                        []config.FailoverRule `json:"rules"`
+			ModelMismatchCooldownSeconds *int                  `json:"modelMismatchCooldownSeconds"`
 		}
 
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -2187,6 +2221,13 @@ func UpdateFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 
 		if req.Enabled != nil {
 			cfg.Enabled = *req.Enabled
+		}
+		if req.ModelMismatchCooldownSeconds != nil {
+			if *req.ModelMismatchCooldownSeconds < 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "modelMismatchCooldownSeconds cannot be negative"})
+				return
+			}
+			cfg.ModelMismatchCooldownSeconds = *req.ModelMismatchCooldownSeconds
 		}
 		if req.Rules != nil {
 			// Validate rules
@@ -2235,8 +2276,9 @@ func UpdateFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		savedCfg := cfgManager.GetFailoverConfig()
 
 		c.JSON(http.StatusOK, gin.H{
-			"enabled": savedCfg.Enabled,
-			"rules":   savedCfg.Rules,
+			"enabled":                      savedCfg.Enabled,
+			"rules":                        savedCfg.Rules,
+			"modelMismatchCooldownSeconds": savedCfg.ModelMismatchCooldownSeconds,
 		})
 	}
 }
@@ -2255,8 +2297,9 @@ func ResetFailoverConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		savedCfg := cfgManager.GetFailoverConfig()
 
 		c.JSON(http.StatusOK, gin.H{
-			"enabled": savedCfg.Enabled,
-			"rules":   savedCfg.Rules,
+			"enabled":                      savedCfg.Enabled,
+			"rules":                        savedCfg.Rules,
+			"modelMismatchCooldownSeconds": savedCfg.ModelMismatchCooldownSeconds,
 		})
 	}
 }

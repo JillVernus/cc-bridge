@@ -146,21 +146,14 @@ func TestSelectChannel_ResponsesCompositeDoesNotSubstituteUnavailableTarget(t *t
 	}
 }
 
-// Even a rule that still carries stale backup data routes only to its assigned channel.
-func TestSelectChannel_ResponsesCompositeIgnoresStaleBackupData(t *testing.T) {
+// An explicit rule routes to its primary channel and, when that one is unusable, to the
+// backups the rule declares — in the order it declares them.
+func TestSelectChannel_ResponsesCompositeFallsOverToDeclaredBackup(t *testing.T) {
 	s := newResponsesCompositeScheduler(t, responsesCompositeConfig(
 		responsesCompositeRule(config.CompositeMatchTypeExact, "gpt-5.1", "", "resp-a", "resp-b"),
 	))
 
-	selection, err := s.SelectChannel(context.Background(), "", map[int]bool{1: true}, true, nil, "gpt-5.1")
-	if err == nil {
-		t.Fatalf("SelectChannel() fell over to %q; explicit rules must not fail over", selection.Upstream.Name)
-	}
-	if !errors.Is(err, ErrCompositeTargetUnavailable) {
-		t.Fatalf("SelectChannel() error = %v, want ErrCompositeTargetUnavailable", err)
-	}
-
-	// The healthy assigned channel still resolves, with no chain left behind it.
+	// Healthy: the primary is chosen, and the backup is left on the chain for a retry.
 	ok, err := s.SelectChannel(context.Background(), "", map[int]bool{}, true, nil, "gpt-5.1")
 	if err != nil {
 		t.Fatalf("SelectChannel() error = %v", err)
@@ -168,8 +161,42 @@ func TestSelectChannel_ResponsesCompositeIgnoresStaleBackupData(t *testing.T) {
 	if ok.Upstream.Name != "Codex A" {
 		t.Fatalf("target = %q, want Codex A", ok.Upstream.Name)
 	}
-	if len(ok.FailoverChain) != 0 {
-		t.Fatalf("FailoverChain = %v, want empty for an explicit rule", ok.FailoverChain)
+	if len(ok.FailoverChain) != 1 || ok.FailoverChain[0].ChannelID != "resp-b" {
+		t.Fatalf("FailoverChain = %v, want the declared backup resp-b", ok.FailoverChain)
+	}
+	if ok.FailoverChainIndex != 0 {
+		t.Fatalf("FailoverChainIndex = %d, want 0 for the primary", ok.FailoverChainIndex)
+	}
+
+	// Index 1 is resp-a; with the primary unusable the rule's own backup takes over.
+	over, err := s.SelectChannel(context.Background(), "", map[int]bool{1: true}, true, nil, "gpt-5.1")
+	if err != nil {
+		t.Fatalf("SelectChannel() error = %v, want a fall over to the declared backup", err)
+	}
+	if over.Upstream.Name != "Codex B" {
+		t.Fatalf("target = %q, want Codex B", over.Upstream.Name)
+	}
+	if over.FailoverChainIndex != 1 {
+		t.Fatalf("FailoverChainIndex = %d, want 1 for the first backup", over.FailoverChainIndex)
+	}
+	if len(over.FailoverChain) != 0 {
+		t.Fatalf("FailoverChain = %v, want empty once the last backup is in use", over.FailoverChain)
+	}
+}
+
+// Exhausting every channel a rule names is still terminal: the request fails rather than
+// falling through to a channel the rule never assigned.
+func TestSelectChannel_ResponsesCompositeExhaustedChainIsTerminal(t *testing.T) {
+	s := newResponsesCompositeScheduler(t, responsesCompositeConfig(
+		responsesCompositeRule(config.CompositeMatchTypeExact, "gpt-5.1", "", "resp-a", "resp-b"),
+	))
+
+	selection, err := s.SelectChannel(context.Background(), "", map[int]bool{1: true, 2: true}, true, nil, "gpt-5.1")
+	if err == nil {
+		t.Fatalf("SelectChannel() picked %q, want a terminal error", selection.Upstream.Name)
+	}
+	if !errors.Is(err, ErrCompositeTargetUnavailable) {
+		t.Fatalf("SelectChannel() error = %v, want ErrCompositeTargetUnavailable", err)
 	}
 }
 

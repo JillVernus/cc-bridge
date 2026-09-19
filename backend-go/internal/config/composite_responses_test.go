@@ -127,13 +127,19 @@ func TestResponsesCompositeTarget(t *testing.T) {
 	}
 }
 
-// An explicit rule's "chain" is its single channel, so no caller can walk to a second one.
-func TestCompositeMappingChainIsSingleTargetForExplicitRules(t *testing.T) {
+// An explicit rule's chain is its primary channel followed by its declared backups, so
+// every caller walking the chain — the WebSocket path included — can reach them.
+func TestCompositeMappingChainIncludesExplicitRuleBackups(t *testing.T) {
 	upstream := responsesComposite(responsesRule(CompositeMatchTypeExact, "gpt-5.1", "resp-a", "resp-b"))
 	chain := CompositeMappingChain(upstream, &upstream.CompositeMappings[0])
 
-	if len(chain) != 1 || chain[0].ChannelID != "resp-a" {
-		t.Fatalf("explicit rule chain = %v, want exactly [resp-a]", chain)
+	if len(chain) != 2 || chain[0].ChannelID != "resp-a" || chain[1].ChannelID != "resp-b" {
+		t.Fatalf("explicit rule chain = %v, want [resp-a resp-b]", chain)
+	}
+	for i, target := range chain {
+		if target.Pool != CompositeTargetPoolResponses {
+			t.Fatalf("chain[%d].pool = %q, want responses", i, target.Pool)
+		}
 	}
 }
 
@@ -161,11 +167,24 @@ func TestValidateResponsesCompositeChannel(t *testing.T) {
 			mappings: []CompositeMapping{responsesRule(CompositeMatchTypeExact, "gpt-5.1", "resp-a")},
 		},
 		{
-			name: "backups on an explicit rule are rejected, not ignored",
+			name: "an explicit rule may declare ordered backups",
 			mappings: []CompositeMapping{
 				responsesRule(CompositeMatchTypePrefix, "gpt-5", "resp-a", "resp-b"),
 			},
-			wantErr: "backup channels are not supported",
+		},
+		{
+			name: "a backup on an explicit rule is validated like the primary",
+			mappings: []CompositeMapping{
+				responsesRule(CompositeMatchTypePrefix, "gpt-5", "resp-a", "composite-b"),
+			},
+			wantErr: "cannot be another composite channel",
+		},
+		{
+			name: "an unknown backup channel on an explicit rule is rejected",
+			mappings: []CompositeMapping{
+				responsesRule(CompositeMatchTypePrefix, "gpt-5", "resp-a", "does-not-exist"),
+			},
+			wantErr: "not found in the Responses pool",
 		},
 		{
 			name: "a legacy rule may still carry backups",
@@ -329,6 +348,93 @@ func TestValidateResponsesCompositeChannelNormalizesInput(t *testing.T) {
 	}
 	if upstream.CompositeMappings[1].Pattern != "" {
 		t.Fatalf("fallback pattern = %q, want empty", upstream.CompositeMappings[1].Pattern)
+	}
+}
+
+func TestValidateResponsesCompositeChannelNormalizesAcceptedResponseModels(t *testing.T) {
+	kept := responsesRule(CompositeMatchTypeExact, "gpt-5.1", "resp-a")
+	kept.AcceptedResponseModels = []string{"  gpt-5.1-codex  ", "", "GPT-5.1-CODEX", "gpt-5.1"}
+
+	// A list edited down to nothing must store as no list, not as one that matches nothing.
+	emptied := responsesRule(CompositeMatchTypePrefix, "gpt-4", "resp-b")
+	emptied.AcceptedResponseModels = []string{"   ", ""}
+
+	upstream := responsesComposite(kept, emptied)
+	if err := ValidateResponsesCompositeChannel(upstream, responsesTargetPool()); err != nil {
+		t.Fatalf("ValidateResponsesCompositeChannel() error = %v, want nil", err)
+	}
+
+	got := upstream.CompositeMappings[0].AcceptedResponseModels
+	if len(got) != 2 || got[0] != "gpt-5.1-codex" || got[1] != "gpt-5.1" {
+		t.Fatalf("acceptedResponseModels = %v, want [gpt-5.1-codex gpt-5.1]", got)
+	}
+	if upstream.CompositeMappings[1].AcceptedResponseModels != nil {
+		t.Fatalf("emptied list = %v, want nil", upstream.CompositeMappings[1].AcceptedResponseModels)
+	}
+}
+
+func TestResponseModelAccepted(t *testing.T) {
+	tests := []struct {
+		name     string
+		accepted []string
+		sent     string
+		response string
+		want     bool
+	}{
+		{"no list leaves the check off", nil, "gpt-5.1-codex", "gpt-4o-mini", true},
+		{"a listed model is accepted", []string{"gpt-5.1-codex"}, "gpt-5.1-codex", "gpt-5.1-codex", true},
+		{
+			"snapshot expansion is not a substitution",
+			[]string{"gpt-5.1-codex"},
+			"gpt-5.1-codex",
+			"gpt-5.1-codex-2026-01-01",
+			true,
+		},
+		{"a different family is a substitution", []string{"gpt-5.1-codex"}, "gpt-5.1-codex", "gpt-4o-mini", false},
+		{"matching ignores case", []string{"GPT-5.1-Codex"}, "gpt-5.1-codex", "GPT-5.1-CODEX-2026", true},
+		{"any listed prefix may match", []string{"gpt-4o", "gpt-5.1-codex"}, "gpt-5.1-codex", "gpt-4o", true},
+		{"blank entries are ignored rather than matching everything", []string{"", "gpt-5.1-codex"}, "gpt-5.1-codex", "o3-mini", false},
+		{
+			// Nothing was reported, so there is no evidence to fail over on.
+			"an unreported model is accepted",
+			[]string{"gpt-5.1-codex"},
+			"gpt-5.1-codex",
+			"",
+			true,
+		},
+		{
+			// The upstream answered with exactly what it was asked for, which cannot be a
+			// substitution however the list is written.
+			"the model the rule sent is accepted regardless of the list",
+			[]string{"gpt-4o"},
+			"gpt-5.1-codex",
+			"gpt-5.1-codex",
+			true,
+		},
+		{
+			// Prefix matching cannot separate a cheaper same-family variant from a snapshot.
+			// An admin who needs that lists full model names instead.
+			"a same-family variant passes a broad prefix",
+			[]string{"gpt-5.1"},
+			"gpt-5.1-codex",
+			"gpt-5.1-mini",
+			true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mapping := responsesRule(CompositeMatchTypeExact, "gpt-5.1", "resp-a")
+			mapping.AcceptedResponseModels = tt.accepted
+
+			if got := ResponseModelAccepted(&mapping, tt.sent, tt.response); got != tt.want {
+				t.Fatalf("ResponseModelAccepted(%q, %q) = %v, want %v", tt.sent, tt.response, got, tt.want)
+			}
+		})
+	}
+
+	if !ResponseModelAccepted(nil, "gpt-5.1-codex", "gpt-4o-mini") {
+		t.Fatal("ResponseModelAccepted(nil, ...) = false, want true")
 	}
 }
 

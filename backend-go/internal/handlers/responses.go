@@ -529,7 +529,7 @@ func handleMultiChannelResponses(
 			}
 		}
 
-		success, failoverErr, updatedLogID := tryResponsesChannelWithAllKeys(c, envCfg, cfgManager, sessionManager, upstream, attemptBodyBytes, attemptReq, &startTime, reqLogManager, requestLogID, usageManager, failoverTracker, clientID, sessionID, apiKeyID, logChannelIndex, logChannelName, isFastMode)
+		success, failoverErr, updatedLogID := tryResponsesChannelWithAllKeys(c, envCfg, cfgManager, sessionManager, upstream, attemptBodyBytes, attemptReq, &startTime, reqLogManager, requestLogID, usageManager, failoverTracker, clientID, sessionID, apiKeyID, logChannelIndex, logChannelName, isFastMode, responsesModelCheckFor(selection, channelScheduler))
 		requestLogID = updatedLogID // Update requestLogID in case it was changed during retry_wait
 
 		if c.Request.Context().Err() != nil {
@@ -855,6 +855,7 @@ func tryResponsesChannelWithAllKeys(
 	logChannelIndex int,
 	logChannelName string,
 	isFastMode bool,
+	modelCheck *responsesModelCheck,
 ) (bool, *struct {
 	Status       int
 	Body         []byte
@@ -868,7 +869,7 @@ func tryResponsesChannelWithAllKeys(
 	}
 
 	if upstream.ServiceType == "openai-oauth" {
-		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, *startTime, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName, isFastMode)
+		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, *startTime, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName, isFastMode, modelCheck)
 		return success, failoverErr, requestLogID
 	}
 
@@ -998,6 +999,12 @@ func tryResponsesChannelWithAllKeys(
 						if compatErr != nil {
 							log.Printf("⚠️ [Responses] compatibility retry failed: %v", compatErr)
 						} else if compatResp.StatusCode >= 200 && compatResp.StatusCode < 300 {
+							if served, ok := responsesModelAccepted(modelCheck, compatResp, responsesReq.Stream); !ok {
+								compatResp.Body.Close()
+								log.Printf("🔀 [Model Check/Responses] channel '%s' answered with %q, not %q — failing over",
+									upstream.Name, served, modelCheck.SentModel)
+								return false, responsesModelMismatchFailover(compatResp.StatusCode, served), currentRequestLogID
+							}
 							if failoverTracker != nil {
 								failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
 							}
@@ -1439,6 +1446,18 @@ func tryResponsesChannelWithAllKeys(
 			provider:     provider,
 			apiKey:       apiKey,
 		})
+
+		// Checked before the success handler writes anything, so a substituted model can
+		// still be failed over without the client having seen a byte. Leaving the key loop
+		// here is deliberate: the substitution is a property of the channel, not the key,
+		// so rotating keys would spend a billed request per key to learn the same thing.
+		if served, ok := responsesModelAccepted(modelCheck, resp, responsesReq.Stream); !ok {
+			resp.Body.Close()
+			log.Printf("🔀 [Model Check/Responses] channel '%s' answered with %q, not %q — failing over",
+				upstream.Name, served, modelCheck.SentModel)
+			return false, responsesModelMismatchFailover(resp.StatusCode, served), currentRequestLogID
+		}
+
 		handleResponsesSuccess(c, resp, provider, upstream, envCfg, cfgManager, sessionManager, currentStartTime, &responsesReq, effectiveBodyBytes, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, ctOpener)
 		return true, nil, currentRequestLogID
 	}
@@ -1461,6 +1480,7 @@ func tryResponsesChannelWithOAuth(
 	logChannelIndex int,
 	logChannelName string,
 	isFastMode bool,
+	modelCheck *responsesModelCheck,
 ) (bool, *struct {
 	Status       int
 	Body         []byte
@@ -1631,6 +1651,13 @@ func tryResponsesChannelWithOAuth(
 	quotaChannelIndex, quotaStableID, quotaChannelName := resolveOAuthQuotaUpdateContext(upstream, logChannelIndex, logChannelName)
 	quota.GetManager().UpdateFromHeadersForChannel(quotaChannelIndex, quotaStableID, quotaChannelName, resp.Header)
 	quotaRefreshCtx := codexOAuthQuotaRefreshContextFromUpstream(cfgManager, upstream, logChannelIndex, logChannelName, accessToken, accountID)
+
+	if served, ok := responsesModelAccepted(modelCheck, resp, responsesReq.Stream); !ok {
+		resp.Body.Close()
+		log.Printf("🔀 [Model Check/Responses] channel '%s' answered with %q, not %q — failing over",
+			upstream.Name, served, modelCheck.SentModel)
+		return false, responsesModelMismatchFailover(resp.StatusCode, served)
+	}
 
 	provider := &providers.ResponsesProvider{SessionManager: sessionManager}
 	ctOpener := maybeContinueThinkingOpener(upstream, &ctRequestContext{
@@ -2062,7 +2089,9 @@ func handleSingleChannelResponses(
 	// the OAuth attempt path. Reached both for a directly selected openai-oauth channel and
 	// for one a composite rule resolved to — hence after routing, not before it.
 	if upstream.ServiceType == "openai-oauth" {
-		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, currentStartTime, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, isFastMode)
+		// nil check: the single-channel path has no chain to fall over to, so rejecting a
+		// substituted model here would only turn a weaker answer into no answer.
+		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, currentStartTime, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, isFastMode, nil)
 		if success {
 			handledStatus := c.Writer.Status()
 			if handledStatus <= 0 {
@@ -3332,16 +3361,27 @@ func shouldUseFirstResponsesStreamPayload(upstreamType string) bool {
 	}
 }
 
-func extractCodexUsageFromSSE(line string) (*CodexUsage, string) {
+// responsesSSEData returns the JSON payload of an SSE data line, reporting false for any
+// line that carries none — a comment, an event name, a blank separator, or the terminal
+// [DONE] marker.
+func responsesSSEData(line string) (string, bool) {
 	var jsonStr string
 	if strings.HasPrefix(line, "data: ") {
 		jsonStr = strings.TrimPrefix(line, "data: ")
 	} else if strings.HasPrefix(line, "data:") {
 		jsonStr = strings.TrimPrefix(line, "data:")
 	} else {
-		return nil, ""
+		return "", false
 	}
 	if jsonStr == "[DONE]" {
+		return "", false
+	}
+	return jsonStr, true
+}
+
+func extractCodexUsageFromSSE(line string) (*CodexUsage, string) {
+	jsonStr, ok := responsesSSEData(line)
+	if !ok {
 		return nil, ""
 	}
 
@@ -3403,6 +3443,178 @@ func extractCodexUsageFromJSON(body []byte) (*CodexUsage, string) {
 		CacheWriteTokens: resp.Usage.InputTokensDetails.CacheWriteTokens,
 		TotalTokens:      resp.Usage.TotalTokens,
 	}, resp.Model
+}
+
+// The model arrives in response.created, the first frame Codex sends, so a small budget is
+// enough to find it. The caps stop a stream that never reports one — or one whose first
+// frames are unusually large — from being buffered without bound before anything reaches
+// the client.
+const (
+	responsesModelPeekLines = 32
+	responsesModelPeekBytes = 64 * 1024
+)
+
+// responsesModelCheck carries what a composite rule needs in order to judge the model an
+// upstream reports. A nil check, a nil mapping, or a rule with no accepted list all mean
+// no check — which covers every direct (non-composite) route and is the default for
+// composite rules too.
+type responsesModelCheck struct {
+	Mapping   *config.CompositeMapping
+	SentModel string
+	// onMismatch records the substitution so routing can skip this channel for a while.
+	// Nil leaves every request free to probe the channel again.
+	onMismatch func(served string)
+}
+
+func (m *responsesModelCheck) enabled() bool {
+	return m != nil && m.Mapping != nil && len(m.Mapping.AcceptedResponseModels) > 0
+}
+
+// responsesModelCheckFor builds the check for a selection. Only composite routes carry one:
+// a direct channel has no rule stating what it is expected to answer with.
+func responsesModelCheckFor(selection *scheduler.SelectionResult, channelScheduler *scheduler.ChannelScheduler) *responsesModelCheck {
+	if selection == nil || selection.CompositeUpstream == nil || selection.CompositeMapping == nil {
+		return nil
+	}
+
+	check := &responsesModelCheck{Mapping: selection.CompositeMapping, SentModel: selection.ResolvedModel}
+	if channelScheduler != nil && selection.Upstream != nil {
+		channelID, model := selection.Upstream.ID, selection.ResolvedModel
+		check.onMismatch = func(string) {
+			channelScheduler.ModelCooldown().Record(channelID, model, channelScheduler.ModelMismatchCooldown())
+		}
+	}
+	return check
+}
+
+// responsesModelAccepted reports the model an upstream served and whether the rule that
+// routed the request accepts it. The body is restored either way, so a rejected response
+// can still be read by the caller and an accepted one is untouched.
+func responsesModelAccepted(check *responsesModelCheck, resp *http.Response, isStream bool) (string, bool) {
+	if !check.enabled() || resp == nil {
+		return "", true
+	}
+
+	// Must branch, not compute both: reading a stream as a whole body would buffer every
+	// frame until the upstream finished, turning a streamed answer into a batched one.
+	var served string
+	if isStream {
+		served = peekResponsesStreamModel(resp)
+	} else {
+		served = peekResponsesBodyModel(resp)
+	}
+
+	if config.ResponseModelAccepted(check.Mapping, check.SentModel, served) {
+		return served, true
+	}
+	if check.onMismatch != nil {
+		check.onMismatch(served)
+	}
+	return served, false
+}
+
+// responsesModelMismatchFailover builds the failover error for a substituted model. The
+// status is the upstream's own — a substitution arrives as a success, and recording it as
+// anything else would misreport what happened.
+func responsesModelMismatchFailover(status int, served string) *struct {
+	Status       int
+	Body         []byte
+	FailoverInfo string
+} {
+	return &struct {
+		Status       int
+		Body         []byte
+		FailoverInfo string
+	}{
+		Status:       status,
+		FailoverInfo: requestlog.FormatFailoverInfo(status, "model_mismatch", requestlog.FailoverActionFailover, served),
+	}
+}
+
+// extractResponsesSSEModel returns the model named by a Responses SSE frame, or "" when the
+// frame names none.
+func extractResponsesSSEModel(line string) string {
+	jsonStr, ok := responsesSSEData(line)
+	if !ok {
+		return ""
+	}
+
+	var event struct {
+		Response struct {
+			Model string `json:"model"`
+		} `json:"response"`
+	}
+	if err := json.Unmarshal([]byte(jsonStr), &event); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(event.Response.Model)
+}
+
+// restoreResponseBody puts consumed bytes back in front of the rest of a response body, so
+// a caller that peeked sees a body indistinguishable from one it never touched.
+func restoreResponseBody(resp *http.Response, consumed []byte, rest io.Reader) {
+	original := resp.Body
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(consumed), rest), original}
+}
+
+// peekResponsesStreamModel reads far enough into an SSE body to learn which model the
+// upstream says it is serving, then restores everything it read.
+//
+// Returning "" means the stream named no model within the peek budget. Callers must read
+// that as "no evidence" rather than as a mismatch: failing over on silence would spend a
+// request to learn nothing.
+func peekResponsesStreamModel(resp *http.Response) string {
+	if resp == nil || resp.Body == nil {
+		return ""
+	}
+
+	var consumed bytes.Buffer
+	// Bounded at the reader, not just by the line count: a body with no newline at all would
+	// otherwise be pulled into memory whole while looking for one.
+	limited := &io.LimitedReader{R: resp.Body, N: responsesModelPeekBytes}
+	reader := bufio.NewReader(limited)
+	model := ""
+
+	for lines := 0; lines < responsesModelPeekLines; lines++ {
+		rawLine, err := reader.ReadString('\n')
+		consumed.WriteString(rawLine)
+
+		if rawLine != "" {
+			line := strings.TrimSuffix(strings.TrimSuffix(rawLine, "\n"), "\r")
+			if found := extractResponsesSSEModel(line); found != "" {
+				model = found
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+
+	// Anything the reader buffered past the last line still belongs to the client, and the
+	// body continues beyond the peek limit, so both are put back in order.
+	restoreResponseBody(resp, consumed.Bytes(), io.MultiReader(reader, resp.Body))
+	return model
+}
+
+// peekResponsesBodyModel is the non-streaming counterpart: the whole body is already the
+// evidence, so it is read, inspected and restored.
+func peekResponsesBodyModel(resp *http.Response) string {
+	if resp == nil || resp.Body == nil {
+		return ""
+	}
+
+	bodyBytes, err := io.ReadAll(resp.Body)
+	restoreResponseBody(resp, bodyBytes, bytes.NewReader(nil))
+	if err != nil {
+		return ""
+	}
+
+	_, model := extractCodexUsageFromJSON(bodyBytes)
+	return strings.TrimSpace(model)
 }
 
 func parseInputToItems(input interface{}) ([]types.ResponsesItem, error) {

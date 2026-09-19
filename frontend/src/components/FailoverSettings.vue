@@ -37,6 +37,24 @@
             <div class="text-caption text-grey mt-2">{{ t('failover.circuitBreakerDescription') }}</div>
           </v-card>
 
+          <!-- Substituted-model cooldown. Kept out of the rules below on purpose: a
+               substitution arrives as a 200 with no error code to match, and the retry
+               those rules do is wrong for something that lasts minutes to hours. -->
+          <div class="section-title mb-2">{{ t('failover.modelMismatchSection') }}</div>
+          <v-card variant="outlined" class="mb-4 pa-3">
+            <div class="text-caption text-grey mb-3">{{ t('failover.modelMismatchDescription') }}</div>
+            <v-text-field
+              v-model.number="config.modelMismatchCooldownSeconds"
+              type="number"
+              min="0"
+              :label="t('failover.modelMismatchCooldown')"
+              :hint="t('failover.modelMismatchCooldownHint')"
+              persistent-hint
+              variant="outlined"
+              density="compact"
+            />
+          </v-card>
+
           <!-- Rules Section -->
           <div class="section-title mb-2">{{ t('failover.rulesSection') }}</div>
           <v-card variant="outlined" class="mb-4 pa-3">
@@ -426,6 +444,8 @@ const saveConfig = async () => {
     // Clean up legacy fields before saving
     const cleanConfig: FailoverConfig = {
       enabled: config.value.enabled,
+      // An empty field reads back as undefined or NaN from v-model.number; both mean "off".
+      modelMismatchCooldownSeconds: Number(config.value.modelMismatchCooldownSeconds) || 0,
       rules: config.value.rules.map(rule => ({
         errorCodes: rule.errorCodes,
         actionChain: rule.actionChain

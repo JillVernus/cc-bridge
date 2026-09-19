@@ -748,6 +748,7 @@ func main() {
 			apiGroup.GET("/channels/:id/models", handlers.FetchUpstreamModels(cfgManager))
 			apiGroup.GET("/channels/metrics", handlers.GetChannelMetrics(messagesMetricsManager, cfgManager))
 			apiGroup.GET("/channels/scheduler/stats", handlers.GetSchedulerStats(channelScheduler))
+			apiGroup.DELETE("/channels/scheduler/model-cooldowns", handlers.ClearModelCooldown(channelScheduler))
 
 			apiGroup.GET("/responses/channels", handlers.GetResponsesUpstreams(cfgManager))
 			apiGroup.POST("/responses/channels", handlers.AddResponsesUpstream(cfgManager))

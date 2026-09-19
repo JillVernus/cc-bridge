@@ -295,6 +295,11 @@ type CompositeMapping struct {
 	FailoverChain   []string             `json:"failoverChain,omitempty"`   // Ordered failover channel IDs (min 1 required)
 	FailoverTargets []CompositeTargetRef `json:"failoverTargets,omitempty"` // Canonical failover targets (pool-aware)
 	TargetModel     string               `json:"targetModel,omitempty"`     // Optional: override model name sent to target
+	// AcceptedResponseModels lists the model-name prefixes this rule will accept from an
+	// upstream. Empty disables the check, which is the default. It exists because an
+	// upstream under capacity pressure may answer with a cheaper model than the one it was
+	// asked for; a response outside this list is treated as a failure and falls over.
+	AcceptedResponseModels []string `json:"acceptedResponseModels,omitempty"`
 	// Deprecated: use TargetChannelID instead. Kept for migration only.
 	TargetChannel int `json:"targetChannel,omitempty"` // Legacy: target channel index
 }
@@ -643,6 +648,14 @@ type FailoverRule struct {
 type FailoverConfig struct {
 	Enabled bool           `json:"enabled"`
 	Rules   []FailoverRule `json:"rules"`
+
+	// ModelMismatchCooldownSeconds is how long a composite rule routes around a channel
+	// that answered with a model the rule does not accept. It is stored beside the failover
+	// settings because that is where an admin looks for it, but it is not a rule in Rules
+	// above: a substitution arrives as a 200 and has no error code to match, and retrying
+	// the same channel after a short wait — what those rules do — is exactly wrong for a
+	// condition that lasts minutes to hours. Zero disables the cooldown.
+	ModelMismatchCooldownSeconds int `json:"modelMismatchCooldownSeconds,omitempty"`
 
 	GenericResourceWaitSeconds  int `json:"genericResourceWaitSeconds,omitempty"`
 	ModelCooldownExtraSeconds   int `json:"modelCooldownExtraSeconds,omitempty"`

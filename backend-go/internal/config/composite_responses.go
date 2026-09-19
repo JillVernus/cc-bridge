@@ -127,6 +127,7 @@ func ValidateResponsesCompositeChannel(upstream *UpstreamConfig, responsesUpstre
 		matchType := NormalizeCompositeMatchType(mapping.MatchType)
 		mapping.Pattern = strings.TrimSpace(mapping.Pattern)
 		mapping.TargetModel = strings.TrimSpace(mapping.TargetModel)
+		mapping.AcceptedResponseModels = normalizeAcceptedResponseModels(mapping.AcceptedResponseModels)
 
 		if explicit {
 			if !IsValidResponsesCompositeMatchType(matchType) {
@@ -167,16 +168,9 @@ func ValidateResponsesCompositeChannel(upstream *UpstreamConfig, responsesUpstre
 			return err
 		}
 
-		if explicit {
-			// One rule routes to exactly one channel. A payload carrying backups is
-			// rejected rather than accepted-and-ignored, so a stale client cannot leave
-			// configuration on screen that the router will never honour.
-			if len(mapping.FailoverTargets) > 0 || len(mapping.FailoverChain) > 0 {
-				return fmt.Errorf("%s: backup channels are not supported; a rule routes to exactly one channel", context)
-			}
-			continue
-		}
-
+		// A rule routes to its primary channel and then, in order, to the backups it
+		// declares. Backups are validated on the same terms as the primary, so a rule
+		// cannot fall over to a channel the router would later refuse.
 		for j, failover := range getCompositeFailoverTargetRefs(mapping) {
 			if err := validateTarget(failover, fmt.Sprintf("%s backup %d", context, j+1)); err != nil {
 				return err
@@ -272,22 +266,20 @@ func MatchCompositeMappingForModel(upstream *UpstreamConfig, model string) (mapp
 	return nil, false, false
 }
 
-// CompositeMappingChain returns the ordered target chain for a rule using the semantics
-// its channel implies. An explicit Responses rule routes to exactly one channel, so its
-// "chain" is that single target; legacy rules keep the ordered chain and the pools they
-// were stored with.
+// CompositeMappingChain returns the ordered target chain for a rule: its primary channel
+// followed by the backups it declares. Explicit Responses rules resolve unset pools to the
+// Responses pool; legacy rules keep the ordered chain and the pools they were stored with.
 func CompositeMappingChain(upstream *UpstreamConfig, mapping *CompositeMapping) []CompositeTargetRef {
 	if mapping == nil {
 		return nil
 	}
-	if ResponsesCompositeUsesExplicitRules(upstream) {
-		target := ResponsesCompositeTarget(mapping)
-		if target.ChannelID == "" {
-			return nil
-		}
-		return []CompositeTargetRef{target}
-	}
 	mappingCopy := *mapping
+	if ResponsesCompositeUsesExplicitRules(upstream) && strings.TrimSpace(mappingCopy.TargetPool) == "" {
+		// Explicit Responses rules route inside the Responses pool. Set the primary's pool
+		// before normalizing so unset backup pools inherit it rather than defaulting to
+		// Messages the way getCompositePrimaryTargetRef otherwise would.
+		mappingCopy.TargetPool = CompositeTargetPoolResponses
+	}
 	normalizeCompositeMappingTargets(&mappingCopy)
 	primary := getCompositePrimaryTargetRef(&mappingCopy)
 	chain := make([]CompositeTargetRef, 0, 1+len(mappingCopy.FailoverTargets))
@@ -317,6 +309,65 @@ func ResponsesCompositeTarget(mapping *CompositeMapping) CompositeTargetRef {
 		mappingCopy.TargetPool = CompositeTargetPoolResponses
 	}
 	return getCompositePrimaryTargetRef(&mappingCopy)
+}
+
+// normalizeAcceptedResponseModels trims the stored prefixes and drops blank and duplicate
+// entries, so a list the admin edited down to nothing is stored as no list at all rather
+// than as an empty rule that would reject every response.
+func normalizeAcceptedResponseModels(accepted []string) []string {
+	if len(accepted) == 0 {
+		return nil
+	}
+
+	seen := make(map[string]bool, len(accepted))
+	normalized := make([]string, 0, len(accepted))
+	for _, entry := range accepted {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		key := strings.ToLower(trimmed)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		normalized = append(normalized, trimmed)
+	}
+
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
+}
+
+// ResponseModelAccepted reports whether the model an upstream says it served satisfies the
+// rule that routed the request. Entries match as prefixes, so snapshot expansion — asking
+// for "gpt-5-codex" and being served "gpt-5-codex-2026-01-01" — does not read as a
+// substitution.
+//
+// Three things are always accepted. An empty list disables the check, which is the default
+// and keeps every rule behaving as it did before. The model the rule sent upstream is
+// accepted whatever the list says, because an upstream answering with exactly what it was
+// asked for cannot have substituted anything. And an empty response model is accepted
+// because nothing was reported, so there is no evidence to act on — falling over on
+// silence would cost a request for no reason.
+func ResponseModelAccepted(mapping *CompositeMapping, sentModel, responseModel string) bool {
+	if mapping == nil || len(mapping.AcceptedResponseModels) == 0 {
+		return true
+	}
+
+	served := strings.ToLower(strings.TrimSpace(responseModel))
+	if served == "" || served == strings.ToLower(strings.TrimSpace(sentModel)) {
+		return true
+	}
+
+	for _, accepted := range mapping.AcceptedResponseModels {
+		prefix := strings.ToLower(strings.TrimSpace(accepted))
+		if prefix != "" && strings.HasPrefix(served, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveResponsesCompositeModel returns the model to send upstream for a rule,

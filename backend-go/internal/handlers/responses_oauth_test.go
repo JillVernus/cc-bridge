@@ -273,6 +273,7 @@ func TestTryResponsesChannelWithOAuthRefreshesQuotaAfterSuccessfulHTTPResponse(t
 		4,
 		"oauth-http-quota",
 		false,
+		nil,
 	)
 	if !success || failoverErr != nil {
 		t.Fatalf("tryResponsesChannelWithOAuth success=%v failoverErr=%+v response=%s", success, failoverErr, recorder.Body.String())

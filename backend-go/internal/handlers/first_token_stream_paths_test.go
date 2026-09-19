@@ -890,6 +890,7 @@ func TestTryResponsesChannelWithAllKeys_ContinueThinkingFoldsSSE(t *testing.T) {
 		4,
 		"responses-4",
 		false,
+		nil,
 	)
 
 	if !success || failoverErr != nil {
@@ -988,6 +989,7 @@ func TestTryResponsesChannelWithAllKeys_ContinueThinkingWritesFoldedSSEInFrames(
 		4,
 		"responses-4",
 		false,
+		nil,
 	)
 
 	if !success || failoverErr != nil {
@@ -1080,6 +1082,7 @@ func TestTryResponsesChannelWithAllKeys_ContinueThinkingDebugCapturesFoldedDowns
 		4,
 		"responses-4",
 		false,
+		nil,
 	)
 
 	if !success || failoverErr != nil {

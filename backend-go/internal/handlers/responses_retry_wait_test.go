@@ -132,6 +132,7 @@ func TestTryResponsesChannelWithAllKeys_RetryWaitPreservesEffectiveServiceTierMe
 		0,
 		"responses-retry",
 		false,
+		nil,
 	)
 
 	if !success {
@@ -280,6 +281,7 @@ func TestTryResponsesChannelWithAllKeys_RetryWaitPreservesDowngradedServiceTierM
 		0,
 		"responses-retry-default",
 		false,
+		nil,
 	)
 
 	if !success {

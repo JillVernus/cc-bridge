@@ -208,6 +208,7 @@ func TestTryResponsesChannelWithAllKeys_RetriesDecodeFailureWithCompatibilityReq
 		0,
 		"responses-compat",
 		false,
+		nil,
 	)
 
 	if !success {

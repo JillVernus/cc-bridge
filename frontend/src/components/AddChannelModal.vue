@@ -2330,24 +2330,16 @@ const validateResponsesCompositeMappings = (mappings: CompositeMapping[]): strin
     const assigned = String(mapping.targetChannelId || '').trim()
     if (!assigned) return t('responsesComposite.errorChannelRequired')
 
-    // An explicit rule routes to exactly one Responses channel. Reject backups outright
-    // rather than dropping them silently, so a stale payload cannot look accepted.
-    if (matchType && getCompositeFailoverTargets(mapping).length > 0) {
-      return t('responsesComposite.errorBackupsUnsupported')
-    }
-
-    // Explicit rules are Responses-pool only. Legacy rules are checked against the pool
-    // they were stored with, so an old cross-pool record stays editable instead of
-    // blocking every save on this channel.
+    // Explicit rules are Responses-pool only, primary and backups alike. Legacy rules are
+    // checked against the pool they were stored with, so an old cross-pool record stays
+    // editable instead of blocking every save on this channel.
     const assignedPool: CompositeTargetPool = matchType ? 'responses' : normalizeCompositePool(mapping.targetPool)
     const targets: Array<{ channelId: string; pool: CompositeTargetPool }> = [
       { channelId: assigned, pool: assignedPool },
-      ...(matchType
-        ? []
-        : getCompositeFailoverTargets(mapping).map(target => ({
-            channelId: target.channelId,
-            pool: normalizeCompositePool(target.pool)
-          })))
+      ...getCompositeFailoverTargets(mapping).map(target => ({
+        channelId: target.channelId,
+        pool: matchType ? ('responses' as CompositeTargetPool) : normalizeCompositePool(target.pool)
+      }))
     ]
     for (const entry of targets) {
       const channel = getCompositeTargetChannel(entry.pool, entry.channelId)

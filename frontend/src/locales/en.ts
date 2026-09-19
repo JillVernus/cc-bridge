@@ -166,6 +166,12 @@ export default {
   // Channel Orchestration
   orchestration: {
     title: 'Channel Orchestration',
+    modelCooldownTitle: 'Routing around substituted models',
+    modelCooldownHint:
+      'These channels answered with a model their routing rule does not accept, so requests for that model go to a backup until the cooldown lapses. Resume one if you know the upstream has recovered.',
+    modelCooldownRemaining: '{time} left',
+    modelCooldownResume: 'Resume',
+    modelCooldownClearAll: 'Resume all',
     multiChannelMode: 'Multi-channel Mode',
     singleChannelMode: 'Single-channel Mode',
     failoverSequence: 'Failover Sequence',
@@ -418,7 +424,7 @@ export default {
   responsesComposite: {
     title: 'Model Routing Rules',
     badge: 'Codex Routing',
-    hint: "Route each incoming model to one Responses channel. Exact matches win, then the longest matching prefix, then the fallback rule. If a rule's channel is unavailable the request fails; it is never sent somewhere else.",
+    hint: 'Route each incoming model to one Responses channel, with optional backups. Exact matches win, then the longest matching prefix, then the fallback rule. A rule only ever uses the channels it names — once its backups are exhausted the request fails rather than going somewhere else.',
     noTargets: 'No compatible Responses channels available. Add a Responses or OpenAI OAuth channel first.',
     noRules: 'No rules yet. Add a rule to start routing models.',
     colMatch: 'Model match',
@@ -455,9 +461,22 @@ export default {
     assignedChannel: 'Route to channel',
     targetModel: 'Send as model (optional)',
     targetModelHint: 'Leave empty to forward the incoming model unchanged.',
+    acceptedModels: 'Accept these models back (optional)',
+    acceptedModelsHint:
+      'Leave empty to accept whatever the channel answers with. Entries match as prefixes, so "gpt-5.1-codex" also accepts dated snapshots of it. A reply outside the list counts as a failure and falls over to the backups below.',
+    backupTitle: 'Backup channels',
+    backupHint:
+      'Tried in order when the channel above cannot serve the request. Leave empty to fail instead of falling over.',
+    backupChannel: 'Backup channel',
+    backupNone: "No backups. The request fails if this rule's channel is unavailable.",
+    backupCount: '+{count} more',
+    addBackup: 'Add backup',
+    removeBackup: 'Remove backup',
+    moveBackupUp: 'Move backup earlier',
+    moveBackupDown: 'Move backup later',
     unmatchedTitle: 'Unmatched models',
     unmatchedHint:
-      "What happens when a model matches no rule above. This only covers unmatched models — it is never used because a matched rule's channel failed.",
+      'What happens when a model matches no rule above. This only covers unmatched models — a matched rule falls over to its own backups instead.',
     unmatchedBehavior: 'Behavior',
     unmatchedReject: 'Reject the request (default)',
     unmatchedRoute: 'Route to {channel}',
@@ -475,7 +494,8 @@ export default {
     errorDuplicateRule: 'Duplicate rule for "{pattern}".',
     errorMultipleFallback: 'Only one fallback rule is allowed.',
     errorChannelRequired: 'Each rule needs a channel.',
-    errorBackupsUnsupported: 'Backup channels are not supported. A rule routes to exactly one channel.',
+    errorBackupRequired: 'Every backup needs a channel.',
+    errorBackupDuplicate: '"{channel}" is already used by this rule.',
     errorMissingChannel: 'A selected channel no longer exists.'
   },
 
@@ -1145,6 +1165,12 @@ export default {
     disabled: 'Circuit Breaker Enabled',
     circuitBreakerDescription:
       'When enabled, the scheduler circuit breaker is disabled and only admin rules are used. When disabled, the circuit breaker automatically skips unhealthy channels.',
+    modelMismatchSection: 'Substituted Models',
+    modelMismatchDescription:
+      "When an upstream answers with a model a Codex routing rule does not accept, the request fails over to that rule's next backup. This sets how long routing then skips that channel for that model, instead of re-probing it on every request.",
+    modelMismatchCooldown: 'Cooldown after a substituted model (seconds)',
+    modelMismatchCooldownHint:
+      '0 retries the channel on every request, which costs one upstream round trip each time but recovers the instant the upstream does. Start at 0, read the failover rows it produces, then raise it to match how long substitutions actually last.',
     rulesSection: 'Failover Rules',
     rulesDescription: 'Define actions for different error types. Rules are matched in order from top to bottom.',
     rulesDescriptionNew:

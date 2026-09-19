@@ -52,6 +52,7 @@ type ChannelScheduler struct {
 	chatMetricsManager      *metrics.MetricsManager
 	traceAffinity           *session.TraceAffinityManager
 	suspensionChecker       SuspensionChecker // For checking quota channel suspension
+	modelCooldown           *ModelCooldown    // Channels recently caught substituting a model
 	// Round-robin counters for channel-level load balancing
 	messagesRoundRobinCounter  int
 	responsesRoundRobinCounter int
@@ -72,7 +73,25 @@ func NewChannelScheduler(
 		geminiMetricsManager:    metrics.NewMetricsManager(), // Create dedicated Gemini metrics
 		chatMetricsManager:      metrics.NewMetricsManager(), // Create dedicated Chat metrics
 		traceAffinity:           traceAffinity,
+		modelCooldown:           NewModelCooldown(),
 	}
+}
+
+// ModelCooldown exposes the substituted-model cooldown so handlers can record a mismatch
+// and the admin API can show and clear what is cooling.
+func (s *ChannelScheduler) ModelCooldown() *ModelCooldown {
+	return s.modelCooldown
+}
+
+// ModelMismatchCooldown is how long a channel is routed around after it answers with a
+// model its rule does not accept. Zero — the default — keeps the check working while
+// leaving every request free to probe the channel again.
+func (s *ChannelScheduler) ModelMismatchCooldown() time.Duration {
+	seconds := s.configManager.GetConfig().Failover.ModelMismatchCooldownSeconds
+	if seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 // SetSuspensionChecker sets the suspension checker (called after requestLogManager is initialized)
@@ -130,7 +149,8 @@ type SelectionResult struct {
 	// Composite channel fields (populated when routing through a composite channel)
 	CompositeUpstream     *config.UpstreamConfig // The composite channel used for routing (nil if direct)
 	CompositeChannelIndex int                    // Index of the composite channel (-1 if direct)
-	ResolvedModel         string                 // The model name after composite resolution (may be overridden)
+	CompositeMapping      *config.CompositeMapping
+	ResolvedModel         string // The model name after composite resolution (may be overridden)
 	FailoverChain         []config.CompositeTargetRef
 	FailoverChainIndex    int // Current position in failover chain (0 = primary, 1+ = failover)
 	FailedChannelKey      int // Request-scope failure key (pool-safe for mixed-pool composites)
@@ -590,17 +610,18 @@ func (s *ChannelScheduler) resolveCompositeChannel(
 		return nil, fmt.Errorf("composite channel '%s' has no mapping for model '%s'", composite.Name, model)
 	}
 
-	// Build the pool-aware target chain. An explicit Responses rule names exactly one
-	// channel, so its chain has one entry and there is nothing to fall over to; legacy and
-	// Messages composites keep their primary + failovers.
+	// Build the pool-aware target chain: the rule's primary channel followed by the ordered
+	// backups it declares. Explicit Responses rules carry backups too, so an unusable target
+	// has somewhere to go rather than failing the request outright.
 	primaryTarget := config.GetCompositePrimaryTargetRef(matchedMapping)
-	fullChain := []config.CompositeTargetRef{primaryTarget}
-	if !explicitRules {
-		fullChain = append(fullChain, config.GetCompositeFailoverTargetRefs(matchedMapping)...)
-	}
+	fullChain := append(
+		[]config.CompositeTargetRef{primaryTarget},
+		config.GetCompositeFailoverTargetRefs(matchedMapping)...,
+	)
 
 	// Determine resolved model (may be overridden by the rule)
 	resolvedModel := config.ResolveResponsesCompositeModel(matchedMapping, model)
+	fullChain = s.withoutCoolingTargets(fullChain, resolvedModel)
 
 	// Try each channel in the chain until we find an available one
 	// For composite targets, we skip status checks (composite decides routing)
@@ -656,6 +677,7 @@ func (s *ChannelScheduler) resolveCompositeChannel(
 				TargetPool:            targetPool,
 				CompositeUpstream:     composite,
 				CompositeChannelIndex: compositeIndex,
+				CompositeMapping:      matchedMapping,
 				ResolvedModel:         resolvedModel,
 				FailoverChain:         fullChain[chainIdx+1:], // Remaining chain for retry
 				FailoverChainIndex:    chainIdx,
@@ -667,8 +689,9 @@ func (s *ChannelScheduler) resolveCompositeChannel(
 	}
 
 	if explicitRules {
-		// The rule's one channel is unusable. Stop here: silently answering from an
-		// unrelated channel is exactly what an explicit model→channel assignment forbids.
+		// Every channel this rule names — primary and backups alike — is unusable. Stop
+		// here: silently answering from an unrelated channel is exactly what an explicit
+		// model→channel assignment forbids.
 		return nil, fmt.Errorf("%w: composite channel '%s', model '%s'", ErrCompositeTargetUnavailable, composite.Name, model)
 	}
 
@@ -676,12 +699,34 @@ func (s *ChannelScheduler) resolveCompositeChannel(
 	return nil, fmt.Errorf("composite channel '%s' exhausted all failover channels for model '%s'", composite.Name, model)
 }
 
+// withoutCoolingTargets drops chain entries whose channel recently answered this model with
+// a substitution — but never all of them. If every entry is cooling the chain is returned
+// untouched, so a substitution affecting every target degrades the answer instead of
+// failing the request: a weaker answer beats no answer.
+func (s *ChannelScheduler) withoutCoolingTargets(chain []config.CompositeTargetRef, model string) []config.CompositeTargetRef {
+	if s.modelCooldown == nil || len(chain) <= 1 {
+		return chain
+	}
+
+	usable := make([]config.CompositeTargetRef, 0, len(chain))
+	for _, target := range chain {
+		if s.modelCooldown.Cooling(target.ChannelID, model) {
+			continue
+		}
+		usable = append(usable, target)
+	}
+	if len(usable) == 0 {
+		return chain
+	}
+	return usable
+}
+
 // GetNextCompositeFailover returns the next channel in the composite failover chain.
 // This is called when the current target fails and we need to try the next one.
 //
-// Explicit Responses rules have a single target, so their chain is always empty here and
-// this reports exhaustion immediately. It remains in use for Messages composites and for
-// legacy Responses records.
+// A rule that declares no backups has an empty chain here and reports exhaustion
+// immediately. Explicit Responses rules arrive with whatever backups their rule declares,
+// the same as Messages composites and legacy Responses records.
 func (s *ChannelScheduler) GetNextCompositeFailover(
 	prevResult *SelectionResult,
 	isResponses bool,
@@ -745,10 +790,12 @@ func (s *ChannelScheduler) GetNextCompositeFailover(
 				TargetPool:            targetPool,
 				CompositeUpstream:     composite,
 				CompositeChannelIndex: compositeIndex,
-				ResolvedModel:         prevResult.ResolvedModel,
-				FailoverChain:         prevResult.FailoverChain[i+1:],
-				FailoverChainIndex:    chainPosition,
-				FailedChannelKey:      targetFailureKey(targetPool, targetIndex, isResponses),
+				// Same rule, so the accepted-model list and resolved model carry over.
+				CompositeMapping:   prevResult.CompositeMapping,
+				ResolvedModel:      prevResult.ResolvedModel,
+				FailoverChain:      prevResult.FailoverChain[i+1:],
+				FailoverChainIndex: chainPosition,
+				FailedChannelKey:   targetFailureKey(targetPool, targetIndex, isResponses),
 			}, nil
 		}
 	}

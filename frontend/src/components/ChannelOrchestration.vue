@@ -18,6 +18,40 @@
 
     <v-divider />
 
+    <!-- Channels being routed around after a substituted model. Hidden entirely when
+         nothing is cooling, so it only appears when it has something to say. -->
+    <v-alert
+      v-if="modelCooldowns.length > 0"
+      type="warning"
+      variant="tonal"
+      density="compact"
+      rounded="lg"
+      class="mt-3"
+    >
+      <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+        <span class="text-body-2 font-weight-medium">{{ t('orchestration.modelCooldownTitle') }}</span>
+        <v-btn size="x-small" variant="text" :loading="isClearingCooldown" @click="clearModelCooldown()">
+          {{ t('orchestration.modelCooldownClearAll') }}
+        </v-btn>
+      </div>
+      <div class="text-caption text-medium-emphasis mb-2">{{ t('orchestration.modelCooldownHint') }}</div>
+      <div v-for="entry in modelCooldowns" :key="`${entry.channelId}:${entry.model}`" class="cooldown-row">
+        <span class="cooldown-channel text-body-2">{{ cooldownChannelName(entry.channelId) }}</span>
+        <span class="cooldown-model text-caption">{{ entry.model }}</span>
+        <span class="cooldown-remaining text-caption text-medium-emphasis">
+          {{ t('orchestration.modelCooldownRemaining', { time: formatCooldownRemaining(entry.remainingSeconds) }) }}
+        </span>
+        <v-btn
+          size="x-small"
+          variant="text"
+          :disabled="isClearingCooldown"
+          @click="clearModelCooldown(entry.channelId, entry.model)"
+        >
+          {{ t('orchestration.modelCooldownResume') }}
+        </v-btn>
+      </div>
+    </v-alert>
+
     <div class="pt-3 pb-2">
       <div class="d-flex align-center justify-space-between mb-2">
         <div class="text-subtitle-2 text-medium-emphasis d-flex align-center">
@@ -782,6 +816,7 @@ import {
   api,
   type Channel,
   type ChannelMetrics,
+  type ModelCooldownEntry,
   type ChannelStatus,
   type RecentCallStat,
   type QuotaInfo,
@@ -818,7 +853,36 @@ const schedulerStats = ref<{
   traceAffinityTTL: string
   failureThreshold: number
   windowSize: number
+  modelCooldowns?: ModelCooldownEntry[]
 } | null>(null)
+const isClearingCooldown = ref(false)
+
+const modelCooldowns = computed<ModelCooldownEntry[]>(() => schedulerStats.value?.modelCooldowns || [])
+
+// Falls back to the raw id: a cooldown can outlive the channel it names, and showing the id
+// is more useful than hiding the row or showing nothing.
+const cooldownChannelName = (channelId: string): string =>
+  props.channels.find(channel => channel.id === channelId)?.name || channelId
+
+const formatCooldownRemaining = (seconds: number): string => {
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+// No channel clears everything; a channel and model clears just that pair.
+const clearModelCooldown = async (channelId?: string, model?: string) => {
+  isClearingCooldown.value = true
+  try {
+    await api.clearModelCooldown(channelId, model)
+    await refreshMetrics()
+  } catch (error) {
+    emit('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isClearingCooldown.value = false
+  }
+}
 const isLoadingMetrics = ref(false)
 const showGreyPlaceholder = ref(true)
 const metricsRefreshQueued = ref(false)
@@ -2260,5 +2324,32 @@ defineExpose({
 [data-theme='minimal'] .inactive-channel-row:active {
   transform: none !important;
   box-shadow: none !important;
+}
+
+.cooldown-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 2px 0;
+}
+
+.cooldown-channel,
+.cooldown-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cooldown-model {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Narrow screens: the countdown and action stay together under the pair */
+@media (max-width: 720px) {
+  .cooldown-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 }
 </style>

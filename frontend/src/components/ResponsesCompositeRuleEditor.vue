@@ -48,7 +48,12 @@
                 {{ rule.matchType === 'fallback' ? t('responsesComposite.anyModel') : rule.pattern || '—' }}
               </span>
             </div>
-            <div class="rule-col-channel text-body-2">{{ targetLabel(rule.targetChannelId) }}</div>
+            <div class="rule-col-channel text-body-2">
+              {{ targetLabel(rule.targetChannelId) }}
+              <v-chip v-if="rule.backupChannelIds.length" size="x-small" variant="tonal" color="info" class="ml-1">
+                {{ t('responsesComposite.backupCount', { count: rule.backupChannelIds.length }) }}
+              </v-chip>
+            </div>
             <div class="rule-col-actions">
               <v-btn
                 size="x-small"
@@ -176,6 +181,87 @@
                   density="compact"
                   @update:model-value="value => setTargetModel(index, value)"
                 />
+              </v-col>
+
+              <v-col v-if="rule.matchType" cols="12">
+                <v-combobox
+                  :model-value="rule.acceptedResponseModels"
+                  :items="modelSuggestions"
+                  :label="t('responsesComposite.acceptedModels')"
+                  :hint="t('responsesComposite.acceptedModelsHint')"
+                  persistent-hint
+                  multiple
+                  chips
+                  closable-chips
+                  clearable
+                  variant="outlined"
+                  density="compact"
+                  @update:model-value="value => setAcceptedModels(index, value)"
+                />
+              </v-col>
+
+              <v-col v-if="rule.matchType" cols="12">
+                <div class="text-body-2 font-weight-medium mb-1">{{ t('responsesComposite.backupTitle') }}</div>
+                <div class="text-caption text-medium-emphasis mb-2">{{ t('responsesComposite.backupHint') }}</div>
+
+                <div v-for="(backupId, position) in rule.backupChannelIds" :key="position" class="backup-row">
+                  <span class="backup-order text-caption text-medium-emphasis">{{ position + 1 }}</span>
+                  <v-select
+                    :model-value="backupId"
+                    :items="backupOptionsFor(rule, position)"
+                    item-title="name"
+                    item-value="channelId"
+                    :label="t('responsesComposite.backupChannel')"
+                    variant="outlined"
+                    density="compact"
+                    hide-details
+                    @update:model-value="value => setBackup(index, position, value)"
+                  />
+                  <v-btn
+                    size="x-small"
+                    icon
+                    variant="text"
+                    :aria-label="t('responsesComposite.moveBackupUp')"
+                    :disabled="position === 0"
+                    @click="moveBackup(index, position, -1)"
+                  >
+                    <v-icon size="small">mdi-arrow-up</v-icon>
+                  </v-btn>
+                  <v-btn
+                    size="x-small"
+                    icon
+                    variant="text"
+                    :aria-label="t('responsesComposite.moveBackupDown')"
+                    :disabled="position === rule.backupChannelIds.length - 1"
+                    @click="moveBackup(index, position, 1)"
+                  >
+                    <v-icon size="small">mdi-arrow-down</v-icon>
+                  </v-btn>
+                  <v-btn
+                    size="x-small"
+                    icon
+                    variant="text"
+                    color="error"
+                    :aria-label="t('responsesComposite.removeBackup')"
+                    @click="removeBackup(index, position)"
+                  >
+                    <v-icon size="small">mdi-close</v-icon>
+                  </v-btn>
+                </div>
+
+                <div v-if="rule.backupChannelIds.length === 0" class="text-caption text-medium-emphasis mb-2">
+                  {{ t('responsesComposite.backupNone') }}
+                </div>
+
+                <v-btn
+                  size="x-small"
+                  variant="tonal"
+                  prepend-icon="mdi-plus"
+                  :disabled="!canAddBackup(rule)"
+                  @click="addBackup(index)"
+                >
+                  {{ t('responsesComposite.addBackup') }}
+                </v-btn>
               </v-col>
             </v-row>
           </div>
@@ -319,9 +405,22 @@ type EditableRule = {
   pattern: string
   targetChannelId: string
   targetModel: string
+  // Backups tried, in this order, when the channel before them cannot serve the request.
+  backupChannelIds: string[]
+  // Model-name prefixes this rule accepts back from the upstream. Empty leaves the check off.
+  acceptedResponseModels: string[]
   // Original record for legacy rules. Emitted verbatim so opening the editor never
   // rewrites a rule's pattern semantics or its (possibly cross-pool) targets.
   legacySource?: CompositeMapping
+}
+
+// failoverTargets is the current shape; failoverChain is the legacy one and is only read
+// when no pool-aware targets are stored.
+const readBackupIds = (mapping: CompositeMapping): string[] => {
+  const stored = mapping.failoverTargets?.length
+    ? mapping.failoverTargets.map(target => target.channelId)
+    : mapping.failoverChain || []
+  return stored.map(channelId => String(channelId || '').trim()).filter(channelId => !!channelId)
 }
 
 let uidCounter = 0
@@ -361,6 +460,10 @@ watch(
       pattern: String(mapping.pattern || '').trim(),
       targetChannelId: String(mapping.targetChannelId || '').trim(),
       targetModel: String(mapping.targetModel || '').trim(),
+      backupChannelIds: readBackupIds(mapping),
+      acceptedResponseModels: (mapping.acceptedResponseModels || [])
+        .map(entry => String(entry || '').trim())
+        .filter(entry => !!entry),
       legacySource: mapping.matchType ? undefined : mapping
     }))
     rules.splice(0, rules.length, ...next)
@@ -375,13 +478,18 @@ const emitChanges = () => {
     if (!rule.matchType && rule.legacySource) {
       return rule.legacySource
     }
-    // A rule routes to exactly one channel; no failover fields are ever sent.
+    // A rule routes to its channel and then, in order, to the backups it declares.
+    const backups = rule.backupChannelIds.filter(channelId => !!channelId)
     return {
       matchType: rule.matchType || undefined,
       pattern: rule.matchType === 'fallback' ? '' : rule.pattern.trim(),
       targetPool: 'responses' as const,
       targetChannelId: rule.targetChannelId,
-      targetModel: rule.targetModel.trim() || undefined
+      targetModel: rule.targetModel.trim() || undefined,
+      failoverTargets: backups.length
+        ? backups.map(channelId => ({ pool: 'responses' as const, channelId }))
+        : undefined,
+      acceptedResponseModels: rule.acceptedResponseModels.length ? [...rule.acceptedResponseModels] : undefined
     }
   })
   emit('update:modelValue', mappings)
@@ -425,7 +533,9 @@ const addRule = () => {
     matchType: 'exact',
     pattern: '',
     targetChannelId: availableTargets.value[0]?.channelId || '',
-    targetModel: ''
+    targetModel: '',
+    backupChannelIds: [],
+    acceptedResponseModels: []
   }
   // Keep the fallback rule last so the table reads in precedence order.
   const fallbackIndex = rules.findIndex(existing => existing.matchType === 'fallback')
@@ -461,6 +571,7 @@ const setMatchType = (index: number, value: EditableMatchType | null) => {
     // are re-normalized to the Responses pool.
     rule.legacySource = undefined
     rule.targetChannelId = validTargetId(rule.targetChannelId)
+    rule.backupChannelIds = rule.backupChannelIds.map(validTargetId).filter(channelId => !!channelId)
   }
   emitChanges()
 }
@@ -469,6 +580,23 @@ const setPattern = (index: number, value: string | null) => {
   const rule = rules[index]
   if (!rule) return
   rule.pattern = String(value ?? '').trim()
+  emitChanges()
+}
+
+// Blank and duplicate entries are dropped here rather than saved: an empty entry would
+// read as "accept nothing" to a reader, while the backend treats it as no rule at all.
+const setAcceptedModels = (index: number, value: unknown) => {
+  const rule = rules[index]
+  if (!rule) return
+  const entries = Array.isArray(value) ? value : []
+  const seen = new Set<string>()
+  rule.acceptedResponseModels = entries
+    .map(entry => String(entry ?? '').trim())
+    .filter(entry => {
+      if (!entry || seen.has(entry.toLowerCase())) return false
+      seen.add(entry.toLowerCase())
+      return true
+    })
   emitChanges()
 }
 
@@ -485,6 +613,54 @@ const setRuleChannel = (index: number, value: string | null) => {
   rule.targetChannelId = String(value ?? '')
   emitChanges()
 }
+
+// Backups a rule falls over to, in order. Channels already used by the rule are kept out
+// of each picker, so a chain cannot be built that retries somewhere it has already been.
+const backupOptionsFor = (rule: EditableRule, position: number) => {
+  const taken = new Set(
+    [rule.targetChannelId, ...rule.backupChannelIds.filter((_, i) => i !== position)].filter(channelId => !!channelId)
+  )
+  return availableTargets.value.filter(
+    target => !taken.has(target.channelId) || target.channelId === rule.backupChannelIds[position]
+  )
+}
+
+const addBackup = (index: number) => {
+  const rule = rules[index]
+  if (!rule) return
+  const next = backupOptionsFor(rule, rule.backupChannelIds.length)[0]
+  if (!next) return
+  rule.backupChannelIds.push(next.channelId)
+  emitChanges()
+}
+
+const setBackup = (index: number, position: number, value: string | null) => {
+  const rule = rules[index]
+  if (!rule) return
+  rule.backupChannelIds.splice(position, 1, String(value ?? ''))
+  emitChanges()
+}
+
+const removeBackup = (index: number, position: number) => {
+  const rule = rules[index]
+  if (!rule) return
+  rule.backupChannelIds.splice(position, 1)
+  emitChanges()
+}
+
+const moveBackup = (index: number, position: number, delta: number) => {
+  const rule = rules[index]
+  if (!rule) return
+  const target = position + delta
+  if (target < 0 || target >= rule.backupChannelIds.length) return
+  const [moved] = rule.backupChannelIds.splice(position, 1)
+  rule.backupChannelIds.splice(target, 0, moved)
+  emitChanges()
+}
+
+// A rule with no backups left is exhausted at its primary, which is the pre-existing
+// behaviour and stays the default.
+const canAddBackup = (rule: EditableRule) => backupOptionsFor(rule, rule.backupChannelIds.length).length > 0
 
 // Unmatched models: reject by default, or route through a single fallback rule.
 const fallbackChannelId = computed(
@@ -515,7 +691,9 @@ const setFallbackChannel = (channelId: string | null) => {
       matchType: 'fallback',
       pattern: '',
       targetChannelId: value,
-      targetModel: ''
+      targetModel: '',
+      backupChannelIds: [],
+      acceptedResponseModels: []
     })
   } else {
     rules[index].targetChannelId = value
@@ -546,6 +724,20 @@ const validationError = computed(() => {
 
     if (!rule.targetChannelId) return t('responsesComposite.errorChannelRequired')
     if (!targetNames.value.has(rule.targetChannelId)) return t('responsesComposite.errorMissingChannel')
+
+    // Legacy rules are emitted verbatim, backups included, so their (possibly cross-pool)
+    // targets are the backend's to judge — this editor cannot even address them.
+    if (!rule.matchType) continue
+
+    const used = new Set([rule.targetChannelId])
+    for (const backupId of rule.backupChannelIds) {
+      if (!backupId) return t('responsesComposite.errorBackupRequired')
+      if (!targetNames.value.has(backupId)) return t('responsesComposite.errorMissingChannel')
+      if (used.has(backupId)) {
+        return t('responsesComposite.errorBackupDuplicate', { channel: targetLabel(backupId) })
+      }
+      used.add(backupId)
+    }
   }
 
   return ''
@@ -703,6 +895,20 @@ const isPreviewCurrent = (token: number, requestedChannel: number, requestedMode
   gap: 8px;
 }
 
+.backup-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+/* Fixed width so the pickers stay aligned as the chain grows past single digits */
+.backup-order {
+  width: 16px;
+  flex: none;
+  text-align: right;
+}
+
 /* Narrow screens: stack the row into labelled blocks */
 @media (max-width: 720px) {
   .rule-head {
@@ -726,6 +932,10 @@ const isPreviewCurrent = (token: number, requestedChannel: number, requestedMode
   .preview-row {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .backup-row {
+    flex-wrap: wrap;
   }
 }
 </style>

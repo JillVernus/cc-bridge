@@ -341,9 +341,12 @@ export interface CompositeMapping {
   matchType?: CompositeMatchType // Responses composites only
   targetChannelId: string // Primary target channel ID
   targetPool?: CompositeTargetPool // Primary target pool (default: messages)
-  failoverChain?: string[] // Messages/legacy composites only; explicit Responses rules must not set these
-  failoverTargets?: CompositeTargetRef[] // Messages/legacy composites only (pool-aware)
+  failoverChain?: string[] // Legacy shape, superseded by failoverTargets
+  failoverTargets?: CompositeTargetRef[] // Ordered backups tried after the primary (pool-aware)
   targetModel?: string // Optional model name override
+  // Model-name prefixes this rule accepts from the upstream. Empty disables the check.
+  // A response outside the list is treated as a failure and falls over to the backups.
+  acceptedResponseModels?: string[]
 }
 
 // Admin-only preview of Responses composite routing for a test model.
@@ -1091,12 +1094,24 @@ class ApiService {
     traceAffinityTTL: string
     failureThreshold: number
     windowSize: number
+    modelCooldowns?: ModelCooldownEntry[]
+    modelMismatchCooldownSeconds?: number
   }> {
     let query = ''
     if (type === 'responses') query = '?type=responses'
     else if (type === 'gemini') query = '?type=gemini'
     else if (type === 'chat') query = '?type=chat'
     return this.request(`/channels/scheduler/stats${query}`)
+  }
+
+  // Resumes channels held back by a substituted-model cooldown. No channel clears every
+  // one; a model requires the channel it belongs to.
+  async clearModelCooldown(channelId?: string, model?: string): Promise<{ cleared: number }> {
+    const params = new URLSearchParams()
+    if (channelId) params.set('channelId', channelId)
+    if (model) params.set('model', model)
+    const query = params.toString()
+    return this.request(`/channels/scheduler/model-cooldowns${query ? `?${query}` : ''}`, { method: 'DELETE' })
   }
 
   async reorderResponsesChannels(order: number[]): Promise<void> {
@@ -2234,9 +2249,20 @@ export interface FailoverRule {
   waitSeconds?: number // [Deprecated] For retry_wait: seconds to wait
 }
 
+// One channel/model pair currently routed around after a substituted model.
+export interface ModelCooldownEntry {
+  channelId: string
+  model: string
+  until: string
+  remainingSeconds: number
+}
+
 export interface FailoverConfig {
   enabled: boolean
   rules: FailoverRule[]
+  // How long a composite rule routes around a channel that answered with a model the rule
+  // does not accept. 0 disables the cooldown, leaving every request free to re-probe.
+  modelMismatchCooldownSeconds?: number
   // 429 smart handling config (Claude API only)
   genericResourceWaitSeconds?: number
   modelCooldownExtraSeconds?: number
