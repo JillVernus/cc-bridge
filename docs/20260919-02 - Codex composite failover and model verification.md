@@ -219,4 +219,4 @@ rendering for a second, worse copy of what the rule editor already shows in orde
 
 ## Commits
 
-[Added after each commit]
+- `a4499ee` - All steps: Codex composite failover, the substituted-model check, the cooldown, and its admin controls (v1.5.108)
