@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.109
+
+- Fixed: a Codex routing rule's backup channels and its "Accept these models back" list were discarded when the channel was saved. The rule editor held both correctly, so the settings looked right until the channel was reloaded and came back empty — which reads as a load failure but was a save one.
+- The save path rebuilds each mapping field by field, and an explicit Responses rule took an early return that emitted only the target, from back when such a rule was defined as routing to exactly one channel. The accepted-model list was missing from both branches, so it never reached the server at all. The same rebuild hydrates the editor from a saved channel, which is why a list typed in one session vanished in the next.
+- Locked with a source test asserting both fields survive the rebuild, since neither omission fails anything loudly — the request succeeds, the config saves, and the feature is simply off.
+
 ## v1.5.108
 
 - Codex composite rules can declare backup channels again, and a rule can now require the model it gets back. Under capacity pressure OpenAI sometimes answers with a cheaper model than the one it was asked for; the substitution is per-channel, so a sibling channel asked for the same model at the same moment still answers correctly, and routing around it is worth doing.

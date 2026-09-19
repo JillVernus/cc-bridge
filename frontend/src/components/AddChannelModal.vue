@@ -2204,6 +2204,9 @@ const normalizeCompositeMappings = (mappings: CompositeMapping[]): CompositeMapp
     const failoverTargets = getCompositeFailoverTargets({ ...mapping, targetPool }).map(target =>
       normalizeCompositeTargetRef(target, targetPool)
     )
+    const acceptedResponseModels = (mapping.acceptedResponseModels || [])
+      .map(entry => String(entry || '').trim())
+      .filter(entry => entry.length > 0)
     return {
       pattern,
       matchType,
@@ -2211,7 +2214,8 @@ const normalizeCompositeMappings = (mappings: CompositeMapping[]): CompositeMapp
       targetPool,
       failoverTargets,
       failoverChain: failoverTargets.map(target => target.channelId),
-      targetModel: mapping.targetModel?.trim() || undefined
+      targetModel: mapping.targetModel?.trim() || undefined,
+      acceptedResponseModels: acceptedResponseModels.length ? acceptedResponseModels : undefined
     }
   })
 }
@@ -3095,26 +3099,22 @@ const handleSubmit = async () => {
       return
     }
 
-    channelData.compositeMappings = normalized.map(m => {
-      const base = {
-        pattern: m.pattern,
-        matchType: m.matchType,
-        targetChannelId: m.targetChannelId,
-        targetPool: normalizeCompositePool(m.targetPool),
-        targetModel: m.targetModel || undefined
-      }
-      // An explicit Responses rule routes to exactly one channel, so no failover fields
-      // are sent at all. Messages and legacy rules keep their chain.
-      if (m.matchType) return base
-      return {
-        ...base,
-        failoverTargets: getCompositeFailoverTargets(m).map(target => ({
-          pool: normalizeCompositePool(target.pool),
-          channelId: target.channelId
-        })),
-        failoverChain: m.failoverChain || []
-      }
-    })
+    // Every rule sends its own chain. Explicit Responses rules used to be flattened to a
+    // single target here, which silently dropped the backups and the accepted-model list
+    // on the way out — the editor kept showing them until the channel was reloaded.
+    channelData.compositeMappings = normalized.map(m => ({
+      pattern: m.pattern,
+      matchType: m.matchType,
+      targetChannelId: m.targetChannelId,
+      targetPool: normalizeCompositePool(m.targetPool),
+      targetModel: m.targetModel || undefined,
+      acceptedResponseModels: m.acceptedResponseModels?.length ? m.acceptedResponseModels : undefined,
+      failoverTargets: getCompositeFailoverTargets(m).map(target => ({
+        pool: normalizeCompositePool(target.pool),
+        channelId: target.channelId
+      })),
+      failoverChain: m.failoverChain || []
+    }))
   }
 
   const removeExistingKeyIndexes =
