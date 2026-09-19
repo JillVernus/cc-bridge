@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased
+## v1.5.107
 
 - fix: `/v1/models` now carries an empty `models` array beside the OpenAI `data` list, so Codex CLI stops logging `failed to refresh available models: missing field 'models'` twice per session — each failure dumping the whole catalogue into the log as the error body. One URL, two consumers: OpenAI-compatible clients read `data`, while Codex's model manager polls the same path expecting ChatGPT's capability endpoint, whose single `models` field holds entries keyed by `slug` with ~38 capability fields, nothing like `{id, object, created, owned_by}`.
 - The list is empty rather than a translation of the catalogue. Those entries are what Codex *obeys* — `context_window`, `supported_reasoning_levels`, `tool_mode`, `use_responses_lite` — and this bridge has no source for them per model, so asserting them would trade a log line for wrong client behaviour. Empty decodes cleanly and leaves Codex on the model it was already configured with; nothing about model selection changes.
