@@ -6,7 +6,7 @@ Go 1.25+ service with Gin. Embeds frontend at build time. Hot-reload config via 
 
 ```
 backend-go/
-├── main.go              # Entry point (927 lines - routes, init, wiring)
+├── main.go              # Entry point (1221 lines - routes, init, wiring)
 ├── internal/
 │   ├── handlers/        # HTTP handlers (see handlers/AGENTS.md)
 │   ├── providers/       # Upstream adapters (see providers/AGENTS.md)
@@ -91,7 +91,7 @@ shipping broken.
 
 ## ANTI-PATTERNS
 
-- **NEVER** put business logic in `main.go` (already 927 lines)
+- **NEVER** put business logic in `main.go` (already 1221 lines)
 - **NEVER** use `as any` equivalents — Go is strongly typed
 - **AVOID** global state — pass managers via function params
 

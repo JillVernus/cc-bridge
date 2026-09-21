@@ -2,6 +2,11 @@
 
 **Specialist guide for Go backend development in cc-bridge.**
 
+> **Deprecated — detail reference only.** `AGENTS.md` and `CLAUDE.md` take precedence on every
+> conflict. This guide is kept for the step-by-step detail they do not carry, but its contents were
+> last verified 2026-07-05 and parts are known to be stale. Check anything load-bearing against
+> the tree before relying on it.
+
 ---
 
 ## Quick Facts

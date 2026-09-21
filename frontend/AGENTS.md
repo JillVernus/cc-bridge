@@ -7,13 +7,13 @@ Vue 3 + Vuetify 3 admin UI. Built with Vite, embedded into Go binary.
 ```
 frontend/
 ├── src/
-│   ├── App.vue              # Root component (1400+ lines)
+│   ├── App.vue              # Root component (2937 lines)
 │   ├── main.ts              # Vue app bootstrap
-│   ├── components/          # 19 Vue SFCs
-│   ├── composables/         # useLocale, useLogStream, useTheme
+│   ├── components/          # 25 Vue SFCs
+│   ├── composables/         # useLogStream, useTheme
 │   ├── services/            # API client
 │   ├── plugins/             # Vuetify, i18n
-│   └── locales/             # en.json, zh.json
+│   └── locales/             # en.ts (English-only UI)
 ├── index.html
 └── vite.config.ts
 ```
@@ -59,7 +59,6 @@ frontend/
 
 | Composable | Purpose |
 |------------|---------|
-| `useLocale.ts` | i18n locale switching |
 | `useLogStream.ts` | SSE connection for live logs |
 | `useTheme.ts` | Dark/light theme toggle |
 
@@ -76,10 +75,12 @@ bun install        # Install deps
 bun run dev        # Vite dev server (port 5173)
 bun run build      # Production build → dist/
 bun run type-check # TypeScript check
+bun test           # Bun test runner (colocated *.test.ts)
 ```
 
 ## NOTES
 
-- No test framework configured
+- Tests run on the Bun test runner (`bun test`); 20 colocated `*.test.ts` files under `src/`
+- UI copy is English-only and lives in `locales/en.ts` — `english-only.test.ts` enforces this
 - Build output embedded via Go's `//go:embed`
 - Hot-reload in dev mode via Vite

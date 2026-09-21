@@ -51,7 +51,7 @@ bunx prettier --write . # Format code
 ```
 cc-bridge/
 ├── backend-go/       # Go service (see backend-go/AGENTS.md)
-│   ├── main.go       # Entry point (927 lines - routes, init wiring)
+│   ├── main.go       # Entry point (1221 lines - routes, init wiring)
 │   ├── internal/     # Business logic
 │   │   ├── handlers/      # HTTP endpoints
 │   │   ├── providers/     # Upstream API adapters
@@ -201,7 +201,7 @@ if err != nil {
 - **Commit `.env` files** — use `.env.example` instead
 - **Use `ALLOW_INSECURE_DEPRECATED_KEY_PATH_ENDPOINTS`** — deprecated
 - **Use default `PROXY_ACCESS_KEY`** in production
-- **Put business logic in `main.go`** — already 927 lines
+- **Put business logic in `main.go`** — already 1221 lines
 - **Global state in Go** — pass managers via function parameters
 - **Ignore errors** — check every `if err != nil`
 - **Return `any` types in Go** — strongly typed only

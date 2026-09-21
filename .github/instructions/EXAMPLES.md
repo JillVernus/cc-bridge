@@ -2,6 +2,11 @@
 
 This file shows real-world examples of how to invoke and reference the specialized instructions.
 
+> **Deprecated — detail reference only.** `AGENTS.md` and `CLAUDE.md` take precedence on every
+> conflict. This guide is kept for the step-by-step detail they do not carry, but its contents were
+> last verified 2026-04-10 and parts are known to be stale. Check anything load-bearing against
+> the tree before relying on it.
+
 ---
 
 ## Handler Development Examples

@@ -13,7 +13,7 @@ cc-bridge/
 ├── backend-go/           # Go service (see backend-go/AGENTS.md)
 │   └── internal/         # handlers/, providers/, converters/, config/, middleware/
 ├── frontend/             # Vue 3 + Vuetify (see frontend/AGENTS.md)
-│   └── src/components/   # 19 Vue SFCs
+│   └── src/components/   # 25 Vue SFCs
 ├── docs/                 # Implementation plans (yyyyMMdd-NN format)
 ├── .config/              # Runtime: config.json, request_logs.db
 └── VERSION               # Single source of truth for version
@@ -96,7 +96,7 @@ cd frontend && bun run type-check      # TypeScript check
 
 **Naming:**
 - Components: PascalCase (`ChannelOrchestration.vue`)
-- Composables: camelCase with `use` prefix (`useLocale.ts`)
+- Composables: camelCase with `use` prefix (`useLogStream.ts`)
 - Props/emits: camelCase in templates, same in TypeScript
 
 **Composition API:**
@@ -159,7 +159,7 @@ cd frontend && bun run type-check      # TypeScript check
 
 - **NEVER** commit `.env` files (use `.env.example`)
 - **NEVER** use default `PROXY_ACCESS_KEY` in production
-- **NEVER** put business logic in `backend-go/main.go` (already 927 lines)
+- **NEVER** put business logic in `backend-go/main.go` (already 1221 lines)
 - **DEPRECATED**: `ALLOW_INSECURE_DEPRECATED_KEY_PATH_ENDPOINTS` — keys in URL path
 - **AVOID**: CLAUDE.md files in source dirs (AI context, not docs)
 
