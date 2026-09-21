@@ -103,11 +103,16 @@ tree keeps moving.
       an injected violation of each shape, then confirmed green again after removing them.
 - [x] Step 8: Verify — backend `go test ./...`: 19 packages pass, 1 pre-existing failure (see
       Notes). Frontend `bun run type-check` clean, `bun test` 129/129 across 20 files.
-- [ ] Step 9: Version/CHANGELOG bump at commit time, only if the user asks for a commit.
+- [x] Step 9: No version bump. Decided at commit time that `VERSION`, `frontend/package.json` and
+      `CHANGELOG.md` stay untouched: v1.5.111 was already claimed in the working tree by unrelated
+      in-flight work whose code is not committed, so opening v1.5.112 here would have published a
+      CHANGELOG entry for a feature that had not landed. This change has no behaviour to announce.
+      Committed straight to `main` at the user's direction.
 
 ## Commits
 
-_(added after each commit)_
+- `8124dd4` - Steps 1-8: instruction reconciliation, ARCHITECTURE.md additions, tier demotion,
+  stray file removal, and the SQL dialect guard test
 
 ## Notes
 
