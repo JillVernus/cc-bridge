@@ -25,6 +25,16 @@
           <v-progress-circular indeterminate size="24" />
         </div>
         <div v-else-if="config">
+          <v-card variant="outlined" class="mb-4 pa-3">
+            <v-switch
+              v-model="config.showResponseModelToUsers"
+              :label="t('debugLog.showResponseModelToUsers')"
+              :hint="t('debugLog.showResponseModelToUsersHint')"
+              persistent-hint
+              color="primary"
+              density="compact"
+            />
+          </v-card>
           <!-- Enable/Disable Toggle -->
           <v-card variant="outlined" class="mb-4 pa-3">
             <v-switch

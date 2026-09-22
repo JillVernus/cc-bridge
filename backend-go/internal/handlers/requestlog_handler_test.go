@@ -868,3 +868,50 @@ func TestRequestLogHandlerHookIngestDoesNotRequireWebSession(t *testing.T) {
 		t.Fatalf("expected hook log to be stored")
 	}
 }
+
+func TestPortalResponseModelSetting(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, manager := newRequestLogHandlerScopeTest(t)
+	cfg := newTestConfigManagerWithConfig(t, config.Config{})
+	handler.configManager = cfg
+	userKey := int64(101)
+	addRequestLogHandlerTestLog(t, manager, &requestlog.RequestLog{
+		ID: "mapped", InitialTime: time.Now().UTC(), APIKeyID: &userKey,
+		Model: "requested", ResponseModel: "returned", ChannelName: "private-channel",
+	})
+	user := webauth.CurrentUser{ID: "user-1", Role: webauth.RoleUser}
+	for _, enabled := range []bool{false, true, false} {
+		body, err := json.Marshal(map[string]bool{"showResponseModelToUsers": enabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest(http.MethodPut, "/api/config/debug-log", bytes.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		UpdateDebugLogConfig(cfg)(ctx)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("save: %d %s", rec.Code, rec.Body.String())
+		}
+		if handler.showResponseModelToUsers() != enabled {
+			t.Fatal("setting did not refresh")
+		}
+		logs := performRequestLogHandlerRequest(handler, user, http.MethodGet, "/api/logs", nil)
+		var payload struct {
+			Requests []requestlog.RequestLog `json:"requests"`
+		}
+		if err := json.Unmarshal(logs.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if logs.Code != http.StatusOK || len(payload.Requests) != 1 {
+			t.Fatalf("logs: %s", logs.Body.String())
+		}
+		want := ""
+		if enabled {
+			want = "returned"
+		}
+		if payload.Requests[0].ResponseModel != want || payload.Requests[0].ChannelName != "" {
+			t.Fatalf("unexpected visibility: %+v", payload.Requests[0])
+		}
+	}
+}

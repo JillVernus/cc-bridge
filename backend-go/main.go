@@ -660,7 +660,7 @@ func main() {
 	var reqLogHandler *handlers.RequestLogHandler
 	if reqLogManager != nil {
 		if envCfg.EnableWebUI {
-			reqLogHandler = handlers.NewRequestLogHandlerWithPortalScope(reqLogManager, apiKeyManager, webAuthService)
+			reqLogHandler = handlers.NewRequestLogHandlerWithPortalScope(reqLogManager, apiKeyManager, webAuthService, cfgManager)
 		} else {
 			reqLogHandler = handlers.NewRequestLogHandler(reqLogManager)
 		}

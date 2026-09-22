@@ -1088,6 +1088,9 @@ export default {
 
   // Debug Log Settings
   debugLog: {
+    showResponseModelToUsers: 'Show returned model to portal users',
+    showResponseModelToUsersHint:
+      'Show the returned model and requested → returned tooltip when models differ. Off by default; independent of debug logging.',
     title: 'Debug Log Settings',
     enabled: 'Enabled',
     disabled: 'Disabled',

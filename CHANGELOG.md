@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.111
+
+- feat: Add an admin log setting to show returned models and model mapping tooltips to portal users. Disabled by default; channel and provider details remain hidden.
+
 ## v1.5.110
 
 - The channel pickers in the Codex routing rules — primary, backup and unmatched fallback alike — are sorted by name instead of pool order. Pool order is priority order, so it shuffles under the admin whenever channels are reprioritised; a name is the only stable thing to hunt a channel by. Sorting is numeric-aware, so `codex-2` comes before `codex-10`.

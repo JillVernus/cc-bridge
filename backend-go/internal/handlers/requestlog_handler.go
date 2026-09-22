@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/apikey"
+	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/pricing"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
@@ -17,6 +18,7 @@ import (
 )
 
 type RequestLogHandler struct {
+	configManager *config.ConfigManager
 	manager       *requestlog.Manager
 	scopeResolver requestLogScopeResolver
 }
@@ -39,11 +41,13 @@ func NewRequestLogHandlerWithScopeResolver(manager *requestlog.Manager, resolver
 	return &RequestLogHandler{manager: manager, scopeResolver: resolver}
 }
 
-func NewRequestLogHandlerWithPortalScope(manager *requestlog.Manager, apiKeyManager *apikey.Manager, authService *webauth.Service) *RequestLogHandler {
-	return NewRequestLogHandlerWithScopeResolver(manager, &portalRequestLogScopeResolver{
+func NewRequestLogHandlerWithPortalScope(manager *requestlog.Manager, apiKeyManager *apikey.Manager, authService *webauth.Service, cfgManager *config.ConfigManager) *RequestLogHandler {
+	handler := NewRequestLogHandlerWithScopeResolver(manager, &portalRequestLogScopeResolver{
 		apiKeyManager: apiKeyManager,
 		authService:   authService,
 	})
+	handler.configManager = cfgManager
+	return handler
 }
 
 func (r *portalRequestLogScopeResolver) OwnedAPIKeyIDs(ctx context.Context, userID string) ([]int64, error) {
@@ -460,6 +464,10 @@ func trimToMax(value string, max int) string {
 	return value[:max]
 }
 
+func (h *RequestLogHandler) showResponseModelToUsers() bool {
+	return h.configManager != nil && h.configManager.GetDebugLogConfig().ShowResponseModelToUsers
+}
+
 func (h *RequestLogHandler) resolveLogScope(c *gin.Context) (*requestlog.RequestLogFilter, bool) {
 	role := c.GetString(middleware.ContextKeyWebUserRole)
 	userID := c.GetString(middleware.ContextKeyWebUserID)
@@ -479,8 +487,9 @@ func (h *RequestLogHandler) resolveLogScope(c *gin.Context) (*requestlog.Request
 			ids = []int64{}
 		}
 		return &requestlog.RequestLogFilter{
-			APIKeyIDs:     ids,
-			RedactChannel: true,
+			APIKeyIDs:         ids,
+			RedactChannel:     true,
+			ShowResponseModel: h.showResponseModelToUsers(),
 		}, true
 	case webauth.RoleAdmin:
 		if c.Query("scope") == "all" {
@@ -605,6 +614,7 @@ func (h *RequestLogHandler) GetLogs(c *gin.Context) {
 	filter.APIKeyIDs = scopeFilter.APIKeyIDs
 	filter.IncludeMaster = scopeFilter.IncludeMaster
 	filter.RedactChannel = scopeFilter.RedactChannel
+	filter.ShowResponseModel = scopeFilter.ShowResponseModel
 
 	result, err := h.manager.GetRecent(filter)
 	if err != nil {
@@ -647,6 +657,7 @@ func (h *RequestLogHandler) GetStats(c *gin.Context) {
 	filter.APIKeyIDs = scopeFilter.APIKeyIDs
 	filter.IncludeMaster = scopeFilter.IncludeMaster
 	filter.RedactChannel = scopeFilter.RedactChannel
+	filter.ShowResponseModel = scopeFilter.ShowResponseModel
 
 	stats, err := h.manager.GetStats(filter)
 	if err != nil {
@@ -1253,6 +1264,7 @@ func (h *RequestLogHandler) StreamLogs(c *gin.Context) {
 			} else if !eventAllowedForScope(event, scopeFilter) {
 				continue
 			}
+			scopeFilter.ShowResponseModel = h.showResponseModelToUsers()
 			scopedEvent := requestlog.RedactEventForScope(event, scopeFilter)
 			sseData, err := scopedEvent.ToSSE()
 			if err != nil {

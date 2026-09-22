@@ -573,12 +573,13 @@ type UpstreamUpdate struct {
 }
 
 type DebugLogConfig struct {
-	Enabled                bool `json:"enabled"`
-	RetentionHours         int  `json:"retentionHours"`
-	FullRetentionHours     int  `json:"fullRetentionHours"`
-	HeaderRetentionHours   int  `json:"headerRetentionHours"`
-	HeaderRetentionForever bool `json:"headerRetentionForever"`
-	MaxBodySize            int  `json:"maxBodySize"`
+	ShowResponseModelToUsers bool `json:"showResponseModelToUsers"`
+	Enabled                  bool `json:"enabled"`
+	RetentionHours           int  `json:"retentionHours"`
+	FullRetentionHours       int  `json:"fullRetentionHours"`
+	HeaderRetentionHours     int  `json:"headerRetentionHours"`
+	HeaderRetentionForever   bool `json:"headerRetentionForever"`
+	MaxBodySize              int  `json:"maxBodySize"`
 }
 
 func (d *DebugLogConfig) GetRetentionHours() int {

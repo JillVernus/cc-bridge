@@ -73,6 +73,27 @@ func TestResponseModelIsRedactedForScopedUser(t *testing.T) {
 		t.Error("GetByIDScoped pricedByTargetModel = true, want it redacted")
 	}
 
+	t.Run("opt in exposes only response model", func(t *testing.T) {
+		scoped.ShowResponseModel = true
+		defer func() { scoped.ShowResponseModel = false }()
+		visible, err := manager.GetRecent(scoped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		detail, err := manager.GetByIDScoped(list.Requests[0].ID, scoped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, record := range []*RequestLog{&visible.Requests[0], detail} {
+			if record.ResponseModel != routedModel || record.Model != requestedModel {
+				t.Fatalf("models not preserved: %+v", record)
+			}
+			if record.ChannelID != 0 || record.ChannelName != "" || record.ProviderName == "Upstream A" || record.PricedByTargetModel {
+				t.Fatalf("unrelated private fields exposed: %+v", record)
+			}
+		}
+	})
+
 	t.Run("admin keeps both models", func(t *testing.T) {
 		adminList, err := manager.GetRecent(&RequestLogFilter{Limit: 10})
 		if err != nil {
@@ -162,6 +183,12 @@ func TestResponseModelIsRedactedOnEveryLiveEventShape(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			scoped.ShowResponseModel = true
+			shown := tc.read(RedactEventForScope(tc.event, scoped).Data)
+			if !shown.ok || shown.responseModel != routedModel || shown.channelName != "" || shown.pricedByTargetModel {
+				t.Fatalf("invalid opt-in payload: %+v", shown)
+			}
+			scoped.ShowResponseModel = false
 			got := tc.read(RedactEventForScope(tc.event, scoped).Data)
 			if !got.ok {
 				t.Fatalf("redacted payload changed type")

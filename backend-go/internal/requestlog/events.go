@@ -312,18 +312,18 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 	redacted := *event
 	switch payload := event.Data.(type) {
 	case LogCreatedPayload:
-		redactLogCreatedPayload(&payload)
+		redactLogCreatedPayload(&payload, filter.ShowResponseModel)
 		redacted.Data = payload
 	case *LogCreatedPayload:
 		cloned := *payload
-		redactLogCreatedPayload(&cloned)
+		redactLogCreatedPayload(&cloned, filter.ShowResponseModel)
 		redacted.Data = &cloned
 	case LogUpdatedPayload:
-		redactLogUpdatedPayload(&payload)
+		redactLogUpdatedPayload(&payload, filter.ShowResponseModel)
 		redacted.Data = payload
 	case *LogUpdatedPayload:
 		cloned := *payload
-		redactLogUpdatedPayload(&cloned)
+		redactLogUpdatedPayload(&cloned, filter.ShowResponseModel)
 		redacted.Data = &cloned
 	case StatsPayload:
 		payload.ByProvider = map[string]ProviderStats{}
@@ -344,7 +344,7 @@ func RedactEventForScope(event *LogEvent, filter *RequestLogFilter) *LogEvent {
 // the upstream has answered with a model at all.
 //
 // These mirror redactLogForScope in manager.go, which does the same job for the REST reads.
-func redactLogCreatedPayload(payload *LogCreatedPayload) {
+func redactLogCreatedPayload(payload *LogCreatedPayload, showResponseModel bool) {
 	if payload == nil {
 		return
 	}
@@ -354,11 +354,13 @@ func redactLogCreatedPayload(payload *LogCreatedPayload) {
 	payload.ChannelUID = ""
 	payload.ChannelName = ""
 	payload.Domain = ""
-	payload.ResponseModel = ""
+	if !showResponseModel {
+		payload.ResponseModel = ""
+	}
 	payload.PricedByTargetModel = false
 }
 
-func redactLogUpdatedPayload(payload *LogUpdatedPayload) {
+func redactLogUpdatedPayload(payload *LogUpdatedPayload, showResponseModel bool) {
 	if payload == nil {
 		return
 	}
@@ -368,7 +370,9 @@ func redactLogUpdatedPayload(payload *LogUpdatedPayload) {
 	payload.ChannelUID = ""
 	payload.ChannelName = ""
 	payload.Domain = ""
-	payload.ResponseModel = ""
+	if !showResponseModel {
+		payload.ResponseModel = ""
+	}
 	payload.PricedByTargetModel = false
 }
 

@@ -2050,6 +2050,7 @@ export interface RateLimitConfig {
 
 // Debug Log Configuration Types
 export interface DebugLogConfig {
+  showResponseModelToUsers?: boolean
   enabled: boolean
   retentionHours: number // legacy, for backward compatibility
   fullRetentionHours: number // headers + bodies retention

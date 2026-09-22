@@ -131,9 +131,10 @@ type RequestLogFilter struct {
 	Limit      int        `json:"limit,omitempty"`
 	Offset     int        `json:"offset,omitempty"`
 
-	APIKeyIDs     []int64 `json:"-"`
-	IncludeMaster bool    `json:"-"`
-	RedactChannel bool    `json:"-"`
+	APIKeyIDs         []int64 `json:"-"`
+	IncludeMaster     bool    `json:"-"`
+	ShowResponseModel bool    `json:"-"`
+	RedactChannel     bool    `json:"-"`
 }
 
 type AccessScope struct {
