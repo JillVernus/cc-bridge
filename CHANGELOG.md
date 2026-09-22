@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.113
+
+- The Models page writes prices as `$3.75`, not `US$3.75` or `3.75 USD`. Intl's currency style renders the USD code as `US$` outside en-US, and the header read "in USD per 1M tokens"; both are now a bare `$`, matching the admin pricing table.
+
 ## v1.5.112
 
 - A Models page lists every priced model with its input, output and cache prices, open to normal portal users and not just admins — until now the prices were only visible in the admin-only pricing dialog, so the person whose key is being billed could not see the rate. Cache prices that the config leaves blank are shown at the value billing actually derives from the input price (the admin table prints those as `-`), and the page states plainly that these are list prices, before any channel multiplier or Codex fast mode.

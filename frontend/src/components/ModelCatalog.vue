@@ -8,9 +8,7 @@
           </v-avatar>
           <div>
             <div class="text-h6 font-weight-semibold">{{ t('modelCatalog.title') }}</div>
-            <div class="text-caption text-medium-emphasis">
-              {{ t('modelCatalog.subtitle', { currency }) }}
-            </div>
+            <div class="text-caption text-medium-emphasis">{{ t('modelCatalog.subtitle') }}</div>
           </div>
         </div>
         <div class="d-flex align-center ga-3 flex-wrap catalog-controls">
@@ -120,7 +118,6 @@ import { api, type ModelCatalogEntry } from '../services/api'
 const { t } = useI18n()
 
 const models = ref<ModelCatalogEntry[]>([])
-const currency = ref('USD')
 const loading = ref(false)
 const loadError = ref(false)
 const search = ref('')
@@ -132,7 +129,6 @@ const loadCatalog = async () => {
   try {
     const catalog = await api.getModelCatalog()
     models.value = catalog.models
-    currency.value = catalog.currency
   } catch (error) {
     console.error('Failed to load model catalog:', error)
     loadError.value = true
@@ -150,26 +146,16 @@ const visibleModels = computed(() => {
   })
 })
 
-// Falls back to a plain number when the stored currency is not a valid ISO code,
-// which Intl rejects outright rather than ignoring.
-const priceFormatter = computed(() => {
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency: currency.value,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 4
-    })
-  } catch {
-    return null
-  }
+// A bare "$", like the admin pricing table. Intl's currency style is avoided on
+// purpose: given the USD code it renders "US$" outside en-US, and it would throw
+// outright if the stored currency were not a valid ISO code. Decimal formatting
+// with a fixed en-US locale keeps the separator consistent with the English-only UI.
+const priceFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4
 })
 
-const formatPrice = (price: number): string => {
-  const formatter = priceFormatter.value
-  if (!formatter) return `${price} ${currency.value}`
-  return formatter.format(price)
-}
+const formatPrice = (price: number): string => `$${priceFormatter.format(price)}`
 
 onMounted(loadCatalog)
 </script>
