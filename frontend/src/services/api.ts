@@ -2007,8 +2007,8 @@ export interface ModelCatalogEntry {
   exportedToModelsAPI: boolean
 }
 
+// No currency: prices are credits, and one credit is worth one dollar.
 export interface ModelCatalogResponse {
-  currency: string
   models: ModelCatalogEntry[]
 }
 

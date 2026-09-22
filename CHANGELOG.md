@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.114
+
+- The Models page states its unit correctly: prices are credits per 1M tokens, with 1 credit = $1, because that is what accounts are actually charged in. The catalog endpoint no longer reports the pricing config's `currency` field either — publishing it denominated the catalog in a currency nothing is billed in.
+
 ## v1.5.113
 
 - The Models page writes prices as `$3.75`, not `US$3.75` or `3.75 USD`. Intl's currency style renders the USD code as `US$` outside en-US, and the header read "in USD per 1M tokens"; both are now a bare `$`, matching the admin pricing table.

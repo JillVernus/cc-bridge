@@ -146,10 +146,11 @@ const visibleModels = computed(() => {
   })
 })
 
-// A bare "$", like the admin pricing table. Intl's currency style is avoided on
-// purpose: given the USD code it renders "US$" outside en-US, and it would throw
-// outright if the stored currency were not a valid ISO code. Decimal formatting
-// with a fixed en-US locale keeps the separator consistent with the English-only UI.
+// Prices are credits, not a currency amount — 1 credit is worth $1, and "$" is
+// how the credit ledger already writes a per-request debit. Intl's currency style
+// is therefore wrong twice over: it names a currency the system does not bill in,
+// and given the USD code it renders "US$" outside en-US. A fixed en-US decimal
+// format keeps the separator consistent with the English-only UI.
 const priceFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 4

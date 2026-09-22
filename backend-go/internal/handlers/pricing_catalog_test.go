@@ -71,10 +71,6 @@ func TestGetModelCatalog(t *testing.T) {
 		t.Fatalf("unmarshal: %v (body: %s)", err, rec.Body.String())
 	}
 
-	if got.Currency != "USD" {
-		t.Errorf("currency = %q, want \"USD\"", got.Currency)
-	}
-
 	t.Run("models are sorted by id", func(t *testing.T) {
 		want := []string{"alpha-1", "derived-1", "hidden-1", "zeta-1"}
 		if len(got.Models) != len(want) {
@@ -179,13 +175,15 @@ func TestGetModelCatalog(t *testing.T) {
 	}
 }
 
-// TestGetModelCatalogDefaultsCurrency guards the one field a caller cannot
-// recover: a config saved without a currency must still name one.
-func TestGetModelCatalogDefaultsCurrency(t *testing.T) {
+// TestGetModelCatalogReportsNoCurrency pins the deliberate omission: prices are
+// credits, so the endpoint must not republish the pricing config's currency and
+// imply the catalog is denominated in it.
+func TestGetModelCatalogReportsNoCurrency(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	setCatalogTestPricing(t, pricing.PricingConfig{
-		Models: map[string]pricing.ModelPricing{"alpha-1": {InputPrice: 1, OutputPrice: 2}},
+		Currency: "EUR",
+		Models:   map[string]pricing.ModelPricing{"alpha-1": {InputPrice: 1, OutputPrice: 2}},
 	})
 
 	router := gin.New()
@@ -195,12 +193,11 @@ func TestGetModelCatalogDefaultsCurrency(t *testing.T) {
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
-	var got ModelCatalogResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal: %v (body: %s)", err, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
 	}
-	if got.Currency != "USD" {
-		t.Errorf("currency = %q, want \"USD\"", got.Currency)
+	if body := rec.Body.String(); strings.Contains(body, "currency") || strings.Contains(body, "EUR") {
+		t.Errorf("response names a currency: %s", body)
 	}
 }
 

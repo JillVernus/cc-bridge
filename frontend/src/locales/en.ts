@@ -713,7 +713,7 @@ export default {
   modelCatalog: {
     tabTitle: 'Models',
     title: 'Available Models & Pricing',
-    subtitle: 'List prices per model, in $ per 1M tokens',
+    subtitle: 'List prices per model, in credits per 1M tokens — 1 credit = $1',
     search: 'Search models',
     exportedOnly: 'Only models published to /v1/models',
     modelName: 'Model',

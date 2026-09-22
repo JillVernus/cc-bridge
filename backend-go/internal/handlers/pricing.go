@@ -29,9 +29,11 @@ type ModelCatalogEntry struct {
 	ExportedToModelsAPI         bool     `json:"exportedToModelsAPI"`
 }
 
+// No currency field: the system bills in credits, not in the currency named by
+// the pricing config, so reporting that field here would denominate the catalog
+// in something nothing is charged in. One credit is worth one dollar.
 type ModelCatalogResponse struct {
-	Currency string              `json:"currency"`
-	Models   []ModelCatalogEntry `json:"models"`
+	Models []ModelCatalogEntry `json:"models"`
 }
 
 // GetModelCatalog returns every priced model with its list prices. It is
@@ -73,15 +75,7 @@ func GetModelCatalog() gin.HandlerFunc {
 			})
 		}
 
-		currency := config.Currency
-		if currency == "" {
-			currency = "USD"
-		}
-
-		c.JSON(200, ModelCatalogResponse{
-			Currency: currency,
-			Models:   models,
-		})
+		c.JSON(200, ModelCatalogResponse{Models: models})
 	}
 }
 
