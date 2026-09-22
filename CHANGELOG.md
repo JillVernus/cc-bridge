@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.112
+
+- A Models page lists every priced model with its input, output and cache prices, open to normal portal users and not just admins — until now the prices were only visible in the admin-only pricing dialog, so the person whose key is being billed could not see the rate. Cache prices that the config leaves blank are shown at the value billing actually derives from the input price (the admin table prints those as `-`), and the page states plainly that these are list prices, before any channel multiplier or Codex fast mode.
+- fix: The admin pricing handlers no longer mutate the pricing map in place. `GetConfig` returns the manager's live map with the lock already released, so saving a price while anything read it — the pricing page, the new catalog, or `/v1/models` on any proxy request — could trip `fatal error: concurrent map read and map write`, which is a runtime throw that takes the process down along with every in-flight stream. Mutations now run on a copy.
+
 ## v1.5.111
 
 - feat: Add an admin log setting to show returned models and model mapping tooltips to portal users. Disabled by default; channel and provider details remain hidden.

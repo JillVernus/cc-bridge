@@ -38,6 +38,7 @@ describe('App navigation tabs', () => {
       'apikeys',
       'report',
       'credits',
+      'models',
       'forward-proxy-discovery'
     ])
   })
@@ -63,7 +64,7 @@ describe('App navigation tabs', () => {
     // Every tab still ships a label, so hover has something to reveal.
     const toggle = source.match(/<v-btn-toggle[\s\S]*?<\/v-btn-toggle>/)![0]
     const buttons = toggle.match(/<v-btn[\s\S]*?<\/v-btn>/g)!
-    expect(buttons).toHaveLength(9)
+    expect(buttons).toHaveLength(10)
     for (const button of buttons) {
       expect(button).toMatch(/<span class="nav-label">.+<\/span>/)
     }
@@ -119,6 +120,7 @@ describe('App navigation tabs', () => {
       'apikeys',
       'report',
       'credits',
+      'models',
       'forward-proxy-discovery'
     ])
     expect(canAccessTab({ id: 'admin-1', username: 'admin', role: 'admin', status: 'active' }, 'messages')).toBe(true)
@@ -132,16 +134,18 @@ describe('App navigation tabs', () => {
       'apikeys',
       'report',
       'credits',
+      'models',
       'forward-proxy-discovery'
     ])
   })
 
-  test('regular users can access only Logs, API Keys, Report, and Credit History', async () => {
+  test('regular users can access only Logs, API Keys, Report, Credit History, and Models', async () => {
     expect(getAvailableTabs({ id: 'user-1', username: 'user', role: 'user', status: 'active' })).toEqual([
       'logs',
       'apikeys',
       'report',
-      'credits'
+      'credits',
+      'models'
     ])
     expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'logs')).toBe(true)
     expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'credits')).toBe(true)
@@ -155,6 +159,27 @@ describe('App navigation tabs', () => {
     expect(source).toContain('value="credits"')
     expect(source).toContain('mdi-wallet-outline')
     expect(source).toContain('<CreditHistory v-if="activeTab === \'credits\'" :current-user="currentUser" />')
+  })
+
+  // The catalog is the only page where a non-admin can see what their keys are
+  // billed at, so it has to stay reachable for the user role, not just admins.
+  test('renders the model catalog page for the models tab, for users as well as admins', async () => {
+    const source = await readAppSource()
+
+    expect(source).toContain("import ModelCatalog from './components/ModelCatalog.vue'")
+    expect(source).toContain('value="models"')
+    expect(source).toContain('<ModelCatalog v-if="activeTab === \'models\'" />')
+    expect(canAccessTab({ id: 'user-1', username: 'user', role: 'user', status: 'active' }, 'models')).toBe(true)
+    expect(canAccessTab({ id: 'admin-1', username: 'admin', role: 'admin', status: 'active' }, 'models')).toBe(true)
+  })
+
+  test('the model catalog reads the portal-session catalog endpoint, not the admin pricing route', async () => {
+    const apiSource = await readApiSource()
+    const catalogSource = await Bun.file(new URL('./components/ModelCatalog.vue', import.meta.url)).text()
+
+    expect(apiSource).toContain("return this.request('/models/catalog')")
+    expect(catalogSource).toContain('api.getModelCatalog()')
+    expect(catalogSource).not.toContain('getPricing')
   })
 
   test('unauthenticated users have no navigation tabs', () => {

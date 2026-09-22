@@ -9,6 +9,7 @@ export type NavTab =
   | 'apikeys'
   | 'credits'
   | 'report'
+  | 'models'
   | 'forward-proxy-discovery'
 export type PortalRole = CurrentUser['role']
 
@@ -21,10 +22,13 @@ export const adminTabs: NavTab[] = [
   'apikeys',
   'report',
   'credits',
+  'models',
   'forward-proxy-discovery'
 ]
 
-export const userTabs: NavTab[] = ['logs', 'apikeys', 'report', 'credits']
+// Pricing is read-only here, so a normal user sees the catalog too: it is the
+// only place they can find out what their own keys are billed at.
+export const userTabs: NavTab[] = ['logs', 'apikeys', 'report', 'credits', 'models']
 
 export const getAvailableTabs = (user: CurrentUser | null): NavTab[] => {
   if (!user) return []

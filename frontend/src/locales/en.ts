@@ -709,6 +709,32 @@ export default {
     exportToModelsHint: 'Show in /v1/models API'
   },
 
+  // Available models and pricing page
+  modelCatalog: {
+    tabTitle: 'Models',
+    title: 'Available Models & Pricing',
+    subtitle: 'List prices per model, in {currency} per 1M tokens',
+    search: 'Search models',
+    exportedOnly: 'Only models published to /v1/models',
+    modelName: 'Model',
+    inputPrice: 'Input',
+    outputPrice: 'Output',
+    cacheCreationPrice: 'Cache Write',
+    cacheReadPrice: 'Cache Read',
+    published: 'In /v1/models',
+    derivedHint: 'Derived from the input price',
+    derivedMarker: 'derived',
+    modelCount: '{shown} of {total} models',
+    empty: 'No models are priced yet',
+    emptyFiltered: 'No model matches this search',
+    loadFailed: 'Failed to load the model catalog',
+    retry: 'Retry',
+    prefixNote:
+      'Model names are matched by prefix: a request for a name that is not listed is priced by any listed entry whose name is a prefix of it.',
+    multiplierNote:
+      'These are list prices. A channel price multiplier, or Codex fast mode (2x), changes what is actually billed.'
+  },
+
   // Model Aliases Settings
   modelAliases: {
     title: 'Model Aliases',

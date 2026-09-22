@@ -693,6 +693,9 @@ func main() {
 		webGroup.POST("/auth/change-password", middleware.RequireCSRF(webAuthService), authHandler.ChangePassword)
 		registerPortalAPIKeyRoutes(webGroup, apiKeyManager, webAuthService)
 		handlers.RegisterPortalInvoiceRoutes(webGroup, invoiceHandler, webAuthService)
+		// Read-only, so it sits here rather than on the admin-only apiGroup below:
+		// a normal user needs to see which models are priced and what they cost.
+		webGroup.GET("/models/catalog", handlers.GetModelCatalog())
 
 		if reqLogManager != nil {
 			webGroup.GET("/logs", reqLogHandler.GetLogs)

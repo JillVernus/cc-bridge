@@ -157,6 +157,15 @@
             <span class="nav-label">{{ t('credits.title') }}</span>
           </v-btn>
           <v-btn
+            v-if="canAccessTab('models')"
+            value="models"
+            class="nav-btn"
+            :size="$vuetify.display.mobile ? 'small' : 'default'"
+          >
+            <v-icon start :size="$vuetify.display.mobile ? 16 : 20">mdi-tag-text-outline</v-icon>
+            <span class="nav-label">{{ t('modelCatalog.tabTitle') }}</span>
+          </v-btn>
+          <v-btn
             v-if="canAccessTab('forward-proxy-discovery')"
             value="forward-proxy-discovery"
             class="nav-btn"
@@ -275,6 +284,8 @@
 
         <ReportView v-if="activeTab === 'report'" :current-user-role="currentUser?.role" />
 
+        <ModelCatalog v-if="activeTab === 'models'" />
+
         <!-- Forward Proxy Discovery -->
         <ForwardProxyDiscoveryView v-if="activeTab === 'forward-proxy-discovery'" />
 
@@ -284,6 +295,7 @@
             activeTab !== 'apikeys' &&
             activeTab !== 'credits' &&
             activeTab !== 'report' &&
+            activeTab !== 'models' &&
             activeTab !== 'forward-proxy-discovery'
           "
         >
@@ -677,6 +689,7 @@ import ChannelOrchestration from './components/ChannelOrchestration.vue'
 import RequestLogTable from './components/RequestLogTable.vue'
 import APIKeyManagement from './components/APIKeyManagement.vue'
 import LoginDialog from './components/LoginDialog.vue'
+import ModelCatalog from './components/ModelCatalog.vue'
 import PricingSettings from './components/PricingSettings.vue'
 import ModelAliasSettings from './components/ModelAliasSettings.vue'
 import RateLimitSettings from './components/RateLimitSettings.vue'
@@ -721,6 +734,7 @@ const activeTab = ref<
   | 'apikeys'
   | 'credits'
   | 'report'
+  | 'models'
   | 'forward-proxy-discovery'
 >('logs')
 const channelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
@@ -788,6 +802,7 @@ const channelTypeForComponents = computed((): 'messages' | 'responses' | 'gemini
     activeTab.value === 'apikeys' ||
     activeTab.value === 'credits' ||
     activeTab.value === 'report' ||
+    activeTab.value === 'models' ||
     activeTab.value === 'forward-proxy-discovery'
   ) {
     return 'messages'

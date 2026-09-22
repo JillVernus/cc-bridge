@@ -1448,6 +1448,11 @@ class ApiService {
     })
   }
 
+  // Readable by any portal session, unlike the admin-only /pricing routes.
+  async getModelCatalog(): Promise<ModelCatalogResponse> {
+    return this.request('/models/catalog')
+  }
+
   async getPricing(): Promise<PricingConfig> {
     return this.request('/pricing')
   }
@@ -1983,6 +1988,28 @@ export interface ModelPricing {
 export interface PricingConfig {
   models: Record<string, ModelPricing>
   currency: string
+}
+
+// One row of the read-only catalog. The effective* prices are what billing
+// applies: for a model with no configured cache price they are the derived
+// fallbacks, flagged by the *Derived booleans.
+export interface ModelCatalogEntry {
+  id: string
+  description?: string
+  inputPrice: number
+  outputPrice: number
+  cacheCreationPrice: number | null
+  cacheReadPrice: number | null
+  effectiveCacheCreationPrice: number
+  effectiveCacheReadPrice: number
+  cacheCreationDerived: boolean
+  cacheReadDerived: boolean
+  exportedToModelsAPI: boolean
+}
+
+export interface ModelCatalogResponse {
+  currency: string
+  models: ModelCatalogEntry[]
 }
 
 export interface ModelAlias {

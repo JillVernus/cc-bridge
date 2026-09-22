@@ -1,9 +1,107 @@
 package handlers
 
 import (
+	"maps"
+	"math"
+	"sort"
+
 	"github.com/JillVernus/cc-bridge/internal/pricing"
 	"github.com/gin-gonic/gin"
 )
+
+// ModelCatalogEntry is one row of the read-only model catalog.
+//
+// CacheCreationPrice/CacheReadPrice stay nullable so the page can tell a
+// configured price from an absent one, while the Effective* fields carry the
+// price that billing actually applies — for an absent price that is the
+// derived fallback, which the admin pricing table renders as "-".
+type ModelCatalogEntry struct {
+	ID                          string   `json:"id"`
+	Description                 string   `json:"description,omitempty"`
+	InputPrice                  float64  `json:"inputPrice"`
+	OutputPrice                 float64  `json:"outputPrice"`
+	CacheCreationPrice          *float64 `json:"cacheCreationPrice"`
+	CacheReadPrice              *float64 `json:"cacheReadPrice"`
+	EffectiveCacheCreationPrice float64  `json:"effectiveCacheCreationPrice"`
+	EffectiveCacheReadPrice     float64  `json:"effectiveCacheReadPrice"`
+	CacheCreationDerived        bool     `json:"cacheCreationDerived"`
+	CacheReadDerived            bool     `json:"cacheReadDerived"`
+	ExportedToModelsAPI         bool     `json:"exportedToModelsAPI"`
+}
+
+type ModelCatalogResponse struct {
+	Currency string              `json:"currency"`
+	Models   []ModelCatalogEntry `json:"models"`
+}
+
+// GetModelCatalog returns every priced model with its list prices. It is
+// read-only and registered for any authenticated portal session, unlike the
+// admin-only /api/pricing routes below, so a normal user can see which models
+// are priced and what they cost.
+func GetModelCatalog() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		pm := pricing.GetManager()
+		if pm == nil {
+			c.JSON(500, gin.H{"error": "Pricing manager not initialized"})
+			return
+		}
+
+		config := pm.GetConfig()
+
+		modelIDs := make([]string, 0, len(config.Models))
+		for modelID := range config.Models {
+			modelIDs = append(modelIDs, modelID)
+		}
+		sort.Strings(modelIDs)
+
+		models := make([]ModelCatalogEntry, 0, len(modelIDs))
+		for _, modelID := range modelIDs {
+			modelPricing := config.Models[modelID]
+			cacheCreation, cacheRead := effectiveCachePrices(pm, modelID)
+			models = append(models, ModelCatalogEntry{
+				ID:                          modelID,
+				Description:                 modelPricing.Description,
+				InputPrice:                  modelPricing.InputPrice,
+				OutputPrice:                 modelPricing.OutputPrice,
+				CacheCreationPrice:          modelPricing.CacheCreationPrice,
+				CacheReadPrice:              modelPricing.CacheReadPrice,
+				EffectiveCacheCreationPrice: cacheCreation,
+				EffectiveCacheReadPrice:     cacheRead,
+				CacheCreationDerived:        modelPricing.CacheCreationPrice == nil,
+				CacheReadDerived:            modelPricing.CacheReadPrice == nil,
+				ExportedToModelsAPI:         modelPricing.ExportToModels == nil || *modelPricing.ExportToModels,
+			})
+		}
+
+		currency := config.Currency
+		if currency == "" {
+			currency = "USD"
+		}
+
+		c.JSON(200, ModelCatalogResponse{
+			Currency: currency,
+			Models:   models,
+		})
+	}
+}
+
+// effectiveCachePrices asks the pricing manager to cost exactly 1M cache
+// tokens, which yields the per-1M price it would charge. Reading the prices
+// back out of the cost calculation keeps the derived fallbacks (input × 1.25
+// and input × 0.1) in one place instead of restating those factors here.
+//
+// Rounding drops the float noise those multiplications leave behind (a $3.00
+// input price derives 0.30000000000000004 for cache reads); 6 decimals of a
+// $/1M-token price is far finer than any billed amount.
+func effectiveCachePrices(pm *pricing.PricingManager, modelID string) (cacheCreation, cacheRead float64) {
+	const oneMillionTokens = 1_000_000
+	breakdown := pm.CalculateCostWithBreakdown(modelID, 0, 0, oneMillionTokens, oneMillionTokens, nil)
+	return roundPrice(breakdown.CacheCreationCost), roundPrice(breakdown.CacheReadCost)
+}
+
+func roundPrice(price float64) float64 {
+	return math.Round(price*1e6) / 1e6
+}
 
 func GetPricing() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -58,6 +156,25 @@ type modelPricingRequest struct {
 	pricing.ModelPricing
 }
 
+// cloneModels copies the pricing map before a mutation.
+//
+// GetConfig copies the config struct but hands back the manager's live map, and
+// it returns with the lock released. Mutating that map in place therefore races
+// with every reader that does not hold the lock — GetPricing serialising the
+// config, GetModelCatalog iterating it, and GetExportableModels serving
+// /v1/models to proxy clients. A concurrent map read and write is a fatal
+// runtime throw, not a recoverable panic: it takes the whole process down,
+// dropping every in-flight stream. Mutating a copy and swapping it in through
+// UpdateConfig (which holds the write lock) keeps the shared map immutable, so
+// readers stay safe.
+func cloneModels(models map[string]pricing.ModelPricing) map[string]pricing.ModelPricing {
+	// Not maps.Clone: it returns nil for a nil map, and the add path needs a
+	// writable map even when no pricing has ever been configured.
+	clone := make(map[string]pricing.ModelPricing, len(models)+1)
+	maps.Copy(clone, models)
+	return clone
+}
+
 func AddModelPricing() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		pm := pricing.GetManager()
@@ -73,9 +190,7 @@ func AddModelPricing() gin.HandlerFunc {
 		}
 
 		config := pm.GetConfig()
-		if config.Models == nil {
-			config.Models = make(map[string]pricing.ModelPricing)
-		}
+		config.Models = cloneModels(config.Models)
 		config.Models[req.Model] = req.ModelPricing
 
 		if err := pm.UpdateConfig(config); err != nil {
@@ -106,16 +221,12 @@ func DeleteModelPricing() gin.HandlerFunc {
 		}
 
 		config := pm.GetConfig()
-		if config.Models == nil {
-			c.JSON(404, gin.H{"error": "Model not found"})
-			return
-		}
-
 		if _, exists := config.Models[req.Model]; !exists {
 			c.JSON(404, gin.H{"error": "Model not found"})
 			return
 		}
 
+		config.Models = cloneModels(config.Models)
 		delete(config.Models, req.Model)
 
 		if err := pm.UpdateConfig(config); err != nil {
@@ -154,9 +265,7 @@ func AddModelPricingLegacy() gin.HandlerFunc {
 		}
 
 		config := pm.GetConfig()
-		if config.Models == nil {
-			config.Models = make(map[string]pricing.ModelPricing)
-		}
+		config.Models = cloneModels(config.Models)
 		config.Models[modelName] = modelPricing
 
 		if err := pm.UpdateConfig(config); err != nil {
@@ -189,16 +298,12 @@ func DeleteModelPricingLegacy() gin.HandlerFunc {
 		}
 
 		config := pm.GetConfig()
-		if config.Models == nil {
-			c.JSON(404, gin.H{"error": "Model not found"})
-			return
-		}
-
 		if _, exists := config.Models[modelName]; !exists {
 			c.JSON(404, gin.H{"error": "Model not found"})
 			return
 		}
 
+		config.Models = cloneModels(config.Models)
 		delete(config.Models, modelName)
 
 		if err := pm.UpdateConfig(config); err != nil {
