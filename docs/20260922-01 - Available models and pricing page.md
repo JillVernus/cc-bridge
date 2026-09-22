@@ -107,4 +107,6 @@ carries uncommitted edits to them and the release version is the user's call at 
 
 ## Commits
 
-[Added after each commit]
+- `017e4bd` — v1.5.111, the unrelated returned-model setting that was already finished in the working tree,
+  committed separately so it did not ride along with this page
+- `ae25b65` — v1.5.112, steps 1-9 plus the two review fixes (shared-map copy-on-write, reworded prefix note)
