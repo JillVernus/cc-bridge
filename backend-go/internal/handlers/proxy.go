@@ -473,12 +473,28 @@ func handleMultiChannelProxy(
 			}
 		}
 
+		// Check per-channel concurrency limit before RPM, so RPM counts requests as they are sent
+		concurrency := acquireChannelConcurrency(c, channelRateLimiter, upstream, targetLimiterPool(selection.TargetPool))
+		if !concurrency.Allowed {
+			if c.Request.Context().Err() != nil {
+				finalizeSlotWaitDisconnect(reqLogManager, requestLogID, startTime, claudeReq.Model, "/v1/messages", upstream, logChannelIndex, logChannelName)
+				return
+			}
+			failedKey := channelIndex
+			if selection.FailedChannelKey >= 0 {
+				failedKey = selection.FailedChannelKey
+			}
+			failedChannels[failedKey] = true
+			sawNonPermissionFailure = true
+			lastError = concurrency.Error
+			lastFailedUpstream = upstream
+			continue
+		}
+		defer concurrency.Release()
+
 		// Check per-channel rate limit (if configured)
 		if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
-			rateLimitType := "messages"
-			if config.NormalizeCompositeTargetPool(selection.TargetPool) == config.CompositeTargetPoolResponses {
-				rateLimitType = "responses"
-			}
+			rateLimitType := targetLimiterPool(selection.TargetPool)
 			result := channelRateLimiter.Acquire(c.Request.Context(), upstream, rateLimitType)
 			if !result.Allowed {
 				if result.Queued {
@@ -501,6 +517,7 @@ func handleMultiChannelProxy(
 				sawNonPermissionFailure = true
 				lastError = result.Error
 				lastFailedUpstream = upstream
+				concurrency.Release()
 				continue
 			}
 			if result.Queued {
@@ -528,6 +545,7 @@ func handleMultiChannelProxy(
 			sessionID,
 			apiKeyID,
 		)
+		concurrency.Release()
 		requestLogID = updatedLogID // Update requestLogID in case it was changed during retry_wait
 		sawNonPermissionFailure = true
 
@@ -1728,6 +1746,39 @@ func handleSingleChannelProxy(
 	recordSingleFailure := func(statusCode int) {
 		channelScheduler.RecordFailureWithStatusDetail(metricsChannelIndex, false, statusCode, metricsModel, metricsChannelName, metricsRoutedChannelName)
 	}
+
+	// Check per-channel concurrency limit before RPM, so RPM counts requests as they are sent
+	concurrency := acquireChannelConcurrency(c, channelRateLimiter, upstream, targetLimiterPool(resolvedTargetPool))
+	if !concurrency.Allowed {
+		if c.Request.Context().Err() != nil {
+			finalizeSlotWaitDisconnect(reqLogManager, requestLogID, startTime, claudeReq.Model, "/v1/messages", upstream, logChannelIndex, logChannelName)
+			return
+		}
+		if reqLogManager != nil && requestLogID != "" {
+			completeTime := time.Now()
+			record := &requestlog.RequestLog{
+				Status:       requestlog.StatusError,
+				CompleteTime: completeTime,
+				DurationMs:   completeTime.Sub(startTime).Milliseconds(),
+				Model:        claudeReq.Model,
+				Type:         upstream.ServiceType,
+				ProviderName: upstream.Name,
+				ServiceTier:  serviceTierForFastMode(isFastModeForMessagesBridge(claudeReq.Speed, upstream.ServiceType)),
+				HTTPStatus:   429,
+				ChannelID:    logChannelIndex,
+				ChannelName:  logChannelName,
+				Endpoint:     "/v1/messages",
+				Error:        concurrency.Error.Error(),
+			}
+			_ = reqLogManager.Update(requestLogID, record)
+		}
+		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 429, gin.H{
+			"error":   "Too Many Requests",
+			"message": "Channel concurrency limit reached",
+		})
+		return
+	}
+	defer concurrency.Release()
 
 	// Check per-channel rate limit (if configured)
 	if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {

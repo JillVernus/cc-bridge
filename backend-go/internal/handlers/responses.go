@@ -497,6 +497,26 @@ func handleMultiChannelResponses(
 			}
 		}
 
+		// Check per-channel concurrency limit before RPM, so RPM counts requests as they are sent
+		concurrency := acquireChannelConcurrency(c, channelRateLimiter, upstream, targetLimiterPool(selection.TargetPool))
+		if !concurrency.Allowed {
+			if c.Request.Context().Err() != nil {
+				finalizeSlotWaitDisconnect(reqLogManager, requestLogID, startTime, responsesReq.Model, "/v1/responses", upstream, logChannelIndex, logChannelName)
+				return
+			}
+			failedKey := channelIndex
+			if selection.FailedChannelKey >= 0 {
+				failedKey = selection.FailedChannelKey
+			}
+			failedChannels[failedKey] = true
+			lastError = concurrency.Error
+			lastFailedUpstream = upstream
+			lastFailedLogChannelIndex = logChannelIndex
+			lastFailedLogChannelName = logChannelName
+			continue
+		}
+		defer concurrency.Release()
+
 		// Check per-channel rate limit (if configured)
 		if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
 			result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "responses")
@@ -521,6 +541,7 @@ func handleMultiChannelResponses(
 				lastFailedUpstream = upstream
 				lastFailedLogChannelIndex = logChannelIndex
 				lastFailedLogChannelName = logChannelName
+				concurrency.Release()
 				continue
 			}
 			if result.Queued {
@@ -530,6 +551,7 @@ func handleMultiChannelResponses(
 		}
 
 		success, failoverErr, updatedLogID := tryResponsesChannelWithAllKeys(c, envCfg, cfgManager, sessionManager, upstream, attemptBodyBytes, attemptReq, &startTime, reqLogManager, requestLogID, usageManager, failoverTracker, clientID, sessionID, apiKeyID, logChannelIndex, logChannelName, isFastMode, responsesModelCheckFor(selection, channelScheduler))
+		concurrency.Release()
 		requestLogID = updatedLogID // Update requestLogID in case it was changed during retry_wait
 
 		if c.Request.Context().Err() != nil {
@@ -2026,6 +2048,7 @@ func handleSingleChannelResponses(
 	// permissions are applied to the target, because being allowed to use the composite is
 	// not permission to reach what it routes to.
 
+	limiterPool := "responses"
 	if config.IsCompositeChannel(upstream) {
 		compositeTargetFilter := responsesCompositeACLFilter(allowedChannelsMsg, allowedChannels)
 		selection, err := channelScheduler.ResolveCompositeTarget(upstream, upstream.Index, responsesReq.Model, true, nil, compositeTargetFilter)
@@ -2052,6 +2075,7 @@ func handleSingleChannelResponses(
 			upstream.Name, selection.ChannelIndex, selection.Upstream.Name, responsesReq.Model, selection.ResolvedModel)
 
 		upstream = selection.Upstream
+		limiterPool = targetLimiterPool(selection.TargetPool)
 		metricsChannelIndex = selection.CompositeChannelIndex
 		metricsChannelName = selection.CompositeUpstream.Name
 		metricsRoutedChannelName = selection.Upstream.Name
@@ -2072,6 +2096,23 @@ func handleSingleChannelResponses(
 			return
 		}
 	}
+
+	// Concurrency is charged to the channel actually called, i.e. after composite routing
+	concurrency := acquireChannelConcurrency(c, channelRateLimiter, upstream, limiterPool)
+	if !concurrency.Allowed {
+		channelIndex := logChannelIndex
+		if c.Request.Context().Err() != nil {
+			finalizePendingWithError(499, slotWaitDisconnectedError, upstream, &channelIndex, logChannelName)
+			return
+		}
+		finalizePendingWithError(429, concurrency.Error.Error(), upstream, &channelIndex, logChannelName)
+		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 429, gin.H{
+			"error":   "Too Many Requests",
+			"message": "Channel concurrency limit reached",
+		})
+		return
+	}
+	defer concurrency.Release()
 
 	recordSingleSuccess := func(statusCode int) {
 		channelScheduler.RecordSuccessWithStatusDetail(metricsChannelIndex, true, statusCode, metricsModel, metricsChannelName, metricsRoutedChannelName)

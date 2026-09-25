@@ -22,33 +22,36 @@ func GetGeminiUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			priority := config.GetChannelPriority(&up, i)
 
 			upstreams[i] = gin.H{
-				"index":                 i,
-				"id":                    up.ID,
-				"name":                  up.Name,
-				"serviceType":           up.ServiceType,
-				"baseUrl":               up.BaseURL,
-				"apiKeyCount":           len(up.APIKeys),
-				"maskedKeys":            buildMaskedKeys(up.APIKeys),
-				"description":           up.Description,
-				"website":               up.Website,
-				"insecureSkipVerify":    up.InsecureSkipVerify,
-				"responseHeaderTimeout": up.ResponseHeaderTimeoutSecs,
-				"modelMapping":          up.ModelMapping,
-				"priceMultipliers":      up.PriceMultipliers,
-				"latency":               nil,
-				"status":                status,
-				"priority":              priority,
-				"quotaType":             up.QuotaType,
-				"quotaLimit":            up.QuotaLimit,
-				"quotaResetAt":          up.QuotaResetAt,
-				"quotaResetInterval":    up.QuotaResetInterval,
-				"quotaResetUnit":        up.QuotaResetUnit,
-				"quotaModels":           up.QuotaModels,
-				"quotaResetMode":        up.QuotaResetMode,
-				"rateLimitRpm":          up.RateLimitRpm,
-				"queueEnabled":          up.QueueEnabled,
-				"queueTimeout":          up.QueueTimeout,
-				"keyLoadBalance":        up.KeyLoadBalance,
+				"index":                   i,
+				"id":                      up.ID,
+				"name":                    up.Name,
+				"serviceType":             up.ServiceType,
+				"baseUrl":                 up.BaseURL,
+				"apiKeyCount":             len(up.APIKeys),
+				"maskedKeys":              buildMaskedKeys(up.APIKeys),
+				"description":             up.Description,
+				"website":                 up.Website,
+				"insecureSkipVerify":      up.InsecureSkipVerify,
+				"responseHeaderTimeout":   up.ResponseHeaderTimeoutSecs,
+				"modelMapping":            up.ModelMapping,
+				"priceMultipliers":        up.PriceMultipliers,
+				"latency":                 nil,
+				"status":                  status,
+				"priority":                priority,
+				"quotaType":               up.QuotaType,
+				"quotaLimit":              up.QuotaLimit,
+				"quotaResetAt":            up.QuotaResetAt,
+				"quotaResetInterval":      up.QuotaResetInterval,
+				"quotaResetUnit":          up.QuotaResetUnit,
+				"quotaModels":             up.QuotaModels,
+				"quotaResetMode":          up.QuotaResetMode,
+				"rateLimitRpm":            up.RateLimitRpm,
+				"queueEnabled":            up.QueueEnabled,
+				"queueTimeout":            up.QueueTimeout,
+				"maxConcurrent":           up.MaxConcurrent,
+				"concurrencyQueueEnabled": up.ConcurrencyQueueEnabled,
+				"concurrencyQueueTimeout": up.ConcurrencyQueueTimeout,
+				"keyLoadBalance":          up.KeyLoadBalance,
 			}
 		}
 
@@ -77,6 +80,9 @@ func AddGeminiUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			RateLimitRpm              int               `json:"rateLimitRpm"`
 			QueueEnabled              bool              `json:"queueEnabled"`
 			QueueTimeout              int               `json:"queueTimeout"`
+			MaxConcurrent             int               `json:"maxConcurrent"`
+			ConcurrencyQueueEnabled   bool              `json:"concurrencyQueueEnabled"`
+			ConcurrencyQueueTimeout   int               `json:"concurrencyQueueTimeout"`
 			// Usage quota settings
 			QuotaType          string     `json:"quotaType"`
 			QuotaLimit         float64    `json:"quotaLimit"`
@@ -135,6 +141,9 @@ func AddGeminiUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			RateLimitRpm:              req.RateLimitRpm,
 			QueueEnabled:              req.QueueEnabled,
 			QueueTimeout:              req.QueueTimeout,
+			MaxConcurrent:             req.MaxConcurrent,
+			ConcurrencyQueueEnabled:   req.ConcurrencyQueueEnabled,
+			ConcurrencyQueueTimeout:   req.ConcurrencyQueueTimeout,
 			KeyLoadBalance:            req.KeyLoadBalance,
 		}
 

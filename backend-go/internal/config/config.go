@@ -354,6 +354,11 @@ type UpstreamConfig struct {
 	RateLimitRpm int  `json:"rateLimitRpm,omitempty"` // Requests per minute (0 = disabled)
 	QueueEnabled bool `json:"queueEnabled,omitempty"` // Enable queue mode instead of reject
 	QueueTimeout int  `json:"queueTimeout,omitempty"` // Max seconds to wait in queue (default 60)
+	// Per-channel concurrency limit, for upstreams that cap in-flight requests and drop
+	// the excess. Independent of the RPM limit above.
+	MaxConcurrent           int  `json:"maxConcurrent,omitempty"`           // Max in-flight requests (0 = unlimited)
+	ConcurrencyQueueEnabled bool `json:"concurrencyQueueEnabled,omitempty"` // Wait for a free slot instead of failing over
+	ConcurrencyQueueTimeout int  `json:"concurrencyQueueTimeout,omitempty"` // Max seconds to wait for a slot (default 300)
 	// Composite channel mappings (only for serviceType="composite")
 	CompositeMappings []CompositeMapping `json:"compositeMappings,omitempty"`
 	// Per-channel API key load balancing strategy (overrides global setting)
@@ -375,6 +380,15 @@ func (u *UpstreamConfig) GetQueueTimeout() int {
 		return u.QueueTimeout
 	}
 	return 60
+}
+
+// GetConcurrencyQueueTimeout defaults well above the RPM queue timeout: a slot frees only
+// when a whole response finishes, and streamed responses routinely run for minutes.
+func (u *UpstreamConfig) GetConcurrencyQueueTimeout() int {
+	if u.ConcurrencyQueueTimeout > 0 {
+		return u.ConcurrencyQueueTimeout
+	}
+	return 300
 }
 
 func (u *UpstreamConfig) GetPriceMultipliers(model string) *TokenPriceMultipliers {
@@ -564,6 +578,10 @@ type UpstreamUpdate struct {
 	RateLimitRpm *int  `json:"rateLimitRpm"`
 	QueueEnabled *bool `json:"queueEnabled"`
 	QueueTimeout *int  `json:"queueTimeout"`
+	// Per-channel concurrency limit
+	MaxConcurrent           *int  `json:"maxConcurrent"`
+	ConcurrencyQueueEnabled *bool `json:"concurrencyQueueEnabled"`
+	ConcurrencyQueueTimeout *int  `json:"concurrencyQueueTimeout"`
 	// Composite channel mappings
 	CompositeMappings []CompositeMapping `json:"compositeMappings"`
 	// Per-channel API key load balancing strategy (overrides global setting)
@@ -1467,6 +1485,33 @@ func (cm *ConfigManager) GetConfig() Config {
 	return cm.config
 }
 
+// ConcurrencyLimit reports a channel's current concurrency limit, looked up by pool
+// ("messages", "responses", "gemini" or "chat") and stable channel ID. exists is false once
+// the channel has been deleted. The concurrency limiter uses this to follow config changes
+// for requests already holding or waiting for a slot.
+func (cm *ConfigManager) ConcurrencyLimit(pool, channelID string) (limit int, exists bool) {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+
+	var channels []UpstreamConfig
+	switch pool {
+	case "messages":
+		channels = cm.config.Upstream
+	case "responses":
+		channels = cm.config.ResponsesUpstream
+	case "gemini":
+		channels = cm.config.GeminiUpstream
+	case "chat":
+		channels = cm.config.ChatUpstream
+	}
+	for i := range channels {
+		if channels[i].ID == channelID {
+			return channels[i].MaxConcurrent, true
+		}
+	}
+	return 0, false
+}
+
 // GetConfigWithRevision returns the current config with the local monotonic revision.
 func (cm *ConfigManager) GetConfigWithRevision() (Config, int64) {
 	cm.mu.RLock()
@@ -2026,6 +2071,15 @@ func (cm *ConfigManager) updateUpstream(index int, updates UpstreamUpdate, expec
 	}
 	if updates.QueueTimeout != nil {
 		upstream.QueueTimeout = *updates.QueueTimeout
+	}
+	if updates.MaxConcurrent != nil {
+		upstream.MaxConcurrent = *updates.MaxConcurrent
+	}
+	if updates.ConcurrencyQueueEnabled != nil {
+		upstream.ConcurrencyQueueEnabled = *updates.ConcurrencyQueueEnabled
+	}
+	if updates.ConcurrencyQueueTimeout != nil {
+		upstream.ConcurrencyQueueTimeout = *updates.ConcurrencyQueueTimeout
 	}
 	// Per-channel API key load balancing strategy
 	if updates.KeyLoadBalance != nil {
@@ -2920,6 +2974,15 @@ func (cm *ConfigManager) updateResponsesUpstream(index int, updates UpstreamUpda
 	}
 	if updates.QueueTimeout != nil {
 		upstream.QueueTimeout = *updates.QueueTimeout
+	}
+	if updates.MaxConcurrent != nil {
+		upstream.MaxConcurrent = *updates.MaxConcurrent
+	}
+	if updates.ConcurrencyQueueEnabled != nil {
+		upstream.ConcurrencyQueueEnabled = *updates.ConcurrencyQueueEnabled
+	}
+	if updates.ConcurrencyQueueTimeout != nil {
+		upstream.ConcurrencyQueueTimeout = *updates.ConcurrencyQueueTimeout
 	}
 	// Per-channel API key load balancing strategy
 	if updates.KeyLoadBalance != nil {
@@ -3905,6 +3968,15 @@ func (cm *ConfigManager) updateGeminiUpstream(index int, updates UpstreamUpdate,
 	if updates.QueueTimeout != nil {
 		upstream.QueueTimeout = *updates.QueueTimeout
 	}
+	if updates.MaxConcurrent != nil {
+		upstream.MaxConcurrent = *updates.MaxConcurrent
+	}
+	if updates.ConcurrencyQueueEnabled != nil {
+		upstream.ConcurrencyQueueEnabled = *updates.ConcurrencyQueueEnabled
+	}
+	if updates.ConcurrencyQueueTimeout != nil {
+		upstream.ConcurrencyQueueTimeout = *updates.ConcurrencyQueueTimeout
+	}
 	// Per-channel API key load balancing strategy
 	if updates.KeyLoadBalance != nil {
 		upstream.KeyLoadBalance = *updates.KeyLoadBalance
@@ -4274,6 +4346,15 @@ func (cm *ConfigManager) updateChatUpstream(index int, updates UpstreamUpdate, e
 	}
 	if updates.QueueTimeout != nil {
 		upstream.QueueTimeout = *updates.QueueTimeout
+	}
+	if updates.MaxConcurrent != nil {
+		upstream.MaxConcurrent = *updates.MaxConcurrent
+	}
+	if updates.ConcurrencyQueueEnabled != nil {
+		upstream.ConcurrencyQueueEnabled = *updates.ConcurrencyQueueEnabled
+	}
+	if updates.ConcurrencyQueueTimeout != nil {
+		upstream.ConcurrencyQueueTimeout = *updates.ConcurrencyQueueTimeout
 	}
 	// Per-channel API key load balancing strategy
 	if updates.KeyLoadBalance != nil {

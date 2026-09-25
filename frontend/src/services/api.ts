@@ -430,6 +430,10 @@ export interface Channel {
   rateLimitRpm?: number // Requests per minute (0 = disabled)
   queueEnabled?: boolean // Enable queue mode instead of reject
   queueTimeout?: number // Max seconds to wait in queue (default 60)
+  // Per-channel concurrency limit (upstreams that cap in-flight requests)
+  maxConcurrent?: number // Max in-flight requests (0 = unlimited)
+  concurrencyQueueEnabled?: boolean // Wait for a free slot instead of failing over
+  concurrencyQueueTimeout?: number // Max seconds to wait for a slot (default 300)
   // Per-channel API key load balancing strategy (overrides global setting)
   keyLoadBalance?: '' | 'round-robin' | 'random' | 'failover'
   // Content filter: detect errors returned as HTTP 200 with error text in body
@@ -1102,6 +1106,11 @@ class ApiService {
     else if (type === 'gemini') query = '?type=gemini'
     else if (type === 'chat') query = '?type=chat'
     return this.request(`/channels/scheduler/stats${query}`)
+  }
+
+  // Live slot usage of every channel with a concurrency limit, across all pools (admin only)
+  async getChannelConcurrency(): Promise<{ channels: ChannelConcurrencyEntry[] }> {
+    return this.request('/channels/concurrency')
   }
 
   // Resumes channels held back by a substituted-model cooldown. No channel clears every
@@ -1974,6 +1983,16 @@ export interface DailyStatsDataPoint {
 
 export interface DailyStatsResponse {
   dataPoints: DailyStatsDataPoint[]
+}
+
+export interface ChannelConcurrencyEntry {
+  pool: 'messages' | 'responses' | 'gemini' | 'chat'
+  channelId: string
+  name: string
+  limit: number
+  inFlight: number
+  queued: number
+  queueEnabled: boolean
 }
 
 export interface ModelPricing {

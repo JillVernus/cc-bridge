@@ -276,6 +276,22 @@ func handleMultiChannelGemini(
 				channelIndex, upstream.Name, selection.Reason, channelAttempt+1, maxChannelAttempts)
 		}
 
+		// Check per-channel concurrency limit before RPM, so RPM counts requests as they are sent
+		concurrency := acquireChannelConcurrency(c, channelRateLimiter, upstream, "gemini")
+		if !concurrency.Allowed {
+			if c.Request.Context().Err() != nil {
+				finalizeSlotWaitDisconnect(reqLogManager, requestLogID, startTime, model, "/v1/gemini", upstream, logChannelIndex, logChannelName)
+				return
+			}
+			failedChannels[channelIndex] = true
+			lastError = concurrency.Error
+			lastFailedUpstream = upstream
+			lastFailedLogChannelIndex = logChannelIndex
+			lastFailedLogChannelName = logChannelName
+			continue
+		}
+		defer concurrency.Release()
+
 		// Check per-channel rate limit
 		if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
 			result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "gemini")
@@ -288,11 +304,13 @@ func handleMultiChannelGemini(
 				lastFailedUpstream = upstream
 				lastFailedLogChannelIndex = logChannelIndex
 				lastFailedLogChannelName = logChannelName
+				concurrency.Release()
 				continue
 			}
 		}
 
 		success, failoverErr := tryGeminiChannel(c, envCfg, cfgManager, upstream, bodyBytes, model, isStreaming, &startTime, reqLogManager, &requestLogID, usageManager, failoverTracker, apiKeyID, logChannelIndex, logChannelName)
+		concurrency.Release()
 
 		// Client disconnected
 		if c.Request.Context().Err() != nil {
@@ -561,6 +579,40 @@ func handleSingleChannelGemini(
 	// Check per-channel rate limit
 	logChannelIndex := upstream.Index
 	logChannelName := upstream.Name
+
+	concurrency := acquireChannelConcurrency(c, channelRateLimiter, upstream, "gemini")
+	if !concurrency.Allowed {
+		if c.Request.Context().Err() != nil {
+			finalizeSlotWaitDisconnect(reqLogManager, requestLogID, startTime, model, "/v1/gemini", upstream, logChannelIndex, logChannelName)
+			return
+		}
+		if reqLogManager != nil && requestLogID != "" {
+			completeTime := time.Now()
+			record := &requestlog.RequestLog{
+				Status:       requestlog.StatusError,
+				CompleteTime: completeTime,
+				DurationMs:   completeTime.Sub(startTime).Milliseconds(),
+				Model:        model,
+				Type:         upstream.ServiceType,
+				ProviderName: upstream.Name,
+				HTTPStatus:   429,
+				ChannelID:    logChannelIndex,
+				ChannelName:  logChannelName,
+				Endpoint:     "/v1/gemini",
+				Error:        concurrency.Error.Error(),
+			}
+			_ = reqLogManager.Update(requestLogID, record)
+		}
+		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, 429, gin.H{
+			"error": gin.H{
+				"code":    429,
+				"message": "Channel concurrency limit reached",
+				"status":  "RESOURCE_EXHAUSTED",
+			},
+		})
+		return
+	}
+	defer concurrency.Release()
 
 	if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
 		result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "gemini")

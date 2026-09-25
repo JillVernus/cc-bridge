@@ -16,6 +16,11 @@ type ChannelRateLimiter struct {
 	channels map[string]*channelLimitState // keyed by "type:index" (e.g., "messages:0", "responses:1")
 	stopChan chan struct{}
 	stopped  bool // prevents double-close panic
+
+	// Per-channel concurrency slots, see channel_concurrency.go
+	concMu          sync.Mutex
+	concurrency     map[string]*concurrencyState // keyed by "type:channelID"
+	concLimitLookup ConcurrencyLimitLookup
 }
 
 // channelLimitState tracks rate limit state for a single channel
@@ -48,10 +53,12 @@ type ChannelRateLimitResult struct {
 // NewChannelRateLimiter creates a new channel rate limiter
 func NewChannelRateLimiter() *ChannelRateLimiter {
 	crl := &ChannelRateLimiter{
-		channels: make(map[string]*channelLimitState),
-		stopChan: make(chan struct{}),
+		channels:    make(map[string]*channelLimitState),
+		stopChan:    make(chan struct{}),
+		concurrency: make(map[string]*concurrencyState),
 	}
 	go crl.cleanup()
+	go crl.concurrencySyncLoop()
 	return crl
 }
 
@@ -342,12 +349,13 @@ func (crl *ChannelRateLimiter) ClearChannel(channelIndex int) {
 	crl.mu.Lock()
 	defer crl.mu.Unlock()
 
-	// Clear messages/responses/gemini channel states
-	messagesKey := fmt.Sprintf("messages:%d", channelIndex)
-	responsesKey := fmt.Sprintf("responses:%d", channelIndex)
-	geminiKey := fmt.Sprintf("gemini:%d", channelIndex)
-
-	if state, exists := crl.channels[messagesKey]; exists {
+	// Clear messages/responses/gemini/chat channel states
+	for _, pool := range []string{"messages", "responses", "gemini", "chat"} {
+		key := fmt.Sprintf("%s:%d", pool, channelIndex)
+		state, exists := crl.channels[key]
+		if !exists {
+			continue
+		}
 		state.mu.Lock()
 		// Signal any queued requests to fail
 		for _, req := range state.queue {
@@ -356,30 +364,6 @@ func (crl *ChannelRateLimiter) ClearChannel(channelIndex int) {
 		}
 		state.queue = nil
 		state.mu.Unlock()
-		delete(crl.channels, messagesKey)
-	}
-
-	if state, exists := crl.channels[responsesKey]; exists {
-		state.mu.Lock()
-		// Signal any queued requests to fail
-		for _, req := range state.queue {
-			req.err = fmt.Errorf("channel deleted")
-			close(req.done)
-		}
-		state.queue = nil
-		state.mu.Unlock()
-		delete(crl.channels, responsesKey)
-	}
-
-	if state, exists := crl.channels[geminiKey]; exists {
-		state.mu.Lock()
-		// Signal any queued requests to fail
-		for _, req := range state.queue {
-			req.err = fmt.Errorf("channel deleted")
-			close(req.done)
-		}
-		state.queue = nil
-		state.mu.Unlock()
-		delete(crl.channels, geminiKey)
+		delete(crl.channels, key)
 	}
 }

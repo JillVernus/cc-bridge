@@ -989,6 +989,17 @@
           </div>
         </div>
       </v-tooltip>
+      <!-- One chip per concurrency-limited channel: slots in use and requests waiting (admin only) -->
+      <v-tooltip v-for="channel in concurrencyChips" :key="channel.key" location="top">
+        <template v-slot:activator="{ props }">
+          <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" :color="channel.color">
+            <v-icon size="14" class="mr-1">mdi-traffic-light</v-icon>
+            {{ channel.label }}
+          </v-chip>
+        </template>
+        <div>{{ channel.tooltip }}</div>
+        <div>{{ channel.queueLine }}</div>
+      </v-tooltip>
       <v-chip class="mr-2" size="small" variant="tonal">
         {{ t('requestLog.totalRecords', { count: total }) }}
       </v-chip>
@@ -1852,7 +1863,8 @@ import {
   type ForwardProxyCodexUsageAccount,
   type ForwardProxyClaudeUsageAccount,
   type ForwardProxyConfig,
-  type PortalDataScope
+  type PortalDataScope,
+  type ChannelConcurrencyEntry
 } from '../services/api'
 import RequestDebugModal from './RequestDebugModal.vue'
 import {
@@ -1990,6 +2002,43 @@ const selectedLogItem = ref<RequestLog | null>(null)
 const apiKeys = ref<APIKey[]>([])
 const forwardProxyConfig = ref<ForwardProxyConfig | null>(null)
 const codexUsageAccounts = ref<ForwardProxyCodexUsageAccount[]>([])
+
+// Concurrency-limited channels, polled while the page is visible. Admin only, like the
+// endpoint: the chips name channels, which normal users never see.
+const CONCURRENCY_REFRESH_INTERVAL = 3000
+const channelConcurrency = ref<ChannelConcurrencyEntry[]>([])
+let concurrencyRefreshTimer: ReturnType<typeof setInterval> | null = null
+
+const refreshChannelConcurrency = async () => {
+  if (!canManageLogAdminSettings.value || document.visibilityState === 'hidden') return
+  try {
+    channelConcurrency.value = (await api.getChannelConcurrency()).channels
+  } catch (error) {
+    console.error('Failed to load channel concurrency:', error)
+  }
+}
+
+const concurrencyChips = computed(() =>
+  channelConcurrency.value.map(channel => {
+    const queued = channel.queued > 0 ? ` · ${channel.queued}` : ''
+    let color: string | undefined
+    if (channel.queued > 0) color = 'warning'
+    else if (channel.inFlight >= channel.limit) color = 'info'
+    return {
+      key: `${channel.pool}:${channel.channelId}`,
+      label: `${channel.name} ${channel.inFlight}/${channel.limit}${queued}`,
+      color,
+      tooltip: t('channelConcurrency.chipTooltip', {
+        pool: t(`channelConcurrency.pools.${channel.pool}`),
+        inFlight: channel.inFlight,
+        limit: channel.limit
+      }),
+      queueLine: channel.queueEnabled
+        ? t('channelConcurrency.chipQueued', { count: channel.queued })
+        : t('channelConcurrency.chipNoQueue')
+    }
+  })
+)
 const claudeUsageAccounts = ref<ForwardProxyClaudeUsageAccount[]>([])
 const overrideClockNow = ref(Date.now())
 let overrideClockTimer: ReturnType<typeof setInterval> | null = null
@@ -4683,6 +4732,10 @@ onMounted(() => {
     overrideClockNow.value = Date.now()
   }, 1000)
   refreshForwardProxyCodexUsage()
+  if (canManageLogAdminSettings.value) {
+    refreshChannelConcurrency()
+    concurrencyRefreshTimer = setInterval(refreshChannelConcurrency, CONCURRENCY_REFRESH_INTERVAL)
+  }
   document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
@@ -4702,6 +4755,10 @@ onUnmounted(() => {
   if (overrideClockTimer) {
     clearInterval(overrideClockTimer)
     overrideClockTimer = null
+  }
+  if (concurrencyRefreshTimer) {
+    clearInterval(concurrencyRefreshTimer)
+    concurrencyRefreshTimer = null
   }
   document.removeEventListener('visibilitychange', handleVisibilityChange)
 })

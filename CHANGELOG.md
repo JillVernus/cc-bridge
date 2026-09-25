@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.116
+
+- feat: Channels can cap how many requests they serve at once (`maxConcurrent`), for upstreams that drop requests beyond their concurrency allowance — an RPM limit cannot express that, since a burst well under the RPM budget still fires all at once and the upstream discards most of it. A full channel is skipped for the next one, or, with the concurrency queue enabled, its requests wait in arrival order for a free slot (default timeout 300 s, since a slot only frees when a whole response finishes). A busy channel is not recorded as a failure, so it cannot trip the circuit breaker. Applies to the HTTP Messages, Responses, Chat and Gemini paths; the Responses WebSocket is unchanged. Limit changes and channel deletion apply to requests already holding or waiting for a slot, and a client that gives up while queued is logged as a 499 disconnect. Admins see each limited channel's in-flight/limit and queue length as chips on the request-log toolbar.
+- fix: Deleting a Chat channel now clears its RPM limiter state; previously a new channel at the same index inherited the old window and queue.
+
 ## v1.5.115
 
 - The admin pricing table's Export column is now a switch: publishing a model to `/v1/models` or hiding it takes one click in the list instead of opening the edit dialog, unticking the box and saving. The row's prices are sent back unchanged, and the switch reverts if the save fails.

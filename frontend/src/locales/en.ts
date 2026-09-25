@@ -518,6 +518,33 @@ export default {
     behaviorReject: 'Requests exceeding {rpm} RPM will be rejected with 429 error'
   },
 
+  // Channel Concurrency Limit (per-channel in-flight cap)
+  channelConcurrency: {
+    title: 'Concurrency Limit',
+    description:
+      'Cap how many requests this channel serves at once, for upstreams that drop requests beyond their concurrency allowance. A full channel is skipped for the next one, or its requests wait for a free slot.',
+    maxConcurrent: 'Max Concurrent',
+    maxConcurrentHint: 'requests in flight at once (0 = no limit)',
+    queueEnabled: 'Wait for a Free Slot',
+    queueEnabledHint:
+      'When enabled, requests arriving while the channel is full wait in line for a slot instead of moving on to the next channel.',
+    queueTimeout: 'Queue Timeout (s)',
+    queueTimeoutHint: 'seconds (max wait for a slot)',
+    behaviorQueue:
+      'Up to {limit} in flight at once; further requests wait up to {timeout}s for a slot, first come first served',
+    behaviorReject:
+      'Up to {limit} in flight at once; further requests go to the next channel, and fail if no channel can take them. This is not counted as a channel failure',
+    chipTooltip: '{pool} channel concurrency: {inFlight} of {limit} slots in use',
+    chipQueued: '{count} waiting for a slot',
+    chipNoQueue: 'Queue off: requests beyond the limit go to the next channel',
+    pools: {
+      messages: 'Messages',
+      responses: 'Responses',
+      gemini: 'Gemini',
+      chat: 'Chat'
+    }
+  },
+
   // Content Filter (per-channel response body error detection)
   contentFilter: {
     title: 'Content Filter',

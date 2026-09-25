@@ -231,6 +231,19 @@ func handleChatSingleChannel(
 		}
 	}
 
+	// Check per-channel concurrency limit before RPM, so RPM counts requests as they are sent
+	concurrency := acquireChannelConcurrency(c, channelRateLimiter, upstream, "chat")
+	if !concurrency.Allowed {
+		if c.Request.Context().Err() != nil {
+			finalizeChatErrorLog(reqLogManager, requestLogID, startTime, time.Time{}, req.Model, upstream, 499, slotWaitDisconnectedError, nil)
+			return
+		}
+		finalizeChatErrorLog(reqLogManager, requestLogID, startTime, time.Time{}, req.Model, upstream, http.StatusTooManyRequests, concurrency.Error.Error(), nil)
+		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, http.StatusTooManyRequests, gin.H{"error": "channel concurrency limit reached"})
+		return
+	}
+	defer concurrency.Release()
+
 	if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
 		result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "chat")
 		if !result.Allowed {
@@ -289,17 +302,32 @@ func handleChatMultiChannel(
 		channelIndex := selection.ChannelIndex
 		lastUpstream = upstream
 
+		// Check per-channel concurrency limit before RPM, so RPM counts requests as they are sent
+		concurrency := acquireChannelConcurrency(c, channelRateLimiter, upstream, "chat")
+		if !concurrency.Allowed {
+			if c.Request.Context().Err() != nil {
+				finalizeChatErrorLog(reqLogManager, requestLogID, startTime, time.Time{}, req.Model, upstream, 499, slotWaitDisconnectedError, nil)
+				return
+			}
+			failedChannels[channelIndex] = true
+			lastErr = concurrency.Error
+			continue
+		}
+		defer concurrency.Release()
+
 		if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
 			result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "chat")
 			if !result.Allowed {
 				channelScheduler.RecordChatFailureWithStatusDetail(channelIndex, http.StatusTooManyRequests, req.Model, upstream.Name)
 				failedChannels[channelIndex] = true
 				lastErr = result.Error
+				concurrency.Release()
 				continue
 			}
 		}
 
 		statusCode, firstTokenTime, firstTokenBase, usage, err := executeChatRequest(c, envCfg, cfgManager, upstream, req, requestLogID, reqLogManager)
+		concurrency.Release()
 		if err != nil {
 			channelScheduler.RecordChatFailureWithStatusDetail(channelIndex, extractChatStatus(err), req.Model, upstream.Name)
 			failedChannels[channelIndex] = true

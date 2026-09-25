@@ -1000,6 +1000,102 @@
                   </v-alert>
                 </v-card-text>
               </v-card>
+
+              <!-- Concurrency Limit -->
+              <v-card variant="outlined" rounded="lg" class="mb-4">
+                <v-card-title class="d-flex align-center justify-space-between pa-4 pb-2">
+                  <div class="d-flex align-center ga-2">
+                    <v-icon color="primary">mdi-traffic-light</v-icon>
+                    <span class="text-body-1 font-weight-bold">{{ t('channelConcurrency.title') }}</span>
+                  </div>
+                  <v-chip size="small" color="info" variant="tonal">{{
+                    t('channelRateLimit.upstreamProtection')
+                  }}</v-chip>
+                </v-card-title>
+
+                <v-card-text class="pt-2">
+                  <div class="text-body-2 text-medium-emphasis mb-4">
+                    {{ t('channelConcurrency.description') }}
+                  </div>
+
+                  <div class="d-flex align-center ga-3 flex-wrap mb-4">
+                    <v-text-field
+                      v-model.number="form.maxConcurrent"
+                      :label="t('channelConcurrency.maxConcurrent')"
+                      placeholder="0"
+                      type="number"
+                      min="0"
+                      step="1"
+                      variant="outlined"
+                      density="comfortable"
+                      hide-details
+                      style="max-width: 200px"
+                    />
+                    <span class="text-body-2 text-medium-emphasis">{{
+                      t('channelConcurrency.maxConcurrentHint')
+                    }}</span>
+                  </div>
+
+                  <div v-if="form.maxConcurrent && form.maxConcurrent > 0" class="mt-4">
+                    <div class="d-flex align-center mb-3">
+                      <v-switch
+                        v-model="form.concurrencyQueueEnabled"
+                        :label="t('channelConcurrency.queueEnabled')"
+                        color="primary"
+                        density="compact"
+                        hide-details
+                      />
+                      <v-tooltip location="top">
+                        <template #activator="{ props }">
+                          <v-icon v-bind="props" size="small" color="grey" class="ml-2">mdi-information-outline</v-icon>
+                        </template>
+                        {{ t('channelConcurrency.queueEnabledHint') }}
+                      </v-tooltip>
+                    </div>
+
+                    <div v-if="form.concurrencyQueueEnabled" class="d-flex align-center ga-3 flex-wrap">
+                      <v-text-field
+                        v-model.number="form.concurrencyQueueTimeout"
+                        :label="t('channelConcurrency.queueTimeout')"
+                        placeholder="300"
+                        type="number"
+                        min="1"
+                        step="1"
+                        variant="outlined"
+                        density="comfortable"
+                        hide-details
+                        style="max-width: 200px"
+                      />
+                      <span class="text-body-2 text-medium-emphasis">{{
+                        t('channelConcurrency.queueTimeoutHint')
+                      }}</span>
+                    </div>
+                  </div>
+
+                  <v-alert
+                    v-if="form.maxConcurrent && form.maxConcurrent > 0"
+                    type="info"
+                    variant="tonal"
+                    class="mt-4"
+                    rounded="lg"
+                  >
+                    <div class="text-body-2">
+                      <strong>{{ t('channelRateLimit.behaviorTitle') }}:</strong>
+                      <span v-if="form.concurrencyQueueEnabled">
+                        {{
+                          t('channelConcurrency.behaviorQueue', {
+                            limit: form.maxConcurrent,
+                            timeout: form.concurrencyQueueTimeout || 300
+                          })
+                        }}
+                      </span>
+                      <span v-else>
+                        {{ t('channelConcurrency.behaviorReject', { limit: form.maxConcurrent }) }}
+                      </span>
+                    </div>
+                  </v-alert>
+                </v-card-text>
+              </v-card>
             </v-tabs-window-item>
 
             <!-- Content Filter Tab -->
@@ -1814,6 +1910,9 @@ const form = reactive({
   rateLimitRpm: undefined as number | undefined,
   queueEnabled: false,
   queueTimeout: 60,
+  maxConcurrent: undefined as number | undefined,
+  concurrencyQueueEnabled: false,
+  concurrencyQueueTimeout: 300,
   // Per-channel API key load balance strategy
   keyLoadBalance: '' as '' | 'round-robin' | 'random' | 'failover',
   // Content filter
@@ -2546,6 +2645,9 @@ const resetForm = () => {
   form.rateLimitRpm = undefined
   form.queueEnabled = false
   form.queueTimeout = 60
+  form.maxConcurrent = undefined
+  form.concurrencyQueueEnabled = false
+  form.concurrencyQueueTimeout = 300
   // Reset key load balance
   form.keyLoadBalance = ''
   // Reset content filter
@@ -2662,6 +2764,9 @@ const loadChannelData = (channel: Channel) => {
   form.rateLimitRpm = typeof channel.rateLimitRpm === 'number' ? channel.rateLimitRpm : undefined
   form.queueEnabled = channel.queueEnabled || false
   form.queueTimeout = channel.queueTimeout || 60
+  form.maxConcurrent = typeof channel.maxConcurrent === 'number' ? channel.maxConcurrent : undefined
+  form.concurrencyQueueEnabled = channel.concurrencyQueueEnabled || false
+  form.concurrencyQueueTimeout = channel.concurrencyQueueTimeout || 300
 
   // Load key load balance setting
   form.keyLoadBalance = channel.keyLoadBalance || ''
@@ -3062,6 +3167,21 @@ const handleSubmit = async () => {
         ? typeof form.queueTimeout === 'number' && !Number.isNaN(form.queueTimeout) && form.queueTimeout > 0
           ? Math.floor(form.queueTimeout)
           : 60
+        : undefined,
+    // Per-channel concurrency limit
+    maxConcurrent:
+      typeof form.maxConcurrent === 'number' && !Number.isNaN(form.maxConcurrent) && form.maxConcurrent >= 0
+        ? Math.floor(form.maxConcurrent)
+        : undefined,
+    concurrencyQueueEnabled:
+      typeof form.maxConcurrent === 'number' && form.maxConcurrent > 0 ? form.concurrencyQueueEnabled : undefined,
+    concurrencyQueueTimeout:
+      typeof form.maxConcurrent === 'number' && form.maxConcurrent > 0 && form.concurrencyQueueEnabled
+        ? typeof form.concurrencyQueueTimeout === 'number' &&
+          !Number.isNaN(form.concurrencyQueueTimeout) &&
+          form.concurrencyQueueTimeout > 0
+          ? Math.floor(form.concurrencyQueueTimeout)
+          : 300
         : undefined,
     // Per-channel API key load balance strategy
     keyLoadBalance: form.keyLoadBalance || undefined,

@@ -587,6 +587,7 @@ func main() {
 	var apiRateLimiter, portalRateLimiter *middleware.RateLimiter
 	var authFailureLimiter *middleware.AuthFailureRateLimiter
 	channelRateLimiter := middleware.NewChannelRateLimiter()
+	channelRateLimiter.SetConcurrencyLimitLookup(cfgManager.ConcurrencyLimit)
 	log.Printf("✅ channel rate limiter initialized")
 
 	if rateLimitCfgManager != nil {
@@ -751,6 +752,7 @@ func main() {
 			apiGroup.GET("/channels/:id/models", handlers.FetchUpstreamModels(cfgManager))
 			apiGroup.GET("/channels/metrics", handlers.GetChannelMetrics(messagesMetricsManager, cfgManager))
 			apiGroup.GET("/channels/scheduler/stats", handlers.GetSchedulerStats(channelScheduler))
+			apiGroup.GET("/channels/concurrency", handlers.GetChannelConcurrency(cfgManager, channelRateLimiter))
 			apiGroup.DELETE("/channels/scheduler/model-cooldowns", handlers.ClearModelCooldown(channelScheduler))
 
 			apiGroup.GET("/responses/channels", handlers.GetResponsesUpstreams(cfgManager))

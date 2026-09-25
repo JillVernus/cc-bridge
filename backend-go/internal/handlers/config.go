@@ -418,6 +418,10 @@ func GetUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				"rateLimitRpm": up.RateLimitRpm,
 				"queueEnabled": up.QueueEnabled,
 				"queueTimeout": up.QueueTimeout,
+				// Per-channel concurrency limit
+				"maxConcurrent":           up.MaxConcurrent,
+				"concurrencyQueueEnabled": up.ConcurrencyQueueEnabled,
+				"concurrencyQueueTimeout": up.ConcurrencyQueueTimeout,
 				// Per-channel API key load balancing
 				"keyLoadBalance": up.KeyLoadBalance,
 				// Composite channel mappings
@@ -1249,6 +1253,10 @@ func GetResponsesUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				"rateLimitRpm": up.RateLimitRpm,
 				"queueEnabled": up.QueueEnabled,
 				"queueTimeout": up.QueueTimeout,
+				// Per-channel concurrency limit
+				"maxConcurrent":           up.MaxConcurrent,
+				"concurrencyQueueEnabled": up.ConcurrencyQueueEnabled,
+				"concurrencyQueueTimeout": up.ConcurrencyQueueTimeout,
 				// Per-channel API key load balancing
 				"keyLoadBalance": up.KeyLoadBalance,
 				// Content filter
