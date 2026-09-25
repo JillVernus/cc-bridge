@@ -706,7 +706,9 @@ export default {
     confirmResetDesc: 'Are you sure you want to reset all pricing to defaults? Custom prices will be lost.',
     duplicate: 'Duplicate',
     exportToModels: 'Export',
-    exportToModelsHint: 'Show in /v1/models API'
+    exportToModelsHint: 'Show in /v1/models API',
+    exportToModelsEnable: 'Click to publish this model to /v1/models',
+    exportToModelsDisable: 'Click to hide this model from /v1/models'
   },
 
   // Available models and pricing page

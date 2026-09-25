@@ -58,9 +58,18 @@
               <td class="text-end text-caption">{{ formatCachePrice(pricing.cacheCreationPrice) }}</td>
               <td class="text-end text-caption">{{ formatCachePrice(pricing.cacheReadPrice) }}</td>
               <td class="text-center">
-                <v-icon size="16" :color="pricing.exportToModels !== false ? 'success' : 'grey'">
-                  {{ pricing.exportToModels !== false ? 'mdi-check-circle' : 'mdi-close-circle' }}
-                </v-icon>
+                <v-switch
+                  :model-value="pricing.exportToModels !== false"
+                  :loading="togglingExport === String(model)"
+                  :disabled="togglingExport !== null"
+                  :title="pricing.exportToModels !== false ? t('pricing.exportToModelsDisable') : t('pricing.exportToModelsEnable')"
+                  color="success"
+                  density="compact"
+                  hide-details
+                  inset
+                  class="d-inline-flex export-switch"
+                  @update:model-value="toggleExport(String(model), !!$event)"
+                />
               </td>
               <td class="text-center">
                 <v-btn icon size="x-small" variant="text" @click="editModel(String(model))" :title="t('common.edit')">
@@ -231,6 +240,7 @@ const deletingModel = ref<string | null>(null)
 const savingPricing = ref(false)
 const deletingPricingModel = ref(false)
 const resettingPricing = ref(false)
+const togglingExport = ref<string | null>(null)
 
 const modelForm = ref({
   name: '',
@@ -331,6 +341,24 @@ const saveModelPricing = async () => {
   }
 }
 
+// Flip /v1/models export straight from the table; the row's other fields are sent back unchanged
+const toggleExport = async (model: string, exportToModels: boolean) => {
+  const pricing = pricingConfig.value?.models[model]
+  if (!pricing) return
+
+  const previous = pricing.exportToModels
+  pricing.exportToModels = exportToModels
+  togglingExport.value = model
+  try {
+    await api.setModelPricing(model, { ...pricing, exportToModels })
+  } catch (error) {
+    pricing.exportToModels = previous
+    console.error('Failed to toggle model export:', error)
+  } finally {
+    togglingExport.value = null
+  }
+}
+
 const confirmDeleteModel = (model: string) => {
   deletingModel.value = model
   showDeleteModelDialog.value = true
@@ -405,6 +433,10 @@ const formatCachePrice = (price: number | null | undefined): string => {
 
 .pricing-table td {
   padding: 6px 12px !important;
+}
+
+.export-switch :deep(.v-selection-control) {
+  min-height: 0;
 }
 
 .pricing-table tbody tr:hover {

@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.115
+
+- The admin pricing table's Export column is now a switch: publishing a model to `/v1/models` or hiding it takes one click in the list instead of opening the edit dialog, unticking the box and saving. The row's prices are sent back unchanged, and the switch reverts if the save fails.
+
 ## v1.5.114
 
 - The Models page states its unit correctly: prices are credits per 1M tokens, with 1 credit = $1, because that is what accounts are actually charged in. The catalog endpoint no longer reports the pricing config's `currency` field either — publishing it denominated the catalog in a currency nothing is billed in.
