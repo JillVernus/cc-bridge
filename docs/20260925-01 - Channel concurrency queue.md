@@ -49,3 +49,4 @@ and each drop burns a failover attempt for nothing.
   released slot would force the retry to re-queue after already waiting.
 
 ## Commits
+- `b808277` - Steps 1–6 complete: concurrency limit, queue, admin chips, review fixes
