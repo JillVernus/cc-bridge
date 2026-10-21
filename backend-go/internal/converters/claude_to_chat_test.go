@@ -303,7 +303,7 @@ data: {"type":"message_stop"}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	outCh, errCh := ConvertClaudeToChatStream(ctx, strings.NewReader(claudeStream), "claude-3-5-sonnet", true)
+	outCh, errCh := ConvertClaudeToChatStream(ctx, strings.NewReader(claudeStream), "claude-3-5-sonnet", true, nil)
 
 	var chunks []string
 	var streamErr error
@@ -376,7 +376,7 @@ data: {"type":"message_stop"}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	outCh, errCh := ConvertClaudeToChatStream(ctx, strings.NewReader(claudeStream), "claude-3-5-sonnet", false)
+	outCh, errCh := ConvertClaudeToChatStream(ctx, strings.NewReader(claudeStream), "claude-3-5-sonnet", false, nil)
 
 	var chunks []string
 	done := make(chan struct{})
@@ -426,7 +426,7 @@ data: {"type":"message_stop"}
 	defer cancel()
 
 	body := io.NopCloser(strings.NewReader(claudeStream))
-	reader, err := ConvertClaudeStreamToChat(ctx, body, "claude-3-5-sonnet", false)
+	reader, err := ConvertClaudeStreamToChat(ctx, body, "claude-3-5-sonnet", false, nil)
 	if err != nil {
 		t.Fatalf("conversion failed: %v", err)
 	}

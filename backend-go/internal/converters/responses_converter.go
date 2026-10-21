@@ -1,9 +1,12 @@
 package converters
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/session"
 	"github.com/JillVernus/cc-bridge/internal/types"
@@ -324,12 +327,17 @@ func parseResponsesInput(input interface{}) ([]types.ResponsesItem, error) {
 	}
 }
 
+// generateResponseID returns a unique response id.
+//
+// It must not be derived from the clock alone: the id doubles as the session key
+// for previous_response_id, so a repeated id makes a later request resolve to
+// whichever session wrote that id last and pull another client's history upstream.
 func generateResponseID() string {
-	return fmt.Sprintf("resp_%d", getCurrentTimestamp())
-}
-
-func getCurrentTimestamp() int64 {
-	return 0
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("resp_%d", time.Now().UnixNano())
+	}
+	return "resp_" + hex.EncodeToString(buf)
 }
 
 func ExtractTextFromResponses(sess *session.Session, newInput interface{}) (string, error) {

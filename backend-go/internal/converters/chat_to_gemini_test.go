@@ -486,7 +486,7 @@ data: [DONE]
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	outCh, errCh := ConvertGeminiStreamToChat(ctx, strings.NewReader(geminiStream), "gemini-pro", false)
+	outCh, errCh := ConvertGeminiStreamToChat(ctx, strings.NewReader(geminiStream), "gemini-pro", false, nil)
 
 	var chunks []string
 	var streamErr error

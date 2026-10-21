@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/metrics"
 	"github.com/JillVernus/cc-bridge/internal/pricing"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/JillVernus/cc-bridge/internal/session"
 	"github.com/gin-gonic/gin"
@@ -207,6 +209,10 @@ func ensureChatTestPricingManager(t *testing.T) {
 				CacheCreationPrice: &cacheCreationPrice,
 				CacheReadPrice:     &cacheReadPrice,
 			},
+			"gemini-2.5-pro": {
+				InputPrice:  1,
+				OutputPrice: 2,
+			},
 		},
 	}
 
@@ -229,5 +235,246 @@ func ensureChatTestPricingManager(t *testing.T) {
 	}
 	if _, err := pricing.InitManager(path); err != nil {
 		t.Fatalf("failed to init pricing manager: %v", err)
+	}
+}
+
+// chatStreamUsageTestRouter wires the handler the way the non-streaming usage
+// test does, so both cover the same setup.
+func chatStreamUsageTestRouter(t *testing.T, upstreamServerURL, serviceType string) (*gin.Engine, *requestlog.Manager) {
+	t.Helper()
+
+	cfgManager := createTestConfigManager(t, config.Config{
+		ChatUpstream: []config.UpstreamConfig{
+			{
+				ID:          "chat-stream-usage",
+				Name:        "Chat Stream Usage",
+				BaseURL:     upstreamServerURL,
+				ServiceType: serviceType,
+				Status:      "active",
+				APIKeys:     []string{"sk-chat"},
+				Index:       0,
+			},
+		},
+		ChatLoadBalance: "failover",
+	})
+
+	traceAffinity := session.NewTraceAffinityManager()
+	t.Cleanup(traceAffinity.Stop)
+	channelScheduler := scheduler.NewChannelScheduler(
+		cfgManager,
+		metrics.NewMetricsManager(),
+		metrics.NewMetricsManager(),
+		traceAffinity,
+	)
+	reqLogManager := newTestRequestLogManager(t)
+	envCfg := &config.EnvConfig{
+		ProxyAccessKey: "test-proxy-key",
+		RequestTimeout: 30000,
+		LogLevel:       "error",
+	}
+
+	router := gin.New()
+	router.POST("/v1/chat/completions", ChatCompletionsHandlerWithAPIKey(
+		envCfg,
+		cfgManager,
+		channelScheduler,
+		reqLogManager,
+		nil,
+		nil,
+		nil,
+		nil,
+	))
+	return router, reqLogManager
+}
+
+func chatStreamUsageSingleLog(t *testing.T, reqLogManager *requestlog.Manager) *requestlog.RequestLog {
+	t.Helper()
+
+	recent, err := reqLogManager.GetRecent(nil)
+	if err != nil {
+		t.Fatalf("GetRecent failed: %v", err)
+	}
+	if len(recent.Requests) != 1 {
+		t.Fatalf("expected 1 request log, got %d", len(recent.Requests))
+	}
+	return &recent.Requests[0]
+}
+
+// TestChatCompletionsStreamClaudeBillsWithoutIncludeUsage covers a client that
+// never sends stream_options.include_usage: no usage chunk reaches it, but the
+// request must still be billed. Anthropic reports input tokens only in
+// message_start, so that is also the case that used to log 0 input.
+func TestChatCompletionsStreamClaudeBillsWithoutIncludeUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ensureChatTestPricingManager(t)
+
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_stream","type":"message","role":"assistant","usage":{"input_tokens":1234,"cache_read_input_tokens":200,"cache_creation_input_tokens":50,"output_tokens":1}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":42}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	}))
+	defer upstreamServer.Close()
+
+	router, reqLogManager := chatStreamUsageTestRouter(t, upstreamServer.URL, "claude")
+
+	requestBody := []byte(`{"model":"claude-opus-4-6","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(requestBody))
+	req.Header.Set("Authorization", "Bearer test-proxy-key")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"usage"`) {
+		t.Fatalf("client did not ask for a usage chunk, got %s", rec.Body.String())
+	}
+
+	got := chatStreamUsageSingleLog(t, reqLogManager)
+	if got.InputTokens != 1234 {
+		t.Fatalf("expected input tokens 1234, got %d", got.InputTokens)
+	}
+	if got.OutputTokens != 42 {
+		t.Fatalf("expected output tokens 42, got %d", got.OutputTokens)
+	}
+	if got.CacheReadInputTokens != 200 {
+		t.Fatalf("expected cache read tokens 200, got %d", got.CacheReadInputTokens)
+	}
+	if got.CacheCreationInputTokens != 50 {
+		t.Fatalf("expected cache creation tokens 50, got %d", got.CacheCreationInputTokens)
+	}
+
+	// Cache costs come from the pricing defaults rather than this test, so pin the
+	// two components that are unambiguous and require a non-zero total.
+	expectedInputCost := float64(1234) * 15 / 1_000_000
+	expectedOutputCost := float64(42) * 75 / 1_000_000
+	if math.Abs(got.InputCost-expectedInputCost) > 1e-12 {
+		t.Fatalf("expected input cost %.12f, got %.12f", expectedInputCost, got.InputCost)
+	}
+	if math.Abs(got.OutputCost-expectedOutputCost) > 1e-12 {
+		t.Fatalf("expected output cost %.12f, got %.12f", expectedOutputCost, got.OutputCost)
+	}
+	if got.Price <= 0 {
+		t.Fatalf("expected a non-zero price, got %.12f", got.Price)
+	}
+}
+
+// TestChatCompletionsStreamClaudeKeepsCacheBillingWhenClientAsksForUsage pins the
+// precedence between the two usage sources on the Claude stream path. When the
+// client sends stream_options.include_usage, the converted stream contains a usage
+// chunk, so extractChatUsageFromSSE finds usage and the collector has to win:
+// that chunk carries prompt_tokens and completion_tokens but no cache fields, so
+// letting the SSE parse win would silently zero the cache billing.
+func TestChatCompletionsStreamClaudeKeepsCacheBillingWhenClientAsksForUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ensureChatTestPricingManager(t)
+
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_stream","type":"message","role":"assistant","usage":{"input_tokens":1234,"cache_read_input_tokens":200,"cache_creation_input_tokens":50,"output_tokens":1}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":42}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	}))
+	defer upstreamServer.Close()
+
+	router, reqLogManager := chatStreamUsageTestRouter(t, upstreamServer.URL, "claude")
+
+	requestBody := []byte(`{"model":"claude-opus-4-6","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true}}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(requestBody))
+	req.Header.Set("Authorization", "Bearer test-proxy-key")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"usage"`) {
+		t.Fatalf("client asked for a usage chunk, got %s", rec.Body.String())
+	}
+
+	got := chatStreamUsageSingleLog(t, reqLogManager)
+	if got.InputTokens != 1234 {
+		t.Fatalf("expected input tokens 1234, got %d", got.InputTokens)
+	}
+	if got.OutputTokens != 42 {
+		t.Fatalf("expected output tokens 42, got %d", got.OutputTokens)
+	}
+	if got.CacheReadInputTokens != 200 {
+		t.Fatalf("expected cache read tokens 200, got %d", got.CacheReadInputTokens)
+	}
+	if got.CacheCreationInputTokens != 50 {
+		t.Fatalf("expected cache creation tokens 50, got %d", got.CacheCreationInputTokens)
+	}
+	if got.Price <= 0 {
+		t.Fatalf("expected a non-zero price, got %.12f", got.Price)
+	}
+}
+
+// TestChatCompletionsStreamGeminiBillsWithoutIncludeUsage covers the Gemini
+// upstream, which previously emitted no usage at all on the stream path.
+func TestChatCompletionsStreamGeminiBillsWithoutIncludeUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ensureChatTestPricingManager(t)
+
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":900,"candidatesTokenCount":30,"thoughtsTokenCount":12,"totalTokenCount":942}}
+
+data: [DONE]
+
+`)
+	}))
+	defer upstreamServer.Close()
+
+	router, reqLogManager := chatStreamUsageTestRouter(t, upstreamServer.URL, "gemini")
+
+	requestBody := []byte(`{"model":"gemini-2.5-pro","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(requestBody))
+	req.Header.Set("Authorization", "Bearer test-proxy-key")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	got := chatStreamUsageSingleLog(t, reqLogManager)
+	if got.InputTokens != 900 {
+		t.Fatalf("expected input tokens 900, got %d", got.InputTokens)
+	}
+	if got.OutputTokens != 42 {
+		t.Fatalf("expected output tokens 42 (30 candidates + 12 thoughts), got %d", got.OutputTokens)
+	}
+
+	expectedPrice := float64(900)*1/1_000_000 + float64(42)*2/1_000_000
+	if math.Abs(got.Price-expectedPrice) > 1e-12 {
+		t.Fatalf("expected price %.12f, got %.12f", expectedPrice, got.Price)
 	}
 }

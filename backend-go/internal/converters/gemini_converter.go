@@ -1,7 +1,6 @@
 package converters
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/JillVernus/cc-bridge/internal/session"
@@ -197,7 +196,7 @@ func GeminiResponseToResponses(geminiResp map[string]interface{}, sessionID stri
 		}
 	}
 
-	responseID := fmt.Sprintf("resp_%d", getCurrentTimestamp())
+	responseID := generateResponseID()
 
 	return &types.ResponsesResponse{
 		ID:         responseID,

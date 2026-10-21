@@ -131,17 +131,22 @@ func convertClaudeStopReason(stopReason string) string {
 
 // claudeToChatStreamState maintains state during streaming conversion
 type claudeToChatStreamState struct {
-	ResponseID   string
-	Model        string
-	Created      int64
-	CurrentText  strings.Builder
-	ToolCalls    map[int]*toolCallAccumulator
-	FinishReason string
-	InputTokens  int
-	OutputTokens int
-	UsageSeen    bool
-	FirstChunk   bool
-	IncludeUsage bool
+	ResponseID               string
+	Model                    string
+	Created                  int64
+	CurrentText              strings.Builder
+	ToolCalls                map[int]*toolCallAccumulator
+	FinishReason             string
+	InputTokens              int
+	OutputTokens             int
+	CacheReadInputTokens     int
+	CacheCreationInputTokens int
+	UsageSeen                bool
+	FirstChunk               bool
+	IncludeUsage             bool
+	// collector receives the same totals, so the handler can bill even when
+	// includeUsage is false and no usage chunk reaches the client.
+	collector *ChatStreamUsage
 }
 
 // toolCallAccumulator accumulates tool call data during streaming
@@ -152,7 +157,7 @@ type toolCallAccumulator struct {
 }
 
 // newClaudeToChatStreamState creates a new streaming state
-func newClaudeToChatStreamState(model string, includeUsage bool) *claudeToChatStreamState {
+func newClaudeToChatStreamState(model string, includeUsage bool, collector *ChatStreamUsage) *claudeToChatStreamState {
 	return &claudeToChatStreamState{
 		ResponseID:   fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()),
 		Model:        model,
@@ -160,15 +165,53 @@ func newClaudeToChatStreamState(model string, includeUsage bool) *claudeToChatSt
 		ToolCalls:    make(map[int]*toolCallAccumulator),
 		FirstChunk:   true,
 		IncludeUsage: includeUsage,
+		collector:    collector,
+	}
+}
+
+// applyClaudeUsage folds an Anthropic usage object into the stream state.
+//
+// message_start carries the input and cache counts while message_delta carries
+// the final output count, and either event may repeat zeros. Input and cache
+// fields therefore only move on a positive value, whereas output takes the
+// latest value. This mirrors utils/stream_synthesizer.go.
+func (s *claudeToChatStreamState) applyClaudeUsage(usage gjson.Result) {
+	if !usage.Exists() {
+		return
+	}
+
+	if input := int(usage.Get("input_tokens").Int()); input > 0 {
+		s.InputTokens = input
+	}
+	if cacheRead := int(usage.Get("cache_read_input_tokens").Int()); cacheRead > 0 {
+		s.CacheReadInputTokens = cacheRead
+	}
+	if cacheCreation := int(usage.Get("cache_creation_input_tokens").Int()); cacheCreation > 0 {
+		s.CacheCreationInputTokens = cacheCreation
+	}
+	if output := usage.Get("output_tokens"); output.Exists() {
+		s.OutputTokens = int(output.Int())
+	}
+
+	if s.InputTokens > 0 || s.OutputTokens > 0 {
+		s.UsageSeen = true
+	}
+
+	if s.collector != nil {
+		s.collector.Set(s.InputTokens, s.OutputTokens, s.CacheReadInputTokens, s.CacheCreationInputTokens, s.UsageSeen)
 	}
 }
 
 // ConvertClaudeToChatStream converts Claude SSE stream to Chat Completions SSE stream
+//
+// usage, when non-nil, is filled from the upstream events regardless of
+// includeUsage; includeUsage only controls whether a usage chunk is written.
 func ConvertClaudeToChatStream(
 	ctx context.Context,
 	reader io.Reader,
 	model string,
 	includeUsage bool,
+	usage *ChatStreamUsage,
 ) (<-chan string, <-chan error) {
 	outCh := make(chan string, 100)
 	errCh := make(chan error, 1)
@@ -177,7 +220,7 @@ func ConvertClaudeToChatStream(
 		defer close(outCh)
 		defer close(errCh)
 
-		state := newClaudeToChatStreamState(model, includeUsage)
+		state := newClaudeToChatStreamState(model, includeUsage, usage)
 		scanner := bufio.NewScanner(reader)
 		scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
 
@@ -246,6 +289,8 @@ func (s *claudeToChatStreamState) processClaudeEvent(eventType, data string) []s
 		if id := gjson.Get(data, "message.id").String(); id != "" {
 			s.ResponseID = generateChatResponseID(id)
 		}
+		// Input and cache token counts arrive here, not in message_delta.
+		s.applyClaudeUsage(gjson.Get(data, "message.usage"))
 		// Send initial chunk with role
 		chunks = append(chunks, s.buildChunk("", true, false))
 
@@ -301,12 +346,8 @@ func (s *claudeToChatStreamState) processClaudeEvent(eventType, data string) []s
 		if stopReason != "" {
 			s.FinishReason = convertClaudeStopReason(stopReason)
 		}
-		// Extract usage
-		s.InputTokens = int(gjson.Get(data, "usage.input_tokens").Int())
-		s.OutputTokens = int(gjson.Get(data, "usage.output_tokens").Int())
-		if s.InputTokens > 0 || s.OutputTokens > 0 {
-			s.UsageSeen = true
-		}
+		// Final output count; input counts are absent here and must not be reset.
+		s.applyClaudeUsage(gjson.Get(data, "usage"))
 
 	case "message_stop":
 		// Send final chunk with finish_reason
@@ -509,8 +550,8 @@ func ConvertClaudeJSONToChatJSON(claudeJSON []byte, model string) ([]byte, error
 }
 
 // ConvertClaudeStreamToChat wraps the streaming conversion for io.Reader input
-func ConvertClaudeStreamToChat(ctx context.Context, body io.ReadCloser, model string, includeUsage bool) (io.ReadCloser, error) {
-	outCh, errCh := ConvertClaudeToChatStream(ctx, body, model, includeUsage)
+func ConvertClaudeStreamToChat(ctx context.Context, body io.ReadCloser, model string, includeUsage bool, usage *ChatStreamUsage) (io.ReadCloser, error) {
+	outCh, errCh := ConvertClaudeToChatStream(ctx, body, model, includeUsage, usage)
 
 	pr, pw := io.Pipe()
 

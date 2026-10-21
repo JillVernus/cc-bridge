@@ -484,11 +484,17 @@ func handleChatUpstreamResponse(
 		detector := utils.NewFirstTokenDetector(utils.FirstTokenProtocolOpenAIChatSSE)
 		var err error
 		var firstTokenTime *time.Time
+		// Converted upstreams report usage through the collector, because the
+		// bytes sent to the client carry no usage chunk unless the client asked
+		// for one.
+		var collector *converters.ChatStreamUsage
 		switch svcType {
 		case "claude":
-			firstTokenTime, err = streamClaudeToChat(c, resp.Body, req, capture, detector)
+			collector = &converters.ChatStreamUsage{}
+			firstTokenTime, err = streamClaudeToChat(c, resp.Body, req, capture, detector, collector)
 		case "gemini":
-			firstTokenTime, err = streamGeminiToChat(c, resp.Body, req, capture, detector)
+			collector = &converters.ChatStreamUsage{}
+			firstTokenTime, err = streamGeminiToChat(c, resp.Body, req, capture, detector, collector)
 		case "openai", "openai_chat", "openaiold":
 			firstTokenTime, err = streamOpenAIToChat(c, resp.Body, capture, detector)
 		default:
@@ -498,7 +504,11 @@ func handleChatUpstreamResponse(
 		if err != nil {
 			return resp.StatusCode, firstTokenTime, firstTokenBase, nil, &chatExecuteError{StatusCode: http.StatusInternalServerError, FirstTokenTime: firstTokenTime, FirstTokenBase: firstTokenBase, Err: err}
 		}
-		return resp.StatusCode, firstTokenTime, firstTokenBase, extractChatUsageFromSSE(capture.Bytes(), req.Model), nil
+		usage := extractChatUsageFromSSE(capture.Bytes(), req.Model)
+		if collected := chatUsageFromCollector(collector); collected != nil {
+			usage = collected
+		}
+		return resp.StatusCode, firstTokenTime, firstTokenBase, usage, nil
 	}
 
 	bodyBytes, err := io.ReadAll(resp.Body)
@@ -619,8 +629,8 @@ func buildOpenAIRequestForChat(c *gin.Context, upstream *config.UpstreamConfig, 
 	return httpReq, nil
 }
 
-func streamClaudeToChat(c *gin.Context, body io.ReadCloser, req *types.ChatCompletionsRequest, capture *bytes.Buffer, detector *utils.FirstTokenDetector) (*time.Time, error) {
-	converted, err := converters.ConvertClaudeStreamToChat(c.Request.Context(), body, req.Model, req.ShouldIncludeUsage())
+func streamClaudeToChat(c *gin.Context, body io.ReadCloser, req *types.ChatCompletionsRequest, capture *bytes.Buffer, detector *utils.FirstTokenDetector, usage *converters.ChatStreamUsage) (*time.Time, error) {
+	converted, err := converters.ConvertClaudeStreamToChat(c.Request.Context(), body, req.Model, req.ShouldIncludeUsage(), usage)
 	if err != nil {
 		return nil, err
 	}
@@ -628,8 +638,8 @@ func streamClaudeToChat(c *gin.Context, body io.ReadCloser, req *types.ChatCompl
 	return streamReaderToClient(c, converted, capture, detector)
 }
 
-func streamGeminiToChat(c *gin.Context, body io.ReadCloser, req *types.ChatCompletionsRequest, capture *bytes.Buffer, detector *utils.FirstTokenDetector) (*time.Time, error) {
-	outCh, errCh := converters.ConvertGeminiStreamToChat(c.Request.Context(), body, req.Model, req.ShouldIncludeUsage())
+func streamGeminiToChat(c *gin.Context, body io.ReadCloser, req *types.ChatCompletionsRequest, capture *bytes.Buffer, detector *utils.FirstTokenDetector, usage *converters.ChatStreamUsage) (*time.Time, error) {
+	outCh, errCh := converters.ConvertGeminiStreamToChat(c.Request.Context(), body, req.Model, req.ShouldIncludeUsage(), usage)
 	return streamChunkChannelToClient(c, outCh, errCh, capture, detector)
 }
 
@@ -828,6 +838,30 @@ func extractChatUsageFromJSON(body []byte, requestModel string) *chatUsageMetric
 		CacheReadInputTokens:     tokens.CacheReadInputTokens,
 		TotalTokens:              resp.Usage.TotalTokens,
 		ResponseModel:            resp.Model,
+	}
+}
+
+// chatUsageFromCollector turns converter-observed usage into the metrics struct
+// used for pricing.
+//
+// Anthropic's input_tokens is the non-cached input count, so the cache fields are
+// added rather than subtracted, and the value is used as-is instead of going
+// through NormalizeOpenAIInputTokens, which assumes OpenAI's semantics where
+// cached tokens sit inside the prompt count. ResponseModel stays empty so pricing
+// falls back to the request model.
+func chatUsageFromCollector(usage *converters.ChatStreamUsage) *chatUsageMetrics {
+	snapshot := usage.Snapshot()
+	if !snapshot.Seen {
+		return nil
+	}
+
+	return &chatUsageMetrics{
+		InputTokens:              snapshot.InputTokens,
+		OutputTokens:             snapshot.OutputTokens,
+		CacheCreationInputTokens: snapshot.CacheCreationInputTokens,
+		CacheReadInputTokens:     snapshot.CacheReadInputTokens,
+		TotalTokens: snapshot.InputTokens + snapshot.OutputTokens +
+			snapshot.CacheCreationInputTokens + snapshot.CacheReadInputTokens,
 	}
 }
 

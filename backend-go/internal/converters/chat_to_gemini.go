@@ -375,11 +375,12 @@ func ConvertGeminiToChatResponse(geminiJSON []byte, model string) (*types.ChatCo
 		FinishReason: finishReason,
 	})
 
-	// Extract usage
+	// Extract usage. Thinking tokens are billed as output, matching the Gemini
+	// pool (handlers/gemini.go).
 	if usage := result.Get("usageMetadata"); usage.Exists() {
 		resp.Usage = &types.ChatCompletionsUsage{
 			PromptTokens:     int(usage.Get("promptTokenCount").Int()),
-			CompletionTokens: int(usage.Get("candidatesTokenCount").Int()),
+			CompletionTokens: int(usage.Get("candidatesTokenCount").Int() + usage.Get("thoughtsTokenCount").Int()),
 			TotalTokens:      int(usage.Get("totalTokenCount").Int()),
 		}
 	}
@@ -388,7 +389,10 @@ func ConvertGeminiToChatResponse(geminiJSON []byte, model string) (*types.ChatCo
 }
 
 // ConvertGeminiStreamToChat converts Gemini streaming response to Chat format
-func ConvertGeminiStreamToChat(ctx context.Context, reader io.Reader, model string, includeUsage bool) (<-chan string, <-chan error) {
+//
+// usage, when non-nil, is filled from usageMetadata regardless of includeUsage;
+// includeUsage only controls whether a usage chunk is written.
+func ConvertGeminiStreamToChat(ctx context.Context, reader io.Reader, model string, includeUsage bool, usage *ChatStreamUsage) (<-chan string, <-chan error) {
 	outCh := make(chan string, 100)
 	errCh := make(chan error, 1)
 
@@ -399,6 +403,9 @@ func ConvertGeminiStreamToChat(ctx context.Context, reader io.Reader, model stri
 		responseID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
 		created := time.Now().Unix()
 		firstChunk := true
+		inputTokens := 0
+		outputTokens := 0
+		usageSeen := false
 
 		scanner := bufio.NewScanner(reader)
 		scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
@@ -421,6 +428,18 @@ func ConvertGeminiStreamToChat(ctx context.Context, reader io.Reader, model stri
 			}
 
 			result := gjson.Parse(data)
+
+			// usageMetadata is cumulative and usually only appears on the last
+			// segment, so keep the latest non-empty reading.
+			if in, out, ok := geminiStreamUsage(result); ok {
+				inputTokens = in
+				outputTokens = out
+				usageSeen = true
+				if usage != nil {
+					usage.Set(inputTokens, outputTokens, 0, 0, true)
+				}
+			}
+
 			candidate := result.Get("candidates.0")
 			if !candidate.Exists() {
 				continue
@@ -472,6 +491,29 @@ func ConvertGeminiStreamToChat(ctx context.Context, reader io.Reader, model stri
 			}
 		}
 
+		// Send a usage chunk only when the client asked for one. Billing already
+		// happened above via the collector.
+		if includeUsage && usageSeen {
+			usageChunk := types.ChatCompletionsChunk{
+				ID:      responseID,
+				Object:  "chat.completion.chunk",
+				Created: created,
+				Model:   model,
+				Choices: []types.ChatCompletionsChunkChoice{},
+				Usage: &types.ChatCompletionsUsage{
+					PromptTokens:     inputTokens,
+					CompletionTokens: outputTokens,
+					TotalTokens:      inputTokens + outputTokens,
+				},
+			}
+			jsonBytes, _ := json.Marshal(usageChunk)
+			select {
+			case outCh <- fmt.Sprintf("data: %s\n\n", string(jsonBytes)):
+			case <-ctx.Done():
+				return
+			}
+		}
+
 		// Send [DONE]
 		select {
 		case outCh <- "data: [DONE]\n\n":
@@ -484,4 +526,30 @@ func ConvertGeminiStreamToChat(ctx context.Context, reader io.Reader, model stri
 	}()
 
 	return outCh, errCh
+}
+
+// geminiStreamUsage reads token counts from a Gemini SSE payload.
+//
+// Gemini emits either usageMetadata or cpaUsageMetadata depending on the
+// upstream, so each field falls back the way handlers/gemini.go does. Thinking
+// tokens are billed as output, matching the Gemini pool.
+func geminiStreamUsage(result gjson.Result) (inputTokens, outputTokens int, ok bool) {
+	prompt := result.Get("usageMetadata.promptTokenCount").Int()
+	if prompt == 0 {
+		prompt = result.Get("cpaUsageMetadata.promptTokenCount").Int()
+	}
+	candidates := result.Get("usageMetadata.candidatesTokenCount").Int()
+	if candidates == 0 {
+		candidates = result.Get("cpaUsageMetadata.candidatesTokenCount").Int()
+	}
+	thoughts := result.Get("usageMetadata.thoughtsTokenCount").Int()
+	if thoughts == 0 {
+		thoughts = result.Get("cpaUsageMetadata.thoughtsTokenCount").Int()
+	}
+
+	if prompt == 0 && candidates == 0 && thoughts == 0 {
+		return 0, 0, false
+	}
+
+	return int(prompt), int(candidates + thoughts), true
 }

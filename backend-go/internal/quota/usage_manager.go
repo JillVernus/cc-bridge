@@ -21,14 +21,22 @@ type UsageManager struct {
 	configMgr *config.ConfigManager
 	stopChan  chan struct{}
 	dbStorage *DBUsageStorage // Database storage adapter (nil if using JSON-only mode)
+
+	// persistSignal wakes the single persistence worker. Capacity 1 so a burst of
+	// saves coalesces into one write instead of spawning one goroutine per save.
+	persistSignal chan struct{}
+	// persistStarted guards against starting the worker more than once.
+	// Guarded by mu.
+	persistStarted bool
 }
 
 // NewUsageManager creates a new usage quota manager
 func NewUsageManager(configDir string, configMgr *config.ConfigManager) (*UsageManager, error) {
 	m := &UsageManager{
-		usageFile: filepath.Join(configDir, "quota_usage.json"),
-		configMgr: configMgr,
-		stopChan:  make(chan struct{}),
+		usageFile:     filepath.Join(configDir, "quota_usage.json"),
+		configMgr:     configMgr,
+		stopChan:      make(chan struct{}),
+		persistSignal: make(chan struct{}, 1),
 	}
 
 	if err := m.load(); err != nil {
@@ -46,6 +54,63 @@ func (m *UsageManager) SetDBStorage(dbStorage *DBUsageStorage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.dbStorage = dbStorage
+
+	// Start the persistence worker exactly once. Later calls only swap the adapter.
+	if dbStorage != nil && !m.persistStarted {
+		m.persistStarted = true
+		go m.persistLoop()
+	}
+}
+
+// persistLoop is the single goroutine that writes usage to the database.
+// It is the only place that calls SaveAll, so commits cannot land out of order
+// and the live maps are never read by a second goroutine.
+func (m *UsageManager) persistLoop() {
+	for {
+		select {
+		case <-m.persistSignal:
+			m.flushUsageToDB()
+		case <-m.stopChan:
+			return
+		}
+	}
+}
+
+// flushUsageToDB deep-copies the usage maps under a read lock, releases the lock,
+// then writes to the database. SaveAll must never run while mu is held.
+func (m *UsageManager) flushUsageToDB() {
+	m.mu.RLock()
+	dbStorage := m.dbStorage
+	if dbStorage == nil {
+		m.mu.RUnlock()
+		return
+	}
+	usageCopy := copyUsageFile(m.usage)
+	m.mu.RUnlock()
+
+	if err := dbStorage.SaveAll(usageCopy); err != nil {
+		log.Printf("⚠️ Failed to sync quota usage to database: %v", err)
+	}
+}
+
+// copyUsageFile returns a deep copy: new maps, copied entries.
+// ChannelUsage holds only plain values, so copying each entry is enough.
+func copyUsageFile(src UsageFile) UsageFile {
+	dst := UsageFile{
+		Messages:  make(map[string]ChannelUsage, len(src.Messages)),
+		Responses: make(map[string]ChannelUsage, len(src.Responses)),
+		Gemini:    make(map[string]ChannelUsage, len(src.Gemini)),
+	}
+	for k, v := range src.Messages {
+		dst.Messages[k] = v
+	}
+	for k, v := range src.Responses {
+		dst.Responses[k] = v
+	}
+	for k, v := range src.Gemini {
+		dst.Gemini[k] = v
+	}
+	return dst
 }
 
 // ReloadFromDB reloads usage data from the database (call after SetDBStorage)
@@ -116,14 +181,14 @@ func (m *UsageManager) load() error {
 
 // save persists usage data to file or database
 func (m *UsageManager) save() error {
-	// When using database storage, write to DB
+	// When using database storage, hand the work to the persistence worker.
+	// A non-blocking send means a burst of saves coalesces into one write.
+	// save() is always called with m.mu held, so reading m.dbStorage here is safe.
 	if m.dbStorage != nil {
-		usageCopy := m.usage
-		go func() {
-			if err := m.dbStorage.SaveAll(usageCopy); err != nil {
-				log.Printf("⚠️ Failed to sync quota usage to database: %v", err)
-			}
-		}()
+		select {
+		case m.persistSignal <- struct{}{}:
+		default:
+		}
 		return nil
 	}
 

@@ -2,6 +2,41 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.124
+
+- fix: The password mask now walks a key=value connection string with lib/pq's own rules instead of matching with a regular expression. The anchored pattern added in v1.5.123 closed the `application_name='password='` leak but opened two others, both of which log a real password: lib/pq splits fields on `unicode.IsSpace`, which is wider than the regexp `\s` class, so a vertical tab, non-breaking space, next-line or em space separator skipped the field; and lib/pq reads the next key straight after a closing quote, so `user='u'password='S3cr3t'` has no separator for an anchor to find. The mask now tokenises like the parser, copies everything outside the password value through rune for rune, and masks the remainder if the string stops parsing. A new test asks lib/pq what the password is and fails whenever the masked output still contains it.
+
+## v1.5.123
+
+- fix: The password mask only treated `password=` as a field when it started the string or followed a separator. The pattern was unanchored, so a non-password value that itself contained `password=` — `application_name='password=' password='S3cr3t'` — was matched first, its quoted branch ran on into the real field, and the log ended up with `application_name='password=***S3cr3t'`, leaking the password it was supposed to hide. The anchor was too narrow, because lib/pq accepts more than the separators a regexp `\s` class covers; v1.5.124 replaces the pattern with a tokeniser rather than widening it.
+
+## v1.5.122
+
+- fix: Masking a key=value connection string now consumes backslash escapes, so `password=S3\ cr3t` is masked in full. lib/pq reads an escaped space as part of the password, but the mask stopped at the first space and logged the remainder, which the previous fix left in place.
+- fix: Pin the precedence between the stream usage collector and the SSE parse for Claude upstreams. The collector has to win, because the usage chunk the client sees carries no cache fields, so a regression there would zero the cache billing without any test noticing.
+
+## v1.5.121
+
+- fix: Reordering Gemini or Chat channels now works and survives a restart. Both handlers demanded an order list covering every channel, while the UI only sends the ones it shows, so a single disabled channel made every drag fail with a 500. They also physically moved the slice and never wrote `Priority`, which is what the scheduler sorts on and the only field the database persists — so channels that already had a priority ignored the new order, and a reload reverted the rest. Both now set `Priority` from the submitted order, exactly as Messages and Responses already did, and leave the array in place.
+
+## v1.5.120
+
+- fix: The startup log no longer prints the database password. `maskConnString` returned the connection string unchanged whenever it was 50 characters or shorter, and otherwise kept its first 30 — both of which span the credential section, since a URL carries it right after the scheme: `postgres://appuser:S3cr3t@db.host:5432/db` was logged whole, and a longer one still logged `postgres://appuser:S3cr3t@db.h...`. It now parses URL forms and redacts the userinfo plus any `password` query parameter, masks a `password=` field in key=value strings whether it is quoted or not, and returns a fixed placeholder instead of the input when the string cannot be parsed.
+
+## v1.5.119
+
+- fix: Chat Completions streams are billed from upstream usage instead of from the bytes echoed to the client. Billing parsed the response it was streaming out, so it only saw usage when the client sent `stream_options.include_usage` — every other client was served for free. Gemini upstreams were worse still: their stream conversion never read `usageMetadata` at all, so a Chat request routed to Gemini was always free. The converters now fill a usage collector from the upstream events regardless of what the client asked for, and the handler prices from that; `include_usage` still decides whether a usage chunk is written out, so clients that never asked for one see no change.
+- fix: Claude input tokens survive `message_delta`. Input and cache counts arrive in `message_start` and were being ignored, while `message_delta` assigned the input count unconditionally — so a delta carrying only `output_tokens` reset it to zero. Input and cache fields now only move on a positive value, and output takes the latest value, matching the synthesizer.
+- fix: Gemini thinking tokens are billed. The streaming and non-streaming Chat paths counted only `candidatesTokenCount`; `thoughtsTokenCount` is now added, matching what the Gemini pool already did. Streams also fall back to `cpaUsageMetadata` like the Gemini pool does.
+
+## v1.5.118
+
+- fix: Responses ids are random now. Every non-streaming `/v1/responses` reply routed to a `claude`, `openai`, `openaiold` or `gemini` upstream carried the id `resp_0`, because the generator formatted a timestamp helper that returned a constant zero. That id is also the session key behind `previous_response_id`, and sessions are global rather than per API key, so a client sending `previous_response_id=resp_0` was handed the history of whichever conversation wrote it last — possibly another tenant's. Ids now come from 128 bits of `crypto/rand`, and the dead helper is gone.
+
+## v1.5.117
+
+- fix: Quota usage is persisted by one background writer now, instead of a goroutine per increment. `save()` copied the usage struct, which only copies the three map headers, and handed it to a goroutine that kept ranging over those same maps after the caller released the lock — so an increment landing mid-write could kill the process with `fatal error: concurrent map iteration and map write`, taking every in-flight stream down with it. The writer deep-copies the maps under a read lock and writes outside it; because there is only one writer, saves also can no longer land out of order and let an older snapshot overwrite a newer one.
+
 ## v1.5.116
 
 - feat: Channels can cap how many requests they serve at once (`maxConcurrent`), for upstreams that drop requests beyond their concurrency allowance — an RPM limit cannot express that, since a burst well under the RPM budget still fires all at once and the upstream discards most of it. A full channel is skipped for the next one, or, with the concurrency queue enabled, its requests wait in arrival order for a free slot (default timeout 300 s, since a slot only frees when a whole response finishes). A busy channel is not recorded as a failure, so it cannot trip the circuit breaker. Applies to the HTTP Messages, Responses, Chat and Gemini paths; the Responses WebSocket is unchanged. Limit changes and channel deletion apply to requests already holding or waiting for a slot, and a client that gives up while queued is logged as a 499 disconnect. Admins see each limited channel's in-flight/limit and queue length as chips on the request-log toolbar.

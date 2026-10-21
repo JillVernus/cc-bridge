@@ -4,7 +4,10 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net/url"
+	"strings"
 	"time"
+	"unicode"
 
 	_ "github.com/lib/pq"
 )
@@ -62,13 +65,189 @@ func buildPostgresConnString(cfg Config) string {
 	return connStr
 }
 
-// maskConnString masks sensitive parts of a connection string for logging
+// unparseableConnString is logged instead of a connection string that cannot be
+// parsed, so a malformed string can never leak its credential section.
+const unparseableConnString = "<unparseable connection string>"
+
+// maskConnString masks sensitive parts of a connection string for logging.
+//
+// It must never return the password: the credential section of a URL sits near
+// the front of the string, so neither the previous full-string return (for
+// strings of 50 characters or fewer) nor the previous connStr[:30] truncation
+// hid it.
 func maskConnString(connStr string) string {
-	// Simple masking - just show host info
-	if len(connStr) > 50 {
-		return connStr[:30] + "..."
+	if connStr == "" {
+		return ""
 	}
-	return connStr
+
+	if isPostgresURL(connStr) {
+		return maskPostgresURL(connStr)
+	}
+
+	return maskKeyValueConnString(connStr)
+}
+
+// maskKeyValueConnString masks the password field of a key=value connection
+// string.
+//
+// It walks the string with the same rules lib/pq uses in its own DSN parser
+// (connector.go, parseOpts) instead of matching with a regular expression,
+// because two of those rules cannot be expressed as a match on the password
+// field alone:
+//
+//   - Fields are separated by any rune for which unicode.IsSpace is true, which
+//     is wider than the regexp \s class: a vertical tab, a non-breaking space or
+//     an em space all separate fields, so an anchor built on \s skips the field
+//     and logs the password.
+//   - A key may follow a quoted value with no separator at all
+//     (user='u'password=x), so requiring whitespace in front of the field misses
+//     it as well.
+//
+// Text outside the password value is copied through rune for rune, so the log
+// still shows the host, user and options. (The walk holds the string as runes,
+// so a byte that is not valid UTF-8 is rewritten as the replacement character.
+// lib/pq decodes the string the same way, so that is what it would have parsed
+// too, and the password is masked either way.) If the string stops parsing
+// partway, the remainder is masked rather than printed: lib/pq rejects such a
+// string, so there is nothing useful to read in the tail, and a malformed tail
+// must not carry a credential into the log.
+func maskKeyValueConnString(connStr string) string {
+	runes := []rune(connStr)
+
+	var out strings.Builder
+	out.Grow(len(connStr))
+
+	// pos is the first rune that has not been written to out yet.
+	pos := 0
+	i := 0
+
+	copyUpTo := func(end int) {
+		out.WriteString(string(runes[pos:end]))
+		pos = end
+	}
+
+	// maskRemainder writes everything before start verbatim, then hides the rest.
+	maskRemainder := func(start int) string {
+		copyUpTo(start)
+		out.WriteString("***")
+		return out.String()
+	}
+
+	skipSpaces := func() {
+		for i < len(runes) && unicode.IsSpace(runes[i]) {
+			i++
+		}
+	}
+
+	for {
+		skipSpaces()
+		if i >= len(runes) {
+			break
+		}
+
+		// Scan the key.
+		keyStart := i
+		for i < len(runes) && !unicode.IsSpace(runes[i]) && runes[i] != '=' {
+			i++
+		}
+		key := string(runes[keyStart:i])
+
+		skipSpaces()
+		if i >= len(runes) || runes[i] != '=' {
+			// No "=" follows the key, which lib/pq reports as an error.
+			return maskRemainder(keyStart)
+		}
+		i++ // consume "="
+
+		skipSpaces()
+		valueStart := i
+		if i >= len(runes) {
+			// A trailing "key=" is an empty value, as lib/pq reads it.
+			if isPasswordKey(key) {
+				return maskRemainder(valueStart)
+			}
+			break
+		}
+
+		if runes[i] == '\'' {
+			i++ // consume the opening quote
+			terminated := false
+			for i < len(runes) {
+				switch runes[i] {
+				case '\\':
+					// lib/pq keeps the escaped rune as part of the value, so the
+					// next rune cannot close the quote.
+					i += 2
+					continue
+				case '\'':
+					i++
+					terminated = true
+				}
+				if terminated {
+					break
+				}
+				i++
+			}
+			if !terminated {
+				// Unterminated literal, which lib/pq reports as an error.
+				return maskRemainder(valueStart)
+			}
+		} else {
+			for i < len(runes) && !unicode.IsSpace(runes[i]) {
+				if runes[i] == '\\' {
+					i++ // consume the backslash
+					if i >= len(runes) {
+						// Missing character after a backslash.
+						return maskRemainder(valueStart)
+					}
+				}
+				i++
+			}
+		}
+
+		if isPasswordKey(key) {
+			copyUpTo(valueStart)
+			out.WriteString("***")
+			pos = i
+		}
+	}
+
+	copyUpTo(len(runes))
+	return out.String()
+}
+
+// isPasswordKey reports whether key names the password field. The comparison is
+// case-insensitive: lib/pq itself only honours the lowercase spelling, but
+// masking a field it ignores is harmless, while missing one it honours is not.
+func isPasswordKey(key string) bool {
+	return strings.EqualFold(key, "password")
+}
+
+// isPostgresURL reports whether connStr uses the URL form understood by lib/pq.
+func isPostgresURL(connStr string) bool {
+	lower := strings.ToLower(connStr)
+	return strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://")
+}
+
+// maskPostgresURL redacts the userinfo password and any password query
+// parameter. A string that cannot be parsed yields a fixed placeholder rather
+// than the input.
+func maskPostgresURL(connStr string) string {
+	u, err := url.Parse(connStr)
+	if err != nil {
+		return unparseableConnString
+	}
+
+	query := u.Query()
+	if !query.Has("password") {
+		return u.Redacted()
+	}
+
+	// Redacted only covers the userinfo section, so rebuild the query too.
+	masked := *u
+	query.Set("password", "***")
+	masked.RawQuery = strings.ReplaceAll(query.Encode(), "%2A%2A%2A", "***")
+	return masked.Redacted()
 }
 
 // ColumnExists checks if a column exists in a table (PostgreSQL-specific)

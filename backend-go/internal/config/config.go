@@ -4106,8 +4106,8 @@ func (cm *ConfigManager) ReorderGeminiUpstreams(order []int) error {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	if len(order) != len(cm.config.GeminiUpstream) {
-		return fmt.Errorf("order list length mismatch: expected %d, got %d", len(cm.config.GeminiUpstream), len(order))
+	if len(order) == 0 {
+		return fmt.Errorf("order list cannot be empty")
 	}
 
 	// Validate order indices
@@ -4122,16 +4122,21 @@ func (cm *ConfigManager) ReorderGeminiUpstreams(order []int) error {
 		seen[idx] = true
 	}
 
-	// Reorder
+	// Priority is what scheduling reads (GetChannelPriority) and what the
+	// database persists, so record the new order there instead of moving the
+	// slice: a partial list is allowed, because the UI only sends the channels
+	// it displays.
 	config := cloneConfig(cm.config)
-	newUpstreams := make([]UpstreamConfig, len(order))
-	for newIndex, oldIndex := range order {
-		newUpstreams[newIndex] = config.GeminiUpstream[oldIndex]
-		newUpstreams[newIndex].Index = newIndex
+	for i, idx := range order {
+		config.GeminiUpstream[idx].Priority = i + 1
 	}
-	config.GeminiUpstream = newUpstreams
 
-	return cm.saveConfigLocked(config)
+	if err := cm.saveConfigLocked(config); err != nil {
+		return err
+	}
+
+	log.Printf("Reordered Gemini channels (%d channels)", len(order))
+	return nil
 }
 
 func (cm *ConfigManager) GetNextGeminiAPIKey(upstream *UpstreamConfig, failedKeys map[string]bool) (string, error) {
@@ -4485,8 +4490,8 @@ func (cm *ConfigManager) ReorderChatUpstreams(order []int) error {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	if len(order) != len(cm.config.ChatUpstream) {
-		return fmt.Errorf("order list length mismatch: expected %d, got %d", len(cm.config.ChatUpstream), len(order))
+	if len(order) == 0 {
+		return fmt.Errorf("order list cannot be empty")
 	}
 
 	// Validate order indices
@@ -4501,16 +4506,21 @@ func (cm *ConfigManager) ReorderChatUpstreams(order []int) error {
 		seen[idx] = true
 	}
 
-	// Reorder
+	// Priority is what scheduling reads (GetChannelPriority) and what the
+	// database persists, so record the new order there instead of moving the
+	// slice: a partial list is allowed, because the UI only sends the channels
+	// it displays.
 	config := cloneConfig(cm.config)
-	newUpstreams := make([]UpstreamConfig, len(order))
-	for newIndex, oldIndex := range order {
-		newUpstreams[newIndex] = config.ChatUpstream[oldIndex]
-		newUpstreams[newIndex].Index = newIndex
+	for i, idx := range order {
+		config.ChatUpstream[idx].Priority = i + 1
 	}
-	config.ChatUpstream = newUpstreams
 
-	return cm.saveConfigLocked(config)
+	if err := cm.saveConfigLocked(config); err != nil {
+		return err
+	}
+
+	log.Printf("Reordered Chat channels (%d channels)", len(order))
+	return nil
 }
 
 func (cm *ConfigManager) GetNextChatAPIKey(upstream *UpstreamConfig, failedKeys map[string]bool) (string, error) {
