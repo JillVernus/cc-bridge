@@ -186,7 +186,7 @@ func TestHandleHTTPForward_InterceptedResponsesJSONParsesUsage(t *testing.T) {
 		},
 	}
 
-	req := httptest.NewRequest(http.MethodPost, upstream.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-5.6","stream":false,"user":"user-1","prompt_cache_key":"sess-1","input":"hello"}`))
+	req := httptest.NewRequest(http.MethodPost, upstream.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-5.6","stream":false,"service_tier":"priority","user":"user-1","prompt_cache_key":"sess-1","input":"hello"}`))
 	req.Header.Set("Content-Type", "application/json")
 
 	rec := httptest.NewRecorder()
@@ -225,6 +225,9 @@ func TestHandleHTTPForward_InterceptedResponsesJSONParsesUsage(t *testing.T) {
 	}
 	if got.SessionID != "sess-1" {
 		t.Fatalf("expected sessionID sess-1, got %q", got.SessionID)
+	}
+	if got.ServiceTier != "priority" {
+		t.Errorf("ServiceTier = %q, want priority after JSON completion", got.ServiceTier)
 	}
 }
 
@@ -539,7 +542,7 @@ func TestProxyRequest_InterceptedResponsesEndpointCreatesCompletedLog(t *testing
 		}
 	}()
 
-	req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/responses", strings.NewReader(`{"model":"gpt-5","stream":false}`))
+	req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/responses", strings.NewReader(`{"model":"gpt-5","stream":false,"service_tier":"priority"}`))
 	var clientSink bytes.Buffer
 
 	err := s.proxyRequest(&clientSink, upstreamConn, bufio.NewReader(upstreamConn), req, "api.openai.com")
@@ -567,6 +570,9 @@ func TestProxyRequest_InterceptedResponsesEndpointCreatesCompletedLog(t *testing
 	}
 	if got.ResponseModel != "gpt-5" {
 		t.Fatalf("expected responseModel gpt-5, got %q", got.ResponseModel)
+	}
+	if got.ServiceTier != "priority" {
+		t.Errorf("ServiceTier = %q, want priority after MITM completion", got.ServiceTier)
 	}
 }
 

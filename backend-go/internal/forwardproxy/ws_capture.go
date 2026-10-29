@@ -103,6 +103,7 @@ func (t *wsCaptureTracker) observeClientMessage(payload []byte) {
 		ProviderName:    t.providerName,
 		Model:           t.model,
 		ReasoningEffort: extractInterceptedReasoningEffort("responses", payload),
+		ServiceTier:     extractInterceptedServiceTier("responses", payload),
 		Stream:          true,
 		Transport:       "ws",
 		Endpoint:        t.endpoint,

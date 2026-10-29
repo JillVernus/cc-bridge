@@ -198,7 +198,7 @@ func TestRelayUpgradedConnectionCapturesCodexWebSocketTurn(t *testing.T) {
 		t.Fatal("upstream never reported the handshake extensions")
 	}
 
-	create := `{"type":"response.create","model":"gpt-5.6-luna","prompt_cache_key":"sess-9f2","reasoning":{"effort":"medium"}}`
+	create := `{"type":"response.create","model":"gpt-5.6-luna","prompt_cache_key":"sess-9f2","reasoning":{"effort":"medium"},"service_tier":"priority"}`
 	if err := client.WriteMessage(websocket.TextMessage, []byte(create)); err != nil {
 		t.Fatalf("client write: %v", err)
 	}
@@ -254,6 +254,9 @@ func TestRelayUpgradedConnectionCapturesCodexWebSocketTurn(t *testing.T) {
 	}
 	if record.ReasoningEffort != "medium" {
 		t.Errorf("ReasoningEffort = %q, want medium", record.ReasoningEffort)
+	}
+	if record.ServiceTier != "priority" {
+		t.Errorf("ServiceTier = %q, want priority", record.ServiceTier)
 	}
 	// 1200 reported input tokens, 200 of them cached.
 	if record.InputTokens != 1000 {

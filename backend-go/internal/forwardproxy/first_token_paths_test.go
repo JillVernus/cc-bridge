@@ -222,7 +222,7 @@ func TestHandleHTTPForward_RecordsFirstTokenForSSEPath(t *testing.T) {
 		},
 	}
 
-	body := `{"model":"claude-sonnet-4","stream":true,"metadata":{"user_id":"user_abc"}}`
+	body := `{"model":"claude-sonnet-4","stream":true,"speed":"fast","metadata":{"user_id":"user_abc"}}`
 	req := httptest.NewRequest(http.MethodPost, upstream.URL+"/v1/messages", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 
@@ -250,6 +250,9 @@ func TestHandleHTTPForward_RecordsFirstTokenForSSEPath(t *testing.T) {
 	}
 	if got.Status != requestlog.StatusCompleted {
 		t.Fatalf("expected completed status, got %s", got.Status)
+	}
+	if got.ServiceTier != "priority" {
+		t.Errorf("ServiceTier = %q, want priority after SSE completion", got.ServiceTier)
 	}
 }
 

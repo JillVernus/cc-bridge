@@ -186,6 +186,7 @@ func createInterceptedPendingLog(
 		ProviderName:        providerDisplayName,
 		Model:               model,
 		ReasoningEffort:     extractInterceptedReasoningEffort(kind.logType, reqBody),
+		ServiceTier:         extractInterceptedServiceTier(kind.logType, reqBody),
 		Stream:              stream,
 		Endpoint:            req.URL.Path,
 		Domain:              hostOnly,
@@ -396,6 +397,24 @@ func normalizeInterceptedReasoningEffort(effort string) string {
 		return effort[:maxInterceptedReasoningEffort]
 	}
 	return effort
+}
+
+// Claude's speed and OpenAI's service_tier share the log table's priority indicator.
+func extractInterceptedServiceTier(logType string, body []byte) string {
+	fast := strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "speed").String()), "fast")
+	switch logType {
+	case "claude":
+		if fast {
+			return "priority"
+		}
+	case "responses", "openai":
+		tier := strings.TrimSpace(gjson.GetBytes(body, "service_tier").String())
+		if strings.EqualFold(tier, "priority") || (logType == "responses" && tier == "" && fast) {
+			return "priority"
+		}
+		return tier
+	}
+	return ""
 }
 
 func extractInterceptedRequestMeta(logType string, path string, body []byte) (model string, stream bool) {

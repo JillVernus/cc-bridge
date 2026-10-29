@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.128
+
+- fix: Record fast-mode metadata on forward-proxied HTTP and Responses WebSocket requests so the main request-log table shows its existing Fast Mode indicator. Claude's `speed: "fast"` maps to the same indicator as OpenAI/Codex's `service_tier: "priority"`. This applies to new requests; forwarding and pricing are unchanged.
+
 ## v1.5.127
 
 - fix(security): Require Go 1.27.3 and upgrade golang.org/x/net to v0.60.0, x/text to v0.43.0, x/crypto to v0.58.0, and x/sys to v0.49.0 to clear the 14 known reachable Go advisories. Move Docker builds to Go 1.27 and scan each release build before publication, with fresh base images and uncached scans. Add vulnerability checks for main pushes, pull requests, and weekly schedules. Existing deployments must replace their binaries or images and restart to receive the fixes.
