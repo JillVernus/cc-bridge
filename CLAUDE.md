@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **CC-Bridge** — Multi-vendor AI proxy server exposing four API surfaces (Claude Messages, Codex/OpenAI Responses, Gemini, OpenAI Chat Completions) with protocol conversion between formats, channel-based load balancing, and a web admin UI. Forked from BenedictKing/claude-proxy v2.0.44.
 
-**Tech Stack**: Go 1.25+ (Gin) + Vue 3 + Vuetify 3 + Vite (Bun) + PostgreSQL (SQLite = legacy fallback) + Docker
+**Tech Stack**: Go 1.27.3+ (Gin) + Vue 3 + Vuetify 3 + Vite (Bun) + PostgreSQL (SQLite = legacy fallback) + Docker
 
 Single binary: the Go service embeds the production frontend via `go:embed`. Build order matters: frontend first (`make embed-frontend` copies `frontend/dist` → `backend-go/frontend/dist`), then the Go build.
 

@@ -19,6 +19,5 @@ Thumbs.db
 *.swp
 *.swo
 *~
-go.sum
 tmp/
 .ace-tool/

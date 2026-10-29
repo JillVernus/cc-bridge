@@ -13,7 +13,7 @@ GREEN=\033[0;32m
 YELLOW=\033[0;33m
 NC=\033[0m # No Color
 
-.PHONY: help dev build run clean install-air test copy-frontend build-dbmigrate
+.PHONY: help dev build run clean install-air test copy-frontend build-dbmigrate vulncheck
 
 help:
 	@echo "$(GREEN)CC-Bridge Go Backend - Available commands:$(NC)"
@@ -31,6 +31,7 @@ help:
 	@echo "$(YELLOW)Test commands:$(NC)"
 	@echo "  make test         - Run tests"
 	@echo "  make test-cover   - Run tests with coverage"
+	@echo "  make vulncheck    - Scan for known Go vulnerabilities (requires embedded frontend)"
 
 install-air:
 	@echo "$(GREEN)Installing Air hot reload tool...$(NC)"
@@ -75,6 +76,9 @@ run: copy-frontend
 test:
 	@echo "$(GREEN)🧪 Running tests...$(NC)"
 	@go test -v ./...
+
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
 test-cover:
 	@echo "$(GREEN)🧪 Running tests with coverage...$(NC)"

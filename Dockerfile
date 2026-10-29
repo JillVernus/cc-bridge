@@ -1,6 +1,6 @@
 FROM oven/bun:alpine AS bun-runtime
 
-FROM golang:1.25-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 ARG VERSION=v0.0.0-dev
 
@@ -26,6 +26,8 @@ RUN cd backend-go && go mod tidy && go mod download
 RUN make build
 
 RUN cd backend-go && go build -ldflags="-s -w" -o ../dist/dbmigrate ./cmd/dbmigrate
+
+RUN cd backend-go && go version && make vulncheck
 
 FROM alpine:latest AS runtime
 

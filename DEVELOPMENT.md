@@ -4,7 +4,7 @@ This document summarizes the local development flow for CC-Bridge.
 
 ## Requirements
 
-- Go 1.25+
+- Go 1.27.3+
 - Bun
 - SQLite for local development
 
@@ -18,6 +18,28 @@ cd frontend && bun run dev
 cd frontend && bun run type-check
 cd frontend && bun test
 ```
+
+## Go Vulnerability Checks
+
+From the repository root, prepare the embedded frontend and scan the backend:
+
+```bash
+(cd frontend && bun install)
+make embed-frontend
+make -C backend-go vulncheck
+```
+
+The scan uses govulncheck v1.9.0 with the current advisory database. The embedded
+frontend must exist because Go loads the main package during the scan. CI uses a
+scan-only placeholder; release builds always use the actual frontend bundle.
+
+Pull requests, pushes to main, and a weekly schedule run the scan. Docker release
+builds also run it before publication, without cached build steps. Configure the
+`govulncheck` check as required in repository rules to block merging on failures.
+
+After upgrading, replace and restart deployed binaries or recreate containers;
+updating the build toolchain alone does not patch running processes. A rollback
+to an older binary restores its vulnerable dependencies.
 
 ## Local Configuration
 

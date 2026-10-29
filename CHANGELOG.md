@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.127
+
+- fix(security): Require Go 1.27.3 and upgrade golang.org/x/net to v0.60.0, x/text to v0.43.0, x/crypto to v0.58.0, and x/sys to v0.49.0 to clear the 14 known reachable Go advisories. Move Docker builds to Go 1.27 and scan each release build before publication, with fresh base images and uncached scans. Add vulnerability checks for main pushes, pull requests, and weekly schedules. Existing deployments must replace their binaries or images and restart to receive the fixes.
+
 ## v1.5.124
 
 - fix: The password mask now walks a key=value connection string with lib/pq's own rules instead of matching with a regular expression. The anchored pattern added in v1.5.123 closed the `application_name='password='` leak but opened two others, both of which log a real password: lib/pq splits fields on `unicode.IsSpace`, which is wider than the regexp `\s` class, so a vertical tab, non-breaking space, next-line or em space separator skipped the field; and lib/pq reads the next key straight after a closing quote, so `user='u'password='S3cr3t'` has no separator for an anchor to find. The mask now tokenises like the parser, copies everything outside the password value through rune for rune, and masks the remainder if the string stops parsing. A new test asks lib/pq what the password is and fails whenever the masked output still contains it.

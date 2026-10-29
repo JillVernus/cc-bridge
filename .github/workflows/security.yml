@@ -1,0 +1,28 @@
+name: Vulnerability Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
+      - name: Prepare scan-only embedded asset
+        run: |
+          mkdir -p backend-go/frontend/dist
+          printf '%s\n' '<!doctype html><title>Scan only</title>' > backend-go/frontend/dist/index.html
+      - name: Scan Go source
+        run: make -C backend-go vulncheck
