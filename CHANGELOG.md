@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
+
 All notable changes to this project are documented here.
 
 ## v1.5.128

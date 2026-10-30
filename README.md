@@ -1,183 +1,217 @@
 # CC-Bridge
 
 [![GitHub release](https://img.shields.io/github/v/release/JillVernus/cc-bridge)](https://github.com/JillVernus/cc-bridge/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Docker Image](https://img.shields.io/badge/ghcr.io-jillvernus%2Fcc--bridge-blue?logo=docker)](https://github.com/JillVernus/cc-bridge/pkgs/container/cc-bridge)
 
-> **Fork Notice**: This project is forked from [BenedictKing/claude-proxy v2.0.44](https://github.com/BenedictKing/claude-proxy/tree/v2.0.44) under MIT License.
->
-> **Disclaimer**: This repository is developed for personal use. Features are added based on personal needs and may not be suitable for all use cases. Use at your own risk.
+**One self-hosted gateway for your AI clients, providers, and usage.**
 
-A multi-provider AI proxy server with Web UI, supporting OpenAI/Claude protocol conversion, load balancing, and unified API access.
+CC-Bridge brings Claude Messages, OpenAI Responses, Gemini, and Chat Completions behind one service. Route requests across upstream providers, manage access keys, and inspect usage, latency, and cost from an embedded web UI.
 
-## Quick Start
+Built with Go and Vue 3. Run it as a Docker container or a single binary with the frontend included.
+
+## Why CC-Bridge?
+
+- **Keep your client's API format.** Provider adapters and protocol converters bridge supported Claude, OpenAI, and Gemini request/response formats, including streaming and tool calls.
+- **Use more than one upstream.** Configure priority, failover, round-robin or random scheduling, model mappings, quotas, and concurrency limits. Composite channels support model-based routing.
+- **Understand each request.** Live logs and reports show token usage, latency, provider/channel attribution, and costs based on configurable model pricing.
+- **Manage access in one place.** Portal users, owned API keys, endpoint/model/channel permissions, and credit balances support shared deployments.
+- **Observe native clients too.** A separate forward proxy can capture supported Claude Code and Codex traffic, including SSE/WebSocket exchanges and subscription quota readings.
+- **Keep control of storage.** PostgreSQL-backed runtime state, configurable debug-log retention, and backup/restore tools are part of the service.
+
+Protocol conversion depends on the selected upstream and its supported features. Use a matching upstream protocol when you need provider-specific behavior preserved.
+
+## Quick start: Docker Compose + PostgreSQL
+
+You need Docker with Compose v2, Git, and OpenSSL. The PostgreSQL Compose file is the recommended starting point; the database does not publish a host port.
+
+### 1. Get the project and create local credentials
 
 ```bash
-docker run -d \
-  --name cc-bridge \
-  -p 3000:3000 \
-  -e PROXY_ACCESS_KEY=your-secret-key \
-  -e CC_BRIDGE_ADMIN_USERNAME=admin \
-  -e CC_BRIDGE_ADMIN_PASSWORD=change-this-password \
-  -v $(pwd)/.config:/app/.config \
-  ghcr.io/jillvernus/cc-bridge:latest
-```
-
-Then visit http://localhost:3000 and sign in with the portal admin account.
-
-## Features
-
-### Core Features
-- **All-in-One**: Backend + Frontend in single container (replaces Nginx)
-- **Quad API**: Claude Messages (`/v1/messages`) + Codex Responses (`/v1/responses`) + Gemini (`/v1/gemini`) + OpenAI Chat (`/v1/chat/completions`)
-- **Protocol Conversion**: Auto-convert between Claude/OpenAI/Gemini formats
-- **Multi-Provider**: OpenAI, Claude, Gemini, and compatible APIs
-- **Smart Scheduling**: Priority routing, health checks, auto circuit-breaker
-- **Load Balancing**: Round-robin, random, failover strategies
-- **Hot Reload**: Config changes apply without restart
-
-### New Features (vs Upstream)
-- **Request Logs**: SQLite storage, usage stats by model/provider, date filters
-- **Pricing System**: Base prices, provider/model multipliers, token-type pricing
-- **UI Improvements**: Redesigned header, better channel orchestration, Claude/Codex icons
-
-## Architecture
-
-```
-User → Backend:3000 →
-     ├─ /               → Web UI (requires portal login)
-     ├─ /api/auth/*     → Portal login/session APIs
-     ├─ /api/*          → Portal APIs (requires portal session, except integration endpoints)
-     ├─ /api/messages/channels/current → Current channel lookup (requires key)
-     ├─ /api/logs/hooks/anthropic → Anthropic log hook (requires key)
-     ├─ /v1/messages    → Claude Messages API (requires key)
-     ├─ /v1/responses   → Codex Responses API (requires key)
-     ├─ /v1/gemini/*    → Gemini API (requires key)
-     ├─ /v1/chat/completions → OpenAI Chat API (requires key)
-     └─ /health         → Health check (public)
-```
-
-## Installation
-
-### Docker (Recommended)
-
-**Pull from GHCR:**
-```bash
-# Latest version
-docker pull ghcr.io/jillvernus/cc-bridge:latest
-
-# Specific version
-docker pull ghcr.io/jillvernus/cc-bridge:v1.0.1
-```
-
-**Run with docker-compose:**
-```bash
-git clone https://github.com/JillVernus/cc-bridge
+git clone https://github.com/JillVernus/cc-bridge.git
 cd cc-bridge
-# Edit PROXY_ACCESS_KEY and CC_BRIDGE_ADMIN_* in docker-compose.yml
-docker-compose up -d
+
+(
+  umask 077
+  set -C
+  cat > .env <<EOF
+PROXY_ACCESS_KEY=$(openssl rand -hex 32)
+CC_BRIDGE_ADMIN_USERNAME=admin
+CC_BRIDGE_ADMIN_PASSWORD=$(openssl rand -hex 24)
+DB_PASSWORD=$(openssl rand -hex 24)
+EOF
+)
 ```
 
-**Supported architectures:** `linux/amd64`, `linux/arm64`
+The block refuses to overwrite an existing `.env`. If you already have one, update it instead. Keep this file private; it is ignored by Git.
 
-## Configuration
+**On a remote host:** before starting, change the app's port mapping in `docker-compose.postgres.yml` from `3000:3000` to `127.0.0.1:3000:3000` and put an HTTPS reverse proxy in front of it. The sample mapping otherwise listens on all host interfaces. Configure `TRUSTED_PROXIES` for your reverse proxy, passing the variable through the Compose service's `environment` section.
 
-### Web UI (Recommended)
-Visit http://localhost:3000 and sign in with the portal admin username/password.
-
-### Environment Variables
-See [ENVIRONMENT.md](ENVIRONMENT.md) for all options.
-
-Key variables:
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `PROXY_ACCESS_KEY` | Access key for proxy and integration endpoints | (required) |
-| `CC_BRIDGE_ADMIN_USERNAME` | Initial web portal admin username | (required on first startup) |
-| `CC_BRIDGE_ADMIN_PASSWORD` | Initial web portal admin password | (required on first startup) |
-| `CC_BRIDGE_ADMIN_RESET` | Reset bootstrap admin password from env on startup | `false` |
-| `ENABLE_WEB_UI` | Enable Web UI | `true` |
-| `LOG_LEVEL` | Log level (debug/info/warn/error) | `info` |
-
-### Web Portal Authentication
-
-The Web UI uses username/password portal sessions. `PROXY_ACCESS_KEY` no longer logs into the portal; it remains valid for proxy traffic (`/v1`, `/v1beta`, `/v1alpha`) and API-key-only integration endpoints.
-
-On first startup, set both `CC_BRIDGE_ADMIN_USERNAME` and `CC_BRIDGE_ADMIN_PASSWORD` to create the bootstrap admin account. The quick-start and compose examples use `admin` as the username. Existing API keys and request logs are assigned to that admin during migration. Set `CC_BRIDGE_ADMIN_RESET=true` only when intentionally resetting the bootstrap admin password from `CC_BRIDGE_ADMIN_PASSWORD`.
-
-Admins can manage portal users and all API-key pools. Normal users can create and manage keys only in their own pool, and their Logs/Report views are scoped to requests made by those keys. Admins can switch Logs/Report between all requests and admin-owned keys; channel details remain visible to admins and hidden from normal users.
-
-SQLite and PostgreSQL deployments apply the web-auth schema migrations automatically at startup. For PostgreSQL production deployments, test migrations against a disposable copy before upgrading production data.
-
-## API Usage
-
-### Messages API (Claude format)
+### 2. Start the service
 
 ```bash
-curl -X POST http://localhost:3000/v1/messages \
-  -H "x-api-key: your-key" \
-  -H "Content-Type: application/json" \
+docker compose -f docker-compose.postgres.yml up -d
+curl --fail http://localhost:3000/health
+```
+
+Open [http://localhost:3000](http://localhost:3000) and sign in as `admin` with the password saved in `.env`.
+
+The stack stores PostgreSQL data in a named volume and mounts `.config/` and `logs/` locally. Keep these when upgrading. Images are built for `linux/amd64` and `linux/arm64`; the sample uses `latest`. Pin an available version tag from the [container package](https://github.com/JillVernus/cc-bridge/pkgs/container/cc-bridge) for a controlled deployment.
+
+### 3. Add an upstream and connect a client
+
+1. In the web UI, add a channel under the API family your client uses. Choose its provider type, base URL, upstream credentials, and model mappings.
+2. Create a CC-Bridge API key with the permissions the client needs. `PROXY_ACCESS_KEY` also works for proxy requests; it is separate from the portal login.
+3. Point the client at the corresponding endpoint below, using the **CC-Bridge key**, not the upstream provider key.
+4. Send a request and open **Logs** to inspect its route and usage.
+
+Normal portal users need a positive credit balance to spend; admins can grant credits. The admin account is not subject to that balance check.
+
+## API endpoints
+
+| Client protocol | Endpoint |
+| --- | --- |
+| Claude Messages | `POST /v1/messages` |
+| OpenAI Responses | `POST /v1/responses` |
+| Responses WebSocket | `GET /v1/responses` with a WebSocket upgrade |
+| OpenAI Chat Completions | `POST /v1/chat/completions` |
+| Gemini | `POST /v1beta/models/{model}:generateContent` or `:streamGenerateContent` |
+
+Gemini also accepts the `/v1/models/`, `/v1alpha/models/`, and `/v1/gemini/models/` paths. OpenAI-compatible clients generally use `http://localhost:3000/v1` as their base URL; Messages clients use `http://localhost:3000`.
+
+Proxy requests accept `Authorization: Bearer <key>` or `x-api-key: <key>`. The web portal uses a separate username/password session.
+
+### Try a request
+
+Set `CC_BRIDGE_API_KEY` to a key created in the portal. Replace the model names below with names configured on your channels.
+
+```bash
+export CC_BRIDGE_API_KEY='paste-your-cc-bridge-key'
+```
+
+**Claude Messages**
+
+```bash
+curl http://localhost:3000/v1/messages \
+  -H "x-api-key: $CC_BRIDGE_API_KEY" \
+  -H 'Content-Type: application/json' \
   -d '{
-    "model": "claude-3-5-sonnet-20241022",
-    "max_tokens": 100,
+    "model": "your-claude-model",
+    "max_tokens": 256,
     "messages": [{"role": "user", "content": "Hello!"}]
   }'
 ```
 
-### Responses API (Codex format)
+**OpenAI Responses**
 
 ```bash
-curl -X POST http://localhost:3000/v1/responses \
-  -H "x-api-key: your-key" \
-  -H "Content-Type: application/json" \
+curl http://localhost:3000/v1/responses \
+  -H "Authorization: Bearer $CC_BRIDGE_API_KEY" \
+  -H 'Content-Type: application/json' \
   -d '{
-    "model": "gpt-5",
-    "max_tokens": 100,
+    "model": "your-responses-model",
     "input": "Hello!"
   }'
 ```
 
-### Streaming
+**Chat Completions**
 
-Add `"stream": true` to the request body.
-
-### Multi-turn Conversations (Responses API)
-
-Use `previous_response_id` from the response to continue conversations.
-
-## Troubleshooting
-
-| Issue | Solution |
-|-------|----------|
-| Portal login failed | Check the portal username/password and whether the user is active |
-| Proxy/API auth failed | Check `PROXY_ACCESS_KEY` or the cc-bridge API key used by the client |
-| Container won't start | Run `docker-compose logs cc-bridge` |
-| Frontend 404 | Ensure `ENABLE_WEB_UI=true`, rebuild if needed |
-| Port conflict | Check `lsof -i :3000` |
-
-**Reset configuration:**
 ```bash
-docker-compose down
-rm -rf .config/*
-docker-compose up -d
+curl http://localhost:3000/v1/chat/completions \
+  -H "Authorization: Bearer $CC_BRIDGE_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "your-chat-model",
+    "messages": [{"role": "user", "content": "Hello!"}]
+  }'
 ```
+
+Add `"stream": true` to these request bodies for SSE streaming and use `curl -N` to display it as it arrives. Responses continuation behavior depends on the upstream protocol and channel; do not assume response IDs work across different providers.
+
+## Forward proxy: observe native client traffic
+
+The forward proxy is a **separate ingress**, not another protocol-conversion endpoint. A client configured with `HTTPS_PROXY` continues speaking its native protocol to the upstream. For configured interception domains, CC-Bridge decrypts traffic using its generated CA and records supported exchanges in the same request logs as gateway traffic.
+
+- Clients must trust the generated CA for HTTPS interception. Protect the CA private key and install the CA only on clients you control.
+- The default proxy port is `3001`. **It has no client authentication.** Keep it on a trusted interface/network or behind a firewall; do not publish it as an open internet proxy.
+- The supplied Compose files publish only the gateway's port `3000`, not the forward-proxy port.
+- Subscription quota displays reflect observed upstream traffic; idle clients may show older readings.
+- In the UI, **Forwarding** closes or opens the listener. **Intercept** controls decryption, not access: turning interception off still permits blind tunneling.
+
+See [ENVIRONMENT.md](ENVIRONMENT.md#forward-proxy) for listener and destination-policy settings. Configure clients only for traffic and accounts you are authorized to inspect.
+
+## Configuration and data
+
+Use the web UI for channel configuration, model aliases, pricing, access keys, and log settings. The database is authoritative for runtime state; `.config/config.json` is a local configuration mirror, not a substitute for a database backup.
+
+| Setting | Purpose |
+| --- | --- |
+| `PROXY_ACCESS_KEY` | Gateway/integration access key; use a random value of at least 16 characters. |
+| `CC_BRIDGE_ADMIN_USERNAME` / `CC_BRIDGE_ADMIN_PASSWORD` | Create the initial portal admin on first startup. |
+| `CC_BRIDGE_ADMIN_RESET` | Intentionally reset the bootstrap admin password; leave `false` normally. |
+| `ENV` | Use `production` for deployed web portals. |
+| `STORAGE_BACKEND` | Set to `database` for database-backed configuration; already set by the PostgreSQL Compose file. |
+| `DATABASE_TYPE` / `DATABASE_URL` | Select/connect the database; already set by the PostgreSQL Compose file. |
+| `FORWARD_PROXY_ENABLED` | Disable the separate proxy entirely with `false`. |
+
+Environment changes require a restart. Supported configuration changes made through the UI apply without restarting. When adding an environment setting to a Compose deployment, pass it through the service's `environment` section; putting an unused variable in `.env` alone does not pass it to the container.
+
+The basic [docker-compose.yml](docker-compose.yml) retains the legacy SQLite fallback for local evaluation. Do not switch an existing deployment between storage backends without migrating its data.
+
+The container ships a fictional demo invoice template, logo, and stamp, marked for testing only. For real invoicing, supply your own private template directory through `INVOICE_TEMPLATE_DIR`; keep it out of Git.
+
+### Before sharing a deployment
+
+- Use HTTPS, strong credentials, and explicit reverse-proxy trust. Do not use insecure development overrides on a public service.
+- Give clients their own scoped API keys rather than distributing the shared proxy access key.
+- Debug logs can contain full prompts, responses, tool output, and other sensitive content. Choose retention deliberately and limit access to the database, logs, backups, and debug exports.
+- Back up the database and local configuration before upgrades. Migrations run automatically at startup; test upgrades against a disposable database copy first.
+- Keep `.env`, `.config/`, logs, certificates/private keys, OAuth exports, and private invoice templates out of Git and support attachments.
+
+### Upgrading and troubleshooting
+
+After backing up and reviewing the [changelog](CHANGELOG.md):
+
+```bash
+docker compose -f docker-compose.postgres.yml pull
+docker compose -f docker-compose.postgres.yml up -d
+docker compose -f docker-compose.postgres.yml logs --tail=100 cc-bridge
+```
+
+| Symptom | Check |
+| --- | --- |
+| Portal login fails | Use the portal username/password, not an API key; check that the user is active. |
+| Gateway returns an auth/permission error | Check the CC-Bridge key, its owner status, endpoint/model/channel permissions, and available credits. |
+| No channel serves a model | Check the relevant API pool, upstream credentials, model mappings, quota/cooldown state, and Logs. |
+| Startup fails | Read the Compose logs; confirm bootstrap credentials, a non-placeholder access key, and database connectivity. |
+| Native client rejects intercepted TLS | Install the forward proxy's CA in the trust store used by that client. |
+
+Do not delete `.config/` or database volumes as a troubleshooting shortcut: they contain persistent state.
+
+## Build and contribute
+
+The source build requires **Go 1.27.3+**, **Bun**, and **Make**. From the repository root:
+
+```bash
+cd frontend && bun install && cd ..
+make build
+```
+
+The output is `dist/cc-bridge`, with the web UI embedded. Configure its environment and database before running it. For local development, tests, and vulnerability checks, see [DEVELOPMENT.md](DEVELOPMENT.md).
+
+Bug reports and focused pull requests are welcome. Include the version, client/protocol, reproduction steps, and relevant **sanitized** logs. Remove keys, OAuth tokens, prompts, and personal data before posting. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 
 ## Documentation
 
-| Document | Description |
-|----------|-------------|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Technical design, patterns, data flow |
-| [ENVIRONMENT.md](ENVIRONMENT.md) | Environment variables reference |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | Development workflow, debugging |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution guidelines |
-| [CHANGELOG.md](CHANGELOG.md) | Version history |
-| [RELEASE.md](RELEASE.md) | Release process |
+- [Environment variables and deployment settings](ENVIRONMENT.md)
+- [Architecture and data flow](ARCHITECTURE.md)
+- [Development guide](DEVELOPMENT.md)
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)
+- [Release process](RELEASE.md)
 
-## License
+## License and acknowledgments
 
-MIT License - see [LICENSE](LICENSE)
+CC-Bridge is an independently maintained fork of [BenedictKing/claude-proxy v2.0.44](https://github.com/BenedictKing/claude-proxy/tree/v2.0.44), distributed under the [MIT License](LICENSE). The upstream copyright notice is retained.
 
-## Acknowledgments
-
-- [BenedictKing/claude-proxy](https://github.com/BenedictKing/claude-proxy) - Upstream project
-- [Anthropic](https://www.anthropic.com/) - Claude API
-- [OpenAI](https://openai.com/) - GPT API
+Claude, OpenAI, Gemini, and other provider names belong to their respective owners. CC-Bridge is a community project, not an official provider service.

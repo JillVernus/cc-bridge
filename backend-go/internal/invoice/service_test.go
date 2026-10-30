@@ -1,8 +1,10 @@
 package invoice
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,53 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/database"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
 )
+
+func TestPackagedDemoInvoiceTemplateAndAssets(t *testing.T) {
+	dbService, userID := newInvoiceServiceForTest(t)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for source, destination := range map[string]string{
+		"template.html":    "invoice-template.html",
+		"assets/logo.png":  "assets/image2.png",
+		"assets/stamp.png": "assets/image1.png",
+	} {
+		data, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, destination), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service, err := NewServiceWithTemplateDir(dbService.db, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"logo.png", "stamp.png"} {
+		data, ok := service.Asset(name)
+		if !ok {
+			t.Fatalf("missing demo asset %s", name)
+		}
+		if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
+			t.Fatalf("invalid demo PNG %s: %v", name, err)
+		}
+	}
+	issued, err := service.Issue(context.Background(), userID, "1000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := service.GetHTML(context.Background(), issued.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"CC-Bridge Demo Company", "Example Customer", "DEMO-ACCOUNT-NOT-PAYABLE", "Not valid for payment.", "HK$1,000.00"} {
+		if !strings.Contains(rendered, expected) {
+			t.Errorf("demo invoice missing %q", expected)
+		}
+	}
+}
 
 func TestServiceLoadsPrivateTemplateAndAssetsFromIgnoredDirectory(t *testing.T) {
 	dbService, _ := newInvoiceServiceForTest(t)

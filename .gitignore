@@ -242,3 +242,9 @@ sample_source/
 
 # Private invoice source material
 /invoice_template/
+
+# Local architecture snapshots and internal review artifacts
+/.birdview/
+/audit-report-*.md
+/code-review-*.md
+/review-prompt*.md
