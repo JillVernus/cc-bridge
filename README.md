@@ -158,7 +158,7 @@ Environment changes require a restart. Supported configuration changes made thro
 
 The basic [docker-compose.yml](docker-compose.yml) retains the legacy SQLite fallback for local evaluation. Do not switch an existing deployment between storage backends without migrating its data.
 
-The container ships a fictional demo invoice template, logo, and stamp, marked for testing only. For real invoicing, supply your own private template directory through `INVOICE_TEMPLATE_DIR`; keep it out of Git.
+The container ships a fictional demo invoice template, logo, and stamp, marked for testing only. For real invoicing, supply your own private template directory through `INVOICE_TEMPLATE_DIR`. Keep private inputs under `.config/` or `invoice_template/`, which are excluded from Git and the public Docker build context.
 
 ### Before sharing a deployment
 

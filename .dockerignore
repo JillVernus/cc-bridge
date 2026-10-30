@@ -48,3 +48,10 @@ Thumbs.db
 !bun.lock
 !package-lock.json
 !go.sum
+
+# Private invoice inputs and local review artifacts
+invoice_template
+.birdview
+audit-report-*.md
+code-review-*.md
+review-prompt*.md
