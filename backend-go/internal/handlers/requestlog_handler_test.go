@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -913,5 +914,55 @@ func TestPortalResponseModelSetting(t *testing.T) {
 		if payload.Requests[0].ResponseModel != want || payload.Requests[0].ChannelName != "" {
 			t.Fatalf("unexpected visibility: %+v", payload.Requests[0])
 		}
+	}
+}
+
+func TestRequestLogHandlerSubscriptionQuotaStreamIsAdminOnly(t *testing.T) {
+	for _, role := range []string{webauth.RoleAdmin, webauth.RoleUser} {
+		t.Run(role, func(t *testing.T) {
+			handler, manager := newRequestLogHandlerScopeTest(t)
+			router := gin.New()
+			router.Use(func(c *gin.Context) {
+				c.Set(middleware.ContextKeyWebUserID, "user-1")
+				c.Set(middleware.ContextKeyWebUserRole, role)
+				c.Next()
+			})
+			router.GET("/stream", handler.StreamLogs)
+			server := httptest.NewServer(router)
+			defer server.Close()
+			client := &http.Client{Timeout: 3 * time.Second}
+			for _, scope := range []string{"all", "admin"} {
+				response, err := client.Get(server.URL + "/stream?scope=" + scope)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reader := bufio.NewReader(response.Body)
+				// Headers are flushed only after the broadcaster subscription exists.
+				if err := manager.BroadcastSubscriptionQuota("codex", []map[string]int{{"used": 37}}); err != nil {
+					t.Fatal(err)
+				}
+				manager.GetBroadcaster().Broadcast(requestlog.NewHeartbeatEvent())
+				var body strings.Builder
+				for {
+					line, err := reader.ReadString('\n')
+					if err != nil {
+						response.Body.Close()
+						t.Fatal(err)
+					}
+					body.WriteString(line)
+					if strings.HasPrefix(line, "event: heartbeat") {
+						break
+					}
+				}
+				response.Body.Close()
+				containsQuota := strings.Contains(body.String(), "event: subscription:quota")
+				if containsQuota != (role == webauth.RoleAdmin) {
+					t.Fatalf("%s scope %s received wrong events: %s", role, scope, body.String())
+				}
+				if containsQuota && !strings.Contains(body.String(), `"used":37`) {
+					t.Fatalf("missing quota data: %s", body.String())
+				}
+			}
+		})
 	}
 }

@@ -2,16 +2,33 @@ package handlers
 
 import (
 	"errors"
+	"log"
 	"net/http"
+	"strings"
 
 	"github.com/JillVernus/cc-bridge/internal/forwardproxy"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/gin-gonic/gin"
 )
 
 // GetForwardProxyConfig returns the current forward proxy configuration.
-func GetForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
+func GetForwardProxyConfig(fpServer *forwardproxy.Server, managers ...*requestlog.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		var codexAliases, claudeAliases map[string]string
+		if len(managers) > 0 && managers[0] != nil && managers[0].IsUsingSharedDB() {
+			aliases, err := managers[0].SubscriptionAccountAliases()
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load account labels"})
+				return
+			}
+			codexAliases, claudeAliases = forwardproxy.SplitSubscriptionAliases(aliases)
+		}
+
 		if fpServer == nil {
+			if codexAliases == nil {
+				codexAliases = map[string]string{}
+				claudeAliases = map[string]string{}
+			}
 			c.JSON(http.StatusOK, gin.H{
 				// available=false means FORWARD_PROXY_ENABLED=false, i.e. there is no proxy to
 				// configure and no switch the UI can flip; the operator has to change the
@@ -21,11 +38,12 @@ func GetForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 				"enabled":   false,
 				// No server at all, so forwarding is off in the only sense that matters: the
 				// port was never bound.
-				"forwardingEnabled":   false,
-				"discoveryEnabled":    false,
-				"interceptDomains":    []string{},
-				"domainAliases":       map[string]string{},
-				"codexAccountAliases": map[string]string{},
+				"forwardingEnabled":    false,
+				"discoveryEnabled":     false,
+				"interceptDomains":     []string{},
+				"domainAliases":        map[string]string{},
+				"codexAccountAliases":  codexAliases,
+				"claudeAccountAliases": claudeAliases,
 				"xInitiatorOverride": forwardproxy.XInitiatorOverrideConfig{
 					Enabled:         false,
 					Mode:            forwardproxy.XInitiatorOverrideModeFixedWindow,
@@ -42,6 +60,10 @@ func GetForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 			return
 		}
 		snapshot := fpServer.GetConfigSnapshot()
+		if codexAliases != nil {
+			snapshot.Config.CodexAccountAliases = codexAliases
+			snapshot.Config.ClaudeAccountAliases = claudeAliases
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"available":                 true,
 			"enabled":                   snapshot.Config.Enabled,
@@ -50,6 +72,7 @@ func GetForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 			"interceptDomains":          snapshot.Config.InterceptDomains,
 			"domainAliases":             snapshot.Config.DomainAliases,
 			"codexAccountAliases":       snapshot.Config.CodexAccountAliases,
+			"claudeAccountAliases":      snapshot.Config.ClaudeAccountAliases,
 			"xInitiatorOverride":        snapshot.Config.XInitiatorOverride,
 			"xInitiatorOverrideRuntime": snapshot.Runtime,
 			"running":                   snapshot.Running,
@@ -67,13 +90,14 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 		}
 
 		var req struct {
-			Enabled             *bool                                  `json:"enabled"`
-			ForwardingEnabled   *bool                                  `json:"forwardingEnabled"`
-			DiscoveryEnabled    *bool                                  `json:"discoveryEnabled"`
-			InterceptDomains    []string                               `json:"interceptDomains"`
-			DomainAliases       map[string]string                      `json:"domainAliases"`
-			CodexAccountAliases map[string]string                      `json:"codexAccountAliases"`
-			XInitiatorOverride  *forwardproxy.XInitiatorOverrideConfig `json:"xInitiatorOverride"`
+			Enabled              *bool                                  `json:"enabled"`
+			ForwardingEnabled    *bool                                  `json:"forwardingEnabled"`
+			DiscoveryEnabled     *bool                                  `json:"discoveryEnabled"`
+			InterceptDomains     []string                               `json:"interceptDomains"`
+			DomainAliases        map[string]string                      `json:"domainAliases"`
+			CodexAccountAliases  map[string]string                      `json:"codexAccountAliases"`
+			ClaudeAccountAliases map[string]string                      `json:"claudeAccountAliases"`
+			XInitiatorOverride   *forwardproxy.XInitiatorOverrideConfig `json:"xInitiatorOverride"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body: " + err.Error()})
@@ -96,8 +120,12 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 		if req.DomainAliases != nil {
 			cfg.DomainAliases = req.DomainAliases
 		}
-		if req.CodexAccountAliases != nil {
+		if req.CodexAccountAliases != nil || fpServer.UsesDatabaseAccountAliases() {
+			// Omitted labels must not write back a stale snapshot over an independent rename.
 			cfg.CodexAccountAliases = req.CodexAccountAliases
+		}
+		if req.ClaudeAccountAliases != nil || fpServer.UsesDatabaseAccountAliases() {
+			cfg.ClaudeAccountAliases = req.ClaudeAccountAliases
 		}
 		if req.XInitiatorOverride != nil {
 			cfg.XInitiatorOverride = *req.XInitiatorOverride
@@ -123,6 +151,7 @@ func UpdateForwardProxyConfig(fpServer *forwardproxy.Server) gin.HandlerFunc {
 			"interceptDomains":          snapshot.Config.InterceptDomains,
 			"domainAliases":             snapshot.Config.DomainAliases,
 			"codexAccountAliases":       snapshot.Config.CodexAccountAliases,
+			"claudeAccountAliases":      snapshot.Config.ClaudeAccountAliases,
 			"xInitiatorOverride":        snapshot.Config.XInitiatorOverride,
 			"xInitiatorOverrideRuntime": snapshot.Runtime,
 			"running":                   snapshot.Running,
@@ -179,12 +208,25 @@ func GetForwardProxyDiscovery(fpServer *forwardproxy.Server) gin.HandlerFunc {
 //
 // Unlike an OAuth channel there is nothing to poll here: the numbers only exist because a
 // relayed request carried them, so an empty list means "no traffic seen yet", not an error.
-func GetForwardProxyCodexUsage(fpServer *forwardproxy.Server) gin.HandlerFunc {
+func GetForwardProxyCodexUsage(fpServer *forwardproxy.Server, manager *requestlog.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		hidden, err := manager.SubscriptionQuotaHiddenAccounts()
+		if err != nil {
+			log.Printf("Failed to load hidden subscription accounts: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load hidden subscription accounts"})
+			return
+		}
+		aliases, err := manager.SubscriptionAccountAliases()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load account labels"})
+			return
+		}
 		if fpServer == nil {
 			c.JSON(http.StatusOK, gin.H{
 				"accounts":       []forwardproxy.InterceptedCodexQuota{},
 				"claudeAccounts": []forwardproxy.InterceptedClaudeQuota{},
+				"hiddenAccounts": hidden,
+				"aliases":        aliases,
 				"running":        false,
 			})
 			return
@@ -201,8 +243,30 @@ func GetForwardProxyCodexUsage(fpServer *forwardproxy.Server) gin.HandlerFunc {
 		c.JSON(http.StatusOK, gin.H{
 			"accounts":       accounts,
 			"claudeAccounts": claudeAccounts,
+			"hiddenAccounts": hidden,
+			"aliases":        aliases,
 			"running":        fpServer.IsRunning(),
 		})
+	}
+}
+
+func HideForwardProxySubscriptionAccount(manager *requestlog.Manager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req struct {
+			Provider  string `json:"provider" binding:"required,oneof=codex claude"`
+			AccountID string `json:"accountId" binding:"required,max=256"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.AccountID) == "" || len(req.AccountID) > 256 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid subscription account"})
+			return
+		}
+		hiddenAt, err := manager.HideSubscriptionQuotaAccount(req.Provider, req.AccountID)
+		if err != nil {
+			log.Printf("Failed to hide subscription account: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hide subscription account"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"hiddenAccounts": map[string]string{req.Provider + ":" + req.AccountID: hiddenAt}})
 	}
 }
 
@@ -223,5 +287,31 @@ func ClearForwardProxyDiscovery(fpServer *forwardproxy.Server) gin.HandlerFunc {
 			"discoveryEnabled": fpServer.IsDiscoveryEnabled(),
 			"running":          fpServer.IsRunning(),
 		})
+	}
+}
+
+// SetForwardProxySubscriptionAlias saves only the account label, independently of proxy switches.
+func SetForwardProxySubscriptionAlias(manager *requestlog.Manager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req struct {
+			Provider  string `json:"provider" binding:"required,oneof=codex claude"`
+			AccountID string `json:"accountId" binding:"required,max=256"`
+			Alias     string `json:"alias"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.AccountID) == "" || len(req.AccountID) > 256 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid subscription account"})
+			return
+		}
+		if err := manager.SetSubscriptionAccountAlias(req.Provider, req.AccountID, req.Alias); err != nil {
+			log.Printf("Failed to save account label: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save account label"})
+			return
+		}
+		aliases, err := manager.SubscriptionAccountAliases()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load account labels"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"aliases": aliases})
 	}
 }

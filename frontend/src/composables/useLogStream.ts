@@ -1,9 +1,15 @@
 import { ref, onUnmounted, type Ref } from 'vue'
-import api from '../services/api'
+import api, { type ForwardProxyCodexUsageAccount, type ForwardProxyClaudeUsageAccount } from '../services/api'
 
 // SSE Event types (matching backend events.go)
-export type SSEEventType = 'log:created' | 'log:updated' | 'log:debugdata' | 'log:stats' | 'heartbeat' | 'connected'
+export type SSEEventType =
+  'log:created' | 'log:updated' | 'log:debugdata' | 'log:stats' | 'subscription:quota' | 'heartbeat' | 'connected'
 export type LogStreamScope = 'admin' | 'all'
+
+export type SubscriptionQuotaPayload = (
+  | { provider: 'codex'; accounts: ForwardProxyCodexUsageAccount[] }
+  | { provider: 'claude'; accounts: ForwardProxyClaudeUsageAccount[] }
+) & { hiddenAccounts?: Record<string, string>; aliases?: Record<string, string> | null }
 
 export interface LogCreatedPayload {
   id: string
@@ -21,6 +27,7 @@ export interface LogCreatedPayload {
   originalXInitiator?: string
   effectiveXInitiator?: string
   channelId: number
+  subscriptionAccountKey?: string
   channelUid?: string
   channelName: string
   endpoint: string
@@ -60,6 +67,7 @@ export interface LogUpdatedPayload {
   type: string
   providerName: string
   channelId: number
+  subscriptionAccountKey?: string
   channelUid?: string
   channelName: string
   domain?: string
@@ -123,6 +131,7 @@ export interface UseLogStreamOptions {
   onLogUpdated?: (payload: LogUpdatedPayload) => void
   onLogDebugData?: (payload: LogDebugDataPayload) => void
   onStats?: (payload: StatsPayload) => void
+  onSubscriptionQuota?: (payload: SubscriptionQuotaPayload) => void
   onConnectionChange?: (state: ConnectionState) => void
   maxRetries?: number
   autoConnect?: boolean
@@ -138,6 +147,7 @@ export function useLogStream(options: UseLogStreamOptions = {}) {
     onLogUpdated,
     onLogDebugData,
     onStats,
+    onSubscriptionQuota,
     onConnectionChange,
     maxRetries = 5,
     autoConnect = false,
@@ -230,6 +240,15 @@ export function useLogStream(options: UseLogStreamOptions = {}) {
           onStats?.(event.data)
         } catch (err) {
           console.error('📡 SSE: Failed to parse log:stats event', err)
+        }
+      })
+
+      eventSource.addEventListener('subscription:quota', (e: MessageEvent) => {
+        try {
+          const event: SSEEvent<SubscriptionQuotaPayload> = JSON.parse(e.data)
+          onSubscriptionQuota?.(event.data)
+        } catch (err) {
+          console.error('📡 SSE: Failed to parse subscription:quota event', err)
         }
       })
 

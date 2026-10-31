@@ -38,7 +38,8 @@ type wsCaptureTracker struct {
 	account interceptedCodexAccount
 	// channelName is resolved from the same handshake and for the same reason: the label names
 	// the subscription behind the socket, and frames cannot name it.
-	channelName string
+	channelName     string
+	subscriptionKey string
 
 	requestLogID string
 	startTime    time.Time
@@ -64,6 +65,7 @@ func newWSCaptureTracker(s *Server, req *http.Request, hostOnly string, costWind
 		costWindow:      costWindow,
 		account:         account,
 		channelName:     forwardProxyChannelNameForRequest(req),
+		subscriptionKey: subscriptionAccountKey(req, nil),
 	}
 }
 
@@ -97,23 +99,24 @@ func (t *wsCaptureTracker) observeClientMessage(payload []byte) {
 
 	clientID, sessionID := extractInterceptedClientSession("responses", payload)
 	record := &requestlog.RequestLog{
-		Status:          requestlog.StatusPending,
-		InitialTime:     t.startTime,
-		Type:            "responses",
-		ProviderName:    t.providerName,
-		Model:           t.model,
-		ReasoningEffort: extractInterceptedReasoningEffort("responses", payload),
-		ServiceTier:     extractInterceptedServiceTier("responses", payload),
-		Stream:          true,
-		Transport:       "ws",
-		Endpoint:        t.endpoint,
-		Domain:          t.hostOnly,
-		ChannelID:       0,
-		ChannelUID:      forwardProxyChannelUID,
-		ChannelName:     t.channelName,
-		ClientID:        clientID,
-		SessionID:       sessionID,
-		CreatedAt:       time.Now(),
+		Status:                 requestlog.StatusPending,
+		InitialTime:            t.startTime,
+		Type:                   "responses",
+		ProviderName:           t.providerName,
+		Model:                  t.model,
+		ReasoningEffort:        extractInterceptedReasoningEffort("responses", payload),
+		ServiceTier:            extractInterceptedServiceTier("responses", payload),
+		Stream:                 true,
+		Transport:              "ws",
+		Endpoint:               t.endpoint,
+		Domain:                 t.hostOnly,
+		ChannelID:              0,
+		ChannelUID:             forwardProxyChannelUID,
+		ChannelName:            t.channelName,
+		SubscriptionAccountKey: t.subscriptionKey,
+		ClientID:               clientID,
+		SessionID:              sessionID,
+		CreatedAt:              time.Now(),
 	}
 	if err := t.server.requestLogManager.Add(record); err != nil {
 		log.Printf("[fwd-proxy] failed to create WebSocket pending log: %v", err)

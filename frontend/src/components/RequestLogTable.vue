@@ -820,6 +820,147 @@
       </v-card>
     </v-dialog>
 
+    <section
+      v-if="showSubscriptionUsage"
+      class="subscription-usage mb-3"
+      :aria-label="t('forwardProxy.subscriptionUsageSection')"
+    >
+      <div class="text-caption text-medium-emphasis mb-2">{{ t('forwardProxy.subscriptionUsageSection') }}</div>
+      <div class="d-flex flex-wrap ga-2">
+        <!-- One chip per observed ChatGPT account, so switching accounts is visible at a glance -->
+        <!-- Wider than the X-Initiator tooltip below: these rows carry a label, a full percentage
+           and a date, and at 360px the label was the part that lost the fight -->
+        <v-tooltip v-for="account in codexUsageAccountRows" :key="account.accountId" location="top" max-width="520">
+          <template v-slot:activator="{ props }">
+            <v-chip v-bind="props" size="small" variant="tonal" :color="account.color">
+              <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
+              <span class="subscription-chip-reading">{{ account.chipLabel }}</span>
+              <span v-if="account.plan" class="text-caption text-medium-emphasis ml-1">[{{ account.plan }}]</span>
+              <v-btn
+                class="ml-1"
+                icon="mdi-eye-off-outline"
+                size="x-small"
+                variant="text"
+                :aria-label="t('forwardProxy.hideQuotaAccount', { account: account.title })"
+                :title="t('forwardProxy.hideQuotaAccountHint')"
+                :loading="hidingQuotaAccounts.has(`codex:${account.accountId}`)"
+                @click.stop="hideQuotaAccount('codex', account.accountId)"
+              />
+            </v-chip>
+          </template>
+          <div class="forward-proxy-override-tooltip codex-usage-tooltip">
+            <div>{{ t('forwardProxy.codexUsageChipTooltip') }}</div>
+            <div class="forward-proxy-override-tooltip-list">
+              <div class="forward-proxy-override-tooltip-row">
+                <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{
+                  account.title
+                }}</span>
+                <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
+              </div>
+              <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
+                <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
+                <span class="forward-proxy-override-tooltip-value">
+                  <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
+                    window.available
+                  }}</span>
+                  <template v-if="window.reset">
+                    <span class="codex-usage-tooltip-sep">·</span>
+                    <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
+                    <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
+                  </template>
+                </span>
+              </div>
+              <div v-if="account.bankedResets" class="forward-proxy-override-tooltip-row">
+                <span class="forward-proxy-override-tooltip-domain">
+                  {{ t('forwardProxy.codexUsageBankedResets') }}
+                </span>
+                <span class="forward-proxy-override-tooltip-value">
+                  <span>{{ account.bankedResets.value }}</span>
+                  <template v-if="account.bankedResets.expiry">
+                    <span class="codex-usage-tooltip-sep">·</span>
+                    <span
+                      class="codex-usage-tooltip-reset"
+                      :class="{ 'codex-usage-tooltip-expiring': account.bankedResets.expiringSoon }"
+                      >{{ account.bankedResets.expiry }}</span
+                    >
+                    <span v-if="account.bankedResets.countdown" class="codex-usage-tooltip-countdown">{{
+                      account.bankedResets.countdown
+                    }}</span>
+                  </template>
+                </span>
+              </div>
+              <div
+                v-for="expiry in account.creditsExpiryRows"
+                :key="expiry.key"
+                class="forward-proxy-override-tooltip-row"
+              >
+                <span class="forward-proxy-override-tooltip-domain">
+                  {{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}
+                </span>
+                <span class="forward-proxy-override-tooltip-value">
+                  <span
+                    class="codex-usage-tooltip-reset"
+                    :class="{ 'codex-usage-tooltip-expiring': expiry.expiringSoon }"
+                    >{{ expiry.value }}</span
+                  >
+                  <span v-if="expiry.countdown" class="codex-usage-tooltip-countdown">{{ expiry.countdown }}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </v-tooltip>
+        <!-- Same markup as the Codex chips above: Anthropic reports the same two windows, and a
+           reader scanning the toolbar should not have to learn two layouts for one reading -->
+        <v-tooltip
+          v-for="account in claudeUsageAccountRows"
+          :key="account.organizationId"
+          location="top"
+          max-width="520"
+        >
+          <template v-slot:activator="{ props }">
+            <v-chip v-bind="props" size="small" variant="tonal" :color="account.color">
+              <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
+              <span class="subscription-chip-reading">{{ account.chipLabel }}</span>
+              <v-btn
+                class="ml-1"
+                icon="mdi-eye-off-outline"
+                size="x-small"
+                variant="text"
+                :aria-label="t('forwardProxy.hideQuotaAccount', { account: account.title })"
+                :title="t('forwardProxy.hideQuotaAccountHint')"
+                :loading="hidingQuotaAccounts.has(`claude:${account.organizationId}`)"
+                @click.stop="hideQuotaAccount('claude', account.organizationId)"
+              />
+            </v-chip>
+          </template>
+          <div class="forward-proxy-override-tooltip codex-usage-tooltip">
+            <div>{{ t('forwardProxy.claudeUsageChipTooltip') }}</div>
+            <div class="forward-proxy-override-tooltip-list">
+              <div class="forward-proxy-override-tooltip-row">
+                <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{
+                  account.title
+                }}</span>
+                <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
+              </div>
+              <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
+                <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
+                <span class="forward-proxy-override-tooltip-value">
+                  <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
+                    window.available
+                  }}</span>
+                  <template v-if="window.reset">
+                    <span class="codex-usage-tooltip-sep">·</span>
+                    <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
+                    <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
+                  </template>
+                </span>
+              </div>
+            </div>
+          </div>
+        </v-tooltip>
+      </div>
+    </section>
+
     <div class="action-bar mb-4">
       <!-- Live indicator (clickable to toggle SSE) -->
       <v-tooltip
@@ -888,107 +1029,6 @@
         </template>
       </v-tooltip>
       <v-spacer />
-      <!-- One chip per observed ChatGPT account, so switching accounts is visible at a glance -->
-      <!-- Wider than the X-Initiator tooltip below: these rows carry a label, a full percentage
-           and a date, and at 360px the label was the part that lost the fight -->
-      <v-tooltip v-for="account in codexUsageAccountRows" :key="account.accountId" location="top" max-width="520">
-        <template v-slot:activator="{ props }">
-          <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" :color="account.color">
-            <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
-            {{ account.chipLabel }}
-          </v-chip>
-        </template>
-        <div class="forward-proxy-override-tooltip codex-usage-tooltip">
-          <div>{{ t('forwardProxy.codexUsageChipTooltip') }}</div>
-          <div class="forward-proxy-override-tooltip-list">
-            <div class="forward-proxy-override-tooltip-row">
-              <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{ account.title }}</span>
-              <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
-            </div>
-            <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
-              <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
-              <span class="forward-proxy-override-tooltip-value">
-                <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
-                  window.available
-                }}</span>
-                <template v-if="window.reset">
-                  <span class="codex-usage-tooltip-sep">·</span>
-                  <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
-                  <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
-                </template>
-              </span>
-            </div>
-            <div v-if="account.bankedResets" class="forward-proxy-override-tooltip-row">
-              <span class="forward-proxy-override-tooltip-domain">
-                {{ t('forwardProxy.codexUsageBankedResets') }}
-              </span>
-              <span class="forward-proxy-override-tooltip-value">
-                <span>{{ account.bankedResets.value }}</span>
-                <template v-if="account.bankedResets.expiry">
-                  <span class="codex-usage-tooltip-sep">·</span>
-                  <span
-                    class="codex-usage-tooltip-reset"
-                    :class="{ 'codex-usage-tooltip-expiring': account.bankedResets.expiringSoon }"
-                    >{{ account.bankedResets.expiry }}</span
-                  >
-                  <span v-if="account.bankedResets.countdown" class="codex-usage-tooltip-countdown">{{
-                    account.bankedResets.countdown
-                  }}</span>
-                </template>
-              </span>
-            </div>
-            <div
-              v-for="expiry in account.creditsExpiryRows"
-              :key="expiry.key"
-              class="forward-proxy-override-tooltip-row"
-            >
-              <span class="forward-proxy-override-tooltip-domain">
-                {{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}
-              </span>
-              <span class="forward-proxy-override-tooltip-value">
-                <span
-                  class="codex-usage-tooltip-reset"
-                  :class="{ 'codex-usage-tooltip-expiring': expiry.expiringSoon }"
-                  >{{ expiry.value }}</span
-                >
-                <span v-if="expiry.countdown" class="codex-usage-tooltip-countdown">{{ expiry.countdown }}</span>
-              </span>
-            </div>
-          </div>
-        </div>
-      </v-tooltip>
-      <!-- Same markup as the Codex chips above: Anthropic reports the same two windows, and a
-           reader scanning the toolbar should not have to learn two layouts for one reading -->
-      <v-tooltip v-for="account in claudeUsageAccountRows" :key="account.organizationId" location="top" max-width="520">
-        <template v-slot:activator="{ props }">
-          <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" :color="account.color">
-            <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
-            {{ account.chipLabel }}
-          </v-chip>
-        </template>
-        <div class="forward-proxy-override-tooltip codex-usage-tooltip">
-          <div>{{ t('forwardProxy.claudeUsageChipTooltip') }}</div>
-          <div class="forward-proxy-override-tooltip-list">
-            <div class="forward-proxy-override-tooltip-row">
-              <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{ account.title }}</span>
-              <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
-            </div>
-            <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
-              <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
-              <span class="forward-proxy-override-tooltip-value">
-                <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
-                  window.available
-                }}</span>
-                <template v-if="window.reset">
-                  <span class="codex-usage-tooltip-sep">·</span>
-                  <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
-                  <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
-                </template>
-              </span>
-            </div>
-          </div>
-        </div>
-      </v-tooltip>
       <!-- One chip per concurrency-limited channel: slots in use and requests waiting (admin only) -->
       <v-tooltip v-for="channel in concurrencyChips" :key="channel.key" location="top">
         <template v-slot:activator="{ props }">
@@ -1007,6 +1047,10 @@
         <v-icon size="20">mdi-cog</v-icon>
       </v-btn>
     </div>
+
+    <v-alert v-if="hideQuotaError" type="error" closable class="mb-2" @click:close="hideQuotaError = false">
+      {{ t('forwardProxy.hideQuotaAccountFailed') }}
+    </v-alert>
 
     <v-card class="log-table-card">
       <!-- Mobile Card View -->
@@ -1074,7 +1118,7 @@
               </div>
               <div v-if="canManageLogAdminSettings" class="text-caption text-grey">
                 <v-icon size="14" class="mr-1">mdi-cloud-outline</v-icon>
-                {{ item.channelName || t('requestLog.unknown') }}
+                {{ getChannelDisplayName(item) }}
               </div>
             </div>
           </div>
@@ -1344,7 +1388,7 @@
         </template>
 
         <template v-slot:item.providerName="{ item }">
-          <div v-if="item.status === 'pending'" class="d-flex flex-column ga-1">
+          <div v-if="item.status === 'pending' && !item.subscriptionAccountKey" class="d-flex flex-column ga-1">
             <div class="skeleton-bar" style="width: 80px; height: 12px" />
             <div class="skeleton-bar" style="width: 56px; height: 10px" />
           </div>
@@ -1352,7 +1396,12 @@
           <v-tooltip v-else-if="isStacked('providerName')" location="top" max-width="400">
             <template v-slot:activator="{ props }">
               <div v-bind="props" class="stacked-cell">
-                <v-chip size="x-small" variant="text" class="provider-chip">
+                <v-chip
+                  size="x-small"
+                  variant="text"
+                  class="provider-chip"
+                  :class="{ 'subscription-channel': !!item.subscriptionAccountKey }"
+                >
                   <v-icon
                     v-if="item.type === 'claude'"
                     start
@@ -1374,7 +1423,7 @@
                     icon="custom:gemini"
                     class="provider-icon mr-1"
                   />
-                  {{ getChannelDisplayName(item) }}
+                  <span class="subscription-channel-label">{{ getChannelDisplayName(item) }}</span>
                   <v-tooltip v-if="isForwardProxyLog(item)" location="top">
                     <template v-slot:activator="{ props: fwdProps }">
                       <v-icon v-bind="fwdProps" size="12" class="ml-1" color="grey">mdi-shield-lock-outline</v-icon>
@@ -1439,7 +1488,13 @@
             </div>
           </v-tooltip>
           <!-- Expanded: Channel only -->
-          <v-chip v-else size="x-small" variant="text" class="provider-chip">
+          <v-chip
+            v-else
+            size="x-small"
+            variant="text"
+            class="provider-chip"
+            :class="{ 'subscription-channel': !!item.subscriptionAccountKey }"
+          >
             <v-icon v-if="item.type === 'claude'" start size="14" icon="custom:claude" class="provider-icon mr-1" />
             <v-icon
               v-else-if="isOpenAIFamilyType(item.type)"
@@ -1455,7 +1510,7 @@
               icon="custom:gemini"
               class="provider-icon mr-1"
             />
-            {{ getChannelDisplayName(item) }}
+            <span class="subscription-channel-label">{{ getChannelDisplayName(item) }}</span>
             <v-tooltip v-if="isForwardProxyLog(item)" location="top">
               <template v-slot:activator="{ props: fwdProps }">
                 <v-icon v-bind="fwdProps" size="12" class="ml-1" color="grey">mdi-shield-lock-outline</v-icon>
@@ -1862,7 +1917,6 @@ import {
   type APIKey,
   type ForwardProxyCodexUsageAccount,
   type ForwardProxyClaudeUsageAccount,
-  type ForwardProxyConfig,
   type PortalDataScope,
   type ChannelConcurrencyEntry
 } from '../services/api'
@@ -1872,8 +1926,14 @@ import {
   type LogCreatedPayload,
   type LogUpdatedPayload,
   type ConnectionState,
-  type LogStreamScope
+  type LogStreamScope,
+  type SubscriptionQuotaPayload
 } from '../composables/useLogStream'
+import {
+  isQuotaAccountHidden,
+  mergeHiddenQuotaAccounts,
+  mergeSubscriptionQuotaAccounts
+} from '../utils/subscriptionQuota'
 import {
   calculateRequestLogStreamingDurationMs,
   calculateRequestLogTps,
@@ -1887,10 +1947,17 @@ import {
   releasePointerResize,
   type PointerCaptureTarget
 } from '../utils/pointerResize'
+import {
+  forwardProxyConfig,
+  applyForwardProxyConfig,
+  applySubscriptionAliases,
+  captureSubscriptionMetadata,
+  receiveForwardProxyConfig,
+  displaySubscriptionAccount
+} from '../composables/useSubscriptionAccounts'
+import { canShowSubscriptionUsage, matchesChannelFilter } from '../utils/subscriptionAccounts'
 import { canLoadForwardProxyConfig } from '../utils/authNavigation'
 import {
-  codexAccountDisplayName,
-  codexAccountPlanLabel,
   codexUsageColor,
   formatCodexExpiry,
   formatCodexObservedAge,
@@ -1929,10 +1996,15 @@ const connectLogStream = () => {
   connectSSE(currentLogStreamScope())
 }
 
-const loadForwardProxyConfig = () =>
-  canLoadForwardProxyConfig(props.currentUserRole)
-    ? api.getForwardProxyConfig().catch(() => null)
-    : Promise.resolve(null)
+const loadForwardProxyConfig = async () => {
+  if (!canLoadForwardProxyConfig(props.currentUserRole)) return null
+  const revision = captureSubscriptionMetadata()
+  try {
+    return { config: await api.getForwardProxyConfig(), revision }
+  } catch {
+    return null
+  }
+}
 
 const resizePointerTarget = ref<PointerCaptureTarget | null>(null)
 const resizePointerId = ref<number | null>(null)
@@ -2000,8 +2072,28 @@ const selectedLogItem = ref<RequestLog | null>(null)
 
 // API keys state (for displaying key names by ID)
 const apiKeys = ref<APIKey[]>([])
-const forwardProxyConfig = ref<ForwardProxyConfig | null>(null)
 const codexUsageAccounts = ref<ForwardProxyCodexUsageAccount[]>([])
+const hiddenQuotaAccounts = ref<Record<string, string>>({})
+const hidingQuotaAccounts = ref(new Set<string>())
+const hideQuotaError = ref(false)
+
+const hideQuotaAccount = async (provider: 'codex' | 'claude', accountId: string) => {
+  if (!canLoadForwardProxyConfig(props.currentUserRole)) return
+  const key = `${provider}:${accountId}`
+  if (hidingQuotaAccounts.value.has(key)) return
+  hidingQuotaAccounts.value.add(key)
+  hideQuotaError.value = false
+  try {
+    const result = await api.hideForwardProxySubscriptionAccount(provider, accountId)
+    if (!canLoadForwardProxyConfig(props.currentUserRole)) return
+    hiddenQuotaAccounts.value = mergeHiddenQuotaAccounts(hiddenQuotaAccounts.value, result.hiddenAccounts)
+  } catch (error) {
+    console.error('Failed to hide subscription account:', error)
+    hideQuotaError.value = true
+  } finally {
+    hidingQuotaAccounts.value.delete(key)
+  }
+}
 
 // Concurrency-limited channels, polled while the page is visible. Admin only, like the
 // endpoint: the chips name channels, which normal users never see.
@@ -2042,7 +2134,6 @@ const concurrencyChips = computed(() =>
 const claudeUsageAccounts = ref<ForwardProxyClaudeUsageAccount[]>([])
 const overrideClockNow = ref(Date.now())
 let overrideClockTimer: ReturnType<typeof setInterval> | null = null
-let forwardProxyConfigRefreshTimer: ReturnType<typeof setTimeout> | null = null
 const apiKeyMap = computed(() => {
   const map = new Map<number, string>()
   for (const key of apiKeys.value) {
@@ -2070,13 +2161,19 @@ const channelFilterOptions = computed(() => {
   }
 
   logs.value.forEach(item => {
-    addChannelFilterOption(channels, item.channelName)
-    addChannelFilterOption(channels, item.providerName)
+    if (item.subscriptionAccountKey) addChannelFilterOption(channels, item.subscriptionAccountKey)
+    else {
+      addChannelFilterOption(channels, item.channelName)
+      addChannelFilterOption(channels, item.providerName)
+    }
   })
 
   const sorted = Array.from(channels).sort((a, b) => a.localeCompare(b))
 
-  return [{ label: t('requestLog.allChannels'), value: null }, ...sorted.map(ch => ({ label: ch, value: ch }))]
+  return [
+    { label: t('requestLog.allChannels'), value: null },
+    ...sorted.map(ch => ({ label: displaySubscriptionAccount(ch), value: ch }))
+  ]
 })
 
 // Summary table group by state
@@ -3194,6 +3291,7 @@ const handleLogCreated = (payload: LogCreatedPayload) => {
     transport: payload.transport,
     channelId: payload.channelId,
     channelUid: payload.channelUid,
+    subscriptionAccountKey: payload.subscriptionAccountKey,
     channelName: payload.channelName,
     domain: payload.domain,
     endpoint: payload.endpoint,
@@ -3208,16 +3306,12 @@ const handleLogCreated = (payload: LogCreatedPayload) => {
   }
 
   // Only add if not already in list
-  if (!logs.value.find(l => l.id === newLog.id)) {
+  if (matchesChannelFilter(newLog, selectedChannelFilter.value) && !logs.value.find(l => l.id === newLog.id)) {
     // Capture current row positions so existing rows can glide down (FLIP).
     const oldTops = captureRowTops()
     logs.value = [newLog, ...logs.value.slice(0, pageSize - 1)]
     total.value++
     nextTick(() => playRowShift(oldTops))
-  }
-
-  if (payload.channelUid === 'subscription:forward-proxy') {
-    scheduleForwardProxyConfigRefresh()
   }
 
   // Flash + slide-in the new row
@@ -3271,6 +3365,22 @@ const handleLogCreated = (payload: LogCreatedPayload) => {
 const handleLogUpdated = (payload: LogUpdatedPayload) => {
   // Find and update the log
   const index = logs.value.findIndex(l => l.id === payload.id)
+  // Claude's organization arrives after creation, so a newly matching pending row may be absent.
+  if (
+    index === -1 &&
+    selectedChannelFilter.value &&
+    matchesChannelFilter(
+      {
+        subscriptionAccountKey: payload.subscriptionAccountKey,
+        channelName: payload.channelName,
+        providerName: payload.providerName,
+        type: payload.type
+      },
+      selectedChannelFilter.value
+    )
+  ) {
+    void refreshLogs()
+  }
   if (index !== -1) {
     const oldLog = logs.value[index]
     const updated = { ...oldLog }
@@ -3284,6 +3394,7 @@ const handleLogUpdated = (payload: LogUpdatedPayload) => {
     updated.transport = payload.transport ?? oldLog.transport
     updated.channelId = payload.channelId
     updated.channelUid = payload.channelUid ?? oldLog.channelUid
+    updated.subscriptionAccountKey = payload.subscriptionAccountKey ?? oldLog.subscriptionAccountKey
     updated.channelName = payload.channelName
     updated.domain = payload.domain ?? oldLog.domain
     updated.inputTokens = payload.inputTokens
@@ -3313,14 +3424,16 @@ const handleLogUpdated = (payload: LogUpdatedPayload) => {
     updated.completeTime = payload.completeTime
     logs.value = [...logs.value.slice(0, index), updated, ...logs.value.slice(index + 1)]
 
-    if ((updated.channelUid || payload.channelUid) === 'subscription:forward-proxy') {
-      scheduleForwardProxyConfigRefresh()
-    }
-
     // Update stats incrementally if request just completed (was pending, now has data)
     if (oldLog.status === 'pending' && payload.status !== 'pending' && stats.value) {
       const model = oldLog.model || payload.responseModel || 'unknown'
-      const provider = payload.providerName || 'unknown'
+      // Mirror providerGroupExpr: subscriptions group by stable account identity, with the
+      // captured channel name retained for legacy rows.
+      const channelName = (payload.channelName ?? oldLog.channelName ?? '').trim()
+      const provider =
+        (payload.channelUid ?? oldLog.channelUid) === 'subscription:forward-proxy' && channelName
+          ? updated.subscriptionAccountKey || channelName
+          : payload.providerName || 'unknown'
       const client = oldLog.clientId || 'unknown'
       const session = oldLog.sessionId || 'unknown'
 
@@ -3421,6 +3534,27 @@ const handleLogUpdated = (payload: LogUpdatedPayload) => {
   }
 }
 
+const handleSubscriptionQuota = (payload: SubscriptionQuotaPayload) => {
+  if (!canLoadForwardProxyConfig(props.currentUserRole)) return
+  applySubscriptionAliases(payload.aliases)
+  hiddenQuotaAccounts.value = mergeHiddenQuotaAccounts(hiddenQuotaAccounts.value, payload.hiddenAccounts)
+  if (payload.provider === 'codex') {
+    codexUsageAccounts.value = mergeSubscriptionQuotaAccounts(
+      codexUsageAccounts.value,
+      payload.accounts,
+      account => account.accountId,
+      16 // Match the backend's Codex account cap.
+    )
+  } else if (payload.provider === 'claude') {
+    claudeUsageAccounts.value = mergeSubscriptionQuotaAccounts(
+      claudeUsageAccounts.value,
+      payload.accounts,
+      account => account.organizationId,
+      8 // Match the backend's Claude organization cap.
+    )
+  }
+}
+
 const handleLogDebugData = (payload: { id: string; hasDebugData: boolean }) => {
   // Find and update the log's hasDebugData field
   const index = logs.value.findIndex(l => l.id === payload.id)
@@ -3483,6 +3617,7 @@ const {
   onLogCreated: handleLogCreated,
   onLogUpdated: handleLogUpdated,
   onLogDebugData: handleLogDebugData,
+  onSubscriptionQuota: handleSubscriptionQuota,
   onConnectionChange: handleSSEConnectionChange,
   maxRetries: 5,
   autoConnect: false
@@ -3493,7 +3628,7 @@ const defaultColumnWidths: Record<string, number> = {
   status: 70,
   initialTime: 140,
   firstTokenDurationMs: 156,
-  providerName: 120,
+  providerName: 220,
   model: 200,
   apiKeyId: 120,
   clientId: 220,
@@ -3617,6 +3752,11 @@ const getForwardProxyDomainAlias = (host?: string): string | null => {
 }
 
 const getChannelDisplayName = (item: RequestLog): string => {
+  if (isForwardProxyLog(item) && item.subscriptionAccountKey) {
+    const label = displaySubscriptionAccount(item.subscriptionAccountKey)
+    const plan = item.channelName?.match(/^ChatGPT \(([^)]+)\)$/)?.[1]
+    return plan ? `${label} [${plan}]` : label
+  }
   const channelName = item.channelName?.trim()
   const providerName = item.providerName?.trim()
   const fallback = item.type?.trim()
@@ -3874,46 +4014,31 @@ const stopResize = () => {
   document.body.style.userSelect = ''
 }
 
-const refreshForwardProxyConfig = async () => {
-  if (!canLoadForwardProxyConfig(props.currentUserRole)) {
-    return
-  }
-  try {
-    forwardProxyConfig.value = await api.getForwardProxyConfig()
-  } catch (error) {
-    console.warn('Failed to load forward proxy config:', error)
-  }
-  await refreshForwardProxyCodexUsage()
-}
-
-// Subscription usage is only refreshed alongside the forward-proxy config — which the log
-// stream schedules whenever a forward-proxied row lands, i.e. exactly when new numbers exist.
-// Nothing polls for it.
+// Initial load, reconnect and polling fallback sync; live quota arrives directly over SSE.
 const refreshForwardProxyCodexUsage = async () => {
   if (!canLoadForwardProxyConfig(props.currentUserRole)) {
     // Drop anything fetched before the role changed, so a demoted session keeps no copy.
     codexUsageAccounts.value = []
     claudeUsageAccounts.value = []
+    hiddenQuotaAccounts.value = {}
+    applyForwardProxyConfig(null)
     return
   }
+  const revision = captureSubscriptionMetadata()
   try {
     // One request carries both vendors' snapshots, since both are drawn as one row of chips.
     const usage = await api.getForwardProxyCodexUsage()
-    codexUsageAccounts.value = usage.accounts ?? []
-    claudeUsageAccounts.value = usage.claudeAccounts ?? []
+    if (!canLoadForwardProxyConfig(props.currentUserRole)) return
+    applySubscriptionAliases(usage.aliases, revision.aliases)
+    handleSubscriptionQuota({
+      provider: 'codex',
+      accounts: usage.accounts ?? [],
+      hiddenAccounts: usage.hiddenAccounts
+    })
+    handleSubscriptionQuota({ provider: 'claude', accounts: usage.claudeAccounts ?? [] })
   } catch (error) {
     console.warn('Failed to load forward proxy subscription usage:', error)
   }
-}
-
-const scheduleForwardProxyConfigRefresh = () => {
-  if (forwardProxyConfigRefreshTimer) {
-    clearTimeout(forwardProxyConfigRefreshTimer)
-  }
-  forwardProxyConfigRefreshTimer = setTimeout(() => {
-    forwardProxyConfigRefreshTimer = null
-    refreshForwardProxyConfig()
-  }, 150)
 }
 
 // Admin-only, like the endpoint behind it: these are a whole subscription's limits, not the
@@ -3921,12 +4046,17 @@ const scheduleForwardProxyConfigRefresh = () => {
 // contribute to the numbers.
 const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))
 
-// One row — and one chip — per observed account, newest first, since two subscriptions commonly
-// share one proxy and the whole point is seeing which one is running low.
+// Keep chip positions stable as fresh observations arrive.
 const codexUsageAccountRows = computed(() =>
   (canViewCodexUsage.value ? codexUsageAccounts.value : [])
-    .filter(account => account.quota)
-    .map(account => {
+    .filter(
+      account =>
+        account.quota &&
+        !isQuotaAccountHidden(account.updatedAt, hiddenQuotaAccounts.value[`codex:${account.accountId}`])
+    )
+    .sort((a, b) => a.accountId.localeCompare(b.accountId))
+    .map(rawAccount => {
+      const account = rawAccount
       const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
       const windowRow = (key: 'primary' | 'secondary', labelKey: string) => {
         const window = summary[key]
@@ -3956,16 +4086,7 @@ const codexUsageAccountRows = computed(() =>
         }
       }
 
-      // The label falls back plan → masked ID when no alias is set, so the chip identifies the
-      // account even before anyone names it. The plan rides along with the name rather than only
-      // standing in for it: which subscription tier an account is on is part of reading its quota.
-      const displayName = codexAccountDisplayName(account)
-      const plan = codexAccountPlanLabel(account)
-      const label = plan ? t('forwardProxy.codexUsageAccountWithPlan', { account: displayName, plan }) : displayName
-      // The chip is a gauge, so it leads with the plan — the part that actually differs between
-      // the subscriptions sharing this proxy — and leaves the name and masked ID to the tooltip.
-      // Without a plan the display name stands in, since a chip with no label names nothing.
-      const chipAccount = plan || displayName
+      const chipAccount = displaySubscriptionAccount(`codex:${account.accountId}`)
       const maskedID = account.maskedAccountId || account.accountId
       // Banked resets only exist once a usage endpoint has been observed, so the row is omitted
       // rather than shown as zero when nothing has reported them.
@@ -4003,6 +4124,7 @@ const codexUsageAccountRows = computed(() =>
 
       return {
         accountId: account.accountId,
+        plan: account.planType || account.quota?.plan_type,
         color: codexUsageColor(summary.worstUsedPercent),
         bankedResets,
         creditsExpiryRows,
@@ -4011,7 +4133,7 @@ const codexUsageAccountRows = computed(() =>
           primary: formatCodexPercent(summary.primary.availablePercent),
           secondary: formatCodexPercent(summary.secondary.availablePercent)
         }),
-        title: label === maskedID ? maskedID : `${label} · ${maskedID}`,
+        title: `${chipAccount}${account.planType ? ` [${account.planType}]` : ''} · ${maskedID}`,
         observedAge: t('forwardProxy.codexUsageObservedAge', {
           age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
         }),
@@ -4032,7 +4154,12 @@ const codexUsageAccountRows = computed(() =>
 // and it reports no Opus-specific window at all.
 const claudeUsageAccountRows = computed(() =>
   (canViewCodexUsage.value ? claudeUsageAccounts.value : [])
-    .filter(account => account.quota)
+    .filter(
+      account =>
+        account.quota &&
+        !isQuotaAccountHidden(account.updatedAt, hiddenQuotaAccounts.value[`claude:${account.organizationId}`])
+    )
+    .sort((a, b) => a.organizationId.localeCompare(b.organizationId))
     .map(account => {
       const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
       const windowRow = (key: 'primary' | 'secondary', labelKey: string) => {
@@ -4059,12 +4186,12 @@ const claudeUsageAccountRows = computed(() =>
         organizationId: account.organizationId,
         color: codexUsageColor(summary.worstUsedPercent),
         chipLabel: t('forwardProxy.codexUsageChipLabel', {
-          account: t('forwardProxy.claudeUsageAccountLabel'),
+          account: displaySubscriptionAccount(`claude:${account.organizationId}`),
           primary: formatCodexPercent(summary.primary.availablePercent),
           secondary: formatCodexPercent(summary.secondary.availablePercent)
         }),
         // The organization is the only identity an opaque Claude Code bearer leaves us.
-        title: account.maskedOrganizationId || account.organizationId,
+        title: `${displaySubscriptionAccount(`claude:${account.organizationId}`)} · ${account.maskedOrganizationId || account.organizationId}`,
         observedAge: t('forwardProxy.codexUsageObservedAge', {
           age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
         }),
@@ -4074,6 +4201,14 @@ const claudeUsageAccountRows = computed(() =>
         ]
       }
     })
+)
+
+const showSubscriptionUsage = computed(() =>
+  canShowSubscriptionUsage(
+    forwardProxyConfig.value,
+    canViewCodexUsage.value,
+    codexUsageAccountRows.value.length + claudeUsageAccountRows.value.length
+  )
 )
 
 const refreshLogs = async () => {
@@ -4107,7 +4242,8 @@ const refreshLogs = async () => {
       api.getActiveSessions(undefined, scope).catch(e => {
         console.warn('Failed to fetch active sessions:', e)
         return [] as ActiveSession[]
-      })
+      }),
+      refreshForwardProxyCodexUsage()
     ])
 
     if (!isRequestLogRefreshCurrent(generation, scope)) return
@@ -4118,7 +4254,7 @@ const refreshLogs = async () => {
     stats.value = statsRes
     activeSessions.value = activeSessionsRes
     if (proxyCfg) {
-      forwardProxyConfig.value = proxyCfg
+      receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)
     }
   } catch (error) {
     if (isRequestLogRefreshCurrent(generation, scope)) {
@@ -4426,7 +4562,7 @@ const formatSummaryKey = (key: string) => {
   if (key === '<unknown>') return key
   switch (summaryGroupBy.value) {
     case 'provider':
-      return getForwardProxyDomainAlias(key) || key
+      return getForwardProxyDomainAlias(key) || displaySubscriptionAccount(key)
     case 'client':
       return getUserAlias(key) || formatUserId(key)
     case 'session':
@@ -4731,7 +4867,6 @@ onMounted(() => {
   overrideClockTimer = setInterval(() => {
     overrideClockNow.value = Date.now()
   }, 1000)
-  refreshForwardProxyCodexUsage()
   if (canManageLogAdminSettings.value) {
     refreshChannelConcurrency()
     concurrencyRefreshTimer = setInterval(refreshChannelConcurrency, CONCURRENCY_REFRESH_INTERVAL)
@@ -4748,10 +4883,6 @@ onUnmounted(() => {
   stopSSEStatsRefresh()
   disconnectSSE()
   cancelPollingFallback()
-  if (forwardProxyConfigRefreshTimer) {
-    clearTimeout(forwardProxyConfigRefreshTimer)
-    forwardProxyConfigRefreshTimer = null
-  }
   if (overrideClockTimer) {
     clearInterval(overrideClockTimer)
     overrideClockTimer = null
@@ -4873,7 +5004,7 @@ const refreshStatsOnly = async () => {
     stats.value = statsRes
     activeSessions.value = activeSessionsRes
     if (proxyCfg) {
-      forwardProxyConfig.value = proxyCfg
+      receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)
     }
 
     // Flash updated summary groups
@@ -4942,7 +5073,8 @@ const silentRefresh = async () => {
     const [logsRes, statsRes, proxyCfg] = await Promise.all([
       api.getRequestLogs({ limit: pageSize, offset: offset.value, from, to, scope }),
       api.getRequestLogStats({ from, to, scope }),
-      loadForwardProxyConfig()
+      loadForwardProxyConfig(),
+      refreshForwardProxyCodexUsage()
     ])
 
     // Fetch active sessions separately to avoid breaking main data on error
@@ -5045,7 +5177,7 @@ const silentRefresh = async () => {
     stats.value = statsRes
     activeSessions.value = activeSessionsRes || []
     if (proxyCfg) {
-      forwardProxyConfig.value = proxyCfg
+      receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)
     }
   } catch (error) {
     console.error('Failed to refresh logs:', error)
@@ -5188,6 +5320,31 @@ const silentRefresh = async () => {
 }
 
 /* Provider chip with custom icon */
+.subscription-usage :deep(.v-chip) {
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+}
+
+.subscription-chip-reading,
+.subscription-channel .subscription-channel-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.subscription-channel {
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+}
+
+.subscription-channel :deep(.v-chip__content) {
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.35;
+}
+
 .provider-chip :deep(.custom-icon) {
   margin-right: 4px;
 }

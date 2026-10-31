@@ -92,6 +92,12 @@ func (s *Server) observeAnthropicQuotaHeaders(responseHeader http.Header, hostOn
 	snapshot := cloneInterceptedClaudeQuotas(s.claudeQuota)
 	s.claudeQuotaMu.Unlock()
 
+	if s.requestLogManager != nil {
+		if err := s.requestLogManager.BroadcastSubscriptionQuota("claude", s.InterceptedClaudeQuotas()); err != nil {
+			log.Printf("[fwd-proxy] failed to broadcast Claude quota: %v", err)
+		}
+	}
+
 	// Best effort: a persistence failure must not disturb proxied traffic.
 	if err := s.saveInterceptedClaudeQuotas(snapshot); err != nil {
 		log.Printf("[fwd-proxy] failed to persist Claude quota for %s: %v", entry.MaskedOrganizationID, err)
@@ -193,5 +199,9 @@ func (s *Server) saveInterceptedClaudeQuotas(entries map[string]InterceptedClaud
 		return err
 	}
 
-	return s.saveSettingsRow(claudeQuotaSettingsKey, string(data))
+	if err := s.saveSettingsRow(claudeQuotaSettingsKey, string(data)); err != nil {
+		return err
+	}
+	s.requestLogManager.NotifySubscriptionQuota("claude")
+	return nil
 }

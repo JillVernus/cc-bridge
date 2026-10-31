@@ -1171,7 +1171,7 @@ func eventAllowedForScope(event *requestlog.LogEvent, scope *requestlog.RequestL
 	switch event.Type {
 	case requestlog.EventHeartbeat:
 		return true
-	case requestlog.EventLogStats:
+	case requestlog.EventLogStats, requestlog.EventSubscriptionQuota:
 		return scope == nil || !scope.RedactChannel
 	case requestlog.EventLogCreated, requestlog.EventLogUpdated:
 		apiKeyID, ok := requestlog.EventAPIKeyID(event)

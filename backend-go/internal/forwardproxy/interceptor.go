@@ -382,6 +382,7 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 // proxySSEResponse tees an SSE response through a best-effort parser while forwarding to the client.
 // Uses resp.Write() to preserve correct HTTP transfer framing (chunked encoding, etc.).
 func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req *http.Request, hostOnly string, windowedCostWindow xInitiatorCostWindowRef, startTime time.Time, reqBody []byte, pendingLogID string) {
+	s.observeSubscriptionIdentity(req, resp.Header, pendingLogID)
 	s.observeCodexQuotaHeaders(req.Header, resp.Header, hostOnly)
 	s.observeAnthropicQuotaHeaders(resp.Header, hostOnly)
 
@@ -424,6 +425,7 @@ func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req
 	}
 
 	record := createInterceptedCompletionRecord(req.URL.Path, forwardProxyChannelNameForRequest(req), usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), firstTokenTime)
+	record.SubscriptionAccountKey = subscriptionAccountKey(req, resp.Header)
 	s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 	if s.requestLogManager != nil && pendingLogID != "" {
 		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes())
@@ -433,6 +435,7 @@ func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req
 // proxyJSONResponse handles non-streaming intercepted responses.
 // Forwards the complete response to the client, captures up to 10MB for metric parsing.
 func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, req *http.Request, hostOnly string, windowedCostWindow xInitiatorCostWindowRef, startTime time.Time, reqBody []byte, pendingLogID string) {
+	s.observeSubscriptionIdentity(req, resp.Header, pendingLogID)
 	s.observeCodexQuotaHeaders(req.Header, resp.Header, hostOnly)
 	s.observeAnthropicQuotaHeaders(resp.Header, hostOnly)
 
@@ -456,6 +459,7 @@ func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, re
 	usage := parseInterceptedJSONResponse(req.URL.Path, requestModel, captureBuf.Bytes())
 
 	record := createInterceptedCompletionRecord(req.URL.Path, forwardProxyChannelNameForRequest(req), usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), nil)
+	record.SubscriptionAccountKey = subscriptionAccountKey(req, resp.Header)
 	record.Stream = false
 	s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 	if s.requestLogManager != nil && pendingLogID != "" {

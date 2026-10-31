@@ -7,11 +7,12 @@ import (
 
 // Event type constants
 const (
-	EventLogCreated   = "log:created"
-	EventLogUpdated   = "log:updated"
-	EventLogDebugData = "log:debugdata"
-	EventLogStats     = "log:stats"
-	EventHeartbeat    = "heartbeat"
+	EventLogCreated        = "log:created"
+	EventLogUpdated        = "log:updated"
+	EventLogDebugData      = "log:debugdata"
+	EventLogStats          = "log:stats"
+	EventSubscriptionQuota = "subscription:quota"
+	EventHeartbeat         = "heartbeat"
 )
 
 // LogEvent represents an SSE event to be sent to clients
@@ -40,6 +41,7 @@ type LogCreatedPayload struct {
 	EffectiveXInitiator      string     `json:"effectiveXInitiator,omitempty"`
 	ChannelID                int        `json:"channelId"`
 	ChannelUID               string     `json:"channelUid,omitempty"`
+	SubscriptionAccountKey   string     `json:"subscriptionAccountKey,omitempty"`
 	ChannelName              string     `json:"channelName"`
 	Endpoint                 string     `json:"endpoint"`
 	Domain                   string     `json:"domain,omitempty"`
@@ -79,6 +81,7 @@ type LogUpdatedPayload struct {
 	ProviderName             string     `json:"providerName"` // channel name
 	ChannelID                int        `json:"channelId"`
 	ChannelUID               string     `json:"channelUid,omitempty"`
+	SubscriptionAccountKey   string     `json:"subscriptionAccountKey,omitempty"`
 	ChannelName              string     `json:"channelName"`
 	Endpoint                 string     `json:"endpoint,omitempty"`
 	Domain                   string     `json:"domain,omitempty"`
@@ -151,6 +154,7 @@ func NewLogCreatedEvent(record *RequestLog) *LogEvent {
 			EffectiveXInitiator:      record.EffectiveXInitiator,
 			ChannelID:                record.ChannelID,
 			ChannelUID:               record.ChannelUID,
+			SubscriptionAccountKey:   record.SubscriptionAccountKey,
 			ChannelName:              record.ChannelName,
 			Endpoint:                 record.Endpoint,
 			Domain:                   record.Domain,
@@ -196,6 +200,7 @@ func NewLogUpdatedEvent(id string, record *RequestLog) *LogEvent {
 			ProviderName:             record.ProviderName,
 			ChannelID:                record.ChannelID,
 			ChannelUID:               record.ChannelUID,
+			SubscriptionAccountKey:   record.SubscriptionAccountKey,
 			ChannelName:              record.ChannelName,
 			Endpoint:                 record.Endpoint,
 			Domain:                   record.Domain,
@@ -352,6 +357,7 @@ func redactLogCreatedPayload(payload *LogCreatedPayload, showResponseModel bool)
 	payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
 	payload.ChannelID = 0
 	payload.ChannelUID = ""
+	payload.SubscriptionAccountKey = ""
 	payload.ChannelName = ""
 	payload.Domain = ""
 	if !showResponseModel {
@@ -368,6 +374,7 @@ func redactLogUpdatedPayload(payload *LogUpdatedPayload, showResponseModel bool)
 	payload.ProviderName = GenericProviderLabel(payload.Type, payload.Endpoint)
 	payload.ChannelID = 0
 	payload.ChannelUID = ""
+	payload.SubscriptionAccountKey = ""
 	payload.ChannelName = ""
 	payload.Domain = ""
 	if !showResponseModel {

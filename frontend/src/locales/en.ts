@@ -293,7 +293,7 @@ export default {
     responsesWebSocketHint: 'Enable for Codex/Responses-compatible channels whose upstream supports WebSocket.',
     responsesWebSocketKeyRotation: 'Rotate keys per WebSocket connection',
     responsesWebSocketKeyRotationHint:
-      'Spread concurrent WebSocket connections across this channel\'s API keys. Use when the upstream limits in-flight responses per key. Needs 2 or more keys; does not affect HTTP requests or OAuth channels.',
+      "Spread concurrent WebSocket connections across this channel's API keys. Use when the upstream limits in-flight responses per key. Needs 2 or more keys; does not affect HTTP requests or OAuth channels.",
     continueThinking: 'Continue Thinking',
     continueThinkingHint:
       'Fold multiple upstream rounds to bypass Codex reasoning-token truncation. Incurrs extra cost per continuation round.',
@@ -1497,10 +1497,14 @@ export default {
     codexUsageBankedResetsExpiryRow: 'Expires',
     codexUsageBankedResetsNoExpiry: 'No expiry date reported for these',
     codexUsageBankedResetsUnknown: 'Not reported yet — seen only when Codex fetches usage',
+    subscriptionUsageSection: 'Subscription usage',
+    claudeAccountLabels: 'Claude account labels',
+    saveAccountLabel: 'Save account label',
+    saveAccountLabelFailed: 'Failed to save account label',
     codexUsageAliasLabel: 'Account label',
     codexUsageAliasPlaceholder: 'e.g. Personal',
     codexUsageAliasDescription:
-      'Accounts are named from the access token when it carries a profile claim, and by account ID otherwise. Give one a label to override that; the label is used in the account list and on the request log indicator.',
+      'Give each account a recognizable label. Save labels separately from proxy settings; they appear in subscription usage, request logs, filters and statistics.',
     codexUsageAccountWithPlan: '{account} ({plan})',
     codexUsageChipLabel: '{account} 5h {primary}% · wk {secondary}%',
     codexUsageChipTooltip: 'Codex subscription available, from forward-proxied traffic',
@@ -1509,6 +1513,9 @@ export default {
     // the reading, not the vendor — and add only what names the subscription itself.
     claudeUsageAccountLabel: 'Claude',
     claudeUsageChipTooltip: 'Claude subscription available, from forward-proxied traffic',
+    hideQuotaAccount: 'Hide account: {account}',
+    hideQuotaAccountHint: 'Hide for all admins until fresh quota data arrives',
+    hideQuotaAccountFailed: 'Could not save the hidden account. Please try again.',
     caCertSection: 'CA Certificate',
     caCertDescription:
       'Download the CA certificate and install it on clients that use this proxy. Required for HTTPS interception to work without certificate errors.',

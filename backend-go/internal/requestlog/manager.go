@@ -139,6 +139,7 @@ func redactLogForScope(record *RequestLog, filter *RequestLogFilter) {
 	redactRequestLogTextFields(record)
 	record.ChannelID = 0
 	record.ChannelUID = ""
+	record.SubscriptionAccountKey = ""
 	record.ChannelName = ""
 	record.Domain = ""
 	record.ProviderName = GenericProviderLabel(record.Type, record.Endpoint)
@@ -177,6 +178,7 @@ func requestLogSensitiveTextReplacements(record *RequestLog) map[string]string {
 	addRequestLogSensitiveTextReplacement(replacements, record.ProviderName, "API provider")
 	addRequestLogSensitiveTextReplacement(replacements, record.ChannelName, "API provider")
 	addRequestLogSensitiveTextReplacement(replacements, record.ChannelUID, "API provider")
+	addRequestLogSensitiveTextReplacement(replacements, record.SubscriptionAccountKey, "API provider")
 	addRequestLogSensitiveTextReplacement(replacements, record.Domain, "upstream")
 	return replacements
 }
@@ -782,6 +784,13 @@ func (m *Manager) initSchema() error {
 		log.Printf("⚠️ Failed to create channel_suspensions table: %v", err)
 	}
 
+	if exists, err := m.columnExists("request_logs", "subscription_account_key"); err != nil {
+		return err
+	} else if !exists {
+		if _, err := m.db.Exec(`ALTER TABLE request_logs ADD COLUMN subscription_account_key TEXT`); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -956,6 +965,7 @@ func requestLogUpdateQuery() string {
 			WHEN TRIM(COALESCE(?, '')) != '' THEN ?
 			ELSE channel_name
 		END,
+		subscription_account_key = COALESCE(NULLIF(?, ''), subscription_account_key),
 		domain = CASE
 			WHEN TRIM(COALESCE(?, '')) != '' THEN ?
 			ELSE domain
@@ -997,9 +1007,9 @@ func (m *Manager) Add(record *RequestLog) error {
 		original_x_initiator, effective_x_initiator, input_tokens, output_tokens,
 		cache_creation_input_tokens, cache_read_input_tokens, total_tokens,
 		price, input_cost, output_cost, cache_creation_cost, cache_read_cost,
-		http_status, stream, transport, channel_id, channel_uid, channel_name,
+		http_status, stream, transport, channel_id, channel_uid, channel_name, subscription_account_key,
 		endpoint, domain, client_id, session_id, api_key_id, error, upstream_error, failover_info, created_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 
 	// Convert api_key_id to nullable value (nil = not set, 0 = master key)
@@ -1048,6 +1058,7 @@ func (m *Manager) Add(record *RequestLog) error {
 		record.ChannelID,
 		record.ChannelUID,
 		record.ChannelName,
+		record.SubscriptionAccountKey,
 		record.Endpoint,
 		record.Domain,
 		record.ClientID,
@@ -1162,6 +1173,7 @@ func (m *Manager) Update(id string, record *RequestLog) error {
 		record.ChannelUID,
 		record.ChannelName,
 		record.ChannelName,
+		record.SubscriptionAccountKey,
 		record.Domain,
 		record.Domain,
 		record.Error,
@@ -1266,7 +1278,7 @@ func (m *Manager) getCompleteRecordForSSE(id string) (*RequestLog, error) {
 			   r.input_tokens, r.output_tokens,
 			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
-			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name,
+			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE(r.subscription_account_key, ''),
 			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info,
 			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
 		FROM request_logs r
@@ -1301,7 +1313,7 @@ func (m *Manager) getCompleteRecordForSSE(id string) (*RequestLog, error) {
 		&r.InputTokens, &r.OutputTokens,
 		&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
 		&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
-		&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName,
+		&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName, &r.SubscriptionAccountKey,
 		&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr,
 		&hasDebugData,
 	)
@@ -1427,8 +1439,8 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 		args = append(args, filter.Provider)
 	}
 	if filter.Channel != "" {
-		conditions = append(conditions, "(r.channel_name = ? OR r.provider_name = ? OR r.provider = ?)")
-		args = append(args, filter.Channel, filter.Channel, filter.Channel)
+		conditions = append(conditions, "(r.subscription_account_key = ? OR r.channel_name = ? OR r.provider_name = ? OR r.provider = ?)")
+		args = append(args, filter.Channel, filter.Channel, filter.Channel, filter.Channel)
 	}
 	if filter.Model != "" {
 		conditions = append(conditions, "r.model = ?")
@@ -1480,7 +1492,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 			   r.original_x_initiator, r.effective_x_initiator, r.input_tokens, r.output_tokens,
 			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
-			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name,
+			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE(r.subscription_account_key, ''),
 			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, r.created_at,
 			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
 		FROM request_logs r
@@ -1545,7 +1557,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 				&r.Type, &providerName, &r.Model, &responseModel, &reasoningEffort, &serviceTier, &serviceTierOverridden, &pricedByTargetModel, &originalXInitiator, &effectiveXInitiator, &r.InputTokens, &r.OutputTokens,
 				&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
 				&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
-				&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName,
+				&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName, &r.SubscriptionAccountKey,
 				&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &createdAt,
 				&hasDebugData,
 			)
@@ -2224,7 +2236,7 @@ func (m *Manager) getByIDLocked(id string, filter *RequestLogFilter) (*RequestLo
 			   r.input_tokens, r.output_tokens,
 			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
-			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name,
+			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE(r.subscription_account_key, ''),
 			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, r.created_at,
 			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
 		FROM request_logs r
@@ -2260,7 +2272,7 @@ func (m *Manager) getByIDLocked(id string, filter *RequestLogFilter) (*RequestLo
 		&r.InputTokens, &r.OutputTokens,
 		&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
 		&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
-		&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName,
+		&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName, &r.SubscriptionAccountKey,
 		&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.CreatedAt,
 		&hasDebugData,
 	)

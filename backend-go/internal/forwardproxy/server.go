@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -20,7 +21,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/utils"
 )
 
-// Config holds the forward proxy runtime configuration, persisted as JSON.
+// Config holds proxy configuration; shared-storage account labels are persisted separately in the database.
 type Config struct {
 	Enabled bool `json:"enabled"`
 	// ForwardingEnabled is the master switch. Enabled above only decides whether a matching
@@ -36,8 +37,9 @@ type Config struct {
 	// CodexAccountAliases gives each ChatGPT account ID a human label. The access token has no
 	// name or email in it (those live in the id_token, which never leaves the client), so a
 	// user-supplied alias is the only way to show "Personal" instead of a UUID.
-	CodexAccountAliases map[string]string        `json:"codexAccountAliases"`
-	XInitiatorOverride  XInitiatorOverrideConfig `json:"xInitiatorOverride"`
+	CodexAccountAliases  map[string]string        `json:"codexAccountAliases,omitempty"`
+	ClaudeAccountAliases map[string]string        `json:"claudeAccountAliases,omitempty"`
+	XInitiatorOverride   XInitiatorOverrideConfig `json:"xInitiatorOverride"`
 }
 
 // ServerConfig is passed to NewServer at startup.
@@ -75,14 +77,16 @@ type Server struct {
 	bindAddress       string
 	configPath        string
 
+	configUpdateMu   sync.Mutex
 	mu               sync.RWMutex
 	interceptDomains map[string]bool
 	domainAliases    map[string]string
 	// codexAccountAliases maps a ChatGPT account ID to the label the operator gave it.
-	codexAccountAliases map[string]string
-	enabled             bool
-	discoveryEnabled    bool
-	running             bool
+	codexAccountAliases     map[string]string
+	subscriptionAliasesInDB bool
+	enabled                 bool
+	discoveryEnabled        bool
+	running                 bool
 	// forwardingEnabled is the master switch; see Config.ForwardingEnabled. It is read when
 	// deciding whether to open the listener, never on the request path — a closed listener is
 	// the enforcement, so there is no per-request check to forget.
@@ -203,6 +207,14 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		if err := s.saveConfig(); err != nil {
 			log.Printf("[fwd-proxy] failed to persist initial config: %v", err)
 		}
+	}
+
+	// Standalone legacy managers retain their original file-based configuration contract.
+	if s.requestLogManager != nil && s.requestLogManager.IsUsingSharedDB() {
+		if err := s.requestLogManager.ImportLegacySubscriptionAliases(s.codexAccountAliases); err != nil {
+			return nil, fmt.Errorf("import account labels: %w", err)
+		}
+		s.subscriptionAliasesInDB = true
 	}
 
 	// Subscription snapshots are observational, so a missing or unreadable row is not fatal:
@@ -484,6 +496,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.observeSubscriptionIdentity(r, resp.Header, pendingLogID)
 	s.observeCodexQuotaHeaders(r.Header, resp.Header, hostOnly)
 	s.observeAnthropicQuotaHeaders(resp.Header, hostOnly)
 
@@ -545,6 +558,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		}
 
 		record := createInterceptedCompletionRecord(r.URL.Path, forwardProxyChannelNameForRequest(r), usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), firstTokenTime)
+		record.SubscriptionAccountKey = subscriptionAccountKey(r, resp.Header)
 		s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 		if s.requestLogManager != nil && pendingLogID != "" {
 			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes())
@@ -565,6 +579,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		usage := parseInterceptedJSONResponse(r.URL.Path, requestModel, respCapture.Bytes())
 
 		record := createInterceptedCompletionRecord(r.URL.Path, forwardProxyChannelNameForRequest(r), usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), nil)
+		record.SubscriptionAccountKey = subscriptionAccountKey(r, resp.Header)
 		record.Stream = false
 		s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 		if s.requestLogManager != nil && pendingLogID != "" {
@@ -608,14 +623,16 @@ func (s *Server) getConfigLocked() Config {
 	}
 	sort.Strings(domains)
 	overrideCfg := normalizeXInitiatorOverrideConfig(s.xInitiatorOverride)
+	codexAliases, claudeAliases := s.subscriptionAliasMaps()
 	return Config{
-		Enabled:             s.enabled,
-		ForwardingEnabled:   s.forwardingEnabled,
-		DiscoveryEnabled:    s.discoveryEnabled,
-		InterceptDomains:    domains,
-		DomainAliases:       cloneAliasMap(s.domainAliases),
-		CodexAccountAliases: cloneAliasMap(s.codexAccountAliases),
-		XInitiatorOverride:  overrideCfg,
+		Enabled:              s.enabled,
+		ForwardingEnabled:    s.forwardingEnabled,
+		DiscoveryEnabled:     s.discoveryEnabled,
+		InterceptDomains:     domains,
+		DomainAliases:        cloneAliasMap(s.domainAliases),
+		CodexAccountAliases:  codexAliases,
+		ClaudeAccountAliases: claudeAliases,
+		XInitiatorOverride:   overrideCfg,
 	}
 }
 
@@ -636,6 +653,8 @@ func (s *Server) ClearDiscoveryEntries() error {
 // UpdateConfig updates the forward proxy configuration and persists it.
 // Persists first from the new config; only applies in-memory changes on successful save.
 func (s *Server) UpdateConfig(cfg Config) error {
+	s.configUpdateMu.Lock()
+	defer s.configUpdateMu.Unlock()
 	// Build the new domain set
 	newDomains := make(map[string]bool)
 	cleanedDomains := make([]string, 0, len(cfg.InterceptDomains))
@@ -664,8 +683,45 @@ func (s *Server) UpdateConfig(cfg Config) error {
 		return err
 	}
 	persistCfg.XInitiatorOverride = normalizeXInitiatorOverrideConfig(persistCfg.XInitiatorOverride)
-	if err := s.persistConfig(persistCfg); err != nil {
-		return err
+	aliasChanges := make(map[string]map[string]string)
+	if s.subscriptionAliasesInDB && (cfg.CodexAccountAliases != nil || cfg.ClaudeAccountAliases != nil) {
+		aliases, err := s.requestLogManager.SubscriptionAccountAliases()
+		if err != nil {
+			return err
+		}
+		previousCodex, previousClaude := SplitSubscriptionAliases(aliases)
+		if cfg.CodexAccountAliases != nil && !maps.Equal(previousCodex, normalizedAccountAliases) {
+			aliasChanges["codex"] = normalizedAccountAliases
+		}
+		if cfg.ClaudeAccountAliases != nil {
+			cleaned := normalizeCodexAccountAliases(cfg.ClaudeAccountAliases)
+			if !maps.Equal(previousClaude, cleaned) {
+				aliasChanges["claude"] = cleaned
+			}
+		}
+	}
+	if len(aliasChanges) == 0 {
+		if err := s.persistConfig(persistCfg); err != nil {
+			return err
+		}
+	} else {
+		previousConfig := s.GetConfig()
+		fileSaved := false
+		err := s.requestLogManager.ReplaceSubscriptionAccountAliases(aliasChanges, func() error {
+			if err := s.persistConfig(persistCfg); err != nil {
+				return err
+			}
+			fileSaved = true
+			return nil
+		})
+		if err != nil {
+			if fileSaved {
+				if restoreErr := s.persistConfig(previousConfig); restoreErr != nil {
+					return fmt.Errorf("save account labels: %w; restore proxy config: %v", err, restoreErr)
+				}
+			}
+			return err
+		}
 	}
 
 	// Persist succeeded — now swap in-memory state
@@ -827,6 +883,11 @@ func (s *Server) saveDebugLog(requestID string, req *http.Request, reqBody []byt
 	if err := s.requestLogManager.AddDebugLog(entry); err != nil {
 		log.Printf("[fwd-proxy] failed to save debug log: %v", err)
 	}
+}
+
+// UsesDatabaseAccountAliases identifies the shared-storage label contract; nil maps mean unchanged.
+func (s *Server) UsesDatabaseAccountAliases() bool {
+	return s.subscriptionAliasesInDB
 }
 
 // IsEnabled returns whether the proxy intercept is currently enabled.
@@ -1025,6 +1086,10 @@ func (s *Server) saveConfig() error {
 
 // persistConfig writes the given config to disk without touching in-memory state.
 func (s *Server) persistConfig(cfg Config) error {
+	if s.requestLogManager != nil && s.requestLogManager.IsUsingSharedDB() {
+		cfg.CodexAccountAliases = nil
+		cfg.ClaudeAccountAliases = nil
+	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

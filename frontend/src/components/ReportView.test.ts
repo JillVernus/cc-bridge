@@ -41,7 +41,7 @@ describe('ReportView breakdown sorting', () => {
     expect(source).toContain("const breakdownSortColumn = ref<BreakdownSortColumn>('cost')")
     expect(source).toContain("const breakdownSortDirection = ref<SortDirection>('desc')")
     expect(source).toContain('const toggleBreakdownSort = (column: BreakdownSortColumn) =>')
-    expect(source).toContain('sortBreakdownRows(toRows(stats.value?.byProvider))')
+    expect(source).toContain('displaySubscriptionAccount(row.key)')
     expect(source).toContain('sortBreakdownRows(toRows(stats.value?.byModel))')
     expect(source).toContain('aria-sort')
     expect(source).toContain("toggleBreakdownSort('name')")
@@ -69,4 +69,10 @@ describe('ReportView role-aware scope', () => {
     expect(source).toContain('api.getReportDailyStats(from, to, endpointParam.value, scope)')
     expect(source).toContain('if (generation !== reportFetchGeneration || scope !== reportScope.value) return')
   })
+})
+
+test('CSV export uses the tested escaping rule for data rows', async () => {
+  const source = await readReportViewSource()
+  expect(source).toContain("import { formatCSVRow } from '../utils/csv'")
+  expect(source).toContain('csvRows.push(formatCSVRow(line))')
 })

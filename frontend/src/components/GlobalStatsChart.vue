@@ -166,6 +166,7 @@
 </template>
 
 <script setup lang="ts">
+import { useSubscriptionAccountLabels, subscriptionAliases } from '../composables/useSubscriptionAccounts'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
@@ -197,6 +198,7 @@ const props = defineProps<{
   currentUserRole?: 'admin' | 'user'
   adminScope?: PortalDataScope
 }>()
+const displaySubscriptionAccount = useSubscriptionAccountLabels(() => props.currentUserRole)
 
 const canViewProviderCost = computed(() => props.currentUserRole === 'admin')
 const statsScope = computed(() => (props.currentUserRole === 'admin' ? props.adminScope || 'all' : undefined))
@@ -469,7 +471,7 @@ const chartSeries = computed(() => {
     const providers = providerHistoryData.value?.providers
     if (!providers) return []
     return providers.map(p => ({
-      name: p.provider,
+      name: displaySubscriptionAccount(p.provider),
       data: (() => {
         let cumulativeCost = toFiniteNumber(p.baselineCost) ?? 0
         return (p.dataPoints || [])
@@ -690,6 +692,10 @@ watch(
     refreshData()
   }
 )
+
+watch(subscriptionAliases, () => {
+  if (selectedView.value === 'cost') void applySeriesToChart(chartSeries.value, false)
+})
 
 watch(selectedEndpoint, newVal => {
   savePreference('endpoint', newVal)

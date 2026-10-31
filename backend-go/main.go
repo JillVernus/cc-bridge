@@ -871,12 +871,14 @@ func main() {
 			apiGroup.POST("/config/restore/:filename", handlers.RestoreBackup(cfgManager))
 			apiGroup.DELETE("/config/backups/:filename", handlers.DeleteBackup())
 
-			apiGroup.GET("/forward-proxy/config", handlers.GetForwardProxyConfig(fpServer))
+			apiGroup.GET("/forward-proxy/config", handlers.GetForwardProxyConfig(fpServer, reqLogManager))
 			apiGroup.PUT("/forward-proxy/config", handlers.UpdateForwardProxyConfig(fpServer))
 			apiGroup.GET("/forward-proxy/ca-cert", handlers.DownloadForwardProxyCACert(fpServer))
 			apiGroup.GET("/forward-proxy/discovery", handlers.GetForwardProxyDiscovery(fpServer))
 			apiGroup.DELETE("/forward-proxy/discovery", handlers.ClearForwardProxyDiscovery(fpServer))
-			apiGroup.GET("/forward-proxy/codex-usage", handlers.GetForwardProxyCodexUsage(fpServer))
+			apiGroup.GET("/forward-proxy/codex-usage", handlers.GetForwardProxyCodexUsage(fpServer, reqLogManager))
+			apiGroup.POST("/forward-proxy/subscription-quota/hide", handlers.HideForwardProxySubscriptionAccount(reqLogManager))
+			apiGroup.PUT("/forward-proxy/subscription-accounts/alias", handlers.SetForwardProxySubscriptionAlias(reqLogManager))
 		}
 	}
 

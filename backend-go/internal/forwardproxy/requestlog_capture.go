@@ -50,17 +50,9 @@ const (
 	chatGPTChannelName               = "ChatGPT"
 )
 
-// forwardProxyChannelNameForRequest labels a row with the subscription behind it, so two accounts
-// relayed through the same proxy can be told apart in the channel column, filtered on, and summed
-// separately — the log filter's options and the by-provider aggregates are both built from this
-// string.
-//
-// The words "Forward Proxied" are not repeated here: every one of these rows already carries the
-// shield icon that says so, and the space is better spent on which subscription it was.
-//
-// Resolved at write time and persisted, which is why the operator's account alias is not used:
-// renaming an account would leave older rows on the old alias and split one account across two
-// filter entries. What the credential said is true of the request forever.
+// forwardProxyChannelNameForRequest retains the vendor/plan observed at capture time.
+// Account identity is stored separately, so current labels can be resolved without rewriting logs.
+// This name remains the display/grouping fallback for records without account identity.
 func forwardProxyChannelNameForRequest(req *http.Request) string {
 	if req == nil {
 		return forwardProxyChannelName
@@ -90,6 +82,34 @@ func forwardProxyChannelNameFor(logType string, h http.Header) string {
 	}
 	// An account with no plan claim is still a ChatGPT subscription; it just cannot say which.
 	return chatGPTChannelName
+}
+
+// subscriptionAccountKey labels attribution only; it never authenticates the request.
+func subscriptionAccountKey(req *http.Request, responseHeader http.Header) string {
+	if req == nil {
+		return ""
+	}
+	if detectInterceptedRequestKind(req.URL.Path).logType == "claude" {
+		if isAnthropicSubscriptionRequest(req.Header) {
+			if org := strings.TrimSpace(responseHeader.Get("Anthropic-Organization-Id")); org != "" {
+				return "claude:" + org
+			}
+		}
+		return ""
+	}
+	if account, ok := codexAccountFromRequestHeaders(req.Header); ok {
+		return "codex:" + account.AccountID
+	}
+	return ""
+}
+
+func (s *Server) observeSubscriptionIdentity(req *http.Request, h http.Header, pendingID string) {
+	key := subscriptionAccountKey(req, h)
+	if pendingID != "" && strings.HasPrefix(key, "claude:") && s.requestLogManager != nil {
+		if err := s.requestLogManager.SetSubscriptionAccountKey(pendingID, key); err != nil {
+			log.Printf("[fwd-proxy] failed to attribute subscription request: %v", err)
+		}
+	}
 }
 
 // anthropicOAuthTokenPrefix is what a Claude Code access token looks like. API keys are `sk-ant-api…`
@@ -180,24 +200,25 @@ func createInterceptedPendingLog(
 	model, stream := extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
 
 	return &requestlog.RequestLog{
-		Status:              requestlog.StatusPending,
-		InitialTime:         startTime,
-		Type:                kind.logType,
-		ProviderName:        providerDisplayName,
-		Model:               model,
-		ReasoningEffort:     extractInterceptedReasoningEffort(kind.logType, reqBody),
-		ServiceTier:         extractInterceptedServiceTier(kind.logType, reqBody),
-		Stream:              stream,
-		Endpoint:            req.URL.Path,
-		Domain:              hostOnly,
-		ChannelID:           0,
-		ChannelUID:          forwardProxyChannelUID,
-		ChannelName:         forwardProxyChannelNameForRequest(req),
-		ClientID:            clientID,
-		SessionID:           sessionID,
-		OriginalXInitiator:  strings.TrimSpace(originalXInitiator),
-		EffectiveXInitiator: strings.TrimSpace(effectiveXInitiator),
-		CreatedAt:           time.Now(),
+		Status:                 requestlog.StatusPending,
+		InitialTime:            startTime,
+		Type:                   kind.logType,
+		ProviderName:           providerDisplayName,
+		Model:                  model,
+		ReasoningEffort:        extractInterceptedReasoningEffort(kind.logType, reqBody),
+		ServiceTier:            extractInterceptedServiceTier(kind.logType, reqBody),
+		Stream:                 stream,
+		Endpoint:               req.URL.Path,
+		Domain:                 hostOnly,
+		ChannelID:              0,
+		ChannelUID:             forwardProxyChannelUID,
+		ChannelName:            forwardProxyChannelNameForRequest(req),
+		SubscriptionAccountKey: subscriptionAccountKey(req, nil),
+		ClientID:               clientID,
+		SessionID:              sessionID,
+		OriginalXInitiator:     strings.TrimSpace(originalXInitiator),
+		EffectiveXInitiator:    strings.TrimSpace(effectiveXInitiator),
+		CreatedAt:              time.Now(),
 	}
 }
 

@@ -17,9 +17,10 @@ const (
 
 // NotificationPayload represents the data sent via PostgreSQL NOTIFY
 type NotificationPayload struct {
-	EventType string `json:"type"`   // "created" or "updated"
-	LogID     string `json:"log_id"` // Request log ID
+	EventType string `json:"type"`   // "created", "updated" or "subscription:quota"
+	LogID     string `json:"log_id"` // Request log ID or subscription settings key
 	Timestamp int64  `json:"ts"`     // Unix timestamp
+	Provider  string `json:"provider,omitempty"`
 }
 
 // startPGListener starts listening for PostgreSQL NOTIFY events
@@ -96,8 +97,12 @@ func (m *Manager) handleNotification(payload *NotificationPayload) {
 	// This handles PostgreSQL's transaction isolation
 	time.Sleep(10 * time.Millisecond)
 
-	// Fetch the log record from database and broadcast to local SSE clients
+	// Hydrate the persisted snapshot and broadcast to local SSE clients.
 	switch payload.EventType {
+	case EventSubscriptionQuota:
+		if err := m.broadcastPersistedSubscriptionQuota(payload); err != nil {
+			log.Printf("⚠️ Failed to broadcast subscription quota: %v", err)
+		}
 	case "created":
 		// Fetch partial record for log:created event
 		if record, err := m.getPartialRecordForSSE(payload.LogID); err == nil {
@@ -133,6 +138,13 @@ func (m *Manager) notifyOtherInstances(eventType string, logID string) {
 		EventType: eventType,
 		LogID:     logID,
 		Timestamp: time.Now().Unix(),
+	}
+	m.notifyPostgres(payload)
+}
+
+func (m *Manager) notifyPostgres(payload NotificationPayload) {
+	if !m.isPostgres() {
+		return
 	}
 
 	data, err := json.Marshal(payload)
@@ -174,7 +186,7 @@ func (m *Manager) getPartialRecordForSSE(id string) (*RequestLog, error) {
 		       r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 		       r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
 		       r.api_key_id, r.error, r.upstream_error, r.failover_info, r.complete_time,
-		       r.channel_id, r.channel_uid, r.channel_name, r.endpoint, r.stream, r.transport,
+		       r.channel_id, r.channel_uid, r.channel_name, COALESCE(r.subscription_account_key, ''), r.endpoint, r.stream, r.transport,
 		       r.client_id, r.session_id, r.reasoning_effort, r.initial_time,
 		       CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
 		FROM request_logs r
@@ -211,7 +223,7 @@ func (m *Manager) getPartialRecordForSSE(id string) (*RequestLog, error) {
 		&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
 		&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
 		&apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &completeTime,
-		&channelID, &channelUID, &channelName, &endpoint, &r.Stream, &transport,
+		&channelID, &channelUID, &channelName, &r.SubscriptionAccountKey, &endpoint, &r.Stream, &transport,
 		&clientID, &sessionID, &reasoningEffort, &r.InitialTime,
 		&hasDebugData,
 	)

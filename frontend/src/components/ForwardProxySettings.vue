@@ -91,14 +91,14 @@
               :class="index > 0 ? 'mt-4' : ''"
             >
               <div class="d-flex align-center flex-wrap ga-2 mb-2">
-                <span class="text-body-2 font-weight-medium">{{ codexAccountDisplayName(account) }}</span>
+                <span class="text-body-2 font-weight-medium">{{
+                  subscriptionAccountLabel(`codex:${account.accountId}`, subscriptionAliases)
+                }}</span>
                 <v-chip v-if="account.maskedEmail" size="x-small" variant="text" class="px-0">
                   {{ account.maskedEmail }}
                 </v-chip>
-                <!-- Skipped when the display name already *is* the plan, which it is until an
-                     account has a label or a profile claim -->
-                <v-chip v-if="codexAccountPlanLabel(account)" size="x-small" color="primary" variant="tonal">
-                  {{ codexAccountPlanLabel(account) }}
+                <v-chip v-if="account.planType" size="x-small" color="primary" variant="tonal">
+                  {{ account.planType }}
                 </v-chip>
                 <v-chip v-if="account.source" size="x-small" variant="tonal">
                   {{ codexUsageSourceLabel(account.source) }}
@@ -123,7 +123,15 @@
                   max-width="220"
                   :label="t('forwardProxy.codexUsageAliasLabel')"
                   :placeholder="t('forwardProxy.codexUsageAliasPlaceholder')"
+                  maxlength="64"
                 />
+                <v-btn
+                  size="small"
+                  variant="tonal"
+                  :loading="savingAccountLabels.has(`codex:${account.accountId}`)"
+                  @click="saveAccountLabel('codex', account.accountId)"
+                  >{{ t('forwardProxy.saveAccountLabel') }}</v-btn
+                >
                 <span class="text-caption text-medium-emphasis">
                   {{ t('forwardProxy.codexUsageAccount', { id: account.maskedAccountId || account.accountId }) }}
                 </span>
@@ -188,6 +196,35 @@
               </div>
             </div>
           </v-card>
+
+          <template v-if="claudeLabelAccounts.length">
+            <div class="section-title mb-2">{{ t('forwardProxy.claudeAccountLabels') }}</div>
+            <v-card variant="outlined" class="mb-4 pa-3">
+              <div v-for="organizationId in claudeLabelAccounts" :key="organizationId" class="mb-3">
+                <div class="text-body-2 mb-2">
+                  {{ subscriptionAccountLabel(`claude:${organizationId}`, subscriptionAliases) }}
+                </div>
+                <div class="d-flex align-center flex-wrap ga-2">
+                  <v-text-field
+                    v-model="claudeAccountAliasDrafts[organizationId]"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    max-width="220"
+                    maxlength="64"
+                    :label="t('forwardProxy.codexUsageAliasLabel')"
+                  />
+                  <v-btn
+                    size="small"
+                    variant="tonal"
+                    :loading="savingAccountLabels.has(`claude:${organizationId}`)"
+                    @click="saveAccountLabel('claude', organizationId)"
+                    >{{ t('forwardProxy.saveAccountLabel') }}</v-btn
+                  >
+                </div>
+              </div>
+            </v-card>
+          </template>
 
           <!-- Intercept Domains -->
           <div class="section-title mb-2">{{ t('forwardProxy.interceptDomains') }}</div>
@@ -361,10 +398,22 @@
 <script setup lang="ts">
 import { ref, watch, computed, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, type ForwardProxyCodexUsageAccount, type ForwardProxyConfig } from '../services/api'
 import {
-  codexAccountDisplayName,
-  codexAccountPlanLabel,
+  forwardProxyConfig,
+  subscriptionAliases,
+  applyForwardProxyConfig,
+  applySubscriptionAliases,
+  captureSubscriptionMetadata,
+  receiveForwardProxyConfig
+} from '../composables/useSubscriptionAccounts'
+import { subscriptionAccountLabel, seedSubscriptionAliasDrafts } from '../utils/subscriptionAccounts'
+import {
+  api,
+  type ForwardProxyCodexUsageAccount,
+  type ForwardProxyClaudeUsageAccount,
+  type ForwardProxyConfig
+} from '../services/api'
+import {
   codexUsageColor,
   formatCodexExpiry,
   formatCodexObservedAge,
@@ -421,10 +470,22 @@ const xInitiatorOverrideModeHint = computed(() => {
 })
 
 const codexUsageAccounts = ref<ForwardProxyCodexUsageAccount[]>([])
+const claudeUsageAccounts = ref<ForwardProxyClaudeUsageAccount[]>([])
+const claudeAccountAliasDrafts = ref<Record<string, string>>({})
+const savingAccountLabels = ref(new Set<string>())
+const claudeLabelAccounts = computed(() =>
+  [
+    ...new Set([
+      ...claudeUsageAccounts.value.map(account => account.organizationId),
+      ...Object.keys(subscriptionAliases.value)
+        .filter(key => key.startsWith('claude:'))
+        .map(key => key.slice(7))
+    ])
+  ].sort()
+)
 const codexUsageLoading = ref(false)
 
-// Alias edits are staged here and written with the dialog's save button, like every other field
-// in this dialog — typing a label should not fire a config write per keystroke.
+// Label drafts have their own Save action; proxy switches are saved separately.
 const codexAccountAliasDrafts = ref<Record<string, string>>({})
 
 const codexAccountAliasDraft = (accountId: string) => codexAccountAliasDrafts.value[accountId] ?? ''
@@ -433,16 +494,22 @@ const setCodexAccountAlias = (accountId: string, alias: string) => {
   codexAccountAliasDrafts.value = { ...codexAccountAliasDrafts.value, [accountId]: alias }
 }
 
-// Blank drafts are dropped rather than saved as empty strings, which is how an alias is deleted.
-const cleanedCodexAccountAliases = () => {
-  const cleaned: Record<string, string> = {}
-  for (const [accountId, alias] of Object.entries(codexAccountAliasDrafts.value)) {
-    const trimmed = alias.trim()
-    if (accountId.trim() && trimmed) {
-      cleaned[accountId] = trimmed
-    }
+const saveAccountLabel = async (provider: 'codex' | 'claude', accountId: string) => {
+  const key = `${provider}:${accountId}`
+  if (savingAccountLabels.value.has(key)) return
+  savingAccountLabels.value.add(key)
+  try {
+    const drafts = provider === 'codex' ? codexAccountAliasDrafts.value : claudeAccountAliasDrafts.value
+    const result = await api.setForwardProxySubscriptionAlias(provider, accountId, drafts[accountId] ?? '')
+    drafts[accountId] = result.aliases[key] ?? ''
+    applySubscriptionAliases(result.aliases)
+    showSnackbar(t('common.success'), 'success')
+  } catch (error) {
+    console.error('Failed to save account label:', error)
+    showSnackbar(t('forwardProxy.saveAccountLabelFailed'), 'error')
+  } finally {
+    savingAccountLabels.value.delete(key)
   }
-  return cleaned
 }
 
 // Countdowns and observation ages need to tick while the dialog is open; the snapshots
@@ -556,33 +623,31 @@ const codexUsageWindows = (account: ForwardProxyCodexUsageAccount): CodexUsageWi
   ]
 }
 
-// syncCodexAccountAliasDrafts seeds a draft for every account that has either a saved alias or an
-// observed snapshot, so a newly seen account gets an empty field to type into.
-//
-// Only missing keys are filled: the Refresh button reloads snapshots mid-edit, and re-seeding
-// everything would silently discard a label the user was still typing. Drafts are cleared when
-// the dialog opens, which is where a genuine reset belongs.
-const syncCodexAccountAliasDrafts = () => {
-  const drafts: Record<string, string> = { ...codexAccountAliasDrafts.value }
-  for (const [accountId, alias] of Object.entries(config.value?.codexAccountAliases ?? {})) {
-    if (drafts[accountId] === undefined) {
-      drafts[accountId] = alias
-    }
-  }
-  for (const account of codexUsageAccounts.value) {
-    if (drafts[account.accountId] === undefined) {
-      drafts[account.accountId] = account.alias ?? ''
-    }
-  }
-  codexAccountAliasDrafts.value = drafts
+// Refresh adds missing drafts; only reopening the dialog discards edits in progress.
+const syncAccountAliasDrafts = () => {
+  codexAccountAliasDrafts.value = seedSubscriptionAliasDrafts(
+    codexAccountAliasDrafts.value,
+    subscriptionAliases.value,
+    'codex',
+    codexUsageAccounts.value.map(account => account.accountId)
+  )
+  claudeAccountAliasDrafts.value = seedSubscriptionAliasDrafts(
+    claudeAccountAliasDrafts.value,
+    subscriptionAliases.value,
+    'claude',
+    claudeLabelAccounts.value
+  )
 }
 
 const loadCodexUsage = async () => {
   codexUsageLoading.value = true
+  const revision = captureSubscriptionMetadata()
   try {
     const response = await api.getForwardProxyCodexUsage()
     codexUsageAccounts.value = response.accounts ?? []
-    syncCodexAccountAliasDrafts()
+    claudeUsageAccounts.value = response.claudeAccounts ?? []
+    applySubscriptionAliases(response.aliases, revision.aliases)
+    syncAccountAliasDrafts()
   } catch (error) {
     console.error('Failed to load forward proxy Codex usage:', error)
     showSnackbar(t('forwardProxy.codexUsageLoadFailed'), 'error')
@@ -661,6 +726,7 @@ watch(
     if (newVal) {
       // A fresh open starts from what is saved, not from a previous session's typing.
       codexAccountAliasDrafts.value = {}
+      claudeAccountAliasDrafts.value = {}
       loadConfig()
       loadCodexUsage()
       startQuotaClock()
@@ -672,28 +738,32 @@ watch(
 
 const loadConfig = async () => {
   loading.value = true
+  const revision = captureSubscriptionMetadata()
   try {
     const loaded = await api.getForwardProxyConfig()
+    receiveForwardProxyConfig(loaded, revision)
+    const current = forwardProxyConfig.value
+    if (!current) return
     config.value = {
       ...defaultForwardProxyConfig(),
-      ...loaded,
+      ...current,
       domainAliases: {
         ...defaultForwardProxyConfig().domainAliases,
-        ...(loaded.domainAliases ?? {})
+        ...(current.domainAliases ?? {})
       },
-      codexAccountAliases: { ...(loaded.codexAccountAliases ?? {}) },
+      codexAccountAliases: { ...(current.codexAccountAliases ?? {}) },
       xInitiatorOverride: {
         ...defaultForwardProxyConfig().xInitiatorOverride,
-        ...loaded.xInitiatorOverride
+        ...current.xInitiatorOverride
       },
       xInitiatorOverrideRuntime: {
         ...defaultForwardProxyConfig().xInitiatorOverrideRuntime,
-        ...loaded.xInitiatorOverrideRuntime,
-        domains: loaded.xInitiatorOverrideRuntime?.domains ?? []
+        ...current.xInitiatorOverrideRuntime,
+        domains: current.xInitiatorOverrideRuntime?.domains ?? []
       }
     }
     syncInterceptDomainRows(config.value)
-    syncCodexAccountAliasDrafts()
+    syncAccountAliasDrafts()
   } catch (error) {
     console.error('Failed to load forward proxy config:', error)
     showSnackbar(t('forwardProxy.loadFailed'), 'error')
@@ -719,9 +789,6 @@ const saveConfig = async () => {
   config.value.interceptDomains = [...new Set(interceptDomains)].sort((a, b) => a.localeCompare(b))
   config.value.domainAliases = cleanedDomainAliases
 
-  const cleanedAccountAliases = cleanedCodexAccountAliases()
-  config.value.codexAccountAliases = cleanedAccountAliases
-
   const durationSeconds = clampPositiveInt(config.value.xInitiatorOverride.durationSeconds, 300)
   const overrideTimes = clampPositiveInt(config.value.xInitiatorOverride.overrideTimes, 1)
   const totalCost = clampPositiveNumber(config.value.xInitiatorOverride.totalCost, 1)
@@ -732,12 +799,11 @@ const saveConfig = async () => {
 
   saving.value = true
   try {
-    await api.updateForwardProxyConfig({
+    const savedConfig = await api.updateForwardProxyConfig({
       enabled: config.value.enabled,
       forwardingEnabled: config.value.forwardingEnabled,
       interceptDomains: config.value.interceptDomains,
       domainAliases: cleanedDomainAliases,
-      codexAccountAliases: cleanedAccountAliases,
       xInitiatorOverride: {
         ...config.value.xInitiatorOverride,
         durationSeconds,
@@ -746,6 +812,7 @@ const saveConfig = async () => {
       }
     })
     showSnackbar(t('common.success'), 'success')
+    applyForwardProxyConfig(savedConfig)
     emit('update:modelValue', false)
   } catch (error) {
     console.error('Failed to save forward proxy config:', error)

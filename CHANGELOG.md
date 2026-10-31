@@ -6,6 +6,14 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.129
+
+- fix: Prevent delayed config/quota responses from reverting saved proxy visibility or account labels. Initialize reopened label editors from current saved aliases, preserving edits during refresh. Escape embedded quotes in report CSV fields.
+
+- feat: Separate forward-proxied subscription usage from the action bar and distinguish Codex accounts and Claude organizations by editable labels. Hide the section when forwarding or interception is off, the proxy is unavailable/not running, or no visible usage remains; saved labels and history are retained.
+- feat: Attribute new forward-proxy request logs to stable subscription identities across HTTP, SSE and Responses WebSocket traffic. Show consistent account labels in the channel column, filters, summaries, reports and provider charts, without splitting history when an account is renamed. Historical rows without identity retain their existing names.
+- feat: Save subscription labels independently in the database and import existing Codex labels once. Claude accounts remain grouped by organization. Migration 032 adds an optional request-log identity column; previous binaries can ignore it on rollback.
+
 ## v1.5.128
 
 - fix: Record fast-mode metadata on forward-proxied HTTP and Responses WebSocket requests so the main request-log table shows its existing Fast Mode indicator. Claude's `speed: "fast"` maps to the same indicator as OpenAI/Codex's `service_tier: "priority"`. This applies to new requests; forwarding and pricing are unchanged.
@@ -13,6 +21,14 @@ All notable changes to this project are documented here.
 ## v1.5.127
 
 - fix(security): Require Go 1.27.3 and upgrade golang.org/x/net to v0.60.0, x/text to v0.43.0, x/crypto to v0.58.0, and x/sys to v0.49.0 to clear the 14 known reachable Go advisories. Move Docker builds to Go 1.27 and scan each release build before publication, with fresh base images and uncached scans. Add vulnerability checks for main pushes, pull requests, and weekly schedules. Existing deployments must replace their binaries or images and restart to receive the fixes.
+
+## v1.5.126
+
+- feat: Add an admin-only Hide account action to Claude and Codex quota chips above the request table. Hiding persists across refreshes and restarts, synchronizes over the existing quota stream, and ends automatically when fresh quota data arrives.
+
+## v1.5.125
+
+- fix: Push observed Codex and Claude subscription quota snapshots directly over the existing admin-only log SSE connection. Updates no longer wait for a quiet period or depend on a request-log row being visible, including quota frames received after a request has completed. PostgreSQL notifications carry the persisted snapshot key for cross-instance delivery. Initial load, reconnect and polling fallback still synchronize through the existing API, and older snapshots cannot overwrite newer live readings.
 
 ## v1.5.124
 

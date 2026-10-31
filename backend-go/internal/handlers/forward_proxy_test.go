@@ -13,7 +13,9 @@ import (
 	"unsafe"
 
 	"github.com/JillVernus/cc-bridge/internal/forwardproxy"
+	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/quota"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/gin-gonic/gin"
 )
 
@@ -424,7 +426,7 @@ func TestGetForwardProxyCodexUsage(t *testing.T) {
 		t.Helper()
 
 		r := gin.New()
-		r.GET("/forward-proxy/codex-usage", GetForwardProxyCodexUsage(server))
+		r.GET("/forward-proxy/codex-usage", GetForwardProxyCodexUsage(server, nil))
 
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/forward-proxy/codex-usage", nil))
@@ -563,7 +565,7 @@ func TestForwardProxyCodexAccountAliases(t *testing.T) {
 
 	r := gin.New()
 	r.PUT("/forward-proxy", UpdateForwardProxyConfig(fpServer))
-	r.GET("/forward-proxy/codex-usage", GetForwardProxyCodexUsage(fpServer))
+	r.GET("/forward-proxy/codex-usage", GetForwardProxyCodexUsage(fpServer, nil))
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, "/forward-proxy",
@@ -603,5 +605,51 @@ func TestForwardProxyCodexAccountAliases(t *testing.T) {
 	// The alias labels the account; it must not replace what identifies it.
 	if usage.Accounts[0].MaskedAccountID != "00000000...0001" || usage.Accounts[0].PlanType != "team" {
 		t.Fatalf("unexpected account identity: %#v", usage.Accounts[0])
+	}
+}
+
+func TestHideForwardProxySubscriptionAccount(t *testing.T) {
+	fixture := setupWebAuthHandlerFixture(t, "development")
+	manager, err := requestlog.NewManagerWithDB(fixture.db, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := manager.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	group := fixture.router.Group("/api/forward-proxy")
+	group.Use(middleware.RequireAdminWebAuth(fixture.svc), middleware.RequireCSRF(fixture.svc))
+	group.POST("/subscription-quota/hide", HideForwardProxySubscriptionAccount(manager))
+	group.GET("/codex-usage", GetForwardProxyCodexUsage(nil, manager))
+	adminCookie, adminCSRF, _ := loginViaHandler(t, fixture, "admin", "admin-password")
+	userCookie, userCSRF, _ := loginViaHandler(t, fixture, "user", "user-password")
+	valid := gin.H{"provider": "claude", "accountId": "org-1"}
+	for _, tt := range []struct {
+		name   string
+		cookie *http.Cookie
+		csrf   string
+		body   any
+		status int
+	}{
+		{"anonymous", nil, "", valid, http.StatusUnauthorized},
+		{"user", userCookie, userCSRF, valid, http.StatusForbidden},
+		{"missing csrf", adminCookie, "", valid, http.StatusForbidden},
+		{"invalid provider", adminCookie, adminCSRF, gin.H{"provider": "other", "accountId": "org-1"}, http.StatusBadRequest},
+		{"blank identity", adminCookie, adminCSRF, gin.H{"provider": "claude", "accountId": " "}, http.StatusBadRequest},
+		{"long identity", adminCookie, adminCSRF, gin.H{"provider": "claude", "accountId": strings.Repeat("x", 257)}, http.StatusBadRequest},
+		{"admin", adminCookie, adminCSRF, valid, http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/forward-proxy/subscription-quota/hide", tt.body, tt.cookie, tt.csrf)
+			if w.Code != tt.status {
+				t.Fatalf("status=%d want=%d body=%s", w.Code, tt.status, w.Body.String())
+			}
+		})
+	}
+	w := performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/forward-proxy/codex-usage", nil, adminCookie, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"claude:org-1"`) {
+		t.Fatalf("refresh lost hidden account: %d %s", w.Code, w.Body.String())
 	}
 }

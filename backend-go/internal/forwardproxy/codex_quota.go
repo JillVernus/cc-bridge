@@ -155,6 +155,12 @@ func (s *Server) recordInterceptedCodexQuota(account interceptedCodexAccount, ho
 	snapshot := cloneInterceptedCodexQuotas(s.codexQuota)
 	s.codexQuotaMu.Unlock()
 
+	if s.requestLogManager != nil {
+		if err := s.requestLogManager.BroadcastSubscriptionQuota("codex", s.InterceptedCodexQuotas()); err != nil {
+			log.Printf("[fwd-proxy] failed to broadcast Codex quota: %v", err)
+		}
+	}
+
 	// Best effort: a persistence failure must not disturb proxied traffic.
 	if err := s.saveInterceptedCodexQuotas(snapshot); err != nil {
 		log.Printf("[fwd-proxy] failed to persist Codex quota for %s: %v", entry.MaskedAccountID, err)
@@ -208,7 +214,8 @@ func pruneInterceptedCodexQuotas(entries map[string]InterceptedCodexQuota) {
 func (s *Server) codexAccountAliasMap() map[string]string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return cloneAliasMap(s.codexAccountAliases)
+	codexAliases, _ := s.subscriptionAliasMaps()
+	return codexAliases
 }
 
 func cloneInterceptedCodexQuotas(entries map[string]InterceptedCodexQuota) map[string]InterceptedCodexQuota {
@@ -270,7 +277,11 @@ func (s *Server) saveInterceptedCodexQuotas(entries map[string]InterceptedCodexQ
 		return err
 	}
 
-	return s.saveSettingsRow(codexQuotaSettingsKey, string(data))
+	if err := s.saveSettingsRow(codexQuotaSettingsKey, string(data)); err != nil {
+		return err
+	}
+	s.requestLogManager.NotifySubscriptionQuota("codex")
+	return nil
 }
 
 // maskCodexAccountID shortens an account ID for display, matching the format the OAuth status

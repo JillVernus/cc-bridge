@@ -306,13 +306,14 @@ describe('RequestLogTable action bar', () => {
 })
 
 describe('RequestLogTable Codex subscription usage chip', () => {
-  test('sits in the action bar ahead of the record count', async () => {
+  test('sits in a separate section ahead of the action bar', async () => {
     const source = await readRequestLogTableSource()
 
     expectSourceOrder(source, [
-      '<v-spacer />',
+      'v-if="showSubscriptionUsage"',
       'v-for="account in codexUsageAccountRows"',
       'v-for="account in claudeUsageAccountRows"',
+      '<div class="action-bar mb-4">',
       "t('requestLog.totalRecords'"
     ])
   })
@@ -332,7 +333,7 @@ describe('RequestLogTable Codex subscription usage chip', () => {
 
     const usageFetch = source.slice(
       source.indexOf('const refreshForwardProxyCodexUsage = async () => {'),
-      source.indexOf('const scheduleForwardProxyConfigRefresh =')
+      source.indexOf('// Admin-only, like the endpoint behind it:')
     )
     expect(usageFetch).toContain('if (!canLoadForwardProxyConfig(props.currentUserRole)) {')
     expect(usageFetch).toContain('codexUsageAccounts.value = []')
@@ -355,25 +356,21 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     // A demoted session must keep no copy of either vendor's snapshot.
     const usageFetch = source.slice(
       source.indexOf('const refreshForwardProxyCodexUsage = async () => {'),
-      source.indexOf('const scheduleForwardProxyConfigRefresh =')
+      source.indexOf('// Admin-only, like the endpoint behind it:')
     )
     expect(usageFetch).toContain('claudeUsageAccounts.value = []')
-    expect(usageFetch).toContain('claudeUsageAccounts.value = usage.claudeAccounts ?? []')
+    expect(usageFetch).toContain(
+      "handleSubscriptionQuota({ provider: 'claude', accounts: usage.claudeAccounts ?? [] })"
+    )
   })
 
-  test('labels the chip with the plan as well as the name', async () => {
+  test('leads with account identity and keeps the plan secondary', async () => {
     const source = await readRequestLogTableSource()
-
-    // codexAccountDisplayName falls back *to* the plan, so a named account would otherwise lose
-    // it — and which tier an account is on is part of reading its quota.
-    expect(source).toContain('const plan = codexAccountPlanLabel(account)')
-    expect(source).toContain("t('forwardProxy.codexUsageAccountWithPlan', { account: displayName, plan })")
-    // The chip carries the plan alone; the name and masked ID stay in the tooltip, which is
-    // where identity belongs — the chip is a gauge.
-    expect(source).toContain('const chipAccount = plan || displayName')
-    expect(source).toContain("t('forwardProxy.codexUsageChipLabel', {\n          account: chipAccount,")
-    // The masked ID stays in the tooltip title beside the label.
-    expect(source).toContain('title: label === maskedID ? maskedID : `${label} · ${maskedID}`')
+    expect(source).toContain('const chipAccount = displaySubscriptionAccount(`codex:${account.accountId}`)')
+    expect(source).toContain('v-if="account.plan"')
+    expect(source).not.toContain('const chipAccount = plan || displayName')
+    expect(source).toContain('canShowSubscriptionUsage(')
+    expect(source).toContain('subscriptionAccountKey: payload.subscriptionAccountKey')
   })
 
   test('lists every banked reset expiry, not just the soonest', async () => {
@@ -446,16 +443,28 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(source).toContain('font-weight: 500;')
   })
 
-  test('refreshes off forward-proxied traffic rather than a poll of its own', async () => {
+  test('updates from quota SSE independently of log rows, and syncs on load and reconnect', async () => {
     const source = await readRequestLogTableSource()
-
-    // scheduleForwardProxyConfigRefresh fires when a forward-proxy row lands, which is when
-    // new numbers exist; a dedicated interval would add requests that tell us nothing new.
-    const configRefresh = source.slice(
-      source.indexOf('const refreshForwardProxyConfig = async () => {'),
-      source.indexOf('const refreshForwardProxyCodexUsage = async () => {')
+    expect(source).toContain('onSubscriptionQuota: handleSubscriptionQuota')
+    const handler = source.slice(
+      source.indexOf('const handleSubscriptionQuota ='),
+      source.indexOf('const handleLogDebugData =')
     )
-    expect(configRefresh).toContain('await refreshForwardProxyCodexUsage()')
+    expect(handler).toContain('if (!canLoadForwardProxyConfig(props.currentUserRole)) return')
+    expect(handler).toContain('mergeSubscriptionQuotaAccounts(')
+    expect(handler).not.toContain('logs.value')
+    expect(handler).not.toContain('setTimeout')
+    expect(handler).not.toContain('api.')
+    expect(source).not.toContain('scheduleForwardProxyConfigRefresh')
     expect(source).not.toContain('codexUsageRefreshTimer')
+    for (const [start, end] of [
+      ['const refreshLogs =', '// Watch date/unit changes'],
+      ['const silentRefresh =', '</script>']
+    ]) {
+      expect(source.slice(source.indexOf(start), source.indexOf(end))).toContain('refreshForwardProxyCodexUsage()')
+    }
+    expect(source).toContain('applySubscriptionAliases(payload.aliases)')
+    expect(source).toContain('applySubscriptionAliases(usage.aliases, revision.aliases)')
+    expect(source).toContain('receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)')
   })
 })

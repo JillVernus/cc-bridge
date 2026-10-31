@@ -30,17 +30,10 @@ const (
 // forwardproxy imports this package and not the other way round.
 const ForwardProxyChannelUID = "subscription:forward-proxy"
 
-// providerGroupExpr names the bucket a row is counted under in every by-provider aggregate.
-//
-// Forward-proxied rows group by their channel name rather than their provider name. The provider
-// name for those is the intercepted domain's display name — one label for every subscription that
-// shares a host — so two ChatGPT accounts relayed through chatgpt.com collapsed into a single row
-// that could not be told apart, while the log table below it named them individually.
-//
-// One expression rather than a copy per query, so the summary card and the provider charts cannot
-// disagree about what a subscription is. Rows written before channel_uid existed do not match and
-// keep grouping by provider name; they predate forward-proxy capture having a stable identifier.
+// providerGroupExpr keeps subscription identity stable across label and plan changes.
+// Historical rows without identity retain their original channel/provider grouping.
 const providerGroupExpr = `CASE
+		WHEN channel_uid = '` + ForwardProxyChannelUID + `' AND COALESCE(subscription_account_key, '') != '' THEN subscription_account_key
 		WHEN channel_uid = '` + ForwardProxyChannelUID + `' AND TRIM(COALESCE(channel_name, '')) != '' THEN channel_name
 		ELSE COALESCE(provider_name, provider)
 	END`
@@ -95,6 +88,7 @@ type RequestLog struct {
 	Transport                string     `json:"transport,omitempty"` // http, sse, ws
 	ChannelID                int        `json:"channelId"`
 	ChannelUID               string     `json:"channelUid,omitempty"`
+	SubscriptionAccountKey   string     `json:"subscriptionAccountKey,omitempty"`
 	ChannelName              string     `json:"channelName,omitempty"`
 	Endpoint                 string     `json:"endpoint"`            // /v1/messages or /v1/responses
 	Domain                   string     `json:"domain,omitempty"`    // Request domain (forward-proxy intercepted host)

@@ -447,6 +447,8 @@
 </template>
 
 <script setup lang="ts">
+import { formatCSVRow } from '../utils/csv'
+import { useSubscriptionAccountLabels } from '../composables/useSubscriptionAccounts'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
@@ -484,6 +486,7 @@ type BreakdownSortColumn =
 const props = defineProps<{
   currentUserRole?: 'admin' | 'user'
 }>()
+const displaySubscriptionAccount = useSubscriptionAccountLabels(() => props.currentUserRole)
 
 const isAdminUser = computed(() => props.currentUserRole === 'admin')
 
@@ -758,7 +761,9 @@ async function loadAPIKeys() {
   }
 }
 
-const channelRows = computed(() => sortBreakdownRows(toRows(stats.value?.byProvider)))
+const channelRows = computed(() =>
+  sortBreakdownRows(toRows(stats.value?.byProvider).map(row => ({ ...row, name: displaySubscriptionAccount(row.key) })))
+)
 const modelRows = computed(() => sortBreakdownRows(toRows(stats.value?.byModel)))
 const apiKeyRows = computed(() =>
   sortBreakdownRows(
@@ -870,7 +875,7 @@ function exportCSV() {
       default:
         line = [r.name, String(r.count), String(r.inputTokens + r.outputTokens), r.avgTps.toFixed(1), r.cost.toFixed(4)]
     }
-    csvRows.push(line.map(v => `"${v}"`).join(','))
+    csvRows.push(formatCSVRow(line))
   }
 
   const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' })
