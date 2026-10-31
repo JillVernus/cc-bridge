@@ -21,6 +21,30 @@ describe('subscription account identity', () => {
     expect(subscriptionAccountLabel('codex:b', duplicate)).toBe('Codex · Work · b')
     expect(subscriptionAccountLabel('claude:a', duplicate)).toBe('Claude · Work')
   })
+  test('saved labels override captured names, then ID; captured names do not trigger saved-label suffixes', () => {
+    const names = { 'codex:a': 'Alex', 'codex:b': 'Alex', 'codex:c': 'c***@example.com' }
+    expect(subscriptionAccountLabel('codex:a', {}, names)).toBe('Codex · Alex')
+    expect(subscriptionAccountLabel('codex:b', {}, names)).toBe('Codex · Alex')
+    expect(subscriptionAccountLabel('codex:a', { 'codex:a': 'Team A' }, names)).toBe('Codex · Team A')
+    expect(subscriptionAccountLabel('codex:b', { 'codex:a': 'Team A' }, names)).toBe('Codex · Alex')
+    expect(subscriptionAccountLabel('codex:c', { 'codex:c': '' }, names)).toBe('Codex · c***@example.com')
+    expect(subscriptionAccountLabel('claude:org', {}, names)).toBe('Claude · org')
+    expect(subscriptionAccountLabel('ordinary-channel', {}, names)).toBe('ordinary-channel')
+  })
+  test('only matching saved labels and account types within one provider get ID suffixes', () => {
+    const aliases = { 'codex:a': 'Work', 'codex:b': 'Work', 'codex:c': 'Other', 'claude:org': 'Work' }
+    const types = { 'codex:a': 'team', 'codex:b': 'plus', 'codex:c': 'team', 'claude:org': 'team' }
+    expect(subscriptionAccountLabel('codex:a', aliases, {}, types)).toBe('Codex · Work')
+    expect(subscriptionAccountLabel('codex:b', aliases, {}, types)).toBe('Codex · Work')
+    types['codex:b'] = ' TEAM '
+    expect(subscriptionAccountLabel('codex:a', aliases, {}, types)).toBe('Codex · Work · a')
+    expect(subscriptionAccountLabel('codex:b', aliases, {}, types)).toBe('Codex · Work · b')
+    expect(subscriptionAccountLabel('codex:c', aliases, {}, types)).toBe('Codex · Other')
+    expect(subscriptionAccountLabel('claude:org', aliases, {}, types)).toBe('Claude · Work')
+    expect(subscriptionAccountLabel('codex:a', { 'codex:a': 'Work' }, { 'codex:b': 'Work' }, types)).toBe(
+      'Codex · Work'
+    )
+  })
 })
 
 describe('subscription usage visibility', () => {

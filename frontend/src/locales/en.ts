@@ -1498,6 +1498,21 @@ export default {
     codexUsageBankedResetsNoExpiry: 'No expiry date reported for these',
     codexUsageBankedResetsUnknown: 'Not reported yet — seen only when Codex fetches usage',
     subscriptionUsageSection: 'Subscription usage',
+    renameAccount: 'Rename account',
+    renameQuotaAccount: 'Rename account: {account}',
+    identifyAccount: 'Identify next request',
+    identifyAccountHint:
+      'Pause other accounts, then send one request from the Codex or Claude account you want to name. New requests seen here will show their account below; choose it to save a label.',
+    identifyWaiting: 'Waiting for a new forward-proxied request…',
+    identifyMultiple:
+      'More than one account was active. Use the model and request time to confirm the account, or cancel and retry with other accounts paused.',
+    identifyRequestCount: '{count} request(s)',
+    nameThisAccount: 'Name this account',
+    identifyNeedsLive: 'Enable Live updates to identify an account.',
+    identifyDisconnected: 'Live updates were interrupted. Reconnect and start again to observe new requests.',
+    identifyRestart: 'Start again',
+    accountLabelFallbackHint:
+      'Leave blank to use the captured name or masked email; otherwise the account ID is shown.',
     claudeAccountLabels: 'Claude account labels',
     saveAccountLabel: 'Save account label',
     saveAccountLabelFailed: 'Failed to save account label',

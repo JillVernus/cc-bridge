@@ -1,9 +1,11 @@
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { createRenderer, h, nextTick, ref, type Ref } from 'vue'
-import api, { type ForwardProxyConfig } from '../services/api'
+import api, { type ForwardProxyConfig, type ForwardProxyCodexUsageAccount } from '../services/api'
 import {
   applyForwardProxyConfig,
   applySubscriptionAliases,
+  applySubscriptionAccountProfiles,
+  displaySubscriptionAccount,
   captureSubscriptionMetadata,
   forwardProxyConfig,
   receiveForwardProxyConfig,
@@ -41,7 +43,15 @@ const mountLabels = (role: Ref<string>) => {
   app.mount({})
   return app
 }
-afterEach(() => applyForwardProxyConfig(null))
+let restoreUsage: () => void
+beforeEach(() => {
+  const usage = spyOn(api, 'getForwardProxyCodexUsage').mockResolvedValue({ accounts: [], running: true })
+  restoreUsage = () => usage.mockRestore()
+})
+afterEach(() => {
+  restoreUsage()
+  applyForwardProxyConfig(null)
+})
 
 test('late label fetches cannot restore admin configuration after demotion or unmount', async () => {
   const pending: Array<(config: ForwardProxyConfig) => void> = []
@@ -115,4 +125,93 @@ test('saving proxy switches does not overwrite aliases from another response', (
   applySubscriptionAliases({ 'codex:a': 'Latest label' })
   applyForwardProxyConfig({ ...enabled, enabled: false })
   expect(subscriptionAliases.value['codex:a']).toBe('Latest label')
+})
+
+test('captured name and masked email are fallback labels, not saved aliases', () => {
+  const accounts = [
+    { accountId: 'a', name: 'Alex', maskedEmail: 'a***@example.com', updatedAt: '2026-10-31T12:00:00Z' },
+    { accountId: 'b', maskedEmail: 'b***@example.com', updatedAt: '2026-10-31T12:00:00Z' }
+  ] as ForwardProxyCodexUsageAccount[]
+  applySubscriptionAccountProfiles(accounts)
+  expect(displaySubscriptionAccount('codex:a')).toBe('Codex · Alex')
+  expect(displaySubscriptionAccount('codex:b')).toBe('Codex · b***@example.com')
+  applySubscriptionAliases({ 'codex:a': 'Work' })
+  expect(displaySubscriptionAccount('codex:a')).toBe('Codex · Work')
+  applySubscriptionAliases({})
+  expect(displaySubscriptionAccount('codex:a')).toBe('Codex · Alex')
+  applySubscriptionAccountProfiles([{ ...accounts[0], name: 'Old', updatedAt: '2026-10-31T11:00:00Z' }])
+  expect(displaySubscriptionAccount('codex:a')).toBe('Codex · Alex')
+  applyForwardProxyConfig(null)
+  expect(displaySubscriptionAccount('codex:a')).toBe('Codex · a')
+})
+
+test('shared labels distinguish types and re-evaluate suffixes when a plan changes', () => {
+  const accounts = [
+    { accountId: 'a', planType: 'team', updatedAt: '2026-10-31T12:00:00Z' },
+    { accountId: 'b', quota: { plan_type: 'plus' }, updatedAt: '2026-10-31T12:00:00Z' }
+  ] as ForwardProxyCodexUsageAccount[]
+  applySubscriptionAccountProfiles(accounts)
+  applySubscriptionAliases({ 'codex:a': 'Work', 'codex:b': 'Work' })
+  expect(displaySubscriptionAccount('codex:a')).toBe('Codex · Work [team]')
+  expect(displaySubscriptionAccount('codex:b')).toBe('Codex · Work [plus]')
+  expect(displaySubscriptionAccount('codex:a', false)).toBe('Codex · Work')
+  applySubscriptionAccountProfiles([{ ...accounts[1], planType: 'team', updatedAt: '2026-10-31T12:01:00Z' }])
+  expect(displaySubscriptionAccount('codex:a')).toBe('Codex · Work · a [team]')
+  expect(displaySubscriptionAccount('codex:b')).toBe('Codex · Work · b [team]')
+  applySubscriptionAccountProfiles(accounts)
+  expect(displaySubscriptionAccount('codex:b')).toBe('Codex · Work · b [team]')
+  applySubscriptionAliases({ 'codex:a': 'Work', 'codex:b': 'Personal' })
+  expect(displaySubscriptionAccount('codex:a')).toBe('Codex · Work [team]')
+})
+
+test('reports and charts load captured profiles without the log table', async () => {
+  const config = spyOn(api, 'getForwardProxyConfig').mockResolvedValue(enabled)
+  const usage = spyOn(api, 'getForwardProxyCodexUsage').mockResolvedValue({
+    accounts: [{ accountId: 'b', name: 'Blair', updatedAt: '2026-10-31T12:00:00Z' } as ForwardProxyCodexUsageAccount],
+    running: true
+  })
+  const role = ref('admin')
+  const app = mountLabels(role)
+  try {
+    await nextTick()
+    expect(displaySubscriptionAccount('codex:b')).toBe('Codex · Blair')
+    role.value = 'user'
+    await nextTick()
+    expect(displaySubscriptionAccount('codex:b')).toBe('Codex · b')
+  } finally {
+    app.unmount()
+    config.mockRestore()
+    usage.mockRestore()
+  }
+})
+
+test('a late profile fetch cannot restore admin-only names after demotion', async () => {
+  const config = spyOn(api, 'getForwardProxyConfig').mockResolvedValue(enabled)
+  let resolve!: (usage: Awaited<ReturnType<typeof api.getForwardProxyCodexUsage>>) => void
+  const usage = spyOn(api, 'getForwardProxyCodexUsage').mockImplementation(
+    () =>
+      new Promise(done => {
+        resolve = done
+      })
+  )
+  const role = ref('admin')
+  const app = mountLabels(role)
+  try {
+    await nextTick()
+    role.value = 'user'
+    await nextTick()
+    resolve({
+      accounts: [
+        { accountId: 'a', name: 'Private name', updatedAt: '2026-10-31T12:00:00Z' } as ForwardProxyCodexUsageAccount
+      ],
+      running: true
+    })
+    await nextTick()
+    expect(displaySubscriptionAccount('codex:a')).toBe('Codex · a')
+    expect(forwardProxyConfig.value).toBeNull()
+  } finally {
+    app.unmount()
+    config.mockRestore()
+    usage.mockRestore()
+  }
 })

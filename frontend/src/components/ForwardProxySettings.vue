@@ -92,7 +92,7 @@
             >
               <div class="d-flex align-center flex-wrap ga-2 mb-2">
                 <span class="text-body-2 font-weight-medium">{{
-                  subscriptionAccountLabel(`codex:${account.accountId}`, subscriptionAliases)
+                  displaySubscriptionAccount(`codex:${account.accountId}`, false)
                 }}</span>
                 <v-chip v-if="account.maskedEmail" size="x-small" variant="text" class="px-0">
                   {{ account.maskedEmail }}
@@ -202,7 +202,7 @@
             <v-card variant="outlined" class="mb-4 pa-3">
               <div v-for="organizationId in claudeLabelAccounts" :key="organizationId" class="mb-3">
                 <div class="text-body-2 mb-2">
-                  {{ subscriptionAccountLabel(`claude:${organizationId}`, subscriptionAliases) }}
+                  {{ displaySubscriptionAccount(`claude:${organizationId}`) }}
                 </div>
                 <div class="d-flex align-center flex-wrap ga-2">
                   <v-text-field
@@ -403,10 +403,12 @@ import {
   subscriptionAliases,
   applyForwardProxyConfig,
   applySubscriptionAliases,
+  applySubscriptionAccountProfiles,
+  displaySubscriptionAccount,
   captureSubscriptionMetadata,
   receiveForwardProxyConfig
 } from '../composables/useSubscriptionAccounts'
-import { subscriptionAccountLabel, seedSubscriptionAliasDrafts } from '../utils/subscriptionAccounts'
+import { seedSubscriptionAliasDrafts } from '../utils/subscriptionAccounts'
 import {
   api,
   type ForwardProxyCodexUsageAccount,
@@ -645,6 +647,7 @@ const loadCodexUsage = async () => {
   try {
     const response = await api.getForwardProxyCodexUsage()
     codexUsageAccounts.value = response.accounts ?? []
+    applySubscriptionAccountProfiles(codexUsageAccounts.value)
     claudeUsageAccounts.value = response.claudeAccounts ?? []
     applySubscriptionAliases(response.aliases, revision.aliases)
     syncAccountAliasDrafts()

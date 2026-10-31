@@ -3,19 +3,30 @@ import type { ForwardProxyConfig, RequestLog } from '../services/api'
 export const maskSubscriptionAccountID = (id: string): string =>
   id.length > 12 ? `${id.slice(0, 8)}...${id.slice(-4)}` : id
 
-export const subscriptionAccountLabel = (key: string, aliases: Record<string, string>): string => {
+export const subscriptionAccountLabel = (
+  key: string,
+  aliases: Record<string, string>,
+  capturedNames: Record<string, string> = {},
+  accountTypes: Record<string, string> = {}
+): string => {
   const separator = key.indexOf(':')
   const provider = key.slice(0, separator)
   if (separator < 0 || (provider !== 'codex' && provider !== 'claude')) return key
   const id = key.slice(separator + 1)
-  const alias = aliases[key]?.trim()
+  const savedLabel = aliases[key]?.trim()
+  const label = savedLabel || capturedNames[key]?.trim()
+  const typeFor = (key: string) => accountTypes[key]?.trim().toLowerCase() || ''
   const duplicate =
-    alias &&
+    savedLabel &&
     Object.entries(aliases).some(
-      ([other, name]) => other !== key && other.startsWith(`${provider}:`) && name.trim() === alias
+      ([other, alias]) =>
+        other !== key &&
+        other.startsWith(`${provider}:`) &&
+        alias.trim() === savedLabel &&
+        typeFor(other) === typeFor(key)
     )
-  const name = alias
-    ? `${alias}${duplicate ? ` · ${maskSubscriptionAccountID(id)}` : ''}`
+  const name = label
+    ? `${label}${duplicate ? ` · ${maskSubscriptionAccountID(id)}` : ''}`
     : maskSubscriptionAccountID(id)
   return `${provider === 'codex' ? 'Codex' : 'Claude'} · ${name}`
 }

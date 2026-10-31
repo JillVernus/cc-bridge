@@ -6,6 +6,11 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.130
+
+- fix: Use captured Codex names or masked emails when no subscription label is saved, consistently across usage, settings, logs, filters, reports and charts. Append an account ID only when the saved label and account type both match another account of the same provider. Show account types in grouped views and retain stable identity grouping.
+- feat: Rename subscriptions directly from their usage chips. Identify an unfamiliar account by observing a new forward-proxied request over Live updates, then explicitly selecting and naming the account. Show concurrent candidates instead of guessing; Claude identity appears when response headers arrive.
+
 ## v1.5.129
 
 - fix: Prevent delayed config/quota responses from reverting saved proxy visibility or account labels. Initialize reopened label editors from current saved aliases, preserving edits during refresh. Escape embedded quotes in report CSV fields.

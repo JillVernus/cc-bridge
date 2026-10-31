@@ -366,7 +366,7 @@ describe('RequestLogTable Codex subscription usage chip', () => {
 
   test('leads with account identity and keeps the plan secondary', async () => {
     const source = await readRequestLogTableSource()
-    expect(source).toContain('const chipAccount = displaySubscriptionAccount(`codex:${account.accountId}`)')
+    expect(source).toContain('const chipAccount = displaySubscriptionAccount(`codex:${account.accountId}`, false)')
     expect(source).toContain('v-if="account.plan"')
     expect(source).not.toContain('const chipAccount = plan || displayName')
     expect(source).toContain('canShowSubscriptionUsage(')

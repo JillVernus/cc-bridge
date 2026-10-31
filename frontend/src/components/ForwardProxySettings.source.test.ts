@@ -41,7 +41,7 @@ describe('ForwardProxySettings Codex account aliases', () => {
   test('labels each account card with the shared display-name rule', async () => {
     const source = await readForwardProxySettingsSource()
 
-    expect(source).toContain('subscriptionAccountLabel(`codex:${account.accountId}`, subscriptionAliases)')
+    expect(source).toContain('displaySubscriptionAccount(`codex:${account.accountId}`, false)')
     expect(source).toContain("from '../utils/codexQuotaDisplay'")
     // The masked ID stays visible next to the editable label, since the alias is only a label.
     expect(source).toContain(

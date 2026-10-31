@@ -825,7 +825,20 @@
       class="subscription-usage mb-3"
       :aria-label="t('forwardProxy.subscriptionUsageSection')"
     >
-      <div class="text-caption text-medium-emphasis mb-2">{{ t('forwardProxy.subscriptionUsageSection') }}</div>
+      <div class="d-flex align-center flex-wrap ga-2 mb-2">
+        <span class="text-caption text-medium-emphasis">{{ t('forwardProxy.subscriptionUsageSection') }}</span>
+        <v-btn
+          size="x-small"
+          variant="text"
+          prepend-icon="mdi-crosshairs-gps"
+          :disabled="!isSSEConnected"
+          @click="subscriptionAccountDialog?.identify()"
+          >{{ t('forwardProxy.identifyAccount') }}</v-btn
+        >
+        <span v-if="!isSSEConnected" class="text-caption text-medium-emphasis">{{
+          t('forwardProxy.identifyNeedsLive')
+        }}</span>
+      </div>
       <div class="d-flex flex-wrap ga-2">
         <!-- One chip per observed ChatGPT account, so switching accounts is visible at a glance -->
         <!-- Wider than the X-Initiator tooltip below: these rows carry a label, a full percentage
@@ -836,6 +849,14 @@
               <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
               <span class="subscription-chip-reading">{{ account.chipLabel }}</span>
               <span v-if="account.plan" class="text-caption text-medium-emphasis ml-1">[{{ account.plan }}]</span>
+              <v-btn
+                class="ml-1"
+                icon="mdi-pencil-outline"
+                size="x-small"
+                variant="text"
+                :aria-label="t('forwardProxy.renameQuotaAccount', { account: account.title })"
+                @click.stop="subscriptionAccountDialog?.rename(`codex:${account.accountId}`)"
+              />
               <v-btn
                 class="ml-1"
                 icon="mdi-eye-off-outline"
@@ -923,6 +944,14 @@
               <span class="subscription-chip-reading">{{ account.chipLabel }}</span>
               <v-btn
                 class="ml-1"
+                icon="mdi-pencil-outline"
+                size="x-small"
+                variant="text"
+                :aria-label="t('forwardProxy.renameQuotaAccount', { account: account.title })"
+                @click.stop="subscriptionAccountDialog?.rename(`claude:${account.organizationId}`)"
+              />
+              <v-btn
+                class="ml-1"
                 icon="mdi-eye-off-outline"
                 size="x-small"
                 variant="text"
@@ -960,6 +989,12 @@
         </v-tooltip>
       </div>
     </section>
+
+    <SubscriptionAccountDialog
+      v-if="showSubscriptionUsage"
+      ref="subscriptionAccountDialog"
+      :connected="isSSEConnected"
+    />
 
     <div class="action-bar mb-4">
       <!-- Live indicator (clickable to toggle SSE) -->
@@ -1921,6 +1956,7 @@ import {
   type ChannelConcurrencyEntry
 } from '../services/api'
 import RequestDebugModal from './RequestDebugModal.vue'
+import SubscriptionAccountDialog from './SubscriptionAccountDialog.vue'
 import {
   useLogStream,
   type LogCreatedPayload,
@@ -1951,6 +1987,7 @@ import {
   forwardProxyConfig,
   applyForwardProxyConfig,
   applySubscriptionAliases,
+  applySubscriptionAccountProfiles,
   captureSubscriptionMetadata,
   receiveForwardProxyConfig,
   displaySubscriptionAccount
@@ -2076,6 +2113,7 @@ const codexUsageAccounts = ref<ForwardProxyCodexUsageAccount[]>([])
 const hiddenQuotaAccounts = ref<Record<string, string>>({})
 const hidingQuotaAccounts = ref(new Set<string>())
 const hideQuotaError = ref(false)
+const subscriptionAccountDialog = ref<InstanceType<typeof SubscriptionAccountDialog> | null>(null)
 
 const hideQuotaAccount = async (provider: 'codex' | 'claude', accountId: string) => {
   if (!canLoadForwardProxyConfig(props.currentUserRole)) return
@@ -3251,6 +3289,7 @@ let ssePausedByVisibility = false
 
 // SSE event handlers
 const handleLogCreated = (payload: LogCreatedPayload) => {
+  subscriptionAccountDialog.value?.observe('created', payload)
   const inputTokens = payload.inputTokens ?? 0
   const outputTokens = payload.outputTokens ?? 0
   const cacheCreationInputTokens = payload.cacheCreationInputTokens ?? 0
@@ -3363,6 +3402,7 @@ const handleLogCreated = (payload: LogCreatedPayload) => {
 }
 
 const handleLogUpdated = (payload: LogUpdatedPayload) => {
+  subscriptionAccountDialog.value?.observe('updated', payload)
   // Find and update the log
   const index = logs.value.findIndex(l => l.id === payload.id)
   // Claude's organization arrives after creation, so a newly matching pending row may be absent.
@@ -3539,6 +3579,7 @@ const handleSubscriptionQuota = (payload: SubscriptionQuotaPayload) => {
   applySubscriptionAliases(payload.aliases)
   hiddenQuotaAccounts.value = mergeHiddenQuotaAccounts(hiddenQuotaAccounts.value, payload.hiddenAccounts)
   if (payload.provider === 'codex') {
+    applySubscriptionAccountProfiles(payload.accounts)
     codexUsageAccounts.value = mergeSubscriptionQuotaAccounts(
       codexUsageAccounts.value,
       payload.accounts,
@@ -3753,7 +3794,7 @@ const getForwardProxyDomainAlias = (host?: string): string | null => {
 
 const getChannelDisplayName = (item: RequestLog): string => {
   if (isForwardProxyLog(item) && item.subscriptionAccountKey) {
-    const label = displaySubscriptionAccount(item.subscriptionAccountKey)
+    const label = displaySubscriptionAccount(item.subscriptionAccountKey, false)
     const plan = item.channelName?.match(/^ChatGPT \(([^)]+)\)$/)?.[1]
     return plan ? `${label} [${plan}]` : label
   }
@@ -4086,7 +4127,7 @@ const codexUsageAccountRows = computed(() =>
         }
       }
 
-      const chipAccount = displaySubscriptionAccount(`codex:${account.accountId}`)
+      const chipAccount = displaySubscriptionAccount(`codex:${account.accountId}`, false)
       const maskedID = account.maskedAccountId || account.accountId
       // Banked resets only exist once a usage endpoint has been observed, so the row is omitted
       // rather than shown as zero when nothing has reported them.
