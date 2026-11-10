@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix(security): Upgrade github.com/andybalholm/brotli to v1.2.7 (GO-2026-6888) and github.com/klauspost/compress to v1.20.2 (GO-2026-6865), fixing reachable decompression vulnerabilities. Keep Go 1.27.3; rebuild existing binaries/images to apply the dependency fixes.
+
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
 All notable changes to this project are documented here.
