@@ -1995,6 +1995,12 @@ import {
 import { canShowSubscriptionUsage, matchesChannelFilter } from '../utils/subscriptionAccounts'
 import { canLoadForwardProxyConfig } from '../utils/authNavigation'
 import {
+  FORWARD_PROXY_CHANNEL_NAME,
+  FORWARD_PROXY_CHANNEL_NAME_LEGACY,
+  FORWARD_PROXY_CHANNEL_UID,
+  resolveRequestLogChannelDisplayName
+} from '../utils/channelDisplay'
+import {
   codexUsageColor,
   formatCodexExpiry,
   formatCodexObservedAge,
@@ -3743,12 +3749,6 @@ const isStacked = (primaryKey: string): boolean => {
   return false
 }
 
-const FORWARD_PROXY_CHANNEL_UID = 'subscription:forward-proxy'
-const FORWARD_PROXY_CHANNEL_NAME = 'Forward Proxied'
-// Rows written before migration 005 added channel_uid can only be identified by name, and
-// they still carry the label used before v1.5.84, so the fallback has to match it too or
-// those rows lose their forward-proxy rendering.
-const FORWARD_PROXY_CHANNEL_NAME_LEGACY = 'Subscription (Forward Proxy)'
 const OPENAI_FAMILY_TYPES = new Set(['openai', 'openaiold', 'openai_chat', 'openai-oauth', 'codex', 'responses'])
 
 const isOpenAIFamilyType = (type: string): boolean => OPENAI_FAMILY_TYPES.has(type)
@@ -3793,20 +3793,11 @@ const getForwardProxyDomainAlias = (host?: string): string | null => {
 }
 
 const getChannelDisplayName = (item: RequestLog): string => {
-  if (isForwardProxyLog(item) && item.subscriptionAccountKey) {
-    const label = displaySubscriptionAccount(item.subscriptionAccountKey, false)
-    const plan = item.channelName?.match(/^ChatGPT \(([^)]+)\)$/)?.[1]
-    return plan ? `${label} [${plan}]` : label
-  }
-  const channelName = item.channelName?.trim()
-  const providerName = item.providerName?.trim()
-  const fallback = item.type?.trim()
-  const displayName = isForwardProxyLog(item)
-    ? channelName || providerName || fallback
-    : providerName || channelName || fallback
-  if (!displayName) return '—'
-  if (!isForwardProxyLog(item)) return displayName
-  return getForwardProxyDomainAlias(displayName) || displayName
+  return resolveRequestLogChannelDisplayName(item, {
+    isForwardProxy: isForwardProxyLog(item),
+    displaySubscriptionAccount,
+    getDomainAlias: getForwardProxyDomainAlias
+  })
 }
 
 const getLegacyProviderName = (item: RequestLog): string => {

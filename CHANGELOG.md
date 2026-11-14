@@ -8,6 +8,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.134
+
+- fix: Resolve forward-proxy log channel display names by prioritizing subscription account labels, then Intercept Domain aliases, then raw domain/host instead of the redundant "Forward Proxied" placeholder.
+
 ## v1.5.133
 
 - fix(security): Require Go 1.27.4 and build Docker images with the patched toolchain to resolve GO-2026-6859 in net/http.

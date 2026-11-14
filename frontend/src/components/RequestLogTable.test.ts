@@ -468,3 +468,12 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(source).toContain('receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)')
   })
 })
+
+describe('RequestLogTable forward-proxy channel display', () => {
+  test('delegates channel display name resolution to resolveRequestLogChannelDisplayName', async () => {
+    const source = await readRequestLogTableSource()
+    expect(source).toContain('resolveRequestLogChannelDisplayName(item, {')
+    expect(source).toContain('isForwardProxy: isForwardProxyLog(item)')
+    expect(source).toContain('getDomainAlias: getForwardProxyDomainAlias')
+  })
+})
