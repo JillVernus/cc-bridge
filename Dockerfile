@@ -1,6 +1,6 @@
 FROM oven/bun:alpine AS bun-runtime
 
-FROM golang:1.27-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 ARG VERSION=v0.0.0-dev
 

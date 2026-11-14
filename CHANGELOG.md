@@ -8,6 +8,11 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.133
+
+- fix(security): Require Go 1.27.4 and build Docker images with the patched toolchain to resolve GO-2026-6859 in net/http.
+- fix(build): Pin vue3-apexcharts to 1.10.0, compatible with the existing ApexCharts 4.x dependency; fresh installs no longer select a wrapper requiring apexcharts/ssr.
+
 ## v1.5.132
 
 - feat: Refresh first-party standard API token prices from LiteLLM in one click, replacing matching custom rates while keeping unlisted models and export settings. Import long-context tiers with a per-model switch to always use base rates. Persist prices, tiers and switches together, report save failures, and synchronize rapid switch changes between instances. New imports are hidden from /v1/models until published.

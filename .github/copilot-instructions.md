@@ -1,7 +1,7 @@
 # Copilot Instructions for CC-Bridge
 
 **Project**: CC-Bridge - Multi-provider AI proxy with OpenAI/Claude protocol conversion  
-**Tech Stack**: Go 1.27.3+ (backend, Gin) + Vue 3 + Vuetify (frontend, Bun) + SQLite + Docker
+**Tech Stack**: Go 1.27.4+ (backend, Gin) + Vue 3 + Vuetify (frontend, Bun) + SQLite + Docker
 **Last Updated**: July 2026
 
 ---

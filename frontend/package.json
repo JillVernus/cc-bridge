@@ -1,6 +1,6 @@
 {
   "name": "cc-bridge-frontend",
-  "version": "1.5.132",
+  "version": "1.5.133",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -17,7 +17,7 @@
     "apexcharts": "^4.7.0",
     "vue": "^3.5.39",
     "vue-i18n": "^11.4.6",
-    "vue3-apexcharts": "^1.11.1",
+    "vue3-apexcharts": "1.10.0",
     "vuedraggable": "^4.1.0",
     "vuetify": "^3.12.9"
   },

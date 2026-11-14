@@ -190,7 +190,7 @@ Do not delete `.config/` or database volumes as a troubleshooting shortcut: they
 
 ## Build and contribute
 
-The source build requires **Go 1.27.3+**, **Bun**, and **Make**. From the repository root:
+The source build requires **Go 1.27.4+**, **Bun**, and **Make**. From the repository root:
 
 ```bash
 cd frontend && bun install && cd ..
