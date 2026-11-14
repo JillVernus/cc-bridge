@@ -1466,6 +1466,17 @@ class ApiService {
     return this.request('/pricing')
   }
 
+  async refreshPricing(): Promise<{ added: number; updated: number; skipped: number; config: PricingConfig }> {
+    return this.request('/pricing/refresh', { method: 'POST' })
+  }
+
+  async setBaseRateOnly(model: string, baseRateOnly: boolean): Promise<{ message: string }> {
+    return this.request('/pricing/base-rate-only', {
+      method: 'PUT',
+      body: JSON.stringify({ model, baseRateOnly })
+    })
+  }
+
   async updatePricing(config: PricingConfig): Promise<{ message: string; config: PricingConfig }> {
     return this.request('/pricing', {
       method: 'PUT',
@@ -2024,11 +2035,23 @@ export interface ModelPricing {
   cacheReadPrice?: number | null
   description?: string
   exportToModels?: boolean
+  longContextTiers?: ContextPriceTier[]
+  baseRateOnly?: boolean
+}
+
+export interface ContextPriceTier {
+  aboveInputTokens: number
+  inputPrice?: number
+  outputPrice?: number
+  cacheCreationPrice?: number
+  cacheReadPrice?: number
 }
 
 export interface PricingConfig {
   models: Record<string, ModelPricing>
   currency: string
+  source?: string
+  refreshedAt?: string
 }
 
 // One row of the read-only catalog. The effective* prices are what billing
@@ -2046,6 +2069,8 @@ export interface ModelCatalogEntry {
   cacheCreationDerived: boolean
   cacheReadDerived: boolean
   exportedToModelsAPI: boolean
+  longContextTiers?: ContextPriceTier[]
+  baseRateOnly?: boolean
 }
 
 // No currency: prices are credits, and one credit is worth one dollar.

@@ -201,6 +201,40 @@ func TestGetModelCatalogReportsNoCurrency(t *testing.T) {
 	}
 }
 
+func TestGetModelCatalogShowsBaseCacheRatesAndContextTiers(t *testing.T) {
+	setCatalogTestPricing(t, pricing.PricingConfig{Currency: "USD", Models: map[string]pricing.ModelPricing{
+		"tiered-model": {InputPrice: 2, OutputPrice: 10, CacheReadPrice: floatPtr(0.2), LongContextTiers: []pricing.ContextPriceTier{{AboveInputTokens: 200000, InputPrice: floatPtr(4), CacheReadPrice: floatPtr(0.4)}}},
+	}})
+	router := gin.New()
+	router.GET("/catalog", GetModelCatalog())
+	router.PUT("/base-rate", SetBaseRateOnly())
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/catalog", nil))
+	var got ModelCatalogResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Models[0].EffectiveCacheReadPrice != 0.2 || len(got.Models[0].LongContextTiers) != 1 {
+		t.Fatalf("base/tier catalogue = %+v", got)
+	}
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`{"model":"tiered-model"}`, 400},
+		{`{"baseRateOnly":false}`, 400},
+		{`{"model":"missing-model","baseRateOnly":false}`, 404},
+	} {
+		req := httptest.NewRequest(http.MethodPut, "/base-rate", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != tc.status {
+			t.Errorf("status %d want %d for %s", rec.Code, tc.status, tc.body)
+		}
+	}
+}
+
 // TestModelPricingMutationsDoNotTouchTheSharedMap pins the invariant that makes
 // every lockless reader of the pricing config safe — GetModelCatalog and the
 // /v1/models handler included. GetConfig hands back the manager's live map, so a

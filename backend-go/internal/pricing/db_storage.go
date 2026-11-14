@@ -1,7 +1,10 @@
 package pricing
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -10,6 +13,18 @@ import (
 
 	"github.com/JillVernus/cc-bridge/internal/database"
 )
+
+// Extra pricing fields share a transaction with base rates without changing the legacy table schema.
+type pricingMetadata struct {
+	Source      string                          `json:"source,omitempty"`
+	RefreshedAt string                          `json:"refreshedAt,omitempty"`
+	Models      map[string]modelPricingMetadata `json:"models"`
+}
+
+type modelPricingMetadata struct {
+	LongContextTiers []ContextPriceTier `json:"longContextTiers,omitempty"`
+	BaseRateOnly     bool               `json:"baseRateOnly,omitempty"`
+}
 
 // DBPricingStorage provides database-backed storage for pricing configuration
 type DBPricingStorage struct {
@@ -102,16 +117,21 @@ func (s *DBPricingStorage) LoadConfigFromDB() (PricingConfig, error) {
 		Models:   make(map[string]ModelPricing),
 		Currency: "USD",
 	}
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return config, fmt.Errorf("begin pricing snapshot: %w", err)
+	}
+	defer tx.Rollback()
 
 	// Load currency from settings
 	var currency string
-	err := s.db.QueryRow("SELECT value FROM settings WHERE key = 'pricing_currency'").Scan(&currency)
+	err = tx.QueryRow("SELECT value FROM settings WHERE key = 'pricing_currency'").Scan(&currency)
 	if err == nil && currency != "" {
 		config.Currency = currency
 	}
 
 	// Load model pricing
-	rows, err := s.db.Query(`
+	rows, err := tx.Query(`
 		SELECT model_id, input_price, output_price, cache_creation_price,
 			cache_read_price, description, export_to_models
 		FROM model_pricing
@@ -150,8 +170,28 @@ func (s *DBPricingStorage) LoadConfigFromDB() (PricingConfig, error) {
 
 		config.Models[modelID] = pricing
 	}
-
-	return config, nil
+	if err := rows.Err(); err != nil {
+		return config, fmt.Errorf("read model pricing: %w", err)
+	}
+	var raw string
+	err = tx.QueryRow("SELECT value FROM settings WHERE key = 'pricing_metadata'").Scan(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return config, fmt.Errorf("load pricing metadata: %w", err)
+	}
+	if err == nil {
+		var metadata pricingMetadata
+		if err := json.Unmarshal([]byte(raw), &metadata); err != nil {
+			return config, fmt.Errorf("decode pricing metadata: %w", err)
+		}
+		config.Source, config.RefreshedAt = metadata.Source, metadata.RefreshedAt
+		for model, extra := range metadata.Models {
+			if price, ok := config.Models[model]; ok {
+				price.LongContextTiers, price.BaseRateOnly = extra.LongContextTiers, extra.BaseRateOnly
+				config.Models[model] = price
+			}
+		}
+	}
+	return config, tx.Commit()
 }
 
 // SaveConfigToDB saves pricing configuration to the database
@@ -190,6 +230,26 @@ func (s *DBPricingStorage) SaveConfigToDB(config PricingConfig) error {
 	if err != nil {
 		return fmt.Errorf("failed to save currency setting: %w", err)
 	}
+	metadata := pricingMetadata{Source: config.Source, RefreshedAt: config.RefreshedAt, Models: make(map[string]modelPricingMetadata)}
+	for model, price := range config.Models {
+		if len(price.LongContextTiers) > 0 || price.BaseRateOnly {
+			metadata.Models[model] = modelPricingMetadata{LongContextTiers: price.LongContextTiers, BaseRateOnly: price.BaseRateOnly}
+		}
+	}
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		return fmt.Errorf("encode pricing metadata: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO settings (key, value, category, updated_at)
+		VALUES ('pricing_metadata', ?, 'pricing', CURRENT_TIMESTAMP)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`, string(raw)); err != nil {
+		return fmt.Errorf("save pricing metadata: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO settings (key, value, category)
+		VALUES ('pricing_revision', '1', 'pricing')
+		ON CONFLICT(key) DO UPDATE SET value = CAST(settings.value AS BIGINT) + 1`); err != nil {
+		return fmt.Errorf("save pricing revision: %w", err)
+	}
 
 	return tx.Commit()
 }
@@ -227,15 +287,14 @@ func (s *DBPricingStorage) pollLoop() {
 
 // checkForChanges checks if pricing has changed in the database
 func (s *DBPricingStorage) checkForChanges() {
-	var query string
-	if s.db.Dialect() == database.DialectPostgreSQL {
-		query = `SELECT COALESCE(MAX(EXTRACT(EPOCH FROM updated_at))::bigint, 0) FROM model_pricing`
-	} else {
-		query = `SELECT COALESCE(MAX(strftime('%s', updated_at)), 0) FROM model_pricing`
+	// Serialize with local writes so an older poll snapshot cannot replace a just-saved switch.
+	if s.pm != nil {
+		s.pm.mu.Lock()
+		defer s.pm.mu.Unlock()
 	}
 
 	var version int64
-	err := s.db.QueryRow(query).Scan(&version)
+	err := s.db.QueryRow(`SELECT COALESCE((SELECT CAST(value AS BIGINT) FROM settings WHERE key = 'pricing_revision'), 0)`).Scan(&version)
 
 	if err != nil {
 		log.Printf("⚠️ Failed to check pricing version: %v", err)
@@ -244,8 +303,6 @@ func (s *DBPricingStorage) checkForChanges() {
 
 	if version > s.lastVersion {
 		log.Printf("🔄 Pricing change detected, reloading...")
-		s.lastVersion = version
-
 		if s.pm != nil {
 			config, err := s.LoadConfigFromDB()
 			if err != nil {
@@ -253,10 +310,11 @@ func (s *DBPricingStorage) checkForChanges() {
 				return
 			}
 
-			s.pm.UpdateConfigFromDB(config)
+			s.pm.config = config
 
 			log.Printf("✅ Pricing reloaded from database: %d models", len(config.Models))
 		}
+		s.lastVersion = version
 	}
 }
 

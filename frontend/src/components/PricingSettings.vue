@@ -3,22 +3,48 @@
     <v-card class="settings-card modal-card">
       <v-card-title class="d-flex align-center modal-header pa-4">
         <v-icon class="mr-2">mdi-currency-usd</v-icon>
-        {{ t('pricing.title') }}
+        <span class="pricing-title">{{ t('pricing.title') }}</span>
         <v-spacer />
-        <v-btn icon variant="text" size="small" @click="$emit('update:modelValue', false)" class="modal-action-btn">
+        <v-btn
+          icon
+          variant="text"
+          size="small"
+          :aria-label="t('common.close')"
+          @click="$emit('update:modelValue', false)"
+          class="modal-action-btn"
+        >
           <v-icon>mdi-close</v-icon>
         </v-btn>
       </v-card-title>
       <v-card-text class="modal-content">
-        <div class="d-flex align-center justify-space-between mb-3">
+        <v-alert
+          v-if="errorMessage"
+          type="error"
+          variant="tonal"
+          density="compact"
+          class="mb-3"
+          closable
+          @click:close="errorMessage = ''"
+          >{{ errorMessage }}</v-alert
+        >
+        <v-alert v-if="refreshSummary" type="success" variant="tonal" density="compact" class="mb-3">{{
+          refreshSummary
+        }}</v-alert>
+        <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
           <div class="text-caption text-grey">{{ t('pricing.priceUnit') }}</div>
-          <div class="d-flex ga-2">
+          <div class="d-flex ga-2 flex-wrap">
             <v-btn
               size="small"
-              variant="tonal"
+              variant="flat"
               color="primary"
-              @click="showAddModelDialog = true"
+              :loading="refreshingPricing"
+              :disabled="busy"
+              @click="refreshPricing"
             >
+              <v-icon class="mr-1">mdi-cloud-download-outline</v-icon>
+              {{ t('pricing.refreshPrices') }}
+            </v-btn>
+            <v-btn size="small" variant="tonal" color="primary" @click="showAddModelDialog = true" :disabled="busy">
               <v-icon class="mr-1">mdi-plus</v-icon>
               {{ t('pricing.addModel') }}
             </v-btn>
@@ -28,12 +54,29 @@
               color="warning"
               @click="confirmResetPricing"
               :loading="resettingPricing"
+              :disabled="busy"
             >
               <v-icon class="mr-1">mdi-refresh</v-icon>
               {{ t('pricing.resetDefault') }}
             </v-btn>
           </div>
         </div>
+        <div class="text-body-2 text-medium-emphasis mb-3">{{ t('pricing.refreshHint') }}</div>
+        <div class="text-body-2 text-medium-emphasis mb-3">{{ t('pricing.rateScope') }}</div>
+        <div v-if="pricingConfig?.refreshedAt" class="text-caption text-medium-emphasis mb-3">
+          {{ t('pricing.lastRefreshed', { time: new Date(pricingConfig.refreshedAt).toLocaleString('en-US') }) }}
+          · <a :href="pricingConfig.source" target="_blank" rel="noopener noreferrer">LiteLLM</a>
+        </div>
+        <v-text-field
+          v-model="search"
+          :label="t('pricing.searchModels')"
+          prepend-inner-icon="mdi-magnify"
+          density="compact"
+          variant="outlined"
+          hide-details
+          clearable
+          class="mb-3"
+        />
 
         <v-table density="compact" class="pricing-table" v-if="pricingConfig">
           <thead>
@@ -43,15 +86,21 @@
               <th class="text-end">{{ t('pricing.outputPrice') }}</th>
               <th class="text-end">{{ t('pricing.cacheCreationPrice') }}</th>
               <th class="text-end">{{ t('pricing.cacheReadPrice') }}</th>
+              <th class="text-center">{{ t('pricing.contextTiers') }}</th>
               <th class="text-center">{{ t('pricing.exportToModels') }}</th>
               <th class="text-center">{{ t('pricing.operation') }}</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(pricing, model) in pricingConfig.models" :key="model">
+            <tr v-for="[model, pricing] in visibleModels" :key="model">
               <td class="text-caption font-weight-medium">
                 {{ model }}
                 <span v-if="pricing.description" class="text-grey ml-1">({{ pricing.description }})</span>
+                <ContextPricingDetails
+                  v-if="pricing.longContextTiers?.length"
+                  :tiers="pricing.longContextTiers"
+                  :base-rate-only="pricing.baseRateOnly"
+                />
               </td>
               <td class="text-end text-caption">${{ pricing.inputPrice }}</td>
               <td class="text-end text-caption">${{ pricing.outputPrice }}</td>
@@ -59,10 +108,32 @@
               <td class="text-end text-caption">{{ formatCachePrice(pricing.cacheReadPrice) }}</td>
               <td class="text-center">
                 <v-switch
+                  v-if="pricing.longContextTiers?.length"
+                  :model-value="!pricing.baseRateOnly"
+                  :disabled="busy"
+                  :loading="togglingContext === model"
+                  :aria-label="t('pricing.contextSwitchLabel', { model })"
+                  :title="t('pricing.contextSwitchHint')"
+                  color="primary"
+                  density="compact"
+                  hide-details
+                  inset
+                  class="d-inline-flex export-switch"
+                  @update:model-value="toggleContext(model, !!$event)"
+                />
+                <span v-else class="text-caption text-medium-emphasis">—</span>
+              </td>
+              <td class="text-center">
+                <v-switch
                   :model-value="pricing.exportToModels !== false"
                   :loading="togglingExport === String(model)"
-                  :disabled="togglingExport !== null"
-                  :title="pricing.exportToModels !== false ? t('pricing.exportToModelsDisable') : t('pricing.exportToModelsEnable')"
+                  :disabled="busy"
+                  :aria-label="t('pricing.exportSwitchLabel', { model })"
+                  :title="
+                    pricing.exportToModels !== false
+                      ? t('pricing.exportToModelsDisable')
+                      : t('pricing.exportToModelsEnable')
+                  "
                   color="success"
                   density="compact"
                   hide-details
@@ -71,24 +142,54 @@
                   @update:model-value="toggleExport(String(model), !!$event)"
                 />
               </td>
-              <td class="text-center">
-                <v-btn icon size="x-small" variant="text" @click="editModel(String(model))" :title="t('common.edit')">
+              <td class="text-center pricing-actions">
+                <v-btn
+                  icon
+                  size="x-small"
+                  variant="text"
+                  :disabled="busy"
+                  @click="editModel(String(model))"
+                  :title="t('common.edit')"
+                >
                   <v-icon size="16">mdi-pencil</v-icon>
                 </v-btn>
-                <v-btn icon size="x-small" variant="text" @click="duplicateModel(String(model))" :title="t('pricing.duplicate')">
+                <v-btn
+                  icon
+                  size="x-small"
+                  variant="text"
+                  :disabled="busy"
+                  @click="duplicateModel(String(model))"
+                  :title="t('pricing.duplicate')"
+                >
                   <v-icon size="16">mdi-content-copy</v-icon>
                 </v-btn>
-                <v-btn icon size="x-small" variant="text" color="error" @click="confirmDeleteModel(String(model))" :title="t('common.delete')">
+                <v-btn
+                  icon
+                  size="x-small"
+                  variant="text"
+                  color="error"
+                  :disabled="busy"
+                  @click="confirmDeleteModel(String(model))"
+                  :title="t('common.delete')"
+                >
                   <v-icon size="16">mdi-delete</v-icon>
                 </v-btn>
               </td>
             </tr>
-            <tr v-if="!pricingConfig || Object.keys(pricingConfig.models).length === 0">
-              <td colspan="7" class="text-center text-caption text-grey">{{ t('pricing.noPricingConfig') }}</td>
+            <tr v-if="filteredModels.length === 0">
+              <td colspan="8" class="text-center text-caption text-grey">{{ t('pricing.noPricingConfig') }}</td>
             </tr>
           </tbody>
         </v-table>
-        <div v-else class="text-center pa-4 text-grey">
+        <v-pagination
+          v-if="pageCount > 1"
+          v-model="page"
+          :length="pageCount"
+          :total-visible="5"
+          density="compact"
+          class="mt-3"
+        />
+        <div v-if="!pricingConfig" class="text-center pa-4 text-grey">
           <v-progress-circular v-if="loadingPricing" indeterminate size="24" />
           <span v-else>{{ t('pricing.loadPricingFailed') }}</span>
         </div>
@@ -104,7 +205,15 @@
         <v-btn icon variant="text" size="small" @click="cancelModelEdit" class="modal-action-btn">
           <v-icon>mdi-close</v-icon>
         </v-btn>
-        <v-btn icon variant="flat" size="small" color="primary" @click="saveModelPricing" :loading="savingPricing" class="modal-action-btn">
+        <v-btn
+          icon
+          variant="flat"
+          size="small"
+          color="primary"
+          @click="saveModelPricing"
+          :loading="savingPricing"
+          class="modal-action-btn"
+        >
           <v-icon>mdi-check</v-icon>
         </v-btn>
       </v-card-title>
@@ -188,7 +297,15 @@
         <v-btn icon variant="text" size="small" @click="showDeleteModelDialog = false" class="modal-action-btn">
           <v-icon>mdi-close</v-icon>
         </v-btn>
-        <v-btn icon variant="flat" size="small" color="error" @click="deleteModelPricing" :loading="deletingPricingModel" class="modal-action-btn">
+        <v-btn
+          icon
+          variant="flat"
+          size="small"
+          color="error"
+          @click="deleteModelPricing"
+          :loading="deletingPricingModel"
+          class="modal-action-btn"
+        >
           <v-icon>mdi-check</v-icon>
         </v-btn>
       </v-card-title>
@@ -204,7 +321,15 @@
         <v-btn icon variant="text" size="small" @click="showResetPricingDialog = false" class="modal-action-btn">
           <v-icon>mdi-close</v-icon>
         </v-btn>
-        <v-btn icon variant="flat" size="small" color="warning" @click="resetPricing" :loading="resettingPricing" class="modal-action-btn">
+        <v-btn
+          icon
+          variant="flat"
+          size="small"
+          color="warning"
+          @click="resetPricing"
+          :loading="resettingPricing"
+          class="modal-action-btn"
+        >
           <v-icon>mdi-check</v-icon>
         </v-btn>
       </v-card-title>
@@ -214,9 +339,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type PricingConfig, type ModelPricing } from '../services/api'
+import ContextPricingDetails from './ContextPricingDetails.vue'
 
 // i18n
 const { t } = useI18n()
@@ -241,8 +367,39 @@ const savingPricing = ref(false)
 const deletingPricingModel = ref(false)
 const resettingPricing = ref(false)
 const togglingExport = ref<string | null>(null)
+const togglingContext = ref<string | null>(null)
+const refreshingPricing = ref(false)
+const refreshSummary = ref('')
+const errorMessage = ref('')
+const search = ref('')
+const page = ref(1)
+const busy = computed(
+  () =>
+    loadingPricing.value ||
+    refreshingPricing.value ||
+    resettingPricing.value ||
+    savingPricing.value ||
+    deletingPricingModel.value ||
+    togglingExport.value !== null ||
+    togglingContext.value !== null
+)
+const filteredModels = computed(() =>
+  Object.entries(pricingConfig.value?.models || {})
+    .filter(([model, price]) =>
+      `${model} ${price.description || ''}`.toLowerCase().includes((search.value || '').trim().toLowerCase())
+    )
+    .sort(([a], [b]) => a.localeCompare(b))
+)
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredModels.value.length / 25)))
+const visibleModels = computed(() => filteredModels.value.slice((page.value - 1) * 25, page.value * 25))
+watch(search, () => {
+  page.value = 1
+})
+watch(pageCount, count => {
+  page.value = Math.min(page.value, count)
+})
 
-const modelForm = ref({
+const modelForm = ref<ModelPricing & { name: string }>({
   name: '',
   description: '',
   inputPrice: 0,
@@ -253,11 +410,14 @@ const modelForm = ref({
 })
 
 // Load pricing when dialog opens
-watch(() => props.modelValue, (newVal) => {
-  if (newVal && !pricingConfig.value) {
-    loadPricing()
+watch(
+  () => props.modelValue,
+  newVal => {
+    if (newVal && !pricingConfig.value) {
+      loadPricing()
+    }
   }
-})
+)
 
 const loadPricing = async () => {
   loadingPricing.value = true
@@ -275,6 +435,7 @@ const editModel = (model: string) => {
   const pricing = pricingConfig.value?.models[model]
   if (pricing) {
     modelForm.value = {
+      ...pricing,
       name: model,
       description: pricing.description || '',
       inputPrice: pricing.inputPrice,
@@ -292,6 +453,7 @@ const duplicateModel = (model: string) => {
   if (pricing) {
     editingModel.value = null
     modelForm.value = {
+      ...pricing,
       name: model + '-copy',
       description: pricing.description || '',
       inputPrice: pricing.inputPrice,
@@ -326,10 +488,13 @@ const saveModelPricing = async () => {
     const pricing: ModelPricing = {
       inputPrice: modelForm.value.inputPrice,
       outputPrice: modelForm.value.outputPrice,
-      cacheCreationPrice: modelForm.value.cacheCreationPrice === 0 ? 0 : (modelForm.value.cacheCreationPrice || undefined),
-      cacheReadPrice: modelForm.value.cacheReadPrice === 0 ? 0 : (modelForm.value.cacheReadPrice || undefined),
+      cacheCreationPrice:
+        modelForm.value.cacheCreationPrice === 0 ? 0 : modelForm.value.cacheCreationPrice || undefined,
+      cacheReadPrice: modelForm.value.cacheReadPrice === 0 ? 0 : modelForm.value.cacheReadPrice || undefined,
       description: modelForm.value.description || undefined,
-      exportToModels: modelForm.value.exportToModels
+      exportToModels: modelForm.value.exportToModels,
+      longContextTiers: modelForm.value.longContextTiers,
+      baseRateOnly: modelForm.value.baseRateOnly
     }
     await api.setModelPricing(modelForm.value.name, pricing)
     await loadPricing()
@@ -354,8 +519,39 @@ const toggleExport = async (model: string, exportToModels: boolean) => {
   } catch (error) {
     pricing.exportToModels = previous
     console.error('Failed to toggle model export:', error)
+    errorMessage.value = error instanceof Error ? error.message : t('pricing.saveFailed')
   } finally {
     togglingExport.value = null
+  }
+}
+
+const refreshPricing = async () => {
+  refreshingPricing.value = true
+  errorMessage.value = ''
+  refreshSummary.value = ''
+  try {
+    const result = await api.refreshPricing()
+    pricingConfig.value = result.config
+    refreshSummary.value = t('pricing.refreshSummary', result)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('pricing.refreshFailed')
+  } finally {
+    refreshingPricing.value = false
+  }
+}
+
+const toggleContext = async (model: string, enabled: boolean) => {
+  const pricing = pricingConfig.value?.models[model]
+  if (!pricing) return
+  togglingContext.value = model
+  errorMessage.value = ''
+  try {
+    await api.setBaseRateOnly(model, !enabled)
+    pricing.baseRateOnly = !enabled
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('pricing.saveFailed')
+  } finally {
+    togglingContext.value = null
   }
 }
 
@@ -406,6 +602,11 @@ const formatCachePrice = (price: number | null | undefined): string => {
 </script>
 
 <style scoped>
+.pricing-title {
+  min-width: 0;
+  white-space: normal;
+}
+
 .settings-card {
   border: 2px solid rgb(var(--v-theme-on-surface));
   box-shadow: 6px 6px 0 0 rgb(var(--v-theme-on-surface));
@@ -433,6 +634,10 @@ const formatCachePrice = (price: number | null | undefined): string => {
 
 .pricing-table td {
   padding: 6px 12px !important;
+}
+
+.pricing-actions {
+  white-space: nowrap;
 }
 
 .export-switch :deep(.v-selection-control) {

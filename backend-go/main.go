@@ -841,6 +841,8 @@ func main() {
 			apiGroup.PUT("/pricing/models/:model", handlers.AddModelPricingLegacy())
 			apiGroup.DELETE("/pricing/models/:model", handlers.DeleteModelPricingLegacy())
 			apiGroup.POST("/pricing/reset", handlers.ResetPricingToDefault())
+			apiGroup.POST("/pricing/refresh", handlers.RefreshPricing())
+			apiGroup.PUT("/pricing/base-rate-only", handlers.SetBaseRateOnly())
 
 			apiGroup.GET("/model-aliases", handlers.GetAliases())
 			apiGroup.PUT("/model-aliases", handlers.UpdateAliases())

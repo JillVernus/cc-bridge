@@ -250,6 +250,30 @@ func (s *StreamSynthesizer) processResponses(data map[string]interface{}) {
 }
 
 func (s *StreamSynthesizer) processGemini(data map[string]interface{}) {
+	// Antigravity wraps each Gemini event in a response envelope.
+	if response, ok := data["response"].(map[string]interface{}); ok {
+		data = response
+	}
+	if model, ok := data["modelVersion"].(string); ok && model != "" {
+		s.model = model
+	}
+	usage, ok := data["usageMetadata"].(map[string]interface{})
+	if !ok {
+		usage, _ = data["cpaUsageMetadata"].(map[string]interface{})
+	}
+	if usage != nil {
+		prompt, _ := parseIntFromAny(usage["promptTokenCount"])
+		cached, _ := parseIntFromAny(usage["cachedContentTokenCount"])
+		toolPrompt, _ := parseIntFromAny(usage["toolUsePromptTokenCount"])
+		candidates, _ := parseIntFromAny(usage["candidatesTokenCount"])
+		thoughts, _ := parseIntFromAny(usage["thoughtsTokenCount"])
+		// Usage snapshots are cumulative; cache reads are included in the prompt count.
+		s.inputTokens = prompt - cached + toolPrompt
+		s.cacheReadInputTokens = cached
+		s.outputTokens = candidates + thoughts
+		s.totalTokens, _ = parseIntFromAny(usage["totalTokenCount"])
+	}
+
 	candidates, ok := data["candidates"].([]interface{})
 	if !ok || len(candidates) == 0 {
 		return

@@ -1177,8 +1177,32 @@ func TestExtractInterceptedReasoningEffort(t *testing.T) {
 			want:    "xhigh",
 		},
 		{
-			// Gemini and unclassified paths have no effort concept here.
-			name:    "gemini reports nothing",
+			name:    "antigravity reads the wrapped explicit thinking level",
+			logType: "gemini",
+			body:    `{"model":"gemini-test-low","request":{"generationConfig":{"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"HIGH"}}}}`,
+			want:    "high",
+		},
+		{
+			name:    "native gemini reads the explicit thinking level",
+			logType: "gemini",
+			body:    `{"generationConfig":{"thinkingConfig":{"thinkingLevel":" LOW "}}}`,
+			want:    "low",
+		},
+		{
+			name:    "antigravity prefers the nested request thinking level",
+			logType: "gemini",
+			body:    `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}},"request":{"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}}`,
+			want:    "high",
+		},
+		{
+			name:    "gemini model name alone does not specify an effort",
+			logType: "gemini",
+			body:    `{"model":"gemini-test-high"}`,
+			want:    "",
+		},
+		{
+			// A token budget does not specify a named thinking level.
+			name:    "gemini budget alone reports no effort",
 			logType: "gemini",
 			body:    `{"generationConfig":{"thinkingConfig":{"thinkingBudget":8000}}}`,
 			want:    "",

@@ -2,7 +2,10 @@ package pricing
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -11,17 +14,29 @@ import (
 )
 
 type ModelPricing struct {
-	InputPrice         float64  `json:"inputPrice"`
-	OutputPrice        float64  `json:"outputPrice"`
-	CacheCreationPrice *float64 `json:"cacheCreationPrice"`
-	CacheReadPrice     *float64 `json:"cacheReadPrice"`
-	Description        string   `json:"description,omitempty"`
-	ExportToModels     *bool    `json:"exportToModels,omitempty"`
+	InputPrice         float64            `json:"inputPrice"`
+	OutputPrice        float64            `json:"outputPrice"`
+	CacheCreationPrice *float64           `json:"cacheCreationPrice"`
+	CacheReadPrice     *float64           `json:"cacheReadPrice"`
+	Description        string             `json:"description,omitempty"`
+	ExportToModels     *bool              `json:"exportToModels,omitempty"`
+	LongContextTiers   []ContextPriceTier `json:"longContextTiers,omitempty"`
+	BaseRateOnly       bool               `json:"baseRateOnly,omitempty"`
+}
+
+type ContextPriceTier struct {
+	AboveInputTokens   int      `json:"aboveInputTokens"`
+	InputPrice         *float64 `json:"inputPrice,omitempty"`
+	OutputPrice        *float64 `json:"outputPrice,omitempty"`
+	CacheCreationPrice *float64 `json:"cacheCreationPrice,omitempty"`
+	CacheReadPrice     *float64 `json:"cacheReadPrice,omitempty"`
 }
 
 type PricingConfig struct {
-	Models   map[string]ModelPricing `json:"models"`
-	Currency string                  `json:"currency"`
+	Models      map[string]ModelPricing `json:"models"`
+	Currency    string                  `json:"currency"`
+	Source      string                  `json:"source,omitempty"`
+	RefreshedAt string                  `json:"refreshedAt,omitempty"`
 }
 
 type PricingManager struct {
@@ -33,8 +48,9 @@ type PricingManager struct {
 }
 
 var (
-	globalManager *PricingManager
-	once          sync.Once
+	globalManager    *PricingManager
+	once             sync.Once
+	ErrModelNotFound = errors.New("model pricing not found")
 )
 
 func GetManager() *PricingManager {
@@ -175,6 +191,28 @@ func (pm *PricingManager) CalculateCostWithBreakdown(model string, inputTokens, 
 	if pricing == nil {
 		return result
 	}
+	effective := *pricing
+	if !pricing.BaseRateOnly {
+		promptTokens := inputTokens + cacheCreationTokens + cacheReadTokens
+		for _, tier := range pricing.LongContextTiers {
+			if promptTokens <= tier.AboveInputTokens {
+				break
+			}
+			if tier.InputPrice != nil {
+				effective.InputPrice = *tier.InputPrice
+			}
+			if tier.OutputPrice != nil {
+				effective.OutputPrice = *tier.OutputPrice
+			}
+			if tier.CacheCreationPrice != nil {
+				effective.CacheCreationPrice = tier.CacheCreationPrice
+			}
+			if tier.CacheReadPrice != nil {
+				effective.CacheReadPrice = tier.CacheReadPrice
+			}
+		}
+	}
+	pricing = &effective
 
 	inputMult := 1.0
 	outputMult := 1.0
@@ -222,23 +260,24 @@ func (pm *PricingManager) findPricing(model string) *ModelPricing {
 		return &pricing
 	}
 
-	for pattern, pricing := range pm.config.Models {
-		if strings.HasPrefix(model, pattern) {
-			p := pricing
-			return &p
+	var best *ModelPricing
+	longest := -1
+	for _, caseSensitive := range []bool{true, false} {
+		for pattern, price := range pm.config.Models {
+			candidate, prefix := model, pattern
+			if !caseSensitive {
+				candidate, prefix = strings.ToLower(model), strings.ToLower(pattern)
+			}
+			if len(pattern) > longest && strings.HasPrefix(candidate, prefix) {
+				p := price
+				best, longest = &p, len(pattern)
+			}
+		}
+		if best != nil {
+			return best
 		}
 	}
-
-	modelLower := strings.ToLower(model)
-	for pattern, pricing := range pm.config.Models {
-		patternLower := strings.ToLower(pattern)
-		if strings.HasPrefix(modelLower, patternLower) {
-			p := pricing
-			return &p
-		}
-	}
-
-	return nil
+	return best
 }
 
 func (pm *PricingManager) GetConfig() PricingConfig {
@@ -283,19 +322,21 @@ func (pm *PricingManager) UpdateConfigFromDB(config PricingConfig) {
 func (pm *PricingManager) UpdateConfig(config PricingConfig) error {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
+	return pm.updateConfigLocked(config)
+}
 
+func (pm *PricingManager) updateConfigLocked(config PricingConfig) error {
+	for model, price := range config.Models {
+		if err := validateModelPricing(price); err != nil {
+			return fmt.Errorf("model %s: %w", model, err)
+		}
+	}
 	// When using database storage, write to DB instead of JSON file
 	if pm.dbStorage != nil {
+		if err := pm.dbStorage.SaveConfigToDB(config); err != nil {
+			return err
+		}
 		pm.config = config
-
-		// Write to database asynchronously (non-blocking)
-		configCopy := config
-		go func() {
-			if err := pm.dbStorage.SaveConfigToDB(configCopy); err != nil {
-				log.Printf("⚠️ Failed to sync pricing to database: %v", err)
-			}
-		}()
-
 		return nil
 	}
 
@@ -311,6 +352,21 @@ func (pm *PricingManager) UpdateConfig(config PricingConfig) error {
 
 	pm.config = config
 	return nil
+}
+
+// SetBaseRateOnly changes the switch without sending stale prices back over a concurrent refresh.
+func (pm *PricingManager) SetBaseRateOnly(model string, baseRateOnly bool) error {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	price, ok := pm.config.Models[model]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrModelNotFound, model)
+	}
+	price.BaseRateOnly = baseRateOnly
+	config := pm.config
+	config.Models = maps.Clone(config.Models)
+	config.Models[model] = price
+	return pm.updateConfigLocked(config)
 }
 
 func (pm *PricingManager) Close() error {

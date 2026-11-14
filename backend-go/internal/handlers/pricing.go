@@ -1,9 +1,12 @@
 package handlers
 
 import (
+	"errors"
 	"maps"
 	"math"
+	"net/http"
 	"sort"
+	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/pricing"
 	"github.com/gin-gonic/gin"
@@ -16,17 +19,19 @@ import (
 // price that billing actually applies — for an absent price that is the
 // derived fallback, which the admin pricing table renders as "-".
 type ModelCatalogEntry struct {
-	ID                          string   `json:"id"`
-	Description                 string   `json:"description,omitempty"`
-	InputPrice                  float64  `json:"inputPrice"`
-	OutputPrice                 float64  `json:"outputPrice"`
-	CacheCreationPrice          *float64 `json:"cacheCreationPrice"`
-	CacheReadPrice              *float64 `json:"cacheReadPrice"`
-	EffectiveCacheCreationPrice float64  `json:"effectiveCacheCreationPrice"`
-	EffectiveCacheReadPrice     float64  `json:"effectiveCacheReadPrice"`
-	CacheCreationDerived        bool     `json:"cacheCreationDerived"`
-	CacheReadDerived            bool     `json:"cacheReadDerived"`
-	ExportedToModelsAPI         bool     `json:"exportedToModelsAPI"`
+	ID                          string                     `json:"id"`
+	Description                 string                     `json:"description,omitempty"`
+	InputPrice                  float64                    `json:"inputPrice"`
+	OutputPrice                 float64                    `json:"outputPrice"`
+	CacheCreationPrice          *float64                   `json:"cacheCreationPrice"`
+	CacheReadPrice              *float64                   `json:"cacheReadPrice"`
+	EffectiveCacheCreationPrice float64                    `json:"effectiveCacheCreationPrice"`
+	EffectiveCacheReadPrice     float64                    `json:"effectiveCacheReadPrice"`
+	CacheCreationDerived        bool                       `json:"cacheCreationDerived"`
+	CacheReadDerived            bool                       `json:"cacheReadDerived"`
+	ExportedToModelsAPI         bool                       `json:"exportedToModelsAPI"`
+	LongContextTiers            []pricing.ContextPriceTier `json:"longContextTiers,omitempty"`
+	BaseRateOnly                bool                       `json:"baseRateOnly,omitempty"`
 }
 
 // No currency field: the system bills in credits, not in the currency named by
@@ -72,6 +77,8 @@ func GetModelCatalog() gin.HandlerFunc {
 				CacheCreationDerived:        modelPricing.CacheCreationPrice == nil,
 				CacheReadDerived:            modelPricing.CacheReadPrice == nil,
 				ExportedToModelsAPI:         modelPricing.ExportToModels == nil || *modelPricing.ExportToModels,
+				LongContextTiers:            modelPricing.LongContextTiers,
+				BaseRateOnly:                modelPricing.BaseRateOnly,
 			})
 		}
 
@@ -79,8 +86,52 @@ func GetModelCatalog() gin.HandlerFunc {
 	}
 }
 
-// effectiveCachePrices asks the pricing manager to cost exactly 1M cache
-// tokens, which yields the per-1M price it would charge. Reading the prices
+func RefreshPricing() gin.HandlerFunc {
+	client := &http.Client{Timeout: 30 * time.Second}
+	return func(c *gin.Context) {
+		pm := pricing.GetManager()
+		if pm == nil {
+			c.JSON(500, gin.H{"error": "Pricing manager not initialized"})
+			return
+		}
+		result, err := pm.RefreshCatalogue(c.Request.Context(), client)
+		if err != nil {
+			c.JSON(502, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, result)
+	}
+}
+
+func SetBaseRateOnly() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		pm := pricing.GetManager()
+		if pm == nil {
+			c.JSON(500, gin.H{"error": "Pricing manager not initialized"})
+			return
+		}
+		var req struct {
+			Model        string `json:"model" binding:"required"`
+			BaseRateOnly *bool  `json:"baseRateOnly" binding:"required"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(400, gin.H{"error": "Model and baseRateOnly are required"})
+			return
+		}
+		if err := pm.SetBaseRateOnly(req.Model, *req.BaseRateOnly); err != nil {
+			if errors.Is(err, pricing.ErrModelNotFound) {
+				c.JSON(404, gin.H{"error": err.Error()})
+				return
+			}
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, gin.H{"message": "Long-context pricing updated"})
+	}
+}
+
+// effectiveCachePrices scales a one-token quote to show base cache rates without
+// accidentally crossing a long-context threshold. Reading the prices
 // back out of the cost calculation keeps the derived fallbacks (input × 1.25
 // and input × 0.1) in one place instead of restating those factors here.
 //
@@ -88,9 +139,8 @@ func GetModelCatalog() gin.HandlerFunc {
 // input price derives 0.30000000000000004 for cache reads); 6 decimals of a
 // $/1M-token price is far finer than any billed amount.
 func effectiveCachePrices(pm *pricing.PricingManager, modelID string) (cacheCreation, cacheRead float64) {
-	const oneMillionTokens = 1_000_000
-	breakdown := pm.CalculateCostWithBreakdown(modelID, 0, 0, oneMillionTokens, oneMillionTokens, nil)
-	return roundPrice(breakdown.CacheCreationCost), roundPrice(breakdown.CacheReadCost)
+	breakdown := pm.CalculateCostWithBreakdown(modelID, 0, 0, 1, 1, nil)
+	return roundPrice(breakdown.CacheCreationCost * 1_000_000), roundPrice(breakdown.CacheReadCost * 1_000_000)
 }
 
 func roundPrice(price float64) float64 {

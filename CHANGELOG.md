@@ -8,6 +8,12 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.132
+
+- feat: Refresh first-party standard API token prices from LiteLLM in one click, replacing matching custom rates while keeping unlisted models and export settings. Import long-context tiers with a per-model switch to always use base rates. Persist prices, tiers and switches together, report save failures, and synchronize rapid switch changes between instances. New imports are hidden from /v1/models until published.
+
+- fix: Capture Antigravity's wrapped Gemini stream usage and response model, including thinking tokens, record explicit Gemini thinking levels as reasoning effort, and recognize streamGenerateContent endpoints without a request stream flag so streaming duration is shown. Applies to new captures; historical logs are unchanged.
+
 ## v1.5.130
 
 - fix: Use captured Codex names or masked emails when no subscription label is saved, consistently across usage, settings, logs, filters, reports and charts. Append an account ID only when the saved label and account type both match another account of the same provider. Show account types in grouped views and retain stable identity grouping.

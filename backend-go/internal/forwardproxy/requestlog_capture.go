@@ -376,6 +376,11 @@ func extractInterceptedReasoningEffort(logType string, body []byte) string {
 		return normalizeInterceptedReasoningEffort(gjson.GetBytes(body, "reasoning.effort").String())
 	case "openai":
 		return normalizeInterceptedReasoningEffort(gjson.GetBytes(body, "reasoning_effort").String())
+	case "gemini":
+		return normalizeInterceptedReasoningEffort(firstNonEmptyString(
+			gjson.GetBytes(body, "request.generationConfig.thinkingConfig.thinkingLevel").String(),
+			gjson.GetBytes(body, "generationConfig.thinkingConfig.thinkingLevel").String(),
+		))
 	default:
 		return ""
 	}
@@ -444,8 +449,11 @@ func extractInterceptedRequestMeta(logType string, path string, body []byte) (mo
 		stream = gjson.GetBytes(body, "stream").Bool()
 	}
 
-	if model == "" && logType == "gemini" {
-		model = extractGeminiModelFromPath(path)
+	if logType == "gemini" {
+		if model == "" {
+			model = extractGeminiModelFromPath(path)
+		}
+		stream = stream || strings.Contains(strings.ToLower(path), ":streamgeneratecontent")
 	}
 
 	return model, stream

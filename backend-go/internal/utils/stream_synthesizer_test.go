@@ -2,6 +2,58 @@ package utils
 
 import "testing"
 
+func TestStreamSynthesizer_GeminiUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  StreamUsage
+		text  string
+	}{
+		{
+			name: "antigravity cumulative wrapped events",
+			lines: []string{
+				`data: {"response":{"candidates":[{"content":{"parts":[{"text":"Hello"}]}}],"usageMetadata":{"promptTokenCount":8411,"candidatesTokenCount":16,"totalTokenCount":8450,"thoughtsTokenCount":23},"modelVersion":"gemini-4-hydrogen"}}`,
+				`data: {"response":{"candidates":[{"content":{"parts":[{"text":" world","thoughtSignature":"test-signature"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":9476,"candidatesTokenCount":20,"totalTokenCount":9519,"thoughtsTokenCount":23},"modelVersion":"gemini-4-hydrogen"}}`,
+			},
+			want: StreamUsage{InputTokens: 9476, OutputTokens: 43, TotalTokens: 9519, Model: "gemini-4-hydrogen"},
+			text: "Hello world",
+		},
+		{
+			name: "native Gemini usage-only trailer",
+			lines: []string{
+				`data: {"candidates":[{"content":{"parts":[{"text":"Hello"}]}}],"modelVersion":"gemini-test"}`,
+				`data: {"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":20,"candidatesTokenCount":5,"thoughtsTokenCount":3,"totalTokenCount":108}}`,
+				`data: {"candidates":[{"finishReason":"STOP"}]}`,
+			},
+			want: StreamUsage{InputTokens: 80, CacheReadInputTokens: 20, OutputTokens: 8, TotalTokens: 108, Model: "gemini-test"},
+			text: "Hello",
+		},
+		{
+			name:  "tool-use prompt tokens",
+			lines: []string{`data: {"usageMetadata":{"promptTokenCount":10,"toolUsePromptTokenCount":2,"candidatesTokenCount":4,"totalTokenCount":16}}`},
+			want:  StreamUsage{InputTokens: 12, OutputTokens: 4, TotalTokens: 16},
+		},
+		{
+			name:  "cpa usage metadata",
+			lines: []string{`data: {"cpaUsageMetadata":{"promptTokenCount":10,"candidatesTokenCount":4,"thoughtsTokenCount":1,"totalTokenCount":15}}`},
+			want:  StreamUsage{InputTokens: 10, OutputTokens: 5, TotalTokens: 15},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synth := NewStreamSynthesizer("gemini")
+			for _, line := range tc.lines {
+				synth.ProcessLine(line)
+			}
+			if got := *synth.GetUsage(); got != tc.want {
+				t.Errorf("usage = %+v, want %+v", got, tc.want)
+			}
+			if got := synth.GetSynthesizedContent(); got != tc.text {
+				t.Errorf("content = %q, want %q", got, tc.text)
+			}
+		})
+	}
+}
+
 func TestStreamSynthesizer_ResponsesUsageFromResponseCompleted(t *testing.T) {
 	synth := NewStreamSynthesizer("responses")
 

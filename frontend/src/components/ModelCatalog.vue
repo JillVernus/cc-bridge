@@ -66,6 +66,11 @@
                   <div v-if="model.description" class="text-caption text-medium-emphasis">
                     {{ model.description }}
                   </div>
+                  <ContextPricingDetails
+                    v-if="model.longContextTiers?.length"
+                    :tiers="model.longContextTiers"
+                    :base-rate-only="model.baseRateOnly"
+                  />
                 </td>
                 <td class="text-end text-caption">{{ formatPrice(model.inputPrice) }}</td>
                 <td class="text-end text-caption">{{ formatPrice(model.outputPrice) }}</td>
@@ -114,6 +119,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type ModelCatalogEntry } from '../services/api'
+import ContextPricingDetails from './ContextPricingDetails.vue'
 
 const { t } = useI18n()
 
