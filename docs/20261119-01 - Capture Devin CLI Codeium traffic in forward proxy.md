@@ -81,7 +81,7 @@ Verified 2026-11-19 against production (http://cc-bridge, portal :3000, proxy :3
 
 ## Commits
 
-(to be filled as work lands)
+- `c9bb952` - Devin CLI Codeium capture, review rounds 1–3, v1.5.135
 
 ## Review round 1 — fixes and evidence (2026-11-19)
 
