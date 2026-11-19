@@ -1458,6 +1458,13 @@
                     icon="custom:gemini"
                     class="provider-icon mr-1"
                   />
+                  <v-icon
+                    v-else-if="item.type === 'codeium'"
+                    start
+                    size="14"
+                    icon="mdi-robot-outline"
+                    class="provider-icon mr-1"
+                  />
                   <span class="subscription-channel-label">{{ getChannelDisplayName(item) }}</span>
                   <v-tooltip v-if="isForwardProxyLog(item)" location="top">
                     <template v-slot:activator="{ props: fwdProps }">
@@ -1543,6 +1550,13 @@
               start
               size="14"
               icon="custom:gemini"
+              class="provider-icon mr-1"
+            />
+            <v-icon
+              v-else-if="item.type === 'codeium'"
+              start
+              size="14"
+              icon="mdi-robot-outline"
               class="provider-icon mr-1"
             />
             <span class="subscription-channel-label">{{ getChannelDisplayName(item) }}</span>
@@ -4372,6 +4386,7 @@ const getTransportKey = (item: RequestLog) => {
   const transport = item.transport?.trim().toLowerCase()
   if (transport === 'ws' || transport === 'websocket') return 'ws'
   if (transport === 'sse') return 'sse'
+  if (transport === 'connect') return 'connect'
   if (transport === 'http' || transport === 'https') return 'http'
   return ''
 }
@@ -4382,6 +4397,8 @@ const getTransportIcon = (item: RequestLog) => {
       return 'mdi-lan-connect'
     case 'sse':
       return 'mdi-broadcast'
+    case 'connect':
+      return 'mdi-connection'
     case 'http':
       return 'mdi-web'
     default:
@@ -4408,6 +4425,8 @@ const getTransportLabel = (item: RequestLog) => {
       return t('requestLog.transportWebSocket')
     case 'sse':
       return t('requestLog.transportSSE')
+    case 'connect':
+      return t('requestLog.transportConnect')
     case 'http':
       return t('requestLog.transportHTTP')
     default:

@@ -11,7 +11,9 @@ export const subscriptionAccountLabel = (
 ): string => {
   const separator = key.indexOf(':')
   const provider = key.slice(0, separator)
-  if (separator < 0 || (provider !== 'codex' && provider !== 'claude')) return key
+  const providerName =
+    provider === 'codex' ? 'Codex' : provider === 'claude' ? 'Claude' : provider === 'devin' ? 'Devin' : ''
+  if (separator < 0 || !providerName) return key
   const id = key.slice(separator + 1)
   const savedLabel = aliases[key]?.trim()
   const label = savedLabel || capturedNames[key]?.trim()
@@ -28,7 +30,7 @@ export const subscriptionAccountLabel = (
   const name = label
     ? `${label}${duplicate ? ` · ${maskSubscriptionAccountID(id)}` : ''}`
     : maskSubscriptionAccountID(id)
-  return `${provider === 'codex' ? 'Codex' : 'Claude'} · ${name}`
+  return `${providerName} · ${name}`
 }
 
 export const canShowSubscriptionUsage = (

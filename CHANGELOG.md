@@ -8,6 +8,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.135
+
+- feat: Capture Devin CLI model traffic in the forward proxy. `GetChatMessage` on `server.codeium.com` (Connect RPC + protobuf) is decoded tee-only and logged as type `codeium` on the `Devin` channel with model, input/output/cache token counts (OpenAI-backed models fold field #4 into input), first-token time, `connect` transport and the `devin:` account. Debug bodies store a readable decoded document with credentials redacted. Decode failures, truncated streams and a missing end-of-stream are recorded as `codeium decode:` notes without changing the forwarded bytes. A Codeium chat whose client disconnects before upstream responds is finalised as `error` instead of staying pending; other providers are unchanged. Housekeeping RPCs (`GetUserStatus`, `GetCliModelConfigs`, analytics) are not logged. Requires `server.codeium.com` in the forward-proxy intercept domains.
+
 ## v1.5.134
 
 - fix: Resolve forward-proxy log channel display names by prioritizing subscription account labels, then Intercept Domain aliases, then raw domain/host instead of the redundant "Forward Proxied" placeholder.

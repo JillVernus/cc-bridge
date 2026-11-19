@@ -599,6 +599,7 @@ export default {
     transportWebSocket: 'WebSocket transport',
     transportSSE: 'SSE transport',
     transportHTTP: 'HTTP transport',
+    transportConnect: 'Connect RPC transport',
     continueThinking: 'Continue-thinking',
     continueThinkingHeld: 'Continue-thinking held: round {round}',
     continueThinkingFoldedReturn: 'Continue-thinking folded return: round {round} returned to client',

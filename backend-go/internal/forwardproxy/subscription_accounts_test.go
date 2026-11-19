@@ -32,7 +32,7 @@ func TestSubscriptionIdentityCapturedAcrossHTTPTransports(t *testing.T) {
 					} else {
 						req.Header.Set("Chatgpt-Account-Id", id)
 					}
-					pending := createInterceptedPendingLog(req, time.Now(), "example.test", nil, "", "", "example.test")
+					pending, _ := createInterceptedPendingLog(req, time.Now(), "example.test", nil, "", "", "example.test")
 					if err := manager.Add(pending); err != nil {
 						t.Fatal(err)
 					}
@@ -45,7 +45,7 @@ func TestSubscriptionIdentityCapturedAcrossHTTPTransports(t *testing.T) {
 					if mode == "sse" {
 						s.proxySSEResponse(&output, resp, req, "example.test", xInitiatorCostWindowRef{}, pending.InitialTime, nil, pending.ID)
 					} else {
-						s.proxyJSONResponse(&output, resp, req, "example.test", xInitiatorCostWindowRef{}, pending.InitialTime, nil, pending.ID)
+						s.proxyJSONResponse(&output, resp, req, "example.test", xInitiatorCostWindowRef{}, pending.InitialTime, nil, pending.ID, nil)
 					}
 					got, err := manager.GetByID(pending.ID)
 					if err != nil {

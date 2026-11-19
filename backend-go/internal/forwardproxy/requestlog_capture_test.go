@@ -545,7 +545,7 @@ func TestProxyRequest_InterceptedResponsesEndpointCreatesCompletedLog(t *testing
 	req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/responses", strings.NewReader(`{"model":"gpt-5","stream":false,"service_tier":"priority"}`))
 	var clientSink bytes.Buffer
 
-	err := s.proxyRequest(&clientSink, upstreamConn, bufio.NewReader(upstreamConn), req, "api.openai.com")
+	err := s.proxyRequest(&clientSink, upstreamConn, bufio.NewReader(upstreamConn), req, "api.openai.com", nil)
 	if err != nil {
 		t.Fatalf("proxyRequest failed: %v", err)
 	}
@@ -1085,7 +1085,7 @@ func TestCreateInterceptedPendingLogNamesTheAccount(t *testing.T) {
 				req.Header.Set("Authorization", tt.authorization)
 			}
 
-			pending := createInterceptedPendingLog(req, time.Now(), "chatgpt.com", []byte(`{"model":"gpt-5"}`), "", "", "chatgpt.com")
+			pending, _ := createInterceptedPendingLog(req, time.Now(), "chatgpt.com", []byte(`{"model":"gpt-5"}`), "", "", "chatgpt.com")
 			if pending.ChannelName != tt.want {
 				t.Errorf("ChannelName = %q, want %q", pending.ChannelName, tt.want)
 			}
@@ -1244,7 +1244,7 @@ func TestCreateInterceptedPendingLogRecordsReasoningEffort(t *testing.T) {
 	body := []byte(`{"model":"claude-opus-5","thinking":{"type":"adaptive","display":"updates"},"output_config":{"effort":"high"},"stream":true}`)
 	req := httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(body))
 
-	pending := createInterceptedPendingLog(req, time.Now(), "api.anthropic.com", body, "", "", "api.anthropic.com")
+	pending, _ := createInterceptedPendingLog(req, time.Now(), "api.anthropic.com", body, "", "", "api.anthropic.com")
 	if pending.Type != "claude" {
 		t.Fatalf("Type = %q, want claude", pending.Type)
 	}
@@ -1259,7 +1259,7 @@ func TestCreateInterceptedPendingLogRecordsResponsesReasoningEffort(t *testing.T
 	body := []byte(`{"model":"gpt-6-astra","reasoning":{"effort":"medium"},"stream":true}`)
 	req := httptest.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", bytes.NewReader(body))
 
-	pending := createInterceptedPendingLog(req, time.Now(), "chatgpt.com", body, "", "", "chatgpt.com")
+	pending, _ := createInterceptedPendingLog(req, time.Now(), "chatgpt.com", body, "", "", "chatgpt.com")
 	if pending.ReasoningEffort != "medium" {
 		t.Errorf("ReasoningEffort = %q, want medium", pending.ReasoningEffort)
 	}

@@ -13,6 +13,14 @@ describe('subscription account identity', () => {
     expect(subscriptionAccountLabel('codex:a', aliases)).toBe('Codex · Renamed')
     expect(subscriptionAccountLabel('ChatGPT (team)', aliases)).toBe('ChatGPT (team)')
   })
+  test('devin account keys label as Devin like the other subscription providers', () => {
+    expect(subscriptionAccountLabel('devin:github|12345678901234567890:test-workspace', {})).toBe(
+      'Devin · github|1...pace'
+    )
+    expect(subscriptionAccountLabel('devin:github|1:test-workspace', { 'devin:github|1:test-workspace': 'Lab' })).toBe(
+      'Devin · Lab'
+    )
+  })
   test('unnamed, cleared and duplicate labels retain distinguishable identity', () => {
     expect(subscriptionAccountLabel('claude:12345678901234567890', {})).toBe('Claude · 12345678...7890')
     expect(subscriptionAccountLabel('codex:a', { 'codex:a': '' })).toBe('Codex · a')

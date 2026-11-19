@@ -35,7 +35,7 @@ func TestCreateInterceptedPendingLogRecordsServiceTier(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "https://api.example.com"+tt.path, nil)
-			record := createInterceptedPendingLog(req, time.Now(), "api.example.com", []byte(tt.body), "", "", "api.example.com")
+			record, _ := createInterceptedPendingLog(req, time.Now(), "api.example.com", []byte(tt.body), "", "", "api.example.com")
 			if record.ServiceTier != tt.want {
 				t.Errorf("ServiceTier = %q, want %q", record.ServiceTier, tt.want)
 			}

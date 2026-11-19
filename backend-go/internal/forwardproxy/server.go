@@ -451,9 +451,11 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 
 	// Create pending log entry before forwarding (makes request visible in UI immediately)
 	var pendingLogID string
+	var reqInfo *codeiumRequestInfo
 	if s.requestLogManager != nil && intercept {
 		providerDisplayName := s.resolveInterceptedProviderName(hostOnly)
-		pendingLog := createInterceptedPendingLog(r, startTime, providerDisplayName, reqBody, originalXInitiator, effectiveXInitiator, hostOnly)
+		var pendingLog *requestlog.RequestLog
+		pendingLog, reqInfo = createInterceptedPendingLog(r, startTime, providerDisplayName, reqBody, originalXInitiator, effectiveXInitiator, hostOnly)
 		if err := s.requestLogManager.Add(pendingLog); err != nil {
 			log.Printf("[fwd-proxy] failed to create pending log: %v", err)
 		} else {
@@ -561,7 +563,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		record.SubscriptionAccountKey = subscriptionAccountKey(r, resp.Header)
 		s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 		if s.requestLogManager != nil && pendingLogID != "" {
-			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes())
+			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes(), reqInfo)
 		}
 	} else {
 		// The client receives the raw upstream bytes; only the tee'd copy is decoded.
@@ -575,7 +577,10 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 
 		endTime := time.Now()
 		kind := detectInterceptedRequestKind(r.URL.Path)
-		requestModel, _ := extractInterceptedRequestMeta(kind.logType, r.URL.Path, reqBody)
+		var requestModel string
+		if kind.logType != codeiumLogType {
+			requestModel, _ = extractInterceptedRequestMeta(kind.logType, r.URL.Path, reqBody)
+		}
 		usage := parseInterceptedJSONResponse(r.URL.Path, requestModel, respCapture.Bytes())
 
 		record := createInterceptedCompletionRecord(r.URL.Path, forwardProxyChannelNameForRequest(r), usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), nil)
@@ -583,7 +588,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		record.Stream = false
 		s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 		if s.requestLogManager != nil && pendingLogID != "" {
-			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes())
+			s.saveDebugLog(pendingLogID, r, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes(), reqInfo)
 		}
 	}
 }
@@ -855,8 +860,10 @@ func (s *Server) isDebugEnabled() bool {
 	return s.configProvider.IsDebugLogEnabled()
 }
 
-// saveDebugLog saves request/response data for debug inspection.
-func (s *Server) saveDebugLog(requestID string, req *http.Request, reqBody []byte, respStatus int, respHeaders http.Header, respBody []byte) {
+// saveDebugLog saves request/response data for debug inspection. reqInfo is
+// the once-decoded Codeium request when the capture path already decoded it;
+// nil for other protocols (and then a Codeium body would be decoded here).
+func (s *Server) saveDebugLog(requestID string, req *http.Request, reqBody []byte, respStatus int, respHeaders http.Header, respBody []byte, reqInfo *codeiumRequestInfo) {
 	if s.requestLogManager == nil {
 		return
 	}
@@ -879,7 +886,32 @@ func (s *Server) saveDebugLog(requestID string, req *http.Request, reqBody []byt
 		req = &reqCopy
 	}
 
+	// Protobuf bodies are stored as a decoded JSON rendering so the debug view
+	// stays readable; the raw wire bytes are not JSON-safe to store verbatim.
+	// The decoded document carries the wire sizes itself (wire_bytes), and the
+	// entry's size fields are corrected to the wire sizes below.
+	isCodeium := detectInterceptedRequestKind(req.URL.Path).logType == codeiumLogType
+	var reqWireBytes, respWireBytes int
+	if isCodeium {
+		reqWireBytes = len(reqBody)
+		respWireBytes = len(respBody)
+		if reqInfo != nil {
+			if decoded := codeiumRequestDebugDoc(reqInfo); decoded != nil {
+				reqBody = decoded
+			}
+		} else if decoded := codeiumRequestDebugJSON(reqBody, req.Header.Get("Content-Encoding")); decoded != nil {
+			reqBody = decoded
+		}
+		if decoded := codeiumResponseDebugJSON(respBody, respHeaders.Get("Content-Type")); decoded != nil {
+			respBody = decoded
+		}
+	}
+
 	entry := requestlog.CreateDebugLogEntry(requestID, req, reqBody, respStatus, respHeaders, respBody, maxBodySize)
+	if isCodeium {
+		entry.RequestBodySize = reqWireBytes
+		entry.ResponseBodySize = respWireBytes
+	}
 	if err := s.requestLogManager.AddDebugLog(entry); err != nil {
 		log.Printf("[fwd-proxy] failed to save debug log: %v", err)
 	}

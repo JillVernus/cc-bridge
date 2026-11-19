@@ -277,7 +277,7 @@ func TestProxyRequestSkipsUsageEndpointsWhenInterceptionIsOff(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+testJWT(testCodexAccessTokenClaims))
 
 			var clientSink bytes.Buffer
-			if err := s.proxyRequest(&clientSink, upstreamConn, bufio.NewReader(upstreamConn), req, "chatgpt.com"); err != nil {
+			if err := s.proxyRequest(&clientSink, upstreamConn, bufio.NewReader(upstreamConn), req, "chatgpt.com", nil); err != nil {
 				t.Fatalf("proxyRequest failed: %v", err)
 			}
 

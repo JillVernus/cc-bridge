@@ -268,6 +268,7 @@ func (t *wsCaptureTracker) saveDebugLogLocked(status int) {
 		status,
 		http.Header{"Content-Type": []string{"application/jsonl"}},
 		t.debugResponse.Bytes(),
+		nil,
 	)
 }
 

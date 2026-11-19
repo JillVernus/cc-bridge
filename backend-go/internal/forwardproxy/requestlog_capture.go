@@ -48,6 +48,10 @@ const (
 	// readable from a profile call the proxy may never see. Short enough to leave the column room.
 	anthropicSubscriptionChannelName = "Official Claude"
 	chatGPTChannelName               = "ChatGPT"
+	// Devin traffic (server.codeium.com) is authenticated by the session token
+	// the CLI holds, so — like ChatGPT — the subscription label applies to every
+	// request on the chat endpoint, not only to ones whose credential parses.
+	devinChannelName = "Devin"
 )
 
 // forwardProxyChannelNameForRequest retains the vendor/plan observed at capture time.
@@ -64,6 +68,9 @@ func forwardProxyChannelNameForRequest(req *http.Request) string {
 // credential. Traffic that names no subscription — API-key Claude, Gemini, anything unrecognised —
 // keeps the bare label rather than claiming one that was never read.
 func forwardProxyChannelNameFor(logType string, h http.Header) string {
+	if logType == codeiumLogType {
+		return devinChannelName
+	}
 	if logType == "claude" {
 		// The credential, not just the path: a /v1/messages call authenticated with an API key is
 		// not a subscription, and labelling it one would be a lie the summary card then totals.
@@ -173,6 +180,12 @@ func detectInterceptedRequestKind(path string) interceptedRequestKind {
 			streamServiceType:  "gemini",
 			firstTokenProtocol: utils.FirstTokenProtocolGeminiRaw,
 		}
+	case isCodeiumChatEndpoint(lowerPath):
+		// Connect-RPC/protobuf, not SSE — the response is parsed by
+		// codeiumStreamParser, so there is no firstTokenProtocol to register.
+		return interceptedRequestKind{
+			logType: codeiumLogType,
+		}
 	default:
 		return interceptedRequestKind{
 			logType: forwardProxyLogType,
@@ -186,6 +199,11 @@ func isGeminiEndpoint(path string) bool {
 		strings.Contains(path, "/v1/gemini")
 }
 
+// createInterceptedPendingLog builds the pending row. The second return value
+// is the decoded Codeium request (nil for other protocols): the chat body is
+// decoded exactly once here and the same info feeds the completion record and
+// the debug render, so a long conversation is not gunzipped and re-walked
+// three more times in a turn.
 func createInterceptedPendingLog(
 	req *http.Request,
 	startTime time.Time,
@@ -194,10 +212,29 @@ func createInterceptedPendingLog(
 	originalXInitiator string,
 	effectiveXInitiator string,
 	hostOnly string,
-) *requestlog.RequestLog {
+) (*requestlog.RequestLog, *codeiumRequestInfo) {
 	kind := detectInterceptedRequestKind(req.URL.Path)
-	clientID, sessionID := extractInterceptedClientSession(kind.logType, reqBody)
-	model, stream := extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
+
+	var reqInfo *codeiumRequestInfo
+	var clientID, sessionID, model string
+	var stream bool
+	subKey := subscriptionAccountKey(req, nil)
+
+	if kind.logType == codeiumLogType {
+		// Account identity, session and model all ride inside the protobuf
+		// body — the header-based lookups cannot see them.
+		reqInfo = decodeCodeiumRequest(reqBody, req.Header.Get("Content-Encoding"))
+		if reqInfo.err != nil {
+			log.Printf("[fwd-proxy] codeium request decode failed path=%s wire_bytes=%d messages=%d: %v",
+				req.URL.Path, reqInfo.wireBytes, reqInfo.messages, reqInfo.err)
+		}
+		clientID, sessionID = codeiumClientSession(reqInfo)
+		model, stream = reqInfo.model, true
+		subKey = reqInfo.subscriptionKey()
+	} else {
+		clientID, sessionID = extractInterceptedClientSession(kind.logType, reqBody)
+		model, stream = extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
+	}
 
 	return &requestlog.RequestLog{
 		Status:                 requestlog.StatusPending,
@@ -213,13 +250,13 @@ func createInterceptedPendingLog(
 		ChannelID:              0,
 		ChannelUID:             forwardProxyChannelUID,
 		ChannelName:            forwardProxyChannelNameForRequest(req),
-		SubscriptionAccountKey: subscriptionAccountKey(req, nil),
+		SubscriptionAccountKey: subKey,
 		ClientID:               clientID,
 		SessionID:              sessionID,
 		OriginalXInitiator:     strings.TrimSpace(originalXInitiator),
 		EffectiveXInitiator:    strings.TrimSpace(effectiveXInitiator),
 		CreatedAt:              time.Now(),
-	}
+	}, reqInfo
 }
 
 // createInterceptedCompletionRecord takes the resolved channel label rather than deriving it the
@@ -317,6 +354,16 @@ func parseInterceptedJSONResponse(path, requestModel string, body []byte) *utils
 		return parseOpenAIChatJSONUsage(body, requestModel)
 	case "gemini":
 		return parseGeminiJSONUsage(body)
+	case codeiumLogType:
+		// Reaching this path means the response content type was neither
+		// Connect nor protobuf (isCodeiumContentType routes those to
+		// proxyCodeiumResponse) — typically a JSON or HTML upstream error.
+		// Parsing is best-effort: it finds nothing on JSON and still yields
+		// usage if an unusual deployment ever replies with a bare message.
+		parser := &codeiumStreamParser{unary: true}
+		_, _ = parser.Write(body)
+		parser.finish()
+		return parser.GetUsage()
 	default:
 		return parseGenericJSONUsage(body)
 	}

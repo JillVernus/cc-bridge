@@ -4,13 +4,17 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/tls"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/utils"
 )
 
@@ -94,11 +98,118 @@ func (s *Server) handleMITMConnect(w http.ResponseWriter, _ *http.Request, targe
 			return
 		}
 
-		if err := s.proxyRequest(clientTLSConn, upstreamTLSConn, upstreamReader, req, hostOnly); err != nil {
-			log.Printf("[fwd-proxy] proxy request error, closing tunnel: %v", err)
+		watch := newClientLivenessWatch(clientReader, clientTLSConn, upstreamTLSConn)
+		err = s.proxyRequest(clientTLSConn, upstreamTLSConn, upstreamReader, req, hostOnly, watch)
+		clientDead := watch.finish()
+		if err != nil {
+			if clientDead {
+				log.Printf("[fwd-proxy] client disconnected mid-request to %s, closing tunnel", hostOnly)
+			} else {
+				log.Printf("[fwd-proxy] proxy request error, closing tunnel: %v", err)
+			}
+			return
+		}
+		if clientDead {
 			return
 		}
 	}
+}
+
+// clientLivenessPoll is how often the in-flight client watcher re-arms its
+// read deadline while waiting for client activity.
+const clientLivenessPoll = 2 * time.Second
+
+// clientLivenessWatch detects the client connection dying while a request is
+// in flight and aborts the exchange by closing the upstream connection.
+//
+// Construction is inert: the goroutine starts at arm(), which proxyRequest
+// calls only after req.Write has fully consumed and forwarded the request
+// body. Arming earlier is wrong twice over — clientReader.Peek races the
+// main goroutine's req.Body reads on the shared buffer, and the poll's
+// SetReadDeadline fails any body read that stalls longer than the interval.
+// While armed, the request loop is blocked inside proxyRequest on upstream
+// I/O, so the watcher is the only reader of clientReader: a Peek returns new
+// client bytes (a pipelined request, left buffered for the loop) or the
+// connection's failure. finish() retires it before the loop reads the next
+// request. Without it, a dead client leaves proxyRequest parked in
+// http.ReadResponse/resp.Write until upstream times out — the pending
+// request log row never finalizes and the tunnel leaks.
+type clientLivenessWatch struct {
+	clientReader *bufio.Reader
+	clientConn   net.Conn
+	upstreamConn net.Conn
+	stop         chan struct{}
+	done         chan struct{} // closed when the watcher goroutine exits
+	armed        atomic.Bool
+	dead         atomic.Bool
+	stopOnce     sync.Once
+}
+
+func newClientLivenessWatch(clientReader *bufio.Reader, clientConn, upstreamConn net.Conn) *clientLivenessWatch {
+	return &clientLivenessWatch{
+		clientReader: clientReader,
+		clientConn:   clientConn,
+		upstreamConn: upstreamConn,
+		stop:         make(chan struct{}),
+		done:         make(chan struct{}),
+	}
+}
+
+// arm starts the liveness goroutine. Callers must guarantee nothing else will
+// read clientReader or the client conn while the watch is armed — in
+// proxyRequest that is true once req.Write(upstreamConn) has returned.
+func (w *clientLivenessWatch) arm() {
+	if w == nil || !w.armed.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer close(w.done)
+		for {
+			// The deadline makes Peek interruptible so finish() can retire the
+			// watcher before the request loop reads again. A timeout does not
+			// poison a tls.Conn, and the deadline is cleared by finish().
+			_ = w.clientConn.SetReadDeadline(time.Now().Add(clientLivenessPoll))
+			_, err := w.clientReader.Peek(1)
+			select {
+			case <-w.stop:
+				return
+			default:
+			}
+			if err == nil {
+				// Buffered client bytes (e.g. a pipelined request): the client
+				// is alive. Peek cannot see a later disconnect behind buffered
+				// data, so keep polling rather than blocking again.
+				select {
+				case <-w.stop:
+					return
+				case <-time.After(clientLivenessPoll):
+					continue
+				}
+			}
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				continue
+			}
+			w.dead.Store(true)
+			_ = w.upstreamConn.Close()
+			return
+		}
+	}()
+}
+
+// finish retires the watcher, restores the client read deadline and reports
+// whether the client connection was observed dead. Safe on a watch that was
+// never armed, so non-watched paths can call it unconditionally.
+func (w *clientLivenessWatch) finish() (clientDead bool) {
+	if w == nil {
+		return false
+	}
+	w.stopOnce.Do(func() { close(w.stop) })
+	if w.armed.Load() {
+		<-w.done
+		_ = w.clientConn.SetReadDeadline(time.Time{})
+	}
+	return w.dead.Load()
 }
 
 // prepareCapturedRequestHeaders applies the capture path's header handling to a client request
@@ -271,7 +382,7 @@ func isAIEndpoint(path string) bool {
 // proxyRequest forwards a single HTTP request and its response, optionally parsing the response.
 // Returns an error if the tunnel should be closed (upstream I/O failure).
 // upstreamReader must be reused across the keep-alive connection lifecycle.
-func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstreamReader *bufio.Reader, req *http.Request, hostOnly string) error {
+func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstreamReader *bufio.Reader, req *http.Request, hostOnly string, watch *clientLivenessWatch) error {
 	startTime := time.Now()
 	capturable := isAIEndpoint(req.URL.Path)
 	s.recordDiscovery(DiscoveryEvent{
@@ -335,16 +446,17 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 		reqBody = bodyBytes
 		req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 	}
-
 	originalXInitiator := strings.TrimSpace(req.Header.Get("X-Initiator"))
 	_, windowedCostWindow := s.applyXInitiatorOverrideWithWindow(hostOnly, req.Header)
 	effectiveXInitiator := strings.TrimSpace(req.Header.Get("X-Initiator"))
 
 	// Create pending log entry before forwarding (makes request visible in UI immediately)
 	var pendingLogID string
+	var reqInfo *codeiumRequestInfo
 	if s.requestLogManager != nil {
 		providerDisplayName := s.resolveInterceptedProviderName(hostOnly)
-		pendingLog := createInterceptedPendingLog(req, startTime, providerDisplayName, reqBody, originalXInitiator, effectiveXInitiator, hostOnly)
+		var pendingLog *requestlog.RequestLog
+		pendingLog, reqInfo = createInterceptedPendingLog(req, startTime, providerDisplayName, reqBody, originalXInitiator, effectiveXInitiator, hostOnly)
 		if err := s.requestLogManager.Add(pendingLog); err != nil {
 			log.Printf("[fwd-proxy] failed to create pending log: %v", err)
 		} else {
@@ -353,12 +465,26 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 	}
 
 	if err := req.Write(upstreamConn); err != nil {
+		s.finalizeAbortedPendingLog(req, pendingLogID, reqInfo, hostOnly, windowedCostWindow, startTime, err, watch)
 		return err
+	}
+
+	kind := detectInterceptedRequestKind(req.URL.Path)
+
+	// The request (headers + body) is fully forwarded: nothing in this loop
+	// reads clientReader again until the next request. Only the Codeium chat
+	// path arms the client-liveness watcher — the observed failure mode is a
+	// Devin stream whose client is gone while upstream holds the turn open
+	// (its abort never reaches http.ReadResponse). Other providers keep the
+	// disconnect semantics they have always had.
+	if kind.logType == codeiumLogType {
+		watch.arm()
 	}
 
 	// Read response from upstream (reuse persistent reader)
 	resp, err := http.ReadResponse(upstreamReader, req)
 	if err != nil {
+		s.finalizeAbortedPendingLog(req, pendingLogID, reqInfo, hostOnly, windowedCostWindow, startTime, err, watch)
 		return err
 	}
 	defer resp.Body.Close()
@@ -369,11 +495,14 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 	proxyEnabled := s.enabled
 	s.mu.RUnlock()
 
-	if isSSE && proxyEnabled {
+	switch {
+	case proxyEnabled && kind.logType == codeiumLogType && isCodeiumContentType(resp.Header.Get("Content-Type")):
+		s.proxyCodeiumResponse(clientConn, resp, req, hostOnly, windowedCostWindow, startTime, reqBody, pendingLogID, reqInfo)
+	case isSSE && proxyEnabled:
 		s.proxySSEResponse(clientConn, resp, req, hostOnly, windowedCostWindow, startTime, reqBody, pendingLogID)
-	} else if proxyEnabled {
-		s.proxyJSONResponse(clientConn, resp, req, hostOnly, windowedCostWindow, startTime, reqBody, pendingLogID)
-	} else {
+	case proxyEnabled:
+		s.proxyJSONResponse(clientConn, resp, req, hostOnly, windowedCostWindow, startTime, reqBody, pendingLogID, reqInfo)
+	default:
 		s.forwardResponse(clientConn, resp)
 	}
 	return nil
@@ -428,13 +557,13 @@ func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req
 	record.SubscriptionAccountKey = subscriptionAccountKey(req, resp.Header)
 	s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 	if s.requestLogManager != nil && pendingLogID != "" {
-		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes())
+		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes(), nil)
 	}
 }
 
 // proxyJSONResponse handles non-streaming intercepted responses.
 // Forwards the complete response to the client, captures up to 10MB for metric parsing.
-func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, req *http.Request, hostOnly string, windowedCostWindow xInitiatorCostWindowRef, startTime time.Time, reqBody []byte, pendingLogID string) {
+func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, req *http.Request, hostOnly string, windowedCostWindow xInitiatorCostWindowRef, startTime time.Time, reqBody []byte, pendingLogID string, reqInfo *codeiumRequestInfo) {
 	s.observeSubscriptionIdentity(req, resp.Header, pendingLogID)
 	s.observeCodexQuotaHeaders(req.Header, resp.Header, hostOnly)
 	s.observeAnthropicQuotaHeaders(resp.Header, hostOnly)
@@ -455,15 +584,109 @@ func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, re
 
 	endTime := time.Now()
 	kind := detectInterceptedRequestKind(req.URL.Path)
-	requestModel, _ := extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
+	var requestModel string
+	if kind.logType != codeiumLogType {
+		requestModel, _ = extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
+	}
 	usage := parseInterceptedJSONResponse(req.URL.Path, requestModel, captureBuf.Bytes())
 
 	record := createInterceptedCompletionRecord(req.URL.Path, forwardProxyChannelNameForRequest(req), usage, resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), nil)
 	record.SubscriptionAccountKey = subscriptionAccountKey(req, resp.Header)
+	// A Codeium chat request that got a non-Connect response (an upstream
+	// error page) still attributes its account from the protobuf body.
+	if record.SubscriptionAccountKey == "" {
+		record.SubscriptionAccountKey = reqInfo.subscriptionKey()
+	}
 	record.Stream = false
 	s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
 	if s.requestLogManager != nil && pendingLogID != "" {
-		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), captureBuf.Bytes())
+		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), captureBuf.Bytes(), reqInfo)
+	}
+}
+
+// finalizeAbortedPendingLog records Codeium exchanges that fail before response
+// headers. Other providers' rows age out as timeouts so a retry after an idle
+// upstream keep-alive closes doesn't inflate their error-rate statistics.
+func (s *Server) finalizeAbortedPendingLog(req *http.Request, pendingLogID string, reqInfo *codeiumRequestInfo, hostOnly string, window xInitiatorCostWindowRef, startTime time.Time, cause error, watch *clientLivenessWatch) {
+	if pendingLogID == "" || s.requestLogManager == nil || detectInterceptedRequestKind(req.URL.Path).logType != codeiumLogType {
+		return
+	}
+	record := createInterceptedCompletionRecord(req.URL.Path, forwardProxyChannelNameForRequest(req), nil, 0, startTime, time.Now(), s.resolveInterceptedProviderName(hostOnly), nil)
+	record.SubscriptionAccountKey = reqInfo.subscriptionKey()
+	record.Status = requestlog.StatusError
+	if watch != nil && watch.dead.Load() {
+		record.Error = "client disconnected before upstream response"
+	} else {
+		record.Error = cause.Error()
+	}
+	if reqInfo != nil && reqInfo.err != nil {
+		record.UpstreamError = "codeium decode: request decode failed: " + reqInfo.err.Error()
+	}
+	s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, window, record)
+}
+
+// proxyCodeiumResponse tees a Connect-RPC/protobuf response (Devin CLI on
+// server.codeium.com) through the Codeium stream parser while forwarding to the
+// client. Structurally the same as proxySSEResponse — the client always
+// receives the untouched wire bytes; only the tee'd copy is decoded.
+//
+// reqInfo is the once-decoded chat request from createInterceptedPendingLog;
+// it may be nil when request logging is disabled, in which case the request
+// side simply has nothing recorded.
+func (s *Server) proxyCodeiumResponse(clientConn io.Writer, resp *http.Response, req *http.Request, hostOnly string, windowedCostWindow xInitiatorCostWindowRef, startTime time.Time, reqBody []byte, pendingLogID string, reqInfo *codeiumRequestInfo) {
+	// The Codex/Anthropic quota-header and subscription observers are not
+	// called here: Codeium responses carry none of those headers, so the
+	// calls would be no-ops.
+
+	parser := newCodeiumStreamParser(resp.Header.Get("Content-Type"))
+
+	var respCapture bytes.Buffer
+	const maxCapture = 10 * 1024 * 1024
+	var teeWriter io.Writer = parser
+	if s.isDebugEnabled() {
+		teeWriter = io.MultiWriter(parser, &limitedWriter{w: &respCapture, remaining: maxCapture})
+	}
+	// The client receives the raw upstream bytes; only the tee'd copy is decoded.
+	decoder := newDecodingTee(responseContentEncoding(resp.Header), teeWriter)
+	resp.Body = &teeReadCloser{Reader: io.TeeReader(resp.Body, decoder), Closer: resp.Body}
+
+	if err := resp.Write(clientConn); err != nil {
+		log.Printf("[fwd-proxy] write connect response error: %v", err)
+	}
+	// Flush the decoder before reading parser usage or the capture buffer.
+	_ = decoder.Close()
+	parser.finish()
+
+	endTime := time.Now()
+	record := createInterceptedCompletionRecord(req.URL.Path, forwardProxyChannelNameForRequest(req), parser.GetUsage(), resp.StatusCode, startTime, endTime, s.resolveInterceptedProviderName(hostOnly), parser.GetFirstTokenTime())
+	record.SubscriptionAccountKey = reqInfo.subscriptionKey()
+	record.Stream = true
+	record.Transport = "connect"
+	// A Connect end-of-stream trailer can fail the RPC while HTTP still says
+	// 200 — the log must show the failure, not just a green status.
+	if msg := parser.EOSError(); msg != "" {
+		record.Status = requestlog.StatusError
+		record.Error = msg
+	}
+	// Decode failures never change the row's status — the RPC may have
+	// succeeded from the client's point of view — but they must not be
+	// silent either: the server log gets the details and the row carries a
+	// marker explaining why its fields may be missing.
+	var decodeNotes []string
+	if reqInfo != nil && reqInfo.err != nil {
+		decodeNotes = append(decodeNotes, "request decode failed: "+reqInfo.err.Error())
+	}
+	if err := parser.DecodeError(); err != nil {
+		log.Printf("[fwd-proxy] codeium response decode failed path=%s wire_bytes=%d frames=%d: %v",
+			req.URL.Path, parser.wireBytes, parser.frameCount, err)
+		decodeNotes = append(decodeNotes, "response decode failed: "+err.Error())
+	}
+	if len(decodeNotes) > 0 {
+		record.UpstreamError = "codeium decode: " + strings.Join(decodeNotes, "; ")
+	}
+	s.finalizeInterceptedCompletionRecord(pendingLogID, hostOnly, windowedCostWindow, record)
+	if s.requestLogManager != nil && pendingLogID != "" {
+		s.saveDebugLog(pendingLogID, req, reqBody, resp.StatusCode, debugLogResponseHeaders(resp.Header), respCapture.Bytes(), reqInfo)
 	}
 }
 

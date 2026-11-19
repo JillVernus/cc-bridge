@@ -85,7 +85,7 @@ func TestAntigravityStreamCapture(t *testing.T) {
 				forwarded = rec.Body.String()
 			} else {
 				start := time.Now()
-				pending := createInterceptedPendingLog(req, start, host, []byte(body), "", "", host)
+				pending, _ := createInterceptedPendingLog(req, start, host, []byte(body), "", "", host)
 				if err := manager.Add(pending); err != nil {
 					t.Fatal(err)
 				}
