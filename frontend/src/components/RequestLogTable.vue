@@ -1990,6 +1990,7 @@ import {
   formatRequestLogDurationCompact,
   formatRequestLogTps
 } from '../utils/requestLogTps'
+import { stripModelEffortSuffix } from '../utils/requestLogModel'
 import {
   POINTER_RESIZE_EVENTS,
   calculatePointerResizeWidth,
@@ -2923,7 +2924,7 @@ const hasModelMapping = (item: RequestLog): boolean => !!item.responseModel && i
 
 /** Model shown in table: upstream/response when mapped, else client request model */
 const getLogDisplayModel = (item: RequestLog): string =>
-  hasModelMapping(item) ? item.responseModel! : item.model || ''
+  stripModelEffortSuffix(item, hasModelMapping(item) ? item.responseModel! : item.model || '')
 
 const isPriorityServiceTier = (item: RequestLog): boolean => item.serviceTier === 'priority'
 

@@ -8,6 +8,10 @@
 
 All notable changes to this project are documented here.
 
+## v1.5.136
+
+- feat: Show Devin's reasoning effort as the log effort badge. The effort is the model-uid suffix (`swe-2-high`, `claude-fable-5-2-max`, `gpt-6-2-astra-low`), so it is copied into the reasoning-effort field and the log list shows `swe-2` plus a `high` badge, like other providers. The stored model keeps the full uid; pricing, filters and stats are unchanged.
+
 ## v1.5.135
 
 - feat: Capture Devin CLI model traffic in the forward proxy. `GetChatMessage` on `server.codeium.com` (Connect RPC + protobuf) is decoded tee-only and logged as type `codeium` on the `Devin` channel with model, input/output/cache token counts (OpenAI-backed models fold field #4 into input), first-token time, `connect` transport and the `devin:` account. Debug bodies store a readable decoded document with credentials redacted. Decode failures, truncated streams and a missing end-of-stream are recorded as `codeium decode:` notes without changing the forwarded bytes. A Codeium chat whose client disconnects before upstream responds is finalised as `error` instead of staying pending; other providers are unchanged. Housekeeping RPCs (`GetUserStatus`, `GetCliModelConfigs`, analytics) are not logged. Requires `server.codeium.com` in the forward-proxy intercept domains.

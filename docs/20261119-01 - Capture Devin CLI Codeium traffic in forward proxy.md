@@ -205,3 +205,13 @@ router model `#23` (absent from every fixture).
 
 Still unverified: interactive TUI mode; `GetDevstralStream` (linked but unreachable).
 
+## Follow-up: reasoning-effort badge (v1.5.136)
+
+Devin encodes the effort as a model-uid suffix (`swe-2-high`, `claude-fable-5-2-max`,
+`gpt-6-2-astra-low`). The request carries no separate field: completion config `#8` is
+byte-identical across the low, high and max fixtures. `codeiumModelEffort` copies a known suffix
+(low/medium/high/xhigh/max/ultra) into `ReasoningEffort`. The stored model keeps the full uid, so
+pricing, filters and stats don't change. The log list drops that suffix from the displayed name
+(`stripModelEffortSuffix`), so the row reads `swe-2` plus a `high` badge, like other providers.
+Rows captured before v1.5.136 have no stored effort and keep showing the full uid.
+

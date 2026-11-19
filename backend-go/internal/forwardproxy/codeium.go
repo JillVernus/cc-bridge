@@ -181,6 +181,29 @@ func (i *codeiumRequestInfo) clientID() string {
 	return id
 }
 
+// codeiumEffortLevels are the reasoning levels Devin encodes as a model-uid
+// suffix (swe-2-high, claude-fable-5-2-max, gpt-6-2-astra-low). The request has
+// no separate effort field: completion config #8 is byte-identical across the
+// low/high/max fixtures. The set matches the levels the log's effort badge
+// styles. Unlike the JSON providers, the value is parsed out of a name, so an
+// unlisted suffix must not count — "session-titler" is not effort "titler".
+var codeiumEffortLevels = map[string]bool{
+	"low": true, "medium": true, "high": true, "xhigh": true, "max": true, "ultra": true,
+}
+
+// codeiumModelEffort returns the reasoning effort encoded in a Codeium model uid,
+// or "" when its last dash-separated segment is not a known effort level.
+func codeiumModelEffort(model string) string {
+	idx := strings.LastIndexByte(model, '-')
+	if idx <= 0 {
+		return ""
+	}
+	if suffix := strings.ToLower(model[idx+1:]); codeiumEffortLevels[suffix] {
+		return suffix
+	}
+	return ""
+}
+
 // decodeCodeiumRequest decodes a chat request body whether it is Connect-framed
 // (application/connect+proto) or a bare protobuf message (application/proto).
 // contentEncoding is the request's HTTP Content-Encoding; the decode happens

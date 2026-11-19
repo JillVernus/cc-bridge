@@ -216,13 +216,13 @@ func createInterceptedPendingLog(
 	kind := detectInterceptedRequestKind(req.URL.Path)
 
 	var reqInfo *codeiumRequestInfo
-	var clientID, sessionID, model string
+	var clientID, sessionID, model, effort string
 	var stream bool
 	subKey := subscriptionAccountKey(req, nil)
 
 	if kind.logType == codeiumLogType {
-		// Account identity, session and model all ride inside the protobuf
-		// body — the header-based lookups cannot see them.
+		// Account identity, session, model and effort all ride inside the
+		// protobuf body — the header-based lookups cannot see them.
 		reqInfo = decodeCodeiumRequest(reqBody, req.Header.Get("Content-Encoding"))
 		if reqInfo.err != nil {
 			log.Printf("[fwd-proxy] codeium request decode failed path=%s wire_bytes=%d messages=%d: %v",
@@ -230,10 +230,12 @@ func createInterceptedPendingLog(
 		}
 		clientID, sessionID = codeiumClientSession(reqInfo)
 		model, stream = reqInfo.model, true
+		effort = codeiumModelEffort(reqInfo.model)
 		subKey = reqInfo.subscriptionKey()
 	} else {
 		clientID, sessionID = extractInterceptedClientSession(kind.logType, reqBody)
 		model, stream = extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
+		effort = extractInterceptedReasoningEffort(kind.logType, reqBody)
 	}
 
 	return &requestlog.RequestLog{
@@ -242,7 +244,7 @@ func createInterceptedPendingLog(
 		Type:                   kind.logType,
 		ProviderName:           providerDisplayName,
 		Model:                  model,
-		ReasoningEffort:        extractInterceptedReasoningEffort(kind.logType, reqBody),
+		ReasoningEffort:        effort,
 		ServiceTier:            extractInterceptedServiceTier(kind.logType, reqBody),
 		Stream:                 stream,
 		Endpoint:               req.URL.Path,

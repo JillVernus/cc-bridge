@@ -712,6 +712,37 @@ func TestCreateInterceptedPendingLogCodeium(t *testing.T) {
 	if pending.ClientID != "github|123" {
 		t.Fatalf("clientID = %q", pending.ClientID)
 	}
+	// The effort badge comes from the model-uid suffix; the stored model keeps
+	// the full uid so pricing, filters and stats are unchanged.
+	if pending.ReasoningEffort != "high" {
+		t.Fatalf("reasoningEffort = %q, want high", pending.ReasoningEffort)
+	}
+}
+
+func TestCodeiumModelEffort(t *testing.T) {
+	tests := []struct {
+		model string
+		want  string
+	}{
+		{"swe-2-high", "high"},
+		{"claude-fable-5-2-max", "max"},
+		{"gpt-6-2-astra-low", "low"},
+		{"gpt-6-luna-medium", "medium"},
+		{"some-model-xhigh", "xhigh"},
+		{"SWE-2-HIGH", "high"},
+		{"session-titler", ""}, // a non-effort suffix is part of the name
+		{"swe-2", ""},
+		{"high", ""}, // no base model before the suffix
+		{"-high", ""},
+		{"", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.model, func(t *testing.T) {
+			if got := codeiumModelEffort(tc.model); got != tc.want {
+				t.Fatalf("codeiumModelEffort(%q) = %q, want %q", tc.model, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestSubscriptionAccountKeyCodeium(t *testing.T) {
