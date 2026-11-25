@@ -208,6 +208,28 @@ func (s *Service) SetPermissions(ctx context.Context, targetID string, allowedEn
 	return s.store.SetUserPermissions(ctx, targetID, allowedEndpoints, allowedModels)
 }
 
+func (s *Service) SetBillingProfile(ctx context.Context, targetID, companyName, address, attn string) error {
+	user, err := s.store.GetUserByID(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if user.Role != RoleUser {
+		return ErrInvalidBillingProfile
+	}
+	companyName = strings.TrimSpace(companyName)
+	address = strings.TrimSpace(address)
+	attn = strings.TrimSpace(attn)
+	if strings.ContainsRune(companyName, '\x00') ||
+		strings.ContainsRune(address, '\x00') ||
+		strings.ContainsRune(attn, '\x00') ||
+		len([]rune(companyName)) > 200 ||
+		len([]rune(attn)) > 200 ||
+		len([]rune(address)) > 1000 {
+		return ErrInvalidBillingProfile
+	}
+	return s.store.SetUserBillingProfile(ctx, targetID, companyName, address, attn)
+}
+
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	return s.store.ListUsers(ctx)
 }

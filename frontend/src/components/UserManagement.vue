@@ -27,6 +27,12 @@
         <span v-else>{{ formatCredit(item.creditBalance ?? 0) }}</span>
       </template>
 
+      <template v-slot:item.billingCompanyName="{ item }">
+        <span v-if="item.role === 'admin'" class="text-medium-emphasis">-</span>
+        <span v-else-if="item.billingCompanyName">{{ item.billingCompanyName }}</span>
+        <span v-else class="text-medium-emphasis">-</span>
+      </template>
+
       <template v-slot:item.accessPolicy="{ item }">
         <div class="d-flex flex-wrap gap-1">
           <v-chip size="x-small" variant="tonal" color="primary">
@@ -49,6 +55,19 @@
                 variant="text"
                 color="success"
                 @click="openCreditDialog(item)"
+              />
+            </template>
+          </v-tooltip>
+
+          <v-tooltip v-if="item.role === 'user'" :text="t('users.billing')" location="top">
+            <template v-slot:activator="{ props }">
+              <v-btn
+                v-bind="props"
+                icon="mdi-domain"
+                size="small"
+                variant="text"
+                color="info"
+                @click="openBillingDialog(item)"
               />
             </template>
           </v-tooltip>
@@ -199,6 +218,45 @@
       </v-card>
     </v-dialog>
 
+    <v-dialog v-model="billingDialogOpen" max-width="520">
+      <v-card class="modal-card">
+        <v-card-title class="d-flex align-center modal-header pa-4">
+          {{ t('users.billing') }}
+          <v-spacer />
+          <v-btn icon variant="text" size="small" @click="billingDialogOpen = false" class="modal-action-btn">
+            <v-icon>mdi-close</v-icon>
+          </v-btn>
+          <v-btn
+            icon
+            variant="flat"
+            size="small"
+            color="primary"
+            :loading="saving"
+            :disabled="saving"
+            @click="saveBillingProfile"
+            class="modal-action-btn"
+          >
+            <v-icon>mdi-check</v-icon>
+          </v-btn>
+        </v-card-title>
+        <v-card-text class="modal-content">
+          <v-form>
+            <v-text-field :model-value="selectedUser?.username" :label="t('auth.username')" readonly />
+            <v-text-field v-model="billingForm.companyName" :label="t('users.billingCompanyName')" maxlength="200" />
+            <v-textarea
+              v-model="billingForm.address"
+              :label="t('users.billingAddress')"
+              :hint="t('users.billingAddressHint')"
+              maxlength="1000"
+              persistent-hint
+              rows="3"
+            />
+            <v-text-field v-model="billingForm.attn" :label="t('users.billingAttn')" maxlength="200" class="mt-3" />
+          </v-form>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="permissionsDialogOpen" max-width="520">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4">
@@ -294,7 +352,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, type CurrentUser, type GrantCreditRequest, type PortalUser } from '../services/api'
+import { ApiError, api, type CurrentUser, type GrantCreditRequest, type PortalUser } from '../services/api'
 
 const { t } = useI18n()
 const emit = defineEmits<{ (e: 'users-updated'): void }>()
@@ -304,6 +362,7 @@ const loading = ref(false)
 const saving = ref(false)
 const createDialogOpen = ref(false)
 const creditDialogOpen = ref(false)
+const billingDialogOpen = ref(false)
 const permissionsDialogOpen = ref(false)
 const resetDialogOpen = ref(false)
 const createFormValid = ref(false)
@@ -321,6 +380,11 @@ const creditForm = ref<GrantCreditRequest>({
   amount: 0,
   remark: ''
 })
+const billingForm = ref({
+  companyName: '',
+  address: '',
+  attn: ''
+})
 const permissionsForm = ref({
   allowedEndpoints: [] as string[]
 })
@@ -332,6 +396,7 @@ const headers = computed(() => [
   { title: t('users.role'), key: 'role', sortable: true },
   { title: t('users.status.label'), key: 'status', sortable: true },
   { title: t('credits.balance'), key: 'creditBalance', sortable: true },
+  { title: t('users.billingColumn'), key: 'billingCompanyName', sortable: true },
   { title: t('users.accessPolicy'), key: 'accessPolicy', sortable: false },
   { title: t('common.actions'), key: 'actions', sortable: false, align: 'end' as const }
 ])
@@ -399,6 +464,16 @@ const openCreditDialog = (user: PortalUser) => {
   creditDialogOpen.value = true
 }
 
+const openBillingDialog = (user: PortalUser) => {
+  selectedUser.value = user
+  billingForm.value = {
+    companyName: user.billingCompanyName || '',
+    address: user.billingAddress || '',
+    attn: user.billingAttn || ''
+  }
+  billingDialogOpen.value = true
+}
+
 const openPermissionsDialog = (user: PortalUser) => {
   selectedUser.value = user
   permissionsForm.value = {
@@ -442,8 +517,18 @@ const createUser = async () => {
     createDialogOpen.value = false
     showSnackbar(t('users.createSuccess'), 'success')
     await loadUsers()
-  } catch (error: any) {
-    showSnackbar(error.message || t('users.saveError'), 'error')
+  } catch (error: unknown) {
+    const serverMessage =
+      error instanceof ApiError && error.payload && typeof error.payload === 'object' && 'message' in error.payload
+        ? (error.payload as { message?: unknown }).message
+        : undefined
+    const message =
+      typeof serverMessage === 'string' && serverMessage.trim()
+        ? serverMessage
+        : error instanceof Error
+          ? error.message
+          : ''
+    showSnackbar(message || t('users.saveError'), 'error')
   } finally {
     saving.value = false
   }
@@ -471,6 +556,35 @@ const grantCredit = async () => {
   }
 }
 
+const saveBillingProfile = async () => {
+  if (!selectedUser.value || saving.value) return
+  saving.value = true
+  try {
+    await api.setUserBillingProfile(selectedUser.value.id, {
+      companyName: billingForm.value.companyName.trim(),
+      address: billingForm.value.address.trim(),
+      attn: billingForm.value.attn.trim()
+    })
+    billingDialogOpen.value = false
+    showSnackbar(t('users.billingSaveSuccess'), 'success')
+    await loadUsers()
+  } catch (error: unknown) {
+    const serverMessage =
+      error instanceof ApiError && error.payload && typeof error.payload === 'object' && 'message' in error.payload
+        ? (error.payload as { message?: unknown }).message
+        : undefined
+    const message =
+      typeof serverMessage === 'string' && serverMessage.trim()
+        ? serverMessage
+        : error instanceof Error
+          ? error.message
+          : ''
+    showSnackbar(message || t('users.saveError'), 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
 const savePermissions = async () => {
   if (!selectedUser.value || !permissionsFormValid.value) return
   saving.value = true
@@ -482,8 +596,18 @@ const savePermissions = async () => {
     permissionsDialogOpen.value = false
     showSnackbar(t('users.updateSuccess'), 'success')
     await loadUsers()
-  } catch (error: any) {
-    showSnackbar(error.message || t('users.saveError'), 'error')
+  } catch (error: unknown) {
+    const serverMessage =
+      error instanceof ApiError && error.payload && typeof error.payload === 'object' && 'message' in error.payload
+        ? (error.payload as { message?: unknown }).message
+        : undefined
+    const message =
+      typeof serverMessage === 'string' && serverMessage.trim()
+        ? serverMessage
+        : error instanceof Error
+          ? error.message
+          : ''
+    showSnackbar(message || t('users.saveError'), 'error')
   } finally {
     saving.value = false
   }
@@ -533,8 +657,18 @@ const resetPassword = async () => {
     resetDialogOpen.value = false
     showSnackbar(t('users.passwordResetSuccess'), 'success')
     await loadUsers()
-  } catch (error: any) {
-    showSnackbar(error.message || t('users.saveError'), 'error')
+  } catch (error: unknown) {
+    const serverMessage =
+      error instanceof ApiError && error.payload && typeof error.payload === 'object' && 'message' in error.payload
+        ? (error.payload as { message?: unknown }).message
+        : undefined
+    const message =
+      typeof serverMessage === 'string' && serverMessage.trim()
+        ? serverMessage
+        : error instanceof Error
+          ? error.message
+          : ''
+    showSnackbar(message || t('users.saveError'), 'error')
   } finally {
     saving.value = false
   }

@@ -42,10 +42,32 @@ type Invoice struct {
 }
 
 type Service struct {
-	db       database.DB
-	template *template.Template
-	assets   map[string][]byte
-	now      func() time.Time
+	db              database.DB
+	template        *template.Template
+	builtinTemplate *template.Template
+	assets          map[string][]byte
+	now             func() time.Time
+}
+
+type renderData struct {
+	InvoiceNumber        string
+	InvoiceDate          string
+	CreditQuantity       string
+	CreditAmount         string
+	ProviderName         string
+	BankName             string
+	BankCode             string
+	BranchCode           string
+	AccountNumber        string
+	AccountHolder        string
+	HasBankDetails       bool
+	CustomerName         string
+	CustomerAddressLines []string
+	CustomerAttn         string
+	ProviderTermName     string
+	CustomerTermName     string
+	LogoSrcAttr          template.HTMLAttr
+	StampSrcAttr         template.HTMLAttr
 }
 
 func NewService(db database.DB) (*Service, error) {
@@ -53,13 +75,28 @@ func NewService(db database.DB) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse invoice template: %w", err)
 	}
-	return &Service{db: db, template: invoiceTemplate, now: time.Now}, nil
+	return &Service{
+		db:              db,
+		template:        invoiceTemplate,
+		builtinTemplate: invoiceTemplate,
+		now:             time.Now,
+	}, nil
 }
 
 func NewServiceWithTemplateDir(db database.DB, dir string) (*Service, error) {
+	builtinTemplate, err := template.ParseFS(templateFiles, "template.sample.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse builtin invoice template: %w", err)
+	}
+
 	if strings.TrimSpace(dir) == "" {
 		if _, err := os.Stat(filepath.Join(defaultPrivateTemplateDir, "invoice-template.html")); errors.Is(err, os.ErrNotExist) {
-			return NewService(db)
+			return &Service{
+				db:              db,
+				template:        builtinTemplate,
+				builtinTemplate: builtinTemplate,
+				now:             time.Now,
+			}, nil
 		} else if err != nil {
 			return nil, fmt.Errorf("check private invoice template: %w", err)
 		}
@@ -84,7 +121,13 @@ func NewServiceWithTemplateDir(db database.DB, dir string) (*Service, error) {
 		assets[name] = data
 	}
 
-	return &Service{db: db, template: invoiceTemplate, assets: assets, now: time.Now}, nil
+	return &Service{
+		db:              db,
+		template:        invoiceTemplate,
+		builtinTemplate: builtinTemplate,
+		assets:          assets,
+		now:             time.Now,
+	}, nil
 }
 
 func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*Invoice, error) {
@@ -122,18 +165,36 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 			IssuedAt:      issuedAt,
 		}
 
+		providerSettings, logoAsset, stampAsset, err := loadInvoiceSnapshot(ctx, tx)
+		if err != nil {
+			return err
+		}
+		userBilling, err := loadUserBillingFromQueryer(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+
+		providerConfigured := !providerSettings.isEmpty() || logoAsset != nil || stampAsset != nil
+		tmpl := s.template
+		if providerConfigured && s.builtinTemplate != nil {
+			tmpl = s.builtinTemplate
+		}
+		dbConfigured := providerConfigured || (tmpl == s.builtinTemplate && userBilling.hasBillingFields())
+
+		data := buildRenderData(
+			issued.InvoiceNumber,
+			invoiceDate.Format("02 Jan 2006"),
+			formatCreditQuantity(amountCents),
+			amount,
+			providerSettings,
+			logoAsset,
+			stampAsset,
+			userBilling,
+			dbConfigured,
+		)
+
 		var rendered bytes.Buffer
-		if err := s.template.Execute(&rendered, struct {
-			InvoiceNumber  string
-			InvoiceDate    string
-			CreditQuantity string
-			CreditAmount   string
-		}{
-			InvoiceNumber:  issued.InvoiceNumber,
-			InvoiceDate:    invoiceDate.Format("02 Jan 2006"),
-			CreditQuantity: formatCreditQuantity(amountCents),
-			CreditAmount:   amount,
-		}); err != nil {
+		if err := tmpl.Execute(&rendered, data); err != nil {
 			return fmt.Errorf("render invoice: %w", err)
 		}
 		issued.renderedHTML = rendered.String()

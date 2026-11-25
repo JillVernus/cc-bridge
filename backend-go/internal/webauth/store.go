@@ -62,23 +62,35 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role str
 
 func (s *Store) GetUserByID(ctx context.Context, id string) (*User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
-		SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
-		FROM users
-		WHERE id = ?`, id))
+		SELECT u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status,
+			u.allowed_endpoints, u.allowed_models,
+			COALESCE(bp.company_name, ''), COALESCE(bp.address, ''), COALESCE(bp.attn, ''),
+			u.created_at, u.updated_at, u.last_login_at
+		FROM users u
+		LEFT JOIN user_billing_profiles bp ON bp.user_id = u.id
+		WHERE u.id = ?`, id))
 }
 
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
-		SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
-		FROM users
-		WHERE username_normalized = ?`, NormalizeUsername(username)))
+		SELECT u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status,
+			u.allowed_endpoints, u.allowed_models,
+			COALESCE(bp.company_name, ''), COALESCE(bp.address, ''), COALESCE(bp.attn, ''),
+			u.created_at, u.updated_at, u.last_login_at
+		FROM users u
+		LEFT JOIN user_billing_profiles bp ON bp.user_id = u.id
+		WHERE u.username_normalized = ?`, NormalizeUsername(username)))
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
-		FROM users
-		ORDER BY username_normalized ASC`)
+		SELECT u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status,
+			u.allowed_endpoints, u.allowed_models,
+			COALESCE(bp.company_name, ''), COALESCE(bp.address, ''), COALESCE(bp.attn, ''),
+			u.created_at, u.updated_at, u.last_login_at
+		FROM users u
+		LEFT JOIN user_billing_profiles bp ON bp.user_id = u.id
+		ORDER BY u.username_normalized ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
@@ -119,9 +131,13 @@ func (s *Store) SetUserStatusGuardingLastAdmin(ctx context.Context, id, status s
 		}
 
 		user, err := scanUser(tx.QueryRowContext(ctx, `
-			SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
-			FROM users
-			WHERE id = ?`, id))
+			SELECT u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status,
+				u.allowed_endpoints, u.allowed_models,
+				COALESCE(bp.company_name, ''), COALESCE(bp.address, ''), COALESCE(bp.attn, ''),
+				u.created_at, u.updated_at, u.last_login_at
+			FROM users u
+			LEFT JOIN user_billing_profiles bp ON bp.user_id = u.id
+			WHERE u.id = ?`, id))
 		if err != nil {
 			return err
 		}
@@ -167,9 +183,13 @@ func (s *Store) SetUserRoleGuardingLastAdmin(ctx context.Context, id, role strin
 		}
 
 		user, err := scanUser(tx.QueryRowContext(ctx, `
-			SELECT id, username, username_normalized, password_hash, role, status, allowed_endpoints, allowed_models, created_at, updated_at, last_login_at
-			FROM users
-			WHERE id = ?`, id))
+			SELECT u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status,
+				u.allowed_endpoints, u.allowed_models,
+				COALESCE(bp.company_name, ''), COALESCE(bp.address, ''), COALESCE(bp.attn, ''),
+				u.created_at, u.updated_at, u.last_login_at
+			FROM users u
+			LEFT JOIN user_billing_profiles bp ON bp.user_id = u.id
+			WHERE u.id = ?`, id))
 		if err != nil {
 			return err
 		}
@@ -206,6 +226,23 @@ func (s *Store) SetUserPermissions(ctx context.Context, id string, allowedEndpoi
 		UPDATE users
 		SET allowed_endpoints = ?, allowed_models = ?, updated_at = ?
 		WHERE id = ?`, marshalStringSliceNullable(allowedEndpoints), marshalStringSliceNullable(allowedModels), time.Now().UTC(), id)
+}
+
+func (s *Store) SetUserBillingProfile(ctx context.Context, id, companyName, address, attn string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO user_billing_profiles (user_id, company_name, address, attn, updated_at)
+		VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+		ON CONFLICT(user_id) DO UPDATE SET
+			company_name = excluded.company_name,
+			address = excluded.address,
+			attn = excluded.attn,
+			updated_at = CURRENT_TIMESTAMP`,
+		id, strings.TrimSpace(companyName), strings.TrimSpace(address), strings.TrimSpace(attn),
+	)
+	if err != nil {
+		return fmt.Errorf("update user billing profile: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
@@ -247,9 +284,12 @@ func (s *Store) GetSessionByTokenHash(ctx context.Context, tokenHash string) (*S
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
 			ws.id, ws.user_id, ws.token_hash, ws.csrf_token_hash, ws.expires_at, ws.created_at, ws.last_seen_at,
-			u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status, u.allowed_endpoints, u.allowed_models, u.created_at, u.updated_at, u.last_login_at
+			u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status, u.allowed_endpoints, u.allowed_models,
+			COALESCE(bp.company_name, ''), COALESCE(bp.address, ''), COALESCE(bp.attn, ''),
+			u.created_at, u.updated_at, u.last_login_at
 		FROM web_sessions ws
 		JOIN users u ON u.id = ws.user_id
+		LEFT JOIN user_billing_profiles bp ON bp.user_id = u.id
 		WHERE ws.token_hash = ? AND ws.expires_at > ?`,
 		tokenHash, time.Now().UTC(),
 	)
@@ -265,9 +305,12 @@ func (s *Store) GetSessionByID(ctx context.Context, sessionID string) (*Session,
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
 			ws.id, ws.user_id, ws.token_hash, ws.csrf_token_hash, ws.expires_at, ws.created_at, ws.last_seen_at,
-			u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status, u.allowed_endpoints, u.allowed_models, u.created_at, u.updated_at, u.last_login_at
+			u.id, u.username, u.username_normalized, u.password_hash, u.role, u.status, u.allowed_endpoints, u.allowed_models,
+			COALESCE(bp.company_name, ''), COALESCE(bp.address, ''), COALESCE(bp.attn, ''),
+			u.created_at, u.updated_at, u.last_login_at
 		FROM web_sessions ws
 		JOIN users u ON u.id = ws.user_id
+		LEFT JOIN user_billing_profiles bp ON bp.user_id = u.id
 		WHERE ws.id = ? AND ws.expires_at > ?`,
 		sessionID, time.Now().UTC(),
 	)
@@ -440,6 +483,9 @@ func scanUser(row *sql.Row) (*User, error) {
 		&user.Status,
 		&allowedEndpoints,
 		&allowedModels,
+		&user.BillingCompanyName,
+		&user.BillingAddress,
+		&user.BillingAttn,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&lastLogin,
@@ -471,6 +517,9 @@ func scanUserRows(rows *sql.Rows) (*User, error) {
 		&user.Status,
 		&allowedEndpoints,
 		&allowedModels,
+		&user.BillingCompanyName,
+		&user.BillingAddress,
+		&user.BillingAttn,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&lastLogin,
@@ -508,6 +557,9 @@ func scanSessionAndUser(row *sql.Row) (*Session, *User, error) {
 		&user.Status,
 		&allowedEndpoints,
 		&allowedModels,
+		&user.BillingCompanyName,
+		&user.BillingAddress,
+		&user.BillingAttn,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&lastLogin,

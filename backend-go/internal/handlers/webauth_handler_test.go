@@ -93,6 +93,7 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 	adminGroup.POST("/users/:id/enable", middleware.RequireCSRF(svc), userHandler.EnableUser)
 	adminGroup.PUT("/users/:id/role", middleware.RequireCSRF(svc), userHandler.SetRole)
 	adminGroup.PUT("/users/:id/permissions", middleware.RequireCSRF(svc), userHandler.SetPermissions)
+	adminGroup.PUT("/users/:id/billing", middleware.RequireCSRF(svc), userHandler.SetBillingProfile)
 	adminGroup.POST("/users/:id/reset-password", middleware.RequireCSRF(svc), userHandler.ResetPassword)
 	adminGroup.POST("/users/:id/revoke-sessions", middleware.RequireCSRF(svc), userHandler.RevokeSessions)
 
@@ -100,6 +101,7 @@ func setupWebAuthHandlerFixture(t *testing.T, env string) webAuthHandlerFixture 
 	creditAdminGroup.Use(middleware.RequireAdminWebAuth(svc))
 	creditAdminGroup.Use(middleware.RequireCSRF(svc))
 	RegisterPortalCreditRoutes(webGroup, creditAdminGroup, creditHandler)
+	RegisterAdminInvoiceRoutes(creditAdminGroup, invoiceHandler)
 
 	return webAuthHandlerFixture{
 		router:    r,
@@ -450,9 +452,13 @@ func TestWebAuthMutatingRoutesRequireValidCSRFToken(t *testing.T) {
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/enable"},
 		{method: http.MethodPut, path: "/api/users/" + fixture.userID + "/role", body: gin.H{"role": webauth.RoleAdmin}},
 		{method: http.MethodPut, path: "/api/users/" + fixture.userID + "/permissions", body: gin.H{"allowedEndpoints": []string{"messages"}, "allowedModels": []string{"gpt-*"}}},
+		{method: http.MethodPut, path: "/api/users/" + fixture.userID + "/billing", body: gin.H{"companyName": "CSRF Co", "address": "123 St", "attn": "Tester"}},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/reset-password", body: gin.H{"password": "reset-password"}},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/revoke-sessions"},
 		{method: http.MethodPost, path: "/api/users/" + fixture.userID + "/credits", body: gin.H{"amount": 10, "remark": "csrf check"}},
+		{method: http.MethodPut, path: "/api/invoice/settings", body: gin.H{"companyName": "Provider Co"}},
+		{method: http.MethodPost, path: "/api/invoice/settings/assets/logo"},
+		{method: http.MethodDelete, path: "/api/invoice/settings/assets/logo"},
 	}
 
 	for _, route := range routes {

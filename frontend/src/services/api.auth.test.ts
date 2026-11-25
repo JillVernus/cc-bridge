@@ -311,4 +311,79 @@ describe('portal auth API service', () => {
     expect(source).toContain('creditBalance?: number')
     expect(source).toContain('creditUnlimited?: boolean')
   })
+
+  test('invoice settings and user billing methods use CSRF and FormData without JSON content-type', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init })
+      const url = String(input)
+      if (url.endsWith('/auth/login')) {
+        return jsonResponse({
+          user: { id: 'admin-1', username: 'admin', role: 'admin', status: 'active' },
+          csrfToken: 'csrf-invoice'
+        })
+      }
+      if (url.endsWith('/users/user-1/billing')) {
+        return jsonResponse({
+          user: {
+            id: 'user-1',
+            username: 'user',
+            role: 'user',
+            status: 'active',
+            billingCompanyName: 'Client Co',
+            billingAddress: 'Line 1',
+            billingAttn: 'Alice'
+          }
+        })
+      }
+      return jsonResponse({
+        companyName: 'Provider Co',
+        bankName: 'Test Bank',
+        bankCode: '016',
+        branchCode: '478',
+        accountNumber: '123',
+        accountHolder: 'Provider Co',
+        hasLogo: true,
+        hasStamp: false
+      })
+    }) as typeof fetch
+
+    await api.login('admin', 'secret')
+    await api.setUserBillingProfile('user-1', { companyName: 'Client Co', address: 'Line 1', attn: 'Alice' })
+    await api.getInvoiceSettings()
+    await api.updateInvoiceSettings({
+      companyName: 'Provider Co',
+      bankName: 'Test Bank',
+      bankCode: '016',
+      branchCode: '478',
+      accountNumber: '123',
+      accountHolder: 'Provider Co'
+    })
+    const file = new File([new Uint8Array([137, 80, 78, 71])], 'logo.png', { type: 'image/png' })
+    await api.uploadInvoiceAsset('logo', file)
+    await api.deleteInvoiceAsset('logo')
+
+    expect(calls.map(call => call.url)).toEqual([
+      '/api/auth/login',
+      '/api/users/user-1/billing',
+      '/api/invoice/settings',
+      '/api/invoice/settings',
+      '/api/invoice/settings/assets/logo',
+      '/api/invoice/settings/assets/logo'
+    ])
+    expect(calls[1].init?.method).toBe('PUT')
+    expect((calls[1].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-invoice')
+
+    // FormData upload omits Content-Type so browser supplies multipart boundary, while keeping CSRF + credentials.
+    const uploadHeaders = calls[4].init?.headers as Record<string, string>
+    expect(calls[4].init?.method).toBe('POST')
+    expect(calls[4].init?.body instanceof FormData).toBe(true)
+    expect(uploadHeaders['Content-Type']).toBeUndefined()
+    expect(uploadHeaders['X-CSRF-Token']).toBe('csrf-invoice')
+    expect(calls[4].init?.credentials).toBe('include')
+
+    expect(calls[5].init?.method).toBe('DELETE')
+    expect((calls[5].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-invoice')
+    expect(api.invoiceAssetURL('logo', 3)).toBe('/api/invoice/settings/assets/logo?v=3')
+  })
 })

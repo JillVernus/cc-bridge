@@ -10,6 +10,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.146
+
+- feat: Move invoice service provider branding (company name, bank account details, uploaded PNG/JPEG/WebP logo and stamp) and portal-user customer billing profiles (company name, multiline address, attn) into the database and WebUI. Adds admin-only Invoice Settings modal and Portal Users billing profile editor (migration 039), embeds uploaded images as immutable `data:` URIs on issued invoices while preserving legacy filesystem assets for historical template invoices, and automatically takes precedence over bundled demo templates once provider settings are configured.
+
 ## v1.5.145
 
 - feat: Redesign the debug log body parser (`debugBodyParser.ts`) and viewer (`ParsedBody.vue`) with a unified piece-based model covering Claude Messages, OpenAI Chat Completions, OpenAI Responses (HTTP/SSE/WebSocket JSONL), Gemini/Antigravity (`request` and `response` envelopes), and Codeium/Devin payloads. Adds protocol badges, token estimates, clickable tool schema previews, `call_id`/`tool_use_id` tool-name correlation, sealed/encrypted reasoning & `thoughtSignature` rendering, safe raster-only inline image zoom, O(N) SSE/stream reconstruction with truncation guards, and zero-data-loss `Other Fields` fallback for unrecognized keys.

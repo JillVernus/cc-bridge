@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -275,6 +276,31 @@ func (h *UserHandler) SetPermissions(c *gin.Context) {
 	h.writeUser(c, c.Param("id"))
 }
 
+func (h *UserHandler) SetBillingProfile(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
+	var req struct {
+		CompanyName string `json:"companyName"`
+		Address     string `json:"address"`
+		Attn        string `json:"attn"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Payload Too Large", "message": "Request body too large"})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Bad Request", "message": "Invalid JSON body"})
+		return
+	}
+
+	if err := h.service.SetBillingProfile(c.Request.Context(), c.Param("id"), req.CompanyName, req.Address, req.Attn); err != nil {
+		writeWebAuthError(c, err)
+		return
+	}
+
+	h.writeUser(c, c.Param("id"))
+}
+
 func (h *UserHandler) ResetPassword(c *gin.Context) {
 	var req struct {
 		Password string `json:"password"`
@@ -340,12 +366,15 @@ func currentUserResponse(user *webauth.User) webauth.CurrentUser {
 		return webauth.CurrentUser{}
 	}
 	return webauth.CurrentUser{
-		ID:               user.ID,
-		Username:         user.Username,
-		Role:             user.Role,
-		Status:           user.Status,
-		AllowedEndpoints: user.AllowedEndpoints,
-		AllowedModels:    user.AllowedModels,
+		ID:                 user.ID,
+		Username:           user.Username,
+		Role:               user.Role,
+		Status:             user.Status,
+		AllowedEndpoints:   user.AllowedEndpoints,
+		AllowedModels:      user.AllowedModels,
+		BillingCompanyName: user.BillingCompanyName,
+		BillingAddress:     user.BillingAddress,
+		BillingAttn:        user.BillingAttn,
 	}
 }
 
@@ -355,13 +384,18 @@ func writeWebAuthError(c *gin.Context, err error) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": err.Error()})
 	case errors.Is(err, webauth.ErrDisabledUser):
 		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden", "message": err.Error()})
-	case errors.Is(err, webauth.ErrInvalidRole), errors.Is(err, webauth.ErrInvalidStatus), errors.Is(err, webauth.ErrPasswordRequired), errors.Is(err, webauth.ErrPasswordTooWeak):
+	case errors.Is(err, webauth.ErrInvalidRole),
+		errors.Is(err, webauth.ErrInvalidStatus),
+		errors.Is(err, webauth.ErrPasswordRequired),
+		errors.Is(err, webauth.ErrPasswordTooWeak),
+		errors.Is(err, webauth.ErrInvalidBillingProfile):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Bad Request", "message": err.Error()})
 	case errors.Is(err, webauth.ErrDuplicateUsername), errors.Is(err, webauth.ErrLastActiveAdmin):
 		c.JSON(http.StatusConflict, gin.H{"error": "Conflict", "message": err.Error()})
 	case errors.Is(err, webauth.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Not Found", "message": err.Error()})
 	default:
+		log.Printf("⚠️ web auth operation failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal Server Error", "message": "web auth operation failed"})
 	}
 }

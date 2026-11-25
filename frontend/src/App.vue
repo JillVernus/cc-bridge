@@ -72,6 +72,12 @@
               </template>
               <v-list-item-title>{{ t('forwardProxy.title') }}</v-list-item-title>
             </v-list-item>
+            <v-list-item @click="showInvoiceSettings = true">
+              <template #prepend>
+                <v-icon size="small">mdi-file-document-edit-outline</v-icon>
+              </template>
+              <v-list-item-title>{{ t('app.invoiceSettings') }}</v-list-item-title>
+            </v-list-item>
             <v-list-item @click="openBackupRestore">
               <template #prepend>
                 <v-icon size="small">mdi-backup-restore</v-icon>
@@ -547,6 +553,8 @@
 
     <ForwardProxySettings v-model="showForwardProxySettings" />
 
+    <InvoiceSettings v-model="showInvoiceSettings" />
+
     <v-dialog v-model="showBackupRestore" max-width="600">
       <v-card class="modal-card">
         <v-card-title class="d-flex align-center modal-header pa-4">
@@ -698,6 +706,7 @@ import UserAgentSettings from './components/UserAgentSettings.vue'
 import OutboundHeaderSettings from './components/OutboundHeaderSettings.vue'
 import FailoverSettings from './components/FailoverSettings.vue'
 import ForwardProxySettings from './components/ForwardProxySettings.vue'
+import InvoiceSettings from './components/InvoiceSettings.vue'
 import ForwardProxyDiscoveryView from './components/ForwardProxyDiscoveryView.vue'
 import GlobalStatsChart from './components/GlobalStatsChart.vue'
 import ReportView from './components/ReportView.vue'
@@ -756,6 +765,7 @@ const showUserAgentSettings = ref(false)
 const showOutboundHeaderSettings = ref(false)
 const showFailoverSettings = ref(false)
 const showForwardProxySettings = ref(false)
+const showInvoiceSettings = ref(false)
 const showBackupRestore = ref(false)
 const showGlobalStatsChart = ref(false)
 
@@ -1311,6 +1321,7 @@ let unsubscribeAuthInvalidated: (() => void) | null = null
 const clearAuthenticatedSession = (message = t('auth.sessionExpired')) => {
   currentUser.value = null
   authError.value = message
+  showInvoiceSettings.value = false
   resetAllChannelsData()
   appVersion.value = ''
   activeTab.value = 'logs'
@@ -1481,6 +1492,7 @@ const handleKeydown = (event: KeyboardEvent) => {
     showOutboundHeaderSettings.value = false
     showFailoverSettings.value = false
     showForwardProxySettings.value = false
+    showInvoiceSettings.value = false
     showBackupRestore.value = false
     showRestoreConfirm.value = false
     return

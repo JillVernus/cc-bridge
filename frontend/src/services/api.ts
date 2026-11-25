@@ -64,6 +64,9 @@ export interface CurrentUser {
   status: 'active' | 'disabled'
   allowedEndpoints?: string[]
   allowedModels?: string[]
+  billingCompanyName?: string
+  billingAddress?: string
+  billingAttn?: string
   creditBalance?: number
   creditUnlimited?: boolean
 }
@@ -79,6 +82,12 @@ export interface CreatePortalUserRequest {
 export interface UpdateUserPermissionsRequest {
   allowedEndpoints?: string[]
   allowedModels?: string[]
+}
+
+export interface UpdateUserBillingProfileRequest {
+  companyName: string
+  address: string
+  attn: string
 }
 
 export interface UserListResponse {
@@ -160,6 +169,21 @@ export interface InvoiceListResponse {
 export interface IssueInvoiceResponse {
   invoice: InvoiceRecord
 }
+
+export type InvoiceAssetKind = 'logo' | 'stamp'
+
+export interface InvoiceProviderSettings {
+  companyName: string
+  bankName: string
+  bankCode: string
+  branchCode: string
+  accountNumber: string
+  accountHolder: string
+  hasLogo: boolean
+  hasStamp: boolean
+}
+
+export type UpdateInvoiceProviderSettingsRequest = Omit<InvoiceProviderSettings, 'hasLogo' | 'hasStamp'>
 
 interface AuthResponse {
   user: CurrentUser
@@ -650,8 +674,9 @@ class ApiService {
   }
 
   private async request(url: string, options: RequestInit = {}, channelPool?: ChannelPool): Promise<any> {
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       ...(options.headers as Record<string, string>)
     }
 
@@ -760,6 +785,14 @@ class ApiService {
     return data.user
   }
 
+  async setUserBillingProfile(id: string, req: UpdateUserBillingProfileRequest): Promise<PortalUser> {
+    const data = await this.request(`/users/${encodeURIComponent(id)}/billing`, {
+      method: 'PUT',
+      body: JSON.stringify(req)
+    })
+    return data.user
+  }
+
   async resetUserPassword(id: string, password: string): Promise<PortalUser> {
     const data = await this.request(`/users/${encodeURIComponent(id)}/reset-password`, {
       method: 'POST',
@@ -808,6 +841,37 @@ class ApiService {
 
   invoicePrintURL(invoiceNumber: string): string {
     return `${API_BASE}/invoices/${encodeURIComponent(invoiceNumber)}`
+  }
+
+  invoiceAssetURL(kind: InvoiceAssetKind, cacheBuster?: number): string {
+    const base = `${API_BASE}/invoice/settings/assets/${encodeURIComponent(kind)}`
+    return cacheBuster ? `${base}?v=${cacheBuster}` : base
+  }
+
+  async getInvoiceSettings(): Promise<InvoiceProviderSettings> {
+    return this.request('/invoice/settings')
+  }
+
+  async updateInvoiceSettings(req: UpdateInvoiceProviderSettingsRequest): Promise<InvoiceProviderSettings> {
+    return this.request('/invoice/settings', {
+      method: 'PUT',
+      body: JSON.stringify(req)
+    })
+  }
+
+  async uploadInvoiceAsset(kind: InvoiceAssetKind, file: File): Promise<InvoiceProviderSettings> {
+    const formData = new FormData()
+    formData.append('file', file)
+    return this.request(`/invoice/settings/assets/${encodeURIComponent(kind)}`, {
+      method: 'POST',
+      body: formData
+    })
+  }
+
+  async deleteInvoiceAsset(kind: InvoiceAssetKind): Promise<InvoiceProviderSettings> {
+    return this.request(`/invoice/settings/assets/${encodeURIComponent(kind)}`, {
+      method: 'DELETE'
+    })
   }
 
   async getChannels(): Promise<ChannelsResponse> {

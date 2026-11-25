@@ -24,4 +24,16 @@ describe('UserManagement credit UI', () => {
       'if ( !selectedUser.value || !canGrantCredit(selectedUser.value) || !creditFormValid.value || !hasPositiveCreditAmount.value )'
     )
   })
+
+  test('user management exposes admin-only customer billing profile editor', async () => {
+    const source = await readUserManagementSource()
+
+    expect(source).toContain("{ title: t('users.billingColumn'), key: 'billingCompanyName', sortable: true }")
+    expect(source).toContain('mdi-domain')
+    expect(source).toContain('openBillingDialog(item)')
+    expect(source).toContain('api.setUserBillingProfile')
+    expect(source).toContain('billingForm.companyName')
+    expect(source).toContain('billingForm.address')
+    expect(source).toContain('billingForm.attn')
+  })
 })

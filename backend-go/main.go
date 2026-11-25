@@ -777,9 +777,11 @@ func main() {
 		apiGroup.POST("/users/:id/enable", userHandler.EnableUser)
 		apiGroup.PUT("/users/:id/role", userHandler.SetRole)
 		apiGroup.PUT("/users/:id/permissions", userHandler.SetPermissions)
+		apiGroup.PUT("/users/:id/billing", userHandler.SetBillingProfile)
 		apiGroup.POST("/users/:id/reset-password", userHandler.ResetPassword)
 		apiGroup.POST("/users/:id/revoke-sessions", userHandler.RevokeSessions)
 		handlers.RegisterPortalCreditRoutes(webGroup, apiGroup, creditHandler)
+		handlers.RegisterAdminInvoiceRoutes(apiGroup, invoiceHandler)
 		{
 			apiGroup.GET("/health/details", handlers.HealthCheckDetailed(envCfg, cfgManager))
 			apiGroup.GET("/channels", handlers.GetUpstreams(cfgManager))

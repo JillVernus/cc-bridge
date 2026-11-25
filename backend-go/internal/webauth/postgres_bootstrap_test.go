@@ -86,6 +86,7 @@ func resetPostgresAuthTestSchema(t *testing.T, db database.DB) {
 	t.Helper()
 
 	statements := []string{
+		`DROP TABLE IF EXISTS user_billing_profiles`,
 		`DROP TABLE IF EXISTS web_sessions`,
 		`DROP TABLE IF EXISTS users`,
 		`DROP TABLE IF EXISTS api_keys`,

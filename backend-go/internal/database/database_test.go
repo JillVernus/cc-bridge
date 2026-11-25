@@ -961,5 +961,14 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
 				t.Fatalf("expected BIGINT NOT NULL DEFAULT 0 in %03d, got:\n%s", v, pg)
 			}
 		}
+
+		m39 := findMigration(t, 39)
+		pg39 := convertMigrationSQL(m39.Up, DialectPostgreSQL)
+		if !strings.Contains(pg39, "TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP") {
+			t.Fatalf("expected TIMESTAMP WITH TIME ZONE in 039, got:\n%s", pg39)
+		}
+		if !strings.Contains(pg39, "ON DELETE CASCADE") {
+			t.Fatalf("expected ON DELETE CASCADE in 039, got:\n%s", pg39)
+		}
 	})
 }

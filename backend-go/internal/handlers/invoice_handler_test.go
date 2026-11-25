@@ -1,9 +1,15 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -74,4 +80,207 @@ func TestPortalInvoiceIssueRequiresCSRFAndNormalUser(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("admin issue status = %d, want %d", w.Code, http.StatusForbidden)
 	}
+}
+
+func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T) {
+	fixture := setupWebAuthHandlerFixture(t, "development")
+	adminCookie, adminCSRF, _ := loginViaHandler(t, fixture, "admin", "admin-password")
+	userCookie, userCSRF, _ := loginViaHandler(t, fixture, "user", "user-password")
+
+	// Portal user cannot read/modify provider invoice settings, branding images, or user billing profile.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/api/invoice/settings", nil},
+		{http.MethodPut, "/api/invoice/settings", gin.H{"companyName": "Hacker Co"}},
+		{http.MethodGet, "/api/invoice/settings/assets/logo", nil},
+		{http.MethodPost, "/api/invoice/settings/assets/logo", nil},
+		{http.MethodDelete, "/api/invoice/settings/assets/logo", nil},
+		{http.MethodPut, "/api/users/" + fixture.userID + "/billing", gin.H{"companyName": "Self Edit Co"}},
+	} {
+		w := performWebAuthJSONRequest(t, fixture.router, tc.method, tc.path, tc.body, userCookie, userCSRF)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("portal user %s %s status = %d, want 403", tc.method, tc.path, w.Code)
+		}
+	}
+
+	// Admin preview returns 404 before any DB logo is uploaded.
+	w := performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoice/settings/assets/logo", nil, adminCookie, "")
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing DB asset preview status = %d, want 404", w.Code)
+	}
+
+	// Admin updates service provider settings.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", gin.H{
+		"companyName":   "Provider Co Limited",
+		"bankName":      "Bank of Hong Kong",
+		"bankCode":      "012",
+		"branchCode":    "345",
+		"accountNumber": "999-888-777",
+		"accountHolder": "Provider Co Limited",
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("update invoice settings status = %d, body=%s", w.Code, w.Body.String())
+	}
+
+	// Admin uploads logo and stamp PNGs.
+	pngBytes := encodeHandlerTestPNG(t)
+	for _, kind := range []string{"logo", "stamp"} {
+		w = performMultipartUpload(t, fixture.router, "/api/invoice/settings/assets/"+kind, "file", kind+".png", pngBytes, adminCookie, adminCSRF)
+		if w.Code != http.StatusOK {
+			t.Fatalf("upload %s status = %d, body=%s", kind, w.Code, w.Body.String())
+		}
+	}
+
+	// Admin preview endpoint serves uploaded DB PNG with no-cache; legacy /api/invoice-assets/logo.png remains isolated from DB.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoice/settings/assets/logo", nil, adminCookie, "")
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" || w.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("admin asset preview status = %d, content-type = %q, cache = %q", w.Code, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"))
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoice-assets/logo.png", nil, userCookie, "")
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("legacy static asset route leaked DB asset: status = %d, want 404", w.Code)
+	}
+
+	// Upload validation: invalid kind (400), SVG payload (400), oversized >2MiB payload (413).
+	w = performMultipartUpload(t, fixture.router, "/api/invoice/settings/assets/banner", "file", "x.png", pngBytes, adminCookie, adminCSRF)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid kind status = %d, want 400", w.Code)
+	}
+	w = performMultipartUpload(t, fixture.router, "/api/invoice/settings/assets/logo", "file", "x.svg", []byte("<svg></svg>"), adminCookie, adminCSRF)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("svg upload status = %d, want 400", w.Code)
+	}
+	oversized := make([]byte, invoice.MaxAssetSizeBytes+128*1024)
+	w = performMultipartUpload(t, fixture.router, "/api/invoice/settings/assets/logo", "file", "big.png", oversized, adminCookie, adminCSRF)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized upload status = %d, want 413; body=%s", w.Code, w.Body.String())
+	}
+
+	// Billing profile rejects admin target (400) and nonexistent user (404).
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/users/"+fixture.adminID+"/billing", gin.H{
+		"companyName": "Admin Billing",
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("admin target billing status = %d, want 400", w.Code)
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/users/nonexistent-id/billing", gin.H{
+		"companyName": "Missing User",
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing user billing status = %d, want 404", w.Code)
+	}
+
+	// Admin sets customer billing profile on the portal user.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/users/"+fixture.userID+"/billing", gin.H{
+		"companyName": "Customer Holdings Limited",
+		"address":     "Suite 100\nCentral, Hong Kong",
+		"attn":        "Jane Doe",
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("set billing profile status = %d, body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "Customer Holdings Limited") {
+		t.Fatalf("billing response missing company name: %s", w.Body.String())
+	}
+
+	// Portal user self-issues an invoice and receives all configured variables + embedded images.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"creditAmount": "500",
+	}, userCookie, userCSRF)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("issue status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var issued struct {
+		Invoice invoice.Invoice `json:"invoice"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &issued); err != nil {
+		t.Fatalf("decode issued invoice: %v", err)
+	}
+
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoices/"+issued.Invoice.InvoiceNumber, nil, userCookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("view invoice status = %d, body=%s", w.Code, w.Body.String())
+	}
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data:") {
+		t.Fatalf("CSP = %q, want img-src 'self' data:", csp)
+	}
+	body := w.Body.String()
+	for _, expected := range []string{
+		"Provider Co Limited",
+		"Bank of Hong Kong",
+		"999-888-777",
+		"Customer Holdings Limited",
+		"Suite 100<br />Central, Hong Kong",
+		"Jane Doe",
+		"data:image/png;base64,",
+		"HK$500.00",
+	} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("invoice HTML missing %q", expected)
+		}
+	}
+
+	// Admin deletes stamp asset.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodDelete, "/api/invoice/settings/assets/stamp", nil, adminCookie, adminCSRF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete stamp status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var settings invoice.ProviderSettings
+	if err := json.Unmarshal(w.Body.Bytes(), &settings); err != nil {
+		t.Fatalf("decode settings: %v", err)
+	}
+	if !settings.HasLogo || settings.HasStamp {
+		t.Fatalf("unexpected asset flags after stamp delete: %+v", settings)
+	}
+}
+
+func encodeHandlerTestPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 12, G: 34, B: 56, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode PNG: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func performMultipartUpload(
+	t *testing.T,
+	router *gin.Engine,
+	path string,
+	fieldName string,
+	fileName string,
+	content []byte,
+	cookie *http.Cookie,
+	csrfToken string,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile(fieldName, fileName)
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	if _, err := part.Write(content); err != nil {
+		t.Fatalf("write form file: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, path, &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	if csrfToken != "" {
+		req.Header.Set("X-CSRF-Token", csrfToken)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
 }

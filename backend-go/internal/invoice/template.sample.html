@@ -76,8 +76,8 @@
       .company-logo {
         width: 92mm;
         height: 25mm;
-        object-fit: cover;
-        object-position: center;
+        object-fit: contain;
+        object-position: left center;
       }
 
       .sample-company-name {
@@ -335,10 +335,24 @@
   <body>
     <!--
       Go html/template variables:
-      .InvoiceNumber  I + YYYYMMDD + two-digit daily sequence, e.g. I2026081001
-      .InvoiceDate    display-ready date, e.g. 10 Aug 2026
-      .CreditQuantity whole-number credit quantity, e.g. 1,000
-      .CreditAmount  display-ready HKD amount without the currency prefix, e.g. 1,000.00
+      .InvoiceNumber        I + YYYYMMDD + two-digit daily sequence, e.g. I2026081001
+      .InvoiceDate          display-ready date, e.g. 10 Aug 2026
+      .CreditQuantity       whole-number credit quantity, e.g. 1,000
+      .CreditAmount         display-ready HKD amount without the currency prefix, e.g. 1,000.00
+      .ProviderName         service provider legal name
+      .BankName             payment bank name
+      .BankCode             payment bank code
+      .BranchCode           payment branch code
+      .AccountNumber        payment bank account number
+      .AccountHolder        payment bank account holder
+      .HasBankDetails       true when at least one bank detail field is present
+      .CustomerName         customer legal name (or fallback username)
+      .CustomerAddressLines multiline customer address split into lines
+      .CustomerAttn         customer contact name
+      .ProviderTermName     provider name for termination clause
+      .CustomerTermName     customer name for termination clause
+      .LogoSrcAttr          pre-validated data: URI src attribute for company logo
+      .StampSrcAttr         pre-validated data: URI src attribute for company stamp
     -->
     <div class="print-toolbar no-print">
       <button class="print-button" type="button" onclick="window.print()">Print / Save as PDF</button>
@@ -346,7 +360,11 @@
     <main>
       <section class="invoice-page">
         <header class="invoice-header">
-          <div class="sample-company-name">[Your company name]</div>
+          {{- if .LogoSrcAttr}}
+          <img class="company-logo" {{.LogoSrcAttr}} alt="{{.ProviderName}}" />
+          {{- else}}
+          <div class="sample-company-name">{{.ProviderName}}</div>
+          {{- end}}
           <div class="invoice-heading">Invoice</div>
         </header>
 
@@ -354,11 +372,13 @@
           <dl class="meta-block">
             <dt>To</dt>
             <dd>
-              <span class="client-name">[Client legal name]</span><br />
-              [Client billing address]
+              <span class="client-name">{{.CustomerName}}</span>
+              {{- range .CustomerAddressLines}}<br />{{.}}{{end}}
             </dd>
+            {{- if .CustomerAttn}}
             <dt>Attn</dt>
-            <dd>[Contact name]</dd>
+            <dd>{{.CustomerAttn}}</dd>
+            {{- end}}
           </dl>
 
           <dl class="meta-block">
@@ -409,32 +429,48 @@
           </tbody>
         </table>
 
+        {{- if .HasBankDetails}}
         <section class="bank-panel">
           <h2 class="section-title">Payment instructions</h2>
           <p>Please make payment to the following bank account:</p>
           <dl class="bank-details">
+            {{- if .BankName}}
             <dt>Bank name</dt>
-            <dd>[Bank name]</dd>
+            <dd>{{.BankName}}</dd>
+            {{- end}}
+            {{- if .BankCode}}
             <dt>Bank code</dt>
-            <dd>[Bank code]</dd>
+            <dd>{{.BankCode}}</dd>
+            {{- end}}
+            {{- if .BranchCode}}
             <dt>Branch code</dt>
-            <dd>[Branch code]</dd>
+            <dd>{{.BranchCode}}</dd>
+            {{- end}}
+            {{- if .AccountNumber}}
             <dt>Account number</dt>
-            <dd>[Account number]</dd>
+            <dd>{{.AccountNumber}}</dd>
+            {{- end}}
+            {{- if .AccountHolder}}
             <dt>Account holder</dt>
-            <dd>[Account holder name]</dd>
+            <dd>{{.AccountHolder}}</dd>
+            {{- end}}
           </dl>
         </section>
+        {{- end}}
 
         <footer class="page-footer">
-          <span>[Your company name]</span>
+          <span>{{.ProviderName}}</span>
           <span>Invoice {{.InvoiceNumber}} · Page 1 of 2</span>
         </footer>
       </section>
 
       <section class="invoice-page">
         <header class="invoice-header">
-          <div class="sample-company-name">[Your company name]</div>
+          {{- if .LogoSrcAttr}}
+          <img class="company-logo" {{.LogoSrcAttr}} alt="{{.ProviderName}}" />
+          {{- else}}
+          <div class="sample-company-name">{{.ProviderName}}</div>
+          {{- end}}
           <div class="invoice-heading">Invoice</div>
         </header>
 
@@ -467,23 +503,30 @@
           <h2>Termination</h2>
           <p>Either party may terminate the service by providing at least seven days’ written notice.</p>
           <p>
-            If the service provider terminates the service, all remaining unused credits will be refunded
+            If {{.ProviderTermName}} terminates the service, all remaining unused credits will be refunded
             within 30 days after the effective termination date.
           </p>
           <p>
-            If the client terminates the service, all remaining unused credits will be forfeited and will
+            If {{.CustomerTermName}} terminates the service, all remaining unused credits will be forfeited and will
             not be refunded.
           </p>
         </section>
 
+        {{- if or .ProviderName .StampSrcAttr}}
         <div class="signature">
+          {{- if .ProviderName}}
           For and on behalf of<br />
-          [Your company name]
+          {{.ProviderName}}
+          {{- end}}
+          {{- if .StampSrcAttr}}
+          <img class="company-stamp" {{.StampSrcAttr}} alt="Company stamp" />
+          {{- end}}
         </div>
+        {{- end}}
         <p class="generated-note">This invoice is computer-generated and no signature is required.</p>
 
         <footer class="page-footer">
-          <span>[Your company name]</span>
+          <span>{{.ProviderName}}</span>
           <span>Invoice {{.InvoiceNumber}} · Page 2 of 2</span>
         </footer>
       </section>

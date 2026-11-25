@@ -519,3 +519,72 @@ func TestBootstrapBackfillsAPIKeyOwners(t *testing.T) {
 		t.Fatalf("expected existing owner to remain unchanged, got %q", existingOwner)
 	}
 }
+
+func TestSetBillingProfileLifecycleAndValidation(t *testing.T) {
+	ctx := context.Background()
+	service, store, _ := newTestService(t)
+
+	admin, err := service.CreateUser(ctx, "AdminUser", "strong-password", RoleAdmin)
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	user, err := service.CreateUser(ctx, "ClientUser", "strong-password", RoleUser)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	// Missing user -> ErrNotFound
+	if err := service.SetBillingProfile(ctx, "missing-id", "Co", "Addr", "Attn"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing user error = %v, want ErrNotFound", err)
+	}
+	// Admin target -> ErrInvalidBillingProfile
+	if err := service.SetBillingProfile(ctx, admin.ID, "Co", "Addr", "Attn"); !errors.Is(err, ErrInvalidBillingProfile) {
+		t.Fatalf("admin target error = %v, want ErrInvalidBillingProfile", err)
+	}
+	// NUL byte -> ErrInvalidBillingProfile
+	if err := service.SetBillingProfile(ctx, user.ID, "Bad\x00Co", "Addr", "Attn"); !errors.Is(err, ErrInvalidBillingProfile) {
+		t.Fatalf("nul byte error = %v, want ErrInvalidBillingProfile", err)
+	}
+
+	// Insert with surrounding whitespace.
+	if err := service.SetBillingProfile(ctx, user.ID, "  Alpha Ltd  ", "  Room 1\nHK  ", "  Alice  "); err != nil {
+		t.Fatalf("SetBillingProfile insert: %v", err)
+	}
+
+	// Verify via GetUserByID, GetUserByUsername, ListUsers, and session lookup.
+	got, err := store.GetUserByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("GetUserByID: %v", err)
+	}
+	if got.BillingCompanyName != "Alpha Ltd" || got.BillingAddress != "Room 1\nHK" || got.BillingAttn != "Alice" {
+		t.Fatalf("unexpected billing fields via GetUserByID: %+v", got)
+	}
+	byName, err := store.GetUserByUsername(ctx, "clientuser")
+	if err != nil || byName.BillingCompanyName != "Alpha Ltd" {
+		t.Fatalf("GetUserByUsername billing mismatch: user=%+v err=%v", byName, err)
+	}
+	sessionToken, _, _, err := service.Login(ctx, "clientuser", "strong-password")
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	authedUser, _, err := service.AuthenticateSession(ctx, sessionToken)
+	if err != nil || authedUser.BillingCompanyName != "Alpha Ltd" {
+		t.Fatalf("AuthenticateSession billing mismatch: user=%+v err=%v", authedUser, err)
+	}
+
+	// ON CONFLICT update & clear back to empty strings.
+	if err := service.SetBillingProfile(ctx, user.ID, "Beta Ltd", "Suite 2", "Bob"); err != nil {
+		t.Fatalf("SetBillingProfile update: %v", err)
+	}
+	got, err = store.GetUserByID(ctx, user.ID)
+	if err != nil || got.BillingCompanyName != "Beta Ltd" || got.BillingAttn != "Bob" {
+		t.Fatalf("after update: user=%+v err=%v", got, err)
+	}
+	if err := service.SetBillingProfile(ctx, user.ID, "", "", ""); err != nil {
+		t.Fatalf("SetBillingProfile clear: %v", err)
+	}
+	got, err = store.GetUserByID(ctx, user.ID)
+	if err != nil || got.BillingCompanyName != "" || got.BillingAddress != "" || got.BillingAttn != "" {
+		t.Fatalf("after clear: user=%+v err=%v", got, err)
+	}
+}
