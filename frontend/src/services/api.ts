@@ -410,6 +410,7 @@ export interface Channel {
   // OAuth tokens for openai-oauth service type
   oauthTokens?: OAuthTokens
   // Codex Responses service_tier override policy for eligible channels
+  codexPriorityStandardBilling?: boolean
   codexServiceTierOverride?: 'off' | 'force_priority' | 'force_default'
   // Encrypted reasoning include policy for native Responses-pool channels
   responsesEncryptedReasoningMode?: 'auto' | 'always' | 'off'
@@ -1470,6 +1471,13 @@ class ApiService {
     return this.request('/pricing/refresh', { method: 'POST' })
   }
 
+  async setPricingModelPolicy(priceByRequestModel: boolean): Promise<{ message: string }> {
+    return this.request('/pricing/model-policy', {
+      method: 'PUT',
+      body: JSON.stringify({ priceByRequestModel })
+    })
+  }
+
   async setBaseRateOnly(model: string, baseRateOnly: boolean): Promise<{ message: string }> {
     return this.request('/pricing/base-rate-only', {
       method: 'PUT',
@@ -1545,7 +1553,7 @@ class ApiService {
     return this.request('/config/debug-log')
   }
 
-  async updateDebugLogConfig(config: Partial<DebugLogConfig>): Promise<DebugLogConfig> {
+  async updateDebugLogConfig(config: DebugLogConfigUpdate): Promise<DebugLogConfig> {
     return this.request('/config/debug-log', {
       method: 'PUT',
       body: JSON.stringify(config)
@@ -1936,6 +1944,7 @@ export interface RequestLog {
   upstreamError?: string
   failoverInfo?: string // Failover handling info (e.g., "429:QUOTA_EXHAUSTED > suspended > next channel")
   hasDebugData?: boolean // Whether debug data (headers/body) is available
+  hasArchivedDebug?: boolean // Whether debug payload has been moved to Archive PostgreSQL
   createdAt: string
 }
 
@@ -2028,7 +2037,16 @@ export interface ChannelConcurrencyEntry {
   queueEnabled: boolean
 }
 
+export interface PriorityPricing {
+  inputPrice?: number | null
+  outputPrice?: number | null
+  cacheCreationPrice?: number | null
+  cacheReadPrice?: number | null
+  longContextTiers?: ContextPriceTier[]
+}
+
 export interface ModelPricing {
+  priority?: PriorityPricing
   inputPrice: number
   outputPrice: number
   cacheCreationPrice?: number | null
@@ -2048,6 +2066,7 @@ export interface ContextPriceTier {
 }
 
 export interface PricingConfig {
+  priceByRequestModel?: boolean
   models: Record<string, ModelPricing>
   currency: string
   source?: string
@@ -2058,6 +2077,7 @@ export interface PricingConfig {
 // applies: for a model with no configured cache price they are the derived
 // fallbacks, flagged by the *Derived booleans.
 export interface ModelCatalogEntry {
+  priority?: PriorityPricing
   id: string
   description?: string
   inputPrice: number
@@ -2150,6 +2170,31 @@ export interface DebugLogConfig {
   headerRetentionHours: number // headers-only retention
   headerRetentionForever?: boolean // true when headers should never expire automatically
   maxBodySize: number
+  revision?: number
+  archiveUserIds?: string[]
+  archiveApiKeyIds?: number[]
+  // Read-only archive worker status and Primary pending inventory
+  archiveConfigured?: boolean
+  archiveConnected?: boolean
+  archiveSchemaReady?: boolean
+  archiveLastSuccessAt?: string | null
+  archiveLastErrorCategory?: string
+  archivePendingCount?: number | null
+  archiveOldestPendingAt?: string | null
+  archiveInventoryError?: string
+}
+
+export interface DebugLogConfigUpdate {
+  showResponseModelToUsers?: boolean
+  enabled?: boolean
+  retentionHours?: number
+  fullRetentionHours?: number
+  headerRetentionHours?: number
+  headerRetentionForever?: boolean
+  maxBodySize?: number
+  archiveUserIds?: string[]
+  archiveApiKeyIds?: number[]
+  expectedRevision?: number
 }
 
 export interface UserAgentEndpointConfig {
@@ -2201,6 +2246,12 @@ export interface ActiveSession {
 
 export type APIKeyStatus = 'active' | 'disabled' | 'revoked'
 
+export interface ModelAssignment {
+  pool: 'messages' | 'responses' | 'gemini' | 'chat'
+  model: string
+  channelId: string
+}
+
 export interface APIKey {
   id: number
   name: string
@@ -2221,6 +2272,7 @@ export interface APIKey {
   allowedChannelsGemini?: string[] // stable channel IDs for /v1/gemini (GeminiUpstream)
   allowedChannelsChat?: string[] // stable channel IDs for /v1/chat/completions (ChatUpstream)
   allowedModels?: string[] // glob patterns: ["claude-sonnet-*"]
+  modelAssignments?: ModelAssignment[]
 }
 
 export interface CreateAPIKeyRequest {
@@ -2236,6 +2288,8 @@ export interface CreateAPIKeyRequest {
   allowedChannelsGemini?: string[]
   allowedChannelsChat?: string[]
   allowedModels?: string[]
+
+  modelAssignments?: ModelAssignment[]
 }
 
 export interface CreateAPIKeyResponse extends APIKey {
@@ -2253,6 +2307,8 @@ export interface UpdateAPIKeyRequest {
   allowedChannelsGemini?: string[]
   allowedChannelsChat?: string[]
   allowedModels?: string[]
+
+  modelAssignments?: ModelAssignment[]
 }
 
 export interface APIKeyListResponse {

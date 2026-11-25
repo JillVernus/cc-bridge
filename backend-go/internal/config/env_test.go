@@ -105,3 +105,46 @@ func TestIsPlaceholderProxyAccessKey(t *testing.T) {
 		}
 	}
 }
+
+func TestArchiveEnvConfigDefaultsAndValidation(t *testing.T) {
+	t.Run("defaults are valid", func(t *testing.T) {
+		t.Setenv("ARCHIVE_DATABASE_URL", "")
+		t.Setenv("ARCHIVE_INTERVAL_SECONDS", "")
+		t.Setenv("ARCHIVE_BATCH_SIZE", "")
+		t.Setenv("ARCHIVE_MAX_BATCHES_PER_PASS", "")
+		t.Setenv("ARCHIVE_PASS_BYTE_BUDGET_MB", "")
+
+		cfg := NewEnvConfig()
+		if cfg.ArchiveIntervalSeconds != 300 || cfg.ArchiveBatchSize != 200 || cfg.ArchiveMaxBatchesPerPass != 20 || cfg.ArchivePassByteBudgetMB != 128 {
+			t.Fatalf("unexpected defaults: %+v", cfg)
+		}
+		if err := cfg.ValidateArchiveConfig(); err != nil {
+			t.Fatalf("expected defaults to validate, got %v", err)
+		}
+	})
+
+	invalidCases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"interval zero", map[string]string{"ARCHIVE_INTERVAL_SECONDS": "0"}},
+		{"interval negative", map[string]string{"ARCHIVE_INTERVAL_SECONDS": "-5"}},
+		{"interval non-int", map[string]string{"ARCHIVE_INTERVAL_SECONDS": "abc"}},
+		{"batch zero", map[string]string{"ARCHIVE_BATCH_SIZE": "0"}},
+		{"batch over 1000", map[string]string{"ARCHIVE_BATCH_SIZE": "1001"}},
+		{"max batches zero", map[string]string{"ARCHIVE_MAX_BATCHES_PER_PASS": "0"}},
+		{"byte budget zero", map[string]string{"ARCHIVE_PASS_BYTE_BUDGET_MB": "0"}},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			cfg := NewEnvConfig()
+			if err := cfg.ValidateArchiveConfig(); err == nil {
+				t.Fatalf("expected ValidateArchiveConfig to fail for %s", tc.name)
+			}
+		})
+	}
+}

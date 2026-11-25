@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
+	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/aliases"
@@ -50,6 +54,12 @@ func main() {
 	if err := envCfg.ValidateProductionSafety(); err != nil {
 		log.Fatalf("🚨 Security error: %v", err)
 	}
+	if err := envCfg.ValidateArchiveConfig(); err != nil {
+		log.Fatalf("🚨 Configuration error: %v", err)
+	}
+
+	rootCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
 
 	log.Printf(
 		"🧭 Runtime storage profile: ENV=%s, STORAGE_BACKEND=%s, DATABASE_TYPE=%s",
@@ -498,6 +508,24 @@ func main() {
 
 	// Set up channel ID resolver for migrating legacy channel index permissions to stable IDs
 	if apiKeyManager != nil && cfgManager != nil {
+		apiKeyManager.SetAssignmentChannelResolver(func(pool, id string) bool {
+			cfg := cfgManager.GetConfig()
+			channels := cfg.Upstream
+			switch pool {
+			case "responses":
+				channels = cfg.ResponsesUpstream
+			case "gemini":
+				channels = cfg.GeminiUpstream
+			case "chat":
+				channels = cfg.ChatUpstream
+			}
+			for _, ch := range channels {
+				if ch.ID == id {
+					return !config.IsCompositeChannel(&ch)
+				}
+			}
+			return false
+		})
 		apiKeyManager.SetChannelIDResolver(func(endpointType string, index int) string {
 			cfg := cfgManager.GetConfig()
 			var upstreams []config.UpstreamConfig
@@ -539,6 +567,30 @@ func main() {
 		if aliasesMgr := aliases.GetManager(); aliasesMgr != nil {
 			dbStorageMgr.ConnectAliasesManager(aliasesMgr)
 		}
+	}
+
+	if reqLogManager != nil && envCfg.ArchiveDatabaseURL != "" {
+		reqLogManager.ConfigureArchive(requestlog.ArchiveConfig{
+			DatabaseURL:         envCfg.ArchiveDatabaseURL,
+			Interval:            time.Duration(envCfg.ArchiveIntervalSeconds) * time.Second,
+			BatchSize:           envCfg.ArchiveBatchSize,
+			MaxBatchesPerPass:   envCfg.ArchiveMaxBatchesPerPass,
+			PassByteBudgetBytes: int64(envCfg.ArchivePassByteBudgetMB) * 1024 * 1024,
+			SelectorProvider: func() requestlog.ArchiveSelector {
+				cfg := cfgManager.GetDebugLogConfig()
+				return requestlog.ArchiveSelector{
+					UserIDs:   cfg.ArchiveUserIDs,
+					APIKeyIDs: cfg.ArchiveAPIKeyIDs,
+				}
+			},
+			UserKeyResolver: func(ctx context.Context, userIDs []string) ([]int64, error) {
+				if apiKeyManager == nil {
+					return nil, nil
+				}
+				return apiKeyManager.ListIDsByOwnerUserIDs(ctx, userIDs)
+			},
+		})
+		reqLogManager.StartArchiveWorker(rootCtx)
 	}
 
 	rateLimitCfgManager, err := ratelimit.InitManager(".config/ratelimit.json")
@@ -843,6 +895,7 @@ func main() {
 			apiGroup.POST("/pricing/reset", handlers.ResetPricingToDefault())
 			apiGroup.POST("/pricing/refresh", handlers.RefreshPricing())
 			apiGroup.PUT("/pricing/base-rate-only", handlers.SetBaseRateOnly())
+			apiGroup.PUT("/pricing/model-policy", handlers.SetPricingModelPolicy())
 
 			apiGroup.GET("/model-aliases", handlers.GetAliases())
 			apiGroup.PUT("/model-aliases", handlers.UpdateAliases())
@@ -852,8 +905,29 @@ func main() {
 			apiGroup.PUT("/ratelimit", handlers.UpdateRateLimitConfig())
 			apiGroup.POST("/ratelimit/reset", handlers.ResetRateLimitConfig())
 
-			apiGroup.GET("/config/debug-log", handlers.GetDebugLogConfig(cfgManager))
-			apiGroup.PUT("/config/debug-log", handlers.UpdateDebugLogConfig(cfgManager))
+			debugLogDeps := handlers.DebugLogConfigDeps{
+				StatusProvider: func(ctx context.Context) requestlog.ArchiveWorkerStatus {
+					if reqLogManager == nil {
+						return requestlog.ArchiveWorkerStatus{}
+					}
+					return reqLogManager.GetArchiveWorkerStatus(ctx)
+				},
+				UserExists: func(ctx context.Context, userID string) (bool, error) {
+					if webAuthService == nil {
+						return false, nil
+					}
+					user, err := webAuthService.GetUserByID(ctx, userID)
+					if err != nil {
+						if errors.Is(err, webauth.ErrNotFound) {
+							return false, nil
+						}
+						return false, err
+					}
+					return user != nil, nil
+				},
+			}
+			apiGroup.GET("/config/debug-log", handlers.GetDebugLogConfigWithDeps(cfgManager, debugLogDeps))
+			apiGroup.PUT("/config/debug-log", handlers.UpdateDebugLogConfigWithDeps(cfgManager, debugLogDeps))
 
 			apiGroup.GET("/config/responses-websocket", handlers.GetResponsesWebSocketConfig(cfgManager))
 			apiGroup.PUT("/config/responses-websocket", handlers.UpdateResponsesWebSocketConfig(cfgManager))
@@ -974,8 +1048,20 @@ func main() {
 	}
 	fmt.Printf("\n")
 
-	if err := r.Run(addr); err != nil {
-		log.Fatalf("server startup failed: %v", err)
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: r,
+		// Omit WriteTimeout so SSE and streaming responses stay intact.
+	}
+
+	if err := serveWithGracefulShutdown(rootCtx, srv, 10*time.Second, func(shutdownCtx context.Context) {
+		stopSignals()
+		if reqLogManager != nil {
+			reqLogManager.StopListener()
+			reqLogManager.CloseArchive(shutdownCtx)
+		}
+	}); err != nil {
+		log.Fatalf("server shutdown failed: %v", err)
 	}
 }
 

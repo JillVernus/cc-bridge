@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
@@ -37,7 +40,13 @@ func shouldForceCodexPriorityOverride(upstream *config.UpstreamConfig) bool {
 	if upstream.ServiceType != "responses" && upstream.ServiceType != "openai-oauth" {
 		return false
 	}
-	return strings.EqualFold(strings.TrimSpace(upstream.CodexServiceTierOverride), config.CodexServiceTierOverrideForcePriority)
+	mode := strings.ToLower(strings.TrimSpace(upstream.CodexServiceTierOverride))
+	return mode == config.CodexServiceTierOverrideForcePriority
+}
+
+// Keep the actual service tier in logs while applying the channel's billing policy.
+func billPriorityRates(upstream *config.UpstreamConfig, isFastMode bool) bool {
+	return isFastMode && !(upstream != nil && upstream.CodexPriorityStandardBilling && isResponsesFastModeUpstream(upstream.ServiceType) && strings.EqualFold(strings.TrimSpace(upstream.CodexServiceTierOverride), config.CodexServiceTierOverrideForcePriority))
 }
 
 func shouldForceCodexDefaultOverride(upstream *config.UpstreamConfig) bool {
@@ -114,4 +123,30 @@ func applyResponsesServiceTierMetadata(record *requestlog.RequestLog, serviceTie
 	if serviceTierOverridden {
 		record.ServiceTierOverridden = true
 	}
+}
+
+// Messages-to-Responses requests must apply the target channel's tier before sending or billing.
+func applyMessagesServiceTierOverride(req *http.Request, upstream *config.UpstreamConfig) (string, bool, error) {
+	body, err := req.GetBody()
+	if err != nil {
+		return "", false, err
+	}
+	defer body.Close()
+	payload, err := io.ReadAll(body)
+	if err != nil {
+		return "", false, err
+	}
+	resolved, tier, _, overridden, err := resolveEffectiveResponsesServiceTier(payload, upstream)
+	if err != nil {
+		return "", false, err
+	}
+	if overridden {
+		if err := req.Body.Close(); err != nil {
+			return "", false, err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(resolved))
+		req.ContentLength = int64(len(resolved))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(resolved)), nil }
+	}
+	return tier, overridden, nil
 }

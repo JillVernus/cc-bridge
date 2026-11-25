@@ -1,6 +1,7 @@
 package apikey
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -412,5 +413,53 @@ func TestAPIKeyOwnershipSettingOwnerResolverRefreshesBackfilledOwners(t *testing
 
 	if manager.Validate(created.Key) != nil {
 		t.Fatal("expected cached key to use backfilled owner and fail disabled-owner validation")
+	}
+}
+
+func TestListIDsByOwnerUserIDs_PaginatesBeyond1000AndIncludesRevoked(t *testing.T) {
+	manager := newOwnershipTestManager(t)
+
+	// Insert 1,050 keys directly so the test runs in milliseconds, including active, disabled, and revoked.
+	tx, err := manager.db.Begin()
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO api_keys (name, key_hash, key_prefix, status, is_admin, rate_limit_rpm, owner_user_id) VALUES (?, ?, ?, ?, 0, 0, ?)`)
+	if err != nil {
+		t.Fatalf("prepare insert: %v", err)
+	}
+	for i := 0; i < 1050; i++ {
+		status := "active"
+		if i%3 == 0 {
+			status = "revoked"
+		} else if i%5 == 0 {
+			status = "disabled"
+		}
+		if _, err := stmt.Exec(fmt.Sprintf("k-%d", i), fmt.Sprintf("hash-%d", i), "sk-test", status, "target-user"); err != nil {
+			t.Fatalf("insert key %d: %v", i, err)
+		}
+	}
+	// Also insert a key for a different user.
+	if _, err := stmt.Exec("other", "hash-other", "sk-oth", "active", "other-user"); err != nil {
+		t.Fatalf("insert other key: %v", err)
+	}
+	if err := stmt.Close(); err != nil {
+		t.Fatalf("close stmt: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit tx: %v", err)
+	}
+
+	ids, err := manager.ListIDsByOwnerUserIDs(context.Background(), []string{"target-user", " target-user "})
+	if err != nil {
+		t.Fatalf("ListIDsByOwnerUserIDs: %v", err)
+	}
+	if len(ids) != 1050 {
+		t.Fatalf("expected 1050 keys across >1000 pagination including revoked, got %d", len(ids))
+	}
+	for i := 1; i < len(ids); i++ {
+		if ids[i] <= ids[i-1] {
+			t.Fatalf("expected strictly ascending IDs, got %d after %d", ids[i], ids[i-1])
+		}
 	}
 }

@@ -226,7 +226,7 @@ func ResponsesHandlerWithAPIKey(
 			}
 		}
 
-		isMultiChannel := channelScheduler.IsMultiChannelMode(true) // true = isResponses
+		isMultiChannel := applyAPIKeyModelAssignment(c, "responses", responsesReq.Model) || channelScheduler.IsMultiChannelMode(true) // true = isResponses
 
 		// Get allowed channels from API key permissions. Composite targets are checked
 		// against the pool they live in, so both allow-lists are needed.
@@ -342,7 +342,10 @@ func handleMultiChannelResponses(
 	lastFailedLogChannelIndex := -1
 	lastFailedLogChannelName := ""
 
-	maxChannelAttempts := channelScheduler.GetActiveChannelCount(true) // true = isResponses
+	maxChannelAttempts := channelScheduler.GetActiveChannelCount(true)
+	if scheduler.AssignedChannel(c.Request.Context(), "responses") != "" {
+		maxChannelAttempts++
+	} // true = isResponses
 	shouldLogInfo := envCfg.ShouldLog("info")
 
 	// Track current selection for composite failover chain
@@ -463,12 +466,11 @@ func handleMultiChannelResponses(
 
 		// Apply the composite rule's target model override for this attempt only, so a
 		// later attempt on a different channel still starts from the client's model.
+		// Keep responsesReq.Model unchanged for billing and log attribution.
 		attemptBodyBytes := bodyBytes
-		attemptReq := responsesReq
 		if selection.CompositeUpstream != nil {
 			if rewritten, applied := applyCompositeTargetModel(bodyBytes, responsesReq.Model, selection.ResolvedModel); applied {
 				attemptBodyBytes = rewritten
-				attemptReq.Model = selection.ResolvedModel
 			}
 		}
 		metricsChannelIndex := channelIndex
@@ -504,6 +506,10 @@ func handleMultiChannelResponses(
 				finalizeSlotWaitDisconnect(reqLogManager, requestLogID, startTime, responsesReq.Model, "/v1/responses", upstream, logChannelIndex, logChannelName)
 				return
 			}
+			if stopAssignedCapacityFailure(c, reqLogManager, requestLogID, startTime, responsesReq.Model, upstream, targetLimiterPool(selection.TargetPool), concurrency.Error) {
+				return
+			}
+
 			failedKey := channelIndex
 			if selection.FailedChannelKey >= 0 {
 				failedKey = selection.FailedChannelKey
@@ -521,6 +527,10 @@ func handleMultiChannelResponses(
 		if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
 			result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "responses")
 			if !result.Allowed {
+				if stopAssignedCapacityFailure(c, reqLogManager, requestLogID, startTime, responsesReq.Model, upstream, targetLimiterPool(selection.TargetPool), result.Error) {
+					concurrency.Release()
+					return
+				}
 				if result.Queued {
 					// Request was queued but timed out or client disconnected
 					log.Printf("⏰ [Channel Rate Limit/Responses] Channel %d (%s): request failed after queue - %v",
@@ -550,7 +560,7 @@ func handleMultiChannelResponses(
 			}
 		}
 
-		success, failoverErr, updatedLogID := tryResponsesChannelWithAllKeys(c, envCfg, cfgManager, sessionManager, upstream, attemptBodyBytes, attemptReq, &startTime, reqLogManager, requestLogID, usageManager, failoverTracker, clientID, sessionID, apiKeyID, logChannelIndex, logChannelName, isFastMode, responsesModelCheckFor(selection, channelScheduler))
+		success, failoverErr, updatedLogID := tryResponsesChannelWithAllKeys(c, envCfg, cfgManager, sessionManager, upstream, attemptBodyBytes, responsesReq, &startTime, reqLogManager, requestLogID, usageManager, failoverTracker, clientID, sessionID, apiKeyID, logChannelIndex, logChannelName, isFastMode, responsesModelCheckFor(selection, channelScheduler))
 		concurrency.Release()
 		requestLogID = updatedLogID // Update requestLogID in case it was changed during retry_wait
 
@@ -2086,7 +2096,6 @@ func handleSingleChannelResponses(
 		}
 		if rewritten, applied := applyCompositeTargetModel(bodyBytes, responsesReq.Model, selection.ResolvedModel); applied {
 			bodyBytes = rewritten
-			responsesReq.Model = selection.ResolvedModel
 		}
 
 		// The resolved target has its own RPM budget; the pre-routing acquisition only
@@ -3094,12 +3103,7 @@ func handleResponsesSuccess(
 		}
 
 		if reqLogManager != nil && requestLogID != "" {
-			pricingModel := responseModel
-			if pricingModel == "" {
-				pricingModel = originalReq.Model
-			} else if pm := pricing.GetManager(); pm != nil && !pm.HasPricing(pricingModel) && originalReq.Model != "" {
-				pricingModel = originalReq.Model
-			}
+			pricingModel := pricing.GetManager().SelectModel(originalReq.Model, responseModel)
 
 			// Native Responses streams may batch output deltas near completion while
 			// still sending early lifecycle payloads. Use the first non-terminal SSE
@@ -3150,15 +3154,13 @@ func handleResponsesSuccess(
 							CacheReadMultiplier:     channelMult.GetEffectiveMultiplier("cacheRead"),
 						}
 					}
-					multipliers = pricing.ApplyFastModeMultiplier(multipliers, isFastMode)
-					breakdown := pm.CalculateCostWithBreakdown(
+					breakdown := pm.CalculateCostForServiceTier(
 						pricingModel,
 						tokens.InputTokens,
 						codexUsage.OutputTokens,
 						tokens.CacheCreationInputTokens,
 						tokens.CacheReadInputTokens,
-						multipliers,
-					)
+						multipliers, billPriorityRates(upstream, isFastMode))
 					record.Price = breakdown.TotalCost
 					record.InputCost = breakdown.InputCost
 					record.OutputCost = breakdown.OutputCost
@@ -3225,12 +3227,7 @@ func handleResponsesSuccess(
 	if reqLogManager != nil && requestLogID != "" && (upstreamType == "responses" || upstreamType == "openai-oauth") {
 		codexUsage, responseModel := extractCodexUsageFromJSON(bodyBytes)
 
-		pricingModel := responseModel
-		if pricingModel == "" {
-			pricingModel = originalReq.Model
-		} else if pm := pricing.GetManager(); pm != nil && !pm.HasPricing(pricingModel) && originalReq.Model != "" {
-			pricingModel = originalReq.Model
-		}
+		pricingModel := pricing.GetManager().SelectModel(originalReq.Model, responseModel)
 
 		record := &requestlog.RequestLog{
 			Status:        requestlog.StatusCompleted,
@@ -3263,15 +3260,13 @@ func handleResponsesSuccess(
 						CacheReadMultiplier:     channelMult.GetEffectiveMultiplier("cacheRead"),
 					}
 				}
-				multipliers = pricing.ApplyFastModeMultiplier(multipliers, isFastMode)
-				breakdown := pm.CalculateCostWithBreakdown(
+				breakdown := pm.CalculateCostForServiceTier(
 					pricingModel,
 					tokens.InputTokens,
 					codexUsage.OutputTokens,
 					tokens.CacheCreationInputTokens,
 					tokens.CacheReadInputTokens,
-					multipliers,
-				)
+					multipliers, billPriorityRates(upstream, isFastMode))
 				record.Price = breakdown.TotalCost
 				record.InputCost = breakdown.InputCost
 				record.OutputCost = breakdown.OutputCost

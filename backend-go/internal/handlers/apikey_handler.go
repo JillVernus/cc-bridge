@@ -123,6 +123,7 @@ func (h *APIKeyHandler) CreateKey(c *gin.Context) {
 			req.AllowedChannelsGemini = nil
 			req.AllowedChannelsChat = nil
 			req.AllowedModels = nil
+			req.ModelAssignments = nil
 		}
 	}
 	if strings.TrimSpace(req.OwnerUserID) == "" {
@@ -151,6 +152,10 @@ func (h *APIKeyHandler) CreateKey(c *gin.Context) {
 		result, err = h.manager.Create(&req)
 	}
 	if err != nil {
+		if errors.Is(err, apikey.ErrInvalidModelAssignment) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		if errors.Is(err, apikey.ErrOwnerKeyLimitExceeded) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "user API key limit reached"})
 			return
@@ -248,6 +253,10 @@ func (h *APIKeyHandler) UpdateKey(c *gin.Context) {
 
 	key, err := h.manager.Update(id, &req)
 	if err != nil {
+		if errors.Is(err, apikey.ErrInvalidModelAssignment) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		if err.Error() == "API key not found" {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return

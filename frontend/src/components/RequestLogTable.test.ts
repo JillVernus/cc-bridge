@@ -475,5 +475,6 @@ describe('RequestLogTable forward-proxy channel display', () => {
     expect(source).toContain('resolveRequestLogChannelDisplayName(item, {')
     expect(source).toContain('isForwardProxy: isForwardProxyLog(item)')
     expect(source).toContain('getDomainAlias: getForwardProxyDomainAlias')
+    expect(source).toContain('const provider = resolveProviderGroupKey(updated)')
   })
 })

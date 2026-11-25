@@ -14,6 +14,7 @@ import (
 )
 
 type ModelPricing struct {
+	Priority           *PriorityPricing   `json:"priority,omitempty"`
 	InputPrice         float64            `json:"inputPrice"`
 	OutputPrice        float64            `json:"outputPrice"`
 	CacheCreationPrice *float64           `json:"cacheCreationPrice"`
@@ -22,6 +23,14 @@ type ModelPricing struct {
 	ExportToModels     *bool              `json:"exportToModels,omitempty"`
 	LongContextTiers   []ContextPriceTier `json:"longContextTiers,omitempty"`
 	BaseRateOnly       bool               `json:"baseRateOnly,omitempty"`
+}
+
+type PriorityPricing struct {
+	InputPrice         *float64           `json:"inputPrice"`
+	OutputPrice        *float64           `json:"outputPrice"`
+	CacheCreationPrice *float64           `json:"cacheCreationPrice"`
+	CacheReadPrice     *float64           `json:"cacheReadPrice"`
+	LongContextTiers   []ContextPriceTier `json:"longContextTiers,omitempty"`
 }
 
 type ContextPriceTier struct {
@@ -33,10 +42,11 @@ type ContextPriceTier struct {
 }
 
 type PricingConfig struct {
-	Models      map[string]ModelPricing `json:"models"`
-	Currency    string                  `json:"currency"`
-	Source      string                  `json:"source,omitempty"`
-	RefreshedAt string                  `json:"refreshedAt,omitempty"`
+	PriceByRequestModel bool                    `json:"priceByRequestModel"`
+	Models              map[string]ModelPricing `json:"models"`
+	Currency            string                  `json:"currency"`
+	Source              string                  `json:"source,omitempty"`
+	RefreshedAt         string                  `json:"refreshedAt,omitempty"`
 }
 
 type PricingManager struct {
@@ -145,30 +155,6 @@ type PriceMultipliers struct {
 	CacheReadMultiplier     float64
 }
 
-// ApplyFastModeMultiplier applies a 2x cost multiplier for Codex fast mode
-// (service_tier: "priority"). When isFastMode is true, all multiplier fields
-// are doubled. This composes with any existing channel-level multipliers.
-// Returns the original pointer unchanged when isFastMode is false.
-func ApplyFastModeMultiplier(multipliers *PriceMultipliers, isFastMode bool) *PriceMultipliers {
-	if !isFastMode {
-		return multipliers
-	}
-	if multipliers == nil {
-		return &PriceMultipliers{
-			InputMultiplier:         2.0,
-			OutputMultiplier:        2.0,
-			CacheCreationMultiplier: 2.0,
-			CacheReadMultiplier:     2.0,
-		}
-	}
-	return &PriceMultipliers{
-		InputMultiplier:         getEffectiveMultiplier(multipliers.InputMultiplier) * 2.0,
-		OutputMultiplier:        getEffectiveMultiplier(multipliers.OutputMultiplier) * 2.0,
-		CacheCreationMultiplier: getEffectiveMultiplier(multipliers.CacheCreationMultiplier) * 2.0,
-		CacheReadMultiplier:     getEffectiveMultiplier(multipliers.CacheReadMultiplier) * 2.0,
-	}
-}
-
 func getEffectiveMultiplier(m float64) float64 {
 	if m == 0 {
 		return 1.0
@@ -182,6 +168,11 @@ func (pm *PricingManager) CalculateCost(model string, inputTokens, outputTokens,
 }
 
 func (pm *PricingManager) CalculateCostWithBreakdown(model string, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int, multipliers *PriceMultipliers) CostBreakdown {
+	return pm.CalculateCostForServiceTier(model, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, multipliers, false)
+}
+
+// Missing priority rates use the corresponding standard rates, including context tiers.
+func (pm *PricingManager) CalculateCostForServiceTier(model string, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int, multipliers *PriceMultipliers, priority bool) CostBreakdown {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 
@@ -191,11 +182,48 @@ func (pm *PricingManager) CalculateCostWithBreakdown(model string, inputTokens, 
 	if pricing == nil {
 		return result
 	}
+	return calculateCost(*pricing, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, multipliers, priority)
+}
+
+func calculateCost(price ModelPricing, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int, multipliers *PriceMultipliers, priority bool) CostBreakdown {
+	result := CostBreakdown{}
+	pricing := &price
 	effective := *pricing
 	if !pricing.BaseRateOnly {
 		promptTokens := inputTokens + cacheCreationTokens + cacheReadTokens
 		for _, tier := range pricing.LongContextTiers {
 			if promptTokens <= tier.AboveInputTokens {
+				break
+			}
+			if tier.InputPrice != nil {
+				effective.InputPrice = *tier.InputPrice
+			}
+			if tier.OutputPrice != nil {
+				effective.OutputPrice = *tier.OutputPrice
+			}
+			if tier.CacheCreationPrice != nil {
+				effective.CacheCreationPrice = tier.CacheCreationPrice
+			}
+			if tier.CacheReadPrice != nil {
+				effective.CacheReadPrice = tier.CacheReadPrice
+			}
+		}
+	}
+	// Resolve standard cache defaults before priority overrides so absent priority cache rates stay standard.
+	if effective.CacheCreationPrice == nil {
+		effective.CacheCreationPrice = floatPtr(effective.InputPrice * 1.25)
+	}
+	if effective.CacheReadPrice == nil {
+		effective.CacheReadPrice = floatPtr(effective.InputPrice * 0.1)
+	}
+	if priority && price.Priority != nil {
+		p := price.Priority
+		rates := []ContextPriceTier{{InputPrice: p.InputPrice, OutputPrice: p.OutputPrice, CacheCreationPrice: p.CacheCreationPrice, CacheReadPrice: p.CacheReadPrice}}
+		if !price.BaseRateOnly {
+			rates = append(rates, p.LongContextTiers...)
+		}
+		for _, tier := range rates {
+			if tier.AboveInputTokens > 0 && inputTokens+cacheCreationTokens+cacheReadTokens <= tier.AboveInputTokens {
 				break
 			}
 			if tier.InputPrice != nil {
@@ -228,25 +256,36 @@ func (pm *PricingManager) CalculateCostWithBreakdown(model string, inputTokens, 
 	result.InputCost = float64(inputTokens) * pricing.InputPrice * inputMult / 1_000_000
 	result.OutputCost = float64(outputTokens) * pricing.OutputPrice * outputMult / 1_000_000
 
-	var cacheCreationPrice float64
-	if pricing.CacheCreationPrice == nil {
-		cacheCreationPrice = pricing.InputPrice * 1.25
-	} else {
-		cacheCreationPrice = *pricing.CacheCreationPrice
-	}
-	var cacheReadPrice float64
-	if pricing.CacheReadPrice == nil {
-		cacheReadPrice = pricing.InputPrice * 0.1
-	} else {
-		cacheReadPrice = *pricing.CacheReadPrice
-	}
-
-	result.CacheCreationCost = float64(cacheCreationTokens) * cacheCreationPrice * cacheCreationMult / 1_000_000
-	result.CacheReadCost = float64(cacheReadTokens) * cacheReadPrice * cacheReadMult / 1_000_000
+	result.CacheCreationCost = float64(cacheCreationTokens) * *pricing.CacheCreationPrice * cacheCreationMult / 1_000_000
+	result.CacheReadCost = float64(cacheReadTokens) * *pricing.CacheReadPrice * cacheReadMult / 1_000_000
 
 	result.TotalCost = result.InputCost + result.OutputCost + result.CacheCreationCost + result.CacheReadCost
 
 	return result
+}
+
+// SelectModel keeps billing policy consistent across HTTP, WebSocket and continuation rounds.
+func (pm *PricingManager) SelectModel(requestModel, responseModel string) string {
+	if pm == nil {
+		if responseModel != "" {
+			return responseModel
+		}
+		return requestModel
+	}
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+	if pm.config.PriceByRequestModel || responseModel == "" || (pm.findPricing(responseModel) == nil && requestModel != "") {
+		return requestModel
+	}
+	return responseModel
+}
+
+func (pm *PricingManager) SetPriceByRequestModel(enabled bool) error {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	config := pm.config
+	config.PriceByRequestModel = enabled
+	return pm.updateConfigLocked(config)
 }
 
 func (pm *PricingManager) HasPricing(model string) bool {

@@ -38,6 +38,7 @@ type Manager struct {
 	uidResolver         ChannelUIDResolver
 	domainResolver      ChannelDomainResolver
 	creditDebitRecorder func(requestLogID string)
+	archive             *archiveState
 }
 
 // NewManager creates a new request log manager with SQLite storage
@@ -738,6 +739,8 @@ func (m *Manager) initSchema() error {
 		response_body BLOB,
 		response_body_size INTEGER DEFAULT 0,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		capture_seq BIGINT NOT NULL DEFAULT 0,
+		local_purge_seq BIGINT NOT NULL DEFAULT 0,
 		FOREIGN KEY (request_id) REFERENCES request_logs(id) ON DELETE CASCADE
 	);
 	CREATE INDEX IF NOT EXISTS idx_debug_logs_created ON request_debug_logs(created_at);
@@ -765,6 +768,27 @@ func (m *Manager) initSchema() error {
 			log.Printf("⚠️ Failed to add request_modified_headers column: %v", err)
 		} else {
 			log.Printf("✅ Added request_modified_headers column to request_debug_logs table")
+		}
+	}
+	for _, col := range []struct {
+		table string
+		name  string
+		def   string
+	}{
+		{"request_logs", "has_archived_debug", "BOOLEAN NOT NULL DEFAULT 0"},
+		{"request_logs", "debug_capture_seq", "BIGINT NOT NULL DEFAULT 0"},
+		{"request_debug_logs", "capture_seq", "BIGINT NOT NULL DEFAULT 0"},
+		{"request_debug_logs", "local_purge_seq", "BIGINT NOT NULL DEFAULT 0"},
+	} {
+		exists, colErr := m.columnExists(col.table, col.name)
+		if colErr != nil {
+			return fmt.Errorf("check %s.%s column: %w", col.table, col.name, colErr)
+		}
+		if !exists {
+			if _, execErr := m.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, col.table, col.name, col.def)); execErr != nil {
+				return fmt.Errorf("add %s.%s column: %w", col.table, col.name, execErr)
+			}
+			log.Printf("✅ Added %s column to %s table", col.name, col.table)
 		}
 	}
 
@@ -1278,9 +1302,10 @@ func (m *Manager) getCompleteRecordForSSE(id string) (*RequestLog, error) {
 			   r.input_tokens, r.output_tokens,
 			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
-			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE(r.subscription_account_key, ''),
+			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE((` + subscriptionAccountGroupExpr + `), ''),
 			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info,
-			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
+			   CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
+			   COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
 		WHERE r.id = ?
@@ -1293,7 +1318,22 @@ func (m *Manager) getCompleteRecordForSSE(id string) (*RequestLog, error) {
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
 			   r.http_status, r.stream, r.channel_id, r.channel_uid, r.channel_name,
 			   r.endpoint, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info,
-			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
+			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data,
+			   FALSE as has_archived_debug
+		FROM request_logs r
+		LEFT JOIN request_debug_logs d ON r.id = d.request_id
+		WHERE r.id = ?
+	`)
+	legacyArchivedQuery := m.convertQuery(`
+		SELECT r.id, r.status, r.initial_time, r.first_token_time, r.first_token_duration_ms, r.complete_time, r.duration_ms,
+			   r.provider, r.provider_name, r.model, r.response_model, r.reasoning_effort,
+			   r.input_tokens, r.output_tokens,
+			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
+			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
+			   r.http_status, r.stream, r.channel_id, r.channel_uid, r.channel_name,
+			   r.endpoint, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info,
+			   CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
+			   COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
 		WHERE r.id = ?
@@ -1303,6 +1343,7 @@ func (m *Manager) getCompleteRecordForSSE(id string) (*RequestLog, error) {
 	var channelID, apiKeyID sql.NullInt64
 	var serviceTierOverridden sql.NullBool
 	var pricedByTargetModel sql.NullBool
+	var hasArchivedDebug sql.NullBool
 	var channelUID, channelName, endpoint, domain, clientID, sessionID, errorStr, upstreamErrorStr, failoverInfoStr, status, providerName, responseModel, reasoningEffort, serviceTier, originalXInitiator, effectiveXInitiator, transport sql.NullString
 	var initialTime, firstTokenTime, completeTime sql.NullString
 	var hasDebugData int
@@ -1315,27 +1356,34 @@ func (m *Manager) getCompleteRecordForSSE(id string) (*RequestLog, error) {
 		&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
 		&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName, &r.SubscriptionAccountKey,
 		&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr,
-		&hasDebugData,
+		&hasDebugData, &hasArchivedDebug,
 	)
 	if err != nil && isAnyMissingColumnErr(err) {
 		serviceTier = sql.NullString{}
 		serviceTierOverridden = sql.NullBool{}
-		err = m.db.QueryRow(legacyQuery, id).Scan(
-			&r.ID, &status, &initialTime, &firstTokenTime, &r.FirstTokenDurationMs, &completeTime, &r.DurationMs,
-			&r.Type, &providerName, &r.Model, &responseModel, &reasoningEffort,
-			&r.InputTokens, &r.OutputTokens,
-			&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
-			&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
-			&r.HTTPStatus, &r.Stream, &channelID, &channelUID, &channelName,
-			&endpoint, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr,
-			&hasDebugData,
-		)
+		scanLegacy := func(q string) error {
+			return m.db.QueryRow(q, id).Scan(
+				&r.ID, &status, &initialTime, &firstTokenTime, &r.FirstTokenDurationMs, &completeTime, &r.DurationMs,
+				&r.Type, &providerName, &r.Model, &responseModel, &reasoningEffort,
+				&r.InputTokens, &r.OutputTokens,
+				&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
+				&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
+				&r.HTTPStatus, &r.Stream, &channelID, &channelUID, &channelName,
+				&endpoint, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr,
+				&hasDebugData, &hasArchivedDebug,
+			)
+		}
+		err = scanLegacy(legacyArchivedQuery)
+		if err != nil && isMissingColumnErr(err, "has_archived_debug") {
+			err = scanLegacy(legacyQuery)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 
 	r.HasDebugData = hasDebugData == 1
+	r.HasArchivedDebug = hasArchivedDebug.Valid && hasArchivedDebug.Bool
 
 	if status.Valid {
 		r.Status = status.String
@@ -1439,8 +1487,8 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 		args = append(args, filter.Provider)
 	}
 	if filter.Channel != "" {
-		conditions = append(conditions, "(r.subscription_account_key = ? OR r.channel_name = ? OR r.provider_name = ? OR r.provider = ?)")
-		args = append(args, filter.Channel, filter.Channel, filter.Channel, filter.Channel)
+		conditions = append(conditions, "(r.subscription_account_key = ? OR ("+subscriptionAccountGroupExpr+") = ? OR r.channel_name = ? OR r.provider_name = ? OR r.provider = ? OR (r.channel_uid = '"+ForwardProxyChannelUID+"' AND r.domain = ?))")
+		args = append(args, filter.Channel, filter.Channel, filter.Channel, filter.Channel, filter.Channel, filter.Channel)
 	}
 	if filter.Model != "" {
 		conditions = append(conditions, "r.model = ?")
@@ -1492,9 +1540,25 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 			   r.original_x_initiator, r.effective_x_initiator, r.input_tokens, r.output_tokens,
 			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
-			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE(r.subscription_account_key, ''),
+			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE((`+subscriptionAccountGroupExpr+`), ''),
 			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, r.created_at,
-			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
+			   CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
+			   COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
+		FROM request_logs r
+		LEFT JOIN request_debug_logs d ON r.id = d.request_id
+		%s
+		ORDER BY r.initial_time DESC
+		LIMIT ? OFFSET ?
+	`, whereClause))
+	legacyArchivedQuery := m.convertQuery(fmt.Sprintf(`
+		SELECT r.id, r.status, r.initial_time, r.first_token_time, r.first_token_duration_ms, r.complete_time, r.duration_ms,
+			   r.provider, r.provider_name, r.model, r.response_model, r.reasoning_effort, r.input_tokens, r.output_tokens,
+			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
+			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
+			   r.http_status, r.stream, r.channel_id, r.channel_uid, r.channel_name,
+			   r.endpoint, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, r.created_at,
+			   CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
+			   COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
 		%s
@@ -1508,7 +1572,8 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
 			   r.http_status, r.stream, r.channel_id, r.channel_uid, r.channel_name,
 			   r.endpoint, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, r.created_at,
-			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
+			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data,
+			   FALSE as has_archived_debug
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
 		%s
@@ -1521,7 +1586,10 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 	rows, err := m.db.Query(query, args...)
 	legacyMode := false
 	if err != nil && isAnyMissingColumnErr(err) {
-		rows, err = m.db.Query(legacyQuery, args...)
+		rows, err = m.db.Query(legacyArchivedQuery, args...)
+		if err != nil && isMissingColumnErr(err, "has_archived_debug") {
+			rows, err = m.db.Query(legacyQuery, args...)
+		}
 		legacyMode = true
 	}
 	if err != nil {
@@ -1535,6 +1603,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 		var channelID, apiKeyID sql.NullInt64
 		var serviceTierOverridden sql.NullBool
 		var pricedByTargetModel sql.NullBool
+		var hasArchivedDebug sql.NullBool
 		var channelUID, channelName, endpoint, domain, clientID, sessionID, errorStr, upstreamErrorStr, failoverInfoStr, status, providerName, responseModel, reasoningEffort, serviceTier, originalXInitiator, effectiveXInitiator, transport sql.NullString
 		var initialTime, firstTokenTime, completeTime, createdAt sql.NullString
 		var hasDebugData int
@@ -1548,7 +1617,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 				&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
 				&r.HTTPStatus, &r.Stream, &channelID, &channelUID, &channelName,
 				&endpoint, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &createdAt,
-				&hasDebugData,
+				&hasDebugData, &hasArchivedDebug,
 			)
 			serviceTier = sql.NullString{}
 		} else {
@@ -1559,7 +1628,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 				&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
 				&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName, &r.SubscriptionAccountKey,
 				&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &createdAt,
-				&hasDebugData,
+				&hasDebugData, &hasArchivedDebug,
 			)
 		}
 		if err != nil {
@@ -1567,6 +1636,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 		}
 
 		r.HasDebugData = hasDebugData == 1
+		r.HasArchivedDebug = hasArchivedDebug.Valid && hasArchivedDebug.Bool
 
 		if status.Valid {
 			r.Status = status.String
@@ -2236,9 +2306,23 @@ func (m *Manager) getByIDLocked(id string, filter *RequestLogFilter) (*RequestLo
 			   r.input_tokens, r.output_tokens,
 			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
-			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE(r.subscription_account_key, ''),
+			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE((` + subscriptionAccountGroupExpr + `), ''),
 			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, r.created_at,
-			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
+			   CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
+			   COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
+		FROM request_logs r
+		LEFT JOIN request_debug_logs d ON r.id = d.request_id
+	`
+	legacyArchivedQuery := `
+		SELECT r.id, r.initial_time, r.first_token_time, r.first_token_duration_ms, r.complete_time, r.duration_ms,
+			   r.provider, r.provider_name, r.model, r.response_model, r.reasoning_effort,
+			   r.input_tokens, r.output_tokens,
+			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
+			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
+			   r.http_status, r.stream, r.channel_id, r.channel_uid, r.channel_name,
+			   r.endpoint, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, r.created_at,
+			   CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
+			   COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
 	`
@@ -2250,17 +2334,20 @@ func (m *Manager) getByIDLocked(id string, filter *RequestLogFilter) (*RequestLo
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
 			   r.http_status, r.stream, r.channel_id, r.channel_uid, r.channel_name,
 			   r.endpoint, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, r.created_at,
-			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
+			   CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data,
+			   FALSE as has_archived_debug
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
 	`
 	query += "\n\t\t" + whereClause
+	legacyArchivedQuery += "\n\t\t" + whereClause
 	legacyQuery += "\n\t\t" + whereClause
 
 	var r RequestLog
 	var channelID, apiKeyID sql.NullInt64
 	var serviceTierOverridden sql.NullBool
 	var pricedByTargetModel sql.NullBool
+	var hasArchivedDebug sql.NullBool
 	var firstTokenTime sql.NullString
 	var providerName, responseModel, reasoningEffort, serviceTier, originalXInitiator, effectiveXInitiator, transport sql.NullString
 	var channelUID, channelName, endpoint, domain, clientID, sessionID, errorStr, upstreamErrorStr, failoverInfoStr sql.NullString
@@ -2274,21 +2361,27 @@ func (m *Manager) getByIDLocked(id string, filter *RequestLogFilter) (*RequestLo
 		&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
 		&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName, &r.SubscriptionAccountKey,
 		&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.CreatedAt,
-		&hasDebugData,
+		&hasDebugData, &hasArchivedDebug,
 	)
 	if err != nil && isAnyMissingColumnErr(err) {
 		serviceTier = sql.NullString{}
 		serviceTierOverridden = sql.NullBool{}
-		err = m.db.QueryRow(m.convertQuery(legacyQuery), args...).Scan(
-			&r.ID, &r.InitialTime, &firstTokenTime, &r.FirstTokenDurationMs, &r.CompleteTime, &r.DurationMs,
-			&r.Type, &providerName, &r.Model, &responseModel, &reasoningEffort,
-			&r.InputTokens, &r.OutputTokens,
-			&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
-			&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
-			&r.HTTPStatus, &r.Stream, &channelID, &channelUID, &channelName,
-			&endpoint, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.CreatedAt,
-			&hasDebugData,
-		)
+		scanLegacy := func(q string) error {
+			return m.db.QueryRow(m.convertQuery(q), args...).Scan(
+				&r.ID, &r.InitialTime, &firstTokenTime, &r.FirstTokenDurationMs, &r.CompleteTime, &r.DurationMs,
+				&r.Type, &providerName, &r.Model, &responseModel, &reasoningEffort,
+				&r.InputTokens, &r.OutputTokens,
+				&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
+				&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
+				&r.HTTPStatus, &r.Stream, &channelID, &channelUID, &channelName,
+				&endpoint, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.CreatedAt,
+				&hasDebugData, &hasArchivedDebug,
+			)
+		}
+		err = scanLegacy(legacyArchivedQuery)
+		if err != nil && isMissingColumnErr(err, "has_archived_debug") {
+			err = scanLegacy(legacyQuery)
+		}
 	}
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -2301,6 +2394,7 @@ func (m *Manager) getByIDLocked(id string, filter *RequestLogFilter) (*RequestLo
 		r.FirstTokenTime = &parsedFirstTokenTime
 	}
 	r.HasDebugData = hasDebugData == 1
+	r.HasArchivedDebug = hasArchivedDebug.Valid && hasArchivedDebug.Bool
 	if providerName.Valid {
 		r.ProviderName = providerName.String
 	}
@@ -2382,11 +2476,22 @@ func (m *Manager) Cleanup(retentionDays int) (int64, error) {
 	result, err := m.db.Exec(m.convertQuery(`
 		DELETE FROM request_logs
 		WHERE initial_time < ?
+		  AND has_archived_debug = FALSE
 		  AND NOT EXISTS (
 			SELECT 1 FROM request_debug_logs
 			WHERE request_debug_logs.request_id = request_logs.id
 		  )
 	`), cutoff)
+	if err != nil && isMissingColumnErr(err, "has_archived_debug") {
+		result, err = m.db.Exec(m.convertQuery(`
+			DELETE FROM request_logs
+			WHERE initial_time < ?
+			  AND NOT EXISTS (
+				SELECT 1 FROM request_debug_logs
+				WHERE request_debug_logs.request_id = request_logs.id
+			  )
+		`), cutoff)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("failed to cleanup old records: %w", err)
 	}
@@ -4030,10 +4135,17 @@ func (m *Manager) ensureChannelQuotaPersistenceColumns() error {
 }
 
 func (m *Manager) columnExists(table string, column string) (bool, error) {
+	return m.columnExistsContext(context.Background(), table, column)
+}
+
+func (m *Manager) columnExistsContext(ctx context.Context, table string, column string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	helper := database.NewDialectHelper(m.dialect)
 	query := helper.ColumnExistsQuery(table, column)
 	var count int
-	if err := m.db.QueryRow(query).Scan(&count); err != nil {
+	if err := m.db.QueryRowContext(ctx, query).Scan(&count); err != nil {
 		return false, err
 	}
 	return count > 0, nil

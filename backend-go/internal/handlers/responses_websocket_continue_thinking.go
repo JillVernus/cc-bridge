@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -172,6 +173,7 @@ func (d *wsFoldDriver) EmitDone() {}
 // wsFoldContext carries the request-independent state a WebSocket continue-thinking
 // turn needs for per-round logging.
 type wsFoldContext struct {
+	routeGuard  *responsesWebSocketRouteGuard
 	c           *gin.Context
 	envCfg      *config.EnvConfig
 	cfgManager  *config.ConfigManager
@@ -201,9 +203,18 @@ func foldResponsesWebSocketFrames(
 	fc *wsFoldContext,
 	clientConn *websocket.Conn,
 	upstreamConn *websocket.Conn,
+	initialFrames ...[]byte,
 ) error {
 	for {
-		msgType, payload, err := clientConn.ReadMessage()
+		var msgType int
+		var payload []byte
+		var err error
+		if len(initialFrames) > 0 {
+			msgType, payload = websocket.TextMessage, initialFrames[0]
+			initialFrames = initialFrames[1:]
+		} else {
+			msgType, payload, err = clientConn.ReadMessage()
+		}
 		if err != nil {
 			return normalizeResponsesWebSocketCloseError(err)
 		}
@@ -213,7 +224,7 @@ func foldResponsesWebSocketFrames(
 
 		// Mirror the raw proxy: sanitize OAuth encrypted-reasoning state carried in
 		// the client's own frame before it reaches upstream.
-		payload = sanitizeCodexOAuthWebSocketClientPayload(fc.upstream, payload)
+		payload = prepareResponsesWebSocketClientPayload(fc.upstream, payload)
 
 		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) != "response.create" {
 			// Pass-through non-request frames (e.g. control messages).
@@ -232,8 +243,32 @@ func foldResponsesWebSocketFrames(
 			continue
 		}
 
-		if terr := runResponsesWebSocketFoldTurn(fc, clientConn, upstreamConn, payload); terr != nil {
-			return terr
+		requestModel := strings.TrimSpace(gjson.GetBytes(payload, "model").String())
+		if fc.routeGuard != nil {
+			routed, errFrame, ok := fc.routeGuard.apply(payload)
+			if !ok {
+				if err := clientConn.WriteMessage(websocket.TextMessage, errFrame); err != nil {
+					return err
+				}
+				continue
+			}
+			payload = routed
+		}
+
+		if fc.routeGuard != nil {
+			if err := fc.routeGuard.slots.acquire(payload); err != nil {
+				if writeErr := clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(fc.routeGuard.sanitize, http.StatusTooManyRequests, "upstream_capacity_unavailable", err.Error())); writeErr != nil {
+					return writeErr
+				}
+				continue
+			}
+		}
+		turnErr := runResponsesWebSocketFoldTurn(fc, clientConn, upstreamConn, payload, requestModel)
+		if fc.routeGuard != nil {
+			fc.routeGuard.slots.release()
+		}
+		if turnErr != nil {
+			return turnErr
 		}
 	}
 }
@@ -246,6 +281,7 @@ func runResponsesWebSocketFoldTurn(
 	clientConn *websocket.Conn,
 	upstreamConn *websocket.Conn,
 	createFrame []byte,
+	requestModel string,
 ) error {
 	startTime := time.Now()
 
@@ -265,7 +301,7 @@ func runResponsesWebSocketFoldTurn(
 		serviceTier = "priority"
 	}
 	isFastMode := strings.EqualFold(serviceTier, "priority")
-	originalReq := &types.ResponsesRequest{Model: model}
+	originalReq := &types.ResponsesRequest{Model: requestModel}
 
 	// Derive the original request's client identity from the create frame + gin
 	// context (the WS fold has no pre-created log row) so every folded row is
@@ -284,7 +320,7 @@ func runResponsesWebSocketFoldTurn(
 		pending := &requestlog.RequestLog{
 			Status:          requestlog.StatusPending,
 			InitialTime:     startTime,
-			Model:           model,
+			Model:           requestModel,
 			ReasoningEffort: strings.TrimSpace(gjson.GetBytes(createFrame, "reasoning.effort").String()),
 			Stream:          true,
 			Transport:       "ws",
@@ -293,6 +329,7 @@ func runResponsesWebSocketFoldTurn(
 			SessionID:       client.sessionID,
 			APIKeyID:        client.apiKeyID,
 		}
+
 		if err := fc.reqLog.Add(pending); err != nil {
 			log.Printf("⚠️ continue-thinking: failed to create pending log: %v", err)
 		} else {

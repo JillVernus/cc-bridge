@@ -86,6 +86,16 @@ func ResponsesWebSocketHandler(
 		// rate-limit bucket identity; the relay then re-checks per request frame.
 		authorizer := newResponsesWebSocketRequestAuthorizer(c, creditChecker, apiRateLimiter)
 
+		if value, exists := c.Get(middleware.ContextKeyValidatedKey); exists {
+			if key, ok := value.(*apikey.ValidatedKey); ok && key != nil {
+				for _, assignment := range key.ModelAssignments {
+					if assignment.Pool == "responses" {
+						serveAssignedResponsesWebSocket(c, envCfg, cfgManager, channelScheduler, reqLogManager, channelRateLimiter, authorizer, failoverTracker)
+						return
+					}
+				}
+			}
+		}
 		upstream, selection, err := selectResponsesWebSocketUpstream(c, cfgManager, channelScheduler)
 		if err != nil {
 			c.JSON(http.StatusNotFound, gin.H{
@@ -433,7 +443,7 @@ func serveCompositeResponsesWebSocket(
 	// Replay the frames consumed while resolving the route, in their original order.
 	replayed := append(append([][]byte{}, pendingFrames...), firstFrame)
 	for _, frame := range replayed {
-		payload := sanitizeCodexOAuthWebSocketClientPayload(upstream, frame)
+		payload := prepareResponsesWebSocketClientPayload(upstream, frame)
 		// These frames were buffered before the route was known, so they have not passed the
 		// relay's per-request authorization yet.
 		if errFrame, ok := authorizer.authorize(payload); !ok {
@@ -446,7 +456,7 @@ func serveCompositeResponsesWebSocket(
 			_ = clientConn.WriteMessage(websocket.TextMessage, errFrame)
 			return
 		}
-		logTracker.observeClientMessage(payload)
+		logTracker.observeClientMessage(payload, strings.TrimSpace(gjson.GetBytes(frame, "model").String()))
 		sentAt := time.Now()
 		if err := upstreamConn.WriteMessage(websocket.TextMessage, payload); err != nil {
 			logTracker.finish(err)
@@ -499,6 +509,9 @@ func readFirstResponsesCreateFrame(clientConn *websocket.Conn) ([]byte, [][]byte
 // error instead of being silently moved: provider-owned response IDs, encrypted
 // reasoning state, and in-flight tool calls are not portable between channels.
 type responsesWebSocketRouteGuard struct {
+	slots           *responsesWebSocketAssignmentSlots
+	assignedModel   string
+	assignmentKey   *apikey.ValidatedKey
 	composite       *config.UpstreamConfig
 	targetChannelID string
 	sanitize        bool
@@ -516,6 +529,17 @@ func (g *responsesWebSocketRouteGuard) apply(payload []byte) ([]byte, []byte, bo
 		return payload, nil, true
 	}
 
+	if g.assignedModel != "" {
+		if model != g.assignedModel && (g.assignmentKey == nil || g.assignmentKey.AssignedChannel("responses", model) != g.targetChannelID) {
+			if g.assignmentKey != nil && g.assignmentKey.AssignedChannel("responses", model) == "" && g.assignmentKey.AssignedChannel("responses", g.assignedModel) == "" {
+				return payload, nil, true
+			}
+			return nil, responsesWebSocketErrorFrame(g.sanitize, http.StatusConflict, "model_assignment_reconnect_required", "reconnect to use a different model"), false
+		}
+		if g.composite == nil {
+			return payload, nil, true
+		}
+	}
 	// Uses the same legacy-aware matcher as the scheduler, so a stored rule set means the
 	// same thing here as it does on the HTTP path.
 	mapping, matched, _ := config.MatchCompositeMappingForModel(g.composite, model)
@@ -730,20 +754,22 @@ func dialResponsesWebSocket(ctx interface{ Done() <-chan struct{} }, upstreamURL
 }
 
 type responsesWebSocketLogTracker struct {
-	mu          sync.Mutex
-	manager     *requestlog.Manager
-	cfgManager  *config.ConfigManager
-	scheduler   *scheduler.ChannelScheduler
-	apiKeyID    *int64
-	upstream    *config.UpstreamConfig
-	channelID   int
-	channelName string
-	header      http.Header
+	assignmentSlots *responsesWebSocketAssignmentSlots
+	mu              sync.Mutex
+	manager         *requestlog.Manager
+	cfgManager      *config.ConfigManager
+	scheduler       *scheduler.ChannelScheduler
+	apiKeyID        *int64
+	upstream        *config.UpstreamConfig
+	channelID       int
+	channelName     string
+	header          http.Header
 
 	requestLogID  string
 	startTime     time.Time
 	requestSentAt time.Time
 	model         string
+	serviceTier   string
 	completed     bool
 	requestCount  int // Track number of requests seen
 
@@ -782,7 +808,7 @@ func newResponsesWebSocketLogTracker(c *gin.Context, cfgManager *config.ConfigMa
 	return tracker
 }
 
-func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte) {
+func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte, requestModel string) {
 	if t == nil || t.manager == nil || strings.TrimSpace(gjson.GetBytes(payload, "type").String()) != "response.create" {
 		return
 	}
@@ -803,7 +829,7 @@ func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte) {
 	t.firstTokenDetector = streamDetectorForServiceType(upstreamServiceType(t.upstream))
 	t.debugRequest = append(t.debugRequest[:0], payload...)
 	t.debugResponse.Reset()
-	t.model = strings.TrimSpace(gjson.GetBytes(payload, "model").String())
+	t.model = requestModel
 	promptCacheKey := strings.TrimSpace(gjson.GetBytes(payload, "prompt_cache_key").String())
 	compoundUserID := ""
 	userID := ""
@@ -821,6 +847,7 @@ func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte) {
 	if serviceTier == "" && strings.EqualFold(gjson.GetBytes(payload, "speed").String(), "fast") {
 		serviceTier = "priority"
 	}
+	t.serviceTier = serviceTier
 
 	record := &requestlog.RequestLog{
 		Status:          requestlog.StatusPending,
@@ -862,6 +889,9 @@ func (t *responsesWebSocketLogTracker) markUpstreamRequestSent(sentAt time.Time)
 }
 
 func (t *responsesWebSocketLogTracker) observeUpstreamMessage(payload []byte) {
+	if t != nil {
+		t.assignmentSlots.observe(payload)
+	}
 	if t == nil || t.manager == nil {
 		return
 	}
@@ -944,6 +974,7 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 		ProviderName:         upstreamName(t.upstream),
 		Model:                t.model,
 		ResponseModel:        responseModel,
+		ServiceTier:          t.serviceTier,
 		FirstTokenTime:       firstTokenTime,
 		FirstTokenDurationMs: firstTokenDurationFromStart(firstTokenBase, firstTokenTime),
 		HTTPStatus:           http.StatusOK,
@@ -960,10 +991,8 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 		record.CacheCreationInputTokens = tokens.CacheCreationInputTokens
 		record.CacheReadInputTokens = tokens.CacheReadInputTokens
 
-		pricingModel := responseModel
-		if pricingModel == "" {
-			pricingModel = t.model
-		}
+		pricingModel := pricing.GetManager().SelectModel(t.model, responseModel)
+		record.PricedByTargetModel = pricingModel == responseModel && responseModel != "" && responseModel != t.model
 		if pm := pricing.GetManager(); pm != nil && pricingModel != "" {
 			var multipliers *pricing.PriceMultipliers
 			if t.upstream != nil {
@@ -976,8 +1005,7 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 					}
 				}
 			}
-			multipliers = pricing.ApplyFastModeMultiplier(multipliers, strings.EqualFold(strings.TrimSpace(record.ServiceTier), "priority"))
-			breakdown := pm.CalculateCostWithBreakdown(pricingModel, record.InputTokens, record.OutputTokens, record.CacheCreationInputTokens, record.CacheReadInputTokens, multipliers)
+			breakdown := pm.CalculateCostForServiceTier(pricingModel, record.InputTokens, record.OutputTokens, record.CacheCreationInputTokens, record.CacheReadInputTokens, multipliers, billPriorityRates(t.upstream, strings.EqualFold(strings.TrimSpace(record.ServiceTier), "priority")))
 			record.Price = breakdown.TotalCost
 			record.InputCost = breakdown.InputCost
 			record.OutputCost = breakdown.OutputCost
@@ -1297,8 +1325,9 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 			if msgType != websocket.TextMessage && msgType != websocket.BinaryMessage {
 				continue
 			}
+			requestModel := strings.TrimSpace(gjson.GetBytes(payload, "model").String())
 			if logTracker != nil && src == clientConn {
-				payload = sanitizeCodexOAuthWebSocketClientPayload(logTracker.upstream, payload)
+				payload = prepareResponsesWebSocketClientPayload(logTracker.upstream, payload)
 			}
 			// Authorization runs before routing: a request the key may not make must be refused
 			// whether or not this connection could have carried it.
@@ -1324,9 +1353,18 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 				}
 				payload = routed
 			}
+			if guard != nil && src == clientConn {
+				if err := guard.slots.acquire(payload); err != nil {
+					if writeErr := writeToConn(clientConn, websocket.TextMessage, responsesWebSocketErrorFrame(guard.sanitize, http.StatusTooManyRequests, "upstream_capacity_unavailable", err.Error())); writeErr != nil {
+						errCh <- writeErr
+						return
+					}
+					continue
+				}
+			}
 			if logTracker != nil {
 				if src == clientConn {
-					logTracker.observeClientMessage(payload)
+					logTracker.observeClientMessage(payload, requestModel)
 				} else {
 					logTracker.observeUpstreamMessage(payload)
 				}
@@ -1351,14 +1389,22 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 	return <-errCh
 }
 
-func sanitizeCodexOAuthWebSocketClientPayload(upstream *config.UpstreamConfig, payload []byte) []byte {
-	if upstream == nil || !strings.EqualFold(strings.TrimSpace(upstream.ServiceType), "openai-oauth") {
+func prepareResponsesWebSocketClientPayload(upstream *config.UpstreamConfig, payload []byte) []byte {
+	if upstream == nil || !isResponsesFastModeUpstream(upstream.ServiceType) {
 		return payload
 	}
 	if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) != "response.create" {
 		return payload
 	}
 
+	resolved, _, _, _, err := resolveEffectiveResponsesServiceTier(payload, upstream)
+	if err != nil {
+		return payload
+	}
+	payload = resolved
+	if upstream.ServiceType != "openai-oauth" {
+		return payload
+	}
 	var frame map[string]interface{}
 	if err := json.Unmarshal(payload, &frame); err != nil {
 		return payload

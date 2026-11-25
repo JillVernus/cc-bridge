@@ -3,8 +3,10 @@ package requestlog
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -175,17 +177,117 @@ func (m *Manager) AddDebugLog(entry *DebugLogEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	var query string
-	var noModifiedQuery string
-	var legacyQuery string
-	if m.isPostgres() {
-		query = `
+	now := time.Now()
+	if err := m.addDebugLogVersionedLocked(
+		entry,
+		compReqHeaders, compReqRemovedHeaders, compReqModifiedHeaders,
+		compReqBody, compRespHeaders, compRespBody, now,
+	); err != nil {
+		if !isAnyMissingColumnErr(err) {
+			return fmt.Errorf("failed to insert debug log: %w", err)
+		}
+		if err := m.addDebugLogLegacyLocked(
+			entry,
+			compReqHeaders, compReqRemovedHeaders, compReqModifiedHeaders,
+			compReqBody, compRespHeaders, compRespBody, now,
+		); err != nil {
+			return fmt.Errorf("failed to insert debug log: %w", err)
+		}
+	}
+
+	// Broadcast debug data available event (skip if no clients to save memory)
+	if m.broadcaster != nil && m.broadcaster.HasClients() {
+		m.broadcaster.Broadcast(NewLogDebugDataEvent(entry.RequestID))
+	}
+
+	return nil
+}
+
+func (m *Manager) addDebugLogVersionedLocked(
+	entry *DebugLogEntry,
+	compReqHeaders, compReqRemovedHeaders, compReqModifiedHeaders []byte,
+	compReqBody, compRespHeaders, compRespBody []byte,
+	createdAt time.Time,
+) error {
+	tx, err := m.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.Exec(m.convertQuery(`UPDATE request_logs SET debug_capture_seq = debug_capture_seq + 1 WHERE id = ?`), entry.RequestID)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err == nil && affected == 0 {
+		return fmt.Errorf("request log %s not found", entry.RequestID)
+	}
+
+	var captureSeq int64
+	if err := tx.QueryRow(m.convertQuery(`SELECT debug_capture_seq FROM request_logs WHERE id = ?`), entry.RequestID).Scan(&captureSeq); err != nil {
+		return err
+	}
+
+	upsertQuery := m.convertQuery(`
+		INSERT INTO request_debug_logs (
+			request_id, request_method, request_path,
+			request_headers, request_removed_headers, request_modified_headers, request_body, request_body_size,
+			response_status, response_headers, response_body, response_body_size,
+			created_at, capture_seq, local_purge_seq
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+		ON CONFLICT (request_id) DO UPDATE SET
+			request_method = EXCLUDED.request_method,
+			request_path = EXCLUDED.request_path,
+			request_headers = EXCLUDED.request_headers,
+			request_removed_headers = EXCLUDED.request_removed_headers,
+			request_modified_headers = EXCLUDED.request_modified_headers,
+			request_body = EXCLUDED.request_body,
+			request_body_size = EXCLUDED.request_body_size,
+			response_status = EXCLUDED.response_status,
+			response_headers = EXCLUDED.response_headers,
+			response_body = EXCLUDED.response_body,
+			response_body_size = EXCLUDED.response_body_size,
+			created_at = EXCLUDED.created_at,
+			capture_seq = EXCLUDED.capture_seq,
+			local_purge_seq = 0
+	`)
+
+	if _, err := tx.Exec(upsertQuery,
+		entry.RequestID,
+		entry.RequestMethod,
+		entry.RequestPath,
+		compReqHeaders,
+		compReqRemovedHeaders,
+		compReqModifiedHeaders,
+		compReqBody,
+		entry.RequestBodySize,
+		entry.ResponseStatus,
+		compRespHeaders,
+		compRespBody,
+		entry.ResponseBodySize,
+		createdAt,
+		captureSeq,
+	); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+func (m *Manager) addDebugLogLegacyLocked(
+	entry *DebugLogEntry,
+	compReqHeaders, compReqRemovedHeaders, compReqModifiedHeaders []byte,
+	compReqBody, compRespHeaders, compRespBody []byte,
+	createdAt time.Time,
+) error {
+	query := m.convertQuery(`
 		INSERT INTO request_debug_logs (
 			request_id, request_method, request_path,
 			request_headers, request_removed_headers, request_modified_headers, request_body, request_body_size,
 			response_status, response_headers, response_body, response_body_size,
 			created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (request_id) DO UPDATE SET
 			request_method = EXCLUDED.request_method,
 			request_path = EXCLUDED.request_path,
@@ -199,14 +301,14 @@ func (m *Manager) AddDebugLog(entry *DebugLogEntry) error {
 			response_body = EXCLUDED.response_body,
 			response_body_size = EXCLUDED.response_body_size,
 			created_at = EXCLUDED.created_at
-		`
-		noModifiedQuery = `
+	`)
+	noModifiedQuery := m.convertQuery(`
 		INSERT INTO request_debug_logs (
 			request_id, request_method, request_path,
 			request_headers, request_removed_headers, request_body, request_body_size,
 			response_status, response_headers, response_body, response_body_size,
 			created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (request_id) DO UPDATE SET
 			request_method = EXCLUDED.request_method,
 			request_path = EXCLUDED.request_path,
@@ -219,14 +321,14 @@ func (m *Manager) AddDebugLog(entry *DebugLogEntry) error {
 			response_body = EXCLUDED.response_body,
 			response_body_size = EXCLUDED.response_body_size,
 			created_at = EXCLUDED.created_at
-		`
-		legacyQuery = `
+	`)
+	legacyQuery := m.convertQuery(`
 		INSERT INTO request_debug_logs (
 			request_id, request_method, request_path,
 			request_headers, request_body, request_body_size,
 			response_status, response_headers, response_body, response_body_size,
 			created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (request_id) DO UPDATE SET
 			request_method = EXCLUDED.request_method,
 			request_path = EXCLUDED.request_path,
@@ -238,35 +340,9 @@ func (m *Manager) AddDebugLog(entry *DebugLogEntry) error {
 			response_body = EXCLUDED.response_body,
 			response_body_size = EXCLUDED.response_body_size,
 			created_at = EXCLUDED.created_at
-		`
-	} else {
-		query = `
-		INSERT OR REPLACE INTO request_debug_logs (
-			request_id, request_method, request_path,
-			request_headers, request_removed_headers, request_modified_headers, request_body, request_body_size,
-			response_status, response_headers, response_body, response_body_size,
-			created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`
-		noModifiedQuery = `
-		INSERT OR REPLACE INTO request_debug_logs (
-			request_id, request_method, request_path,
-			request_headers, request_removed_headers, request_body, request_body_size,
-			response_status, response_headers, response_body, response_body_size,
-			created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`
-		legacyQuery = `
-		INSERT OR REPLACE INTO request_debug_logs (
-			request_id, request_method, request_path,
-			request_headers, request_body, request_body_size,
-			response_status, response_headers, response_body, response_body_size,
-			created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`
-	}
+	`)
 
-	_, err = m.db.Exec(query,
+	_, err := m.db.Exec(query,
 		entry.RequestID,
 		entry.RequestMethod,
 		entry.RequestPath,
@@ -279,7 +355,7 @@ func (m *Manager) AddDebugLog(entry *DebugLogEntry) error {
 		compRespHeaders,
 		compRespBody,
 		entry.ResponseBodySize,
-		time.Now(),
+		createdAt,
 	)
 	if err != nil && isAnyMissingColumnErr(err) {
 		_, err = m.db.Exec(noModifiedQuery,
@@ -294,7 +370,7 @@ func (m *Manager) AddDebugLog(entry *DebugLogEntry) error {
 			compRespHeaders,
 			compRespBody,
 			entry.ResponseBodySize,
-			time.Now(),
+			createdAt,
 		)
 		if err != nil && isAnyMissingColumnErr(err) {
 			_, err = m.db.Exec(legacyQuery,
@@ -308,24 +384,115 @@ func (m *Manager) AddDebugLog(entry *DebugLogEntry) error {
 				compRespHeaders,
 				compRespBody,
 				entry.ResponseBodySize,
-				time.Now(),
+				createdAt,
 			)
 		}
 	}
-	if err != nil {
-		return fmt.Errorf("failed to insert debug log: %w", err)
-	}
-
-	// Broadcast debug data available event (skip if no clients to save memory)
-	if m.broadcaster != nil && m.broadcaster.HasClients() {
-		m.broadcaster.Broadcast(NewLogDebugDataEvent(entry.RequestID))
-	}
-
-	return nil
+	return err
 }
 
-// GetDebugLog retrieves and decompresses debug data
+type nullableTimestamp struct {
+	Time  time.Time
+	Valid bool
+}
+
+func (nt *nullableTimestamp) Scan(value interface{}) error {
+	if value == nil {
+		nt.Time = time.Time{}
+		nt.Valid = false
+		return nil
+	}
+	switch v := value.(type) {
+	case time.Time:
+		nt.Time = v
+		nt.Valid = true
+		return nil
+	case string:
+		if strings.TrimSpace(v) == "" {
+			nt.Time = time.Time{}
+			nt.Valid = false
+			return nil
+		}
+		nt.Time = parseTimeString(v)
+		nt.Valid = !nt.Time.IsZero()
+		return nil
+	case []byte:
+		s := string(v)
+		if strings.TrimSpace(s) == "" {
+			nt.Time = time.Time{}
+			nt.Valid = false
+			return nil
+		}
+		nt.Time = parseTimeString(s)
+		nt.Valid = !nt.Time.IsZero()
+		return nil
+	default:
+		return fmt.Errorf("cannot scan %T into nullableTimestamp", value)
+	}
+}
+
+func decompressDebugLogEntry(
+	entry *DebugLogEntry,
+	reqHeadersBlob, reqRemovedHeadersBlob, reqModifiedHeadersBlob, reqBodyBlob, respHeadersBlob, respBodyBlob []byte,
+) {
+	if reqHeadersData, err := decompressData(reqHeadersBlob); err == nil && len(reqHeadersData) > 0 {
+		_ = json.Unmarshal(reqHeadersData, &entry.RequestHeadersRaw)
+		entry.RequestHeaders = maskSensitiveHeaders(entry.RequestHeadersRaw)
+	}
+	if reqRemovedHeadersData, err := decompressData(reqRemovedHeadersBlob); err == nil && len(reqRemovedHeadersData) > 0 {
+		_ = json.Unmarshal(reqRemovedHeadersData, &entry.RequestRemovedHeaders)
+	}
+	if reqModifiedHeadersData, err := decompressData(reqModifiedHeadersBlob); err == nil && len(reqModifiedHeadersData) > 0 {
+		_ = json.Unmarshal(reqModifiedHeadersData, &entry.RequestModifiedHeaders)
+	}
+	if respHeadersData, err := decompressData(respHeadersBlob); err == nil && len(respHeadersData) > 0 {
+		_ = json.Unmarshal(respHeadersData, &entry.ResponseHeadersRaw)
+		entry.ResponseHeaders = maskSensitiveHeaders(entry.ResponseHeadersRaw)
+	}
+	if reqBodyData, err := decompressData(reqBodyBlob); err == nil {
+		entry.RequestBody = string(reqBodyData)
+	}
+	if respBodyData, err := decompressData(respBodyBlob); err == nil {
+		entry.ResponseBody = string(respBodyData)
+	}
+}
+
+// GetDebugLog retrieves and decompresses local debug data from Primary.
 func (m *Manager) GetDebugLog(requestID string) (*DebugLogEntry, error) {
+	entry, err := m.getLocalDebugLog(context.Background(), requestID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return entry, err
+}
+
+// GetDebugLogContext retrieves debug data from Primary first, falling back to Archive PG when
+// Primary misses and has_archived_debug is true on request_logs.
+func (m *Manager) GetDebugLogContext(ctx context.Context, requestID string) (*DebugLogEntry, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	entry, err := m.getLocalDebugLog(ctx, requestID)
+	if err == nil {
+		return entry, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	archived, err := m.hasArchivedDebugFlag(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	if !archived {
+		return nil, nil
+	}
+
+	return m.getArchivedDebugLog(ctx, requestID)
+}
+
+func (m *Manager) getLocalDebugLog(ctx context.Context, requestID string) (*DebugLogEntry, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -356,8 +523,10 @@ func (m *Manager) GetDebugLog(requestID string) (*DebugLogEntry, error) {
 
 	var entry DebugLogEntry
 	var reqHeadersBlob, reqRemovedHeadersBlob, reqModifiedHeadersBlob, reqBodyBlob, respHeadersBlob, respBodyBlob []byte
+	var reqBodySize, respStatus, respBodySize sql.NullInt64
+	var createdAt nullableTimestamp
 
-	err := m.db.QueryRow(query, requestID).Scan(
+	err := m.db.QueryRowContext(ctx, query, requestID).Scan(
 		&entry.RequestID,
 		&entry.RequestMethod,
 		&entry.RequestPath,
@@ -365,79 +534,88 @@ func (m *Manager) GetDebugLog(requestID string) (*DebugLogEntry, error) {
 		&reqRemovedHeadersBlob,
 		&reqModifiedHeadersBlob,
 		&reqBodyBlob,
-		&entry.RequestBodySize,
-		&entry.ResponseStatus,
+		&reqBodySize,
+		&respStatus,
 		&respHeadersBlob,
 		&respBodyBlob,
-		&entry.ResponseBodySize,
-		&entry.CreatedAt,
+		&respBodySize,
+		&createdAt,
 	)
 	if err != nil && isAnyMissingColumnErr(err) {
 		reqRemovedHeadersBlob = nil
 		reqModifiedHeadersBlob = nil
-		err = m.db.QueryRow(noModifiedQuery, requestID).Scan(
+		err = m.db.QueryRowContext(ctx, noModifiedQuery, requestID).Scan(
 			&entry.RequestID,
 			&entry.RequestMethod,
 			&entry.RequestPath,
 			&reqHeadersBlob,
 			&reqRemovedHeadersBlob,
 			&reqBodyBlob,
-			&entry.RequestBodySize,
-			&entry.ResponseStatus,
+			&reqBodySize,
+			&respStatus,
 			&respHeadersBlob,
 			&respBodyBlob,
-			&entry.ResponseBodySize,
-			&entry.CreatedAt,
+			&respBodySize,
+			&createdAt,
 		)
 		if err != nil && isAnyMissingColumnErr(err) {
 			reqRemovedHeadersBlob = nil
-			err = m.db.QueryRow(legacyQuery, requestID).Scan(
+			err = m.db.QueryRowContext(ctx, legacyQuery, requestID).Scan(
 				&entry.RequestID,
 				&entry.RequestMethod,
 				&entry.RequestPath,
 				&reqHeadersBlob,
 				&reqBodyBlob,
-				&entry.RequestBodySize,
-				&entry.ResponseStatus,
+				&reqBodySize,
+				&respStatus,
 				&respHeadersBlob,
 				&respBodyBlob,
-				&entry.ResponseBodySize,
-				&entry.CreatedAt,
+				&respBodySize,
+				&createdAt,
 			)
 		}
 	}
-	if err == sql.ErrNoRows {
-		return nil, nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, sql.ErrNoRows
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to query debug log: %w", err)
 	}
 
-	// Decompress and unmarshal headers
-	if reqHeadersData, err := decompressData(reqHeadersBlob); err == nil && len(reqHeadersData) > 0 {
-		json.Unmarshal(reqHeadersData, &entry.RequestHeadersRaw)
-		entry.RequestHeaders = maskSensitiveHeaders(entry.RequestHeadersRaw)
+	if reqBodySize.Valid {
+		entry.RequestBodySize = int(reqBodySize.Int64)
 	}
-	if reqRemovedHeadersData, err := decompressData(reqRemovedHeadersBlob); err == nil && len(reqRemovedHeadersData) > 0 {
-		json.Unmarshal(reqRemovedHeadersData, &entry.RequestRemovedHeaders)
+	if respStatus.Valid {
+		entry.ResponseStatus = int(respStatus.Int64)
 	}
-	if reqModifiedHeadersData, err := decompressData(reqModifiedHeadersBlob); err == nil && len(reqModifiedHeadersData) > 0 {
-		json.Unmarshal(reqModifiedHeadersData, &entry.RequestModifiedHeaders)
+	if respBodySize.Valid {
+		entry.ResponseBodySize = int(respBodySize.Int64)
 	}
-	if respHeadersData, err := decompressData(respHeadersBlob); err == nil && len(respHeadersData) > 0 {
-		json.Unmarshal(respHeadersData, &entry.ResponseHeadersRaw)
-		entry.ResponseHeaders = maskSensitiveHeaders(entry.ResponseHeadersRaw)
+	if createdAt.Valid {
+		entry.CreatedAt = createdAt.Time
 	}
 
-	// Decompress bodies
-	if reqBodyData, err := decompressData(reqBodyBlob); err == nil {
-		entry.RequestBody = string(reqBodyData)
-	}
-	if respBodyData, err := decompressData(respBodyBlob); err == nil {
-		entry.ResponseBody = string(respBodyData)
-	}
+	decompressDebugLogEntry(&entry, reqHeadersBlob, reqRemovedHeadersBlob, reqModifiedHeadersBlob, reqBodyBlob, respHeadersBlob, respBodyBlob)
 
 	return &entry, nil
+}
+
+func (m *Manager) hasArchivedDebugFlag(ctx context.Context, requestID string) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var archived sql.NullBool
+	err := m.db.QueryRowContext(ctx, m.convertQuery(`SELECT has_archived_debug FROM request_logs WHERE id = ?`), requestID).Scan(&archived)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		if isMissingColumnErr(err, "has_archived_debug") {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to query archived debug flag: %w", err)
+	}
+	return archived.Valid && archived.Bool, nil
 }
 
 // HasDebugLog checks if debug data exists for a request
@@ -488,12 +666,18 @@ func (m *Manager) PurgeExpiredDebugLogsTwoTier(fullRetentionHours, headerRetenti
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Step 1: Delete bodies older than fullRetentionHours
+	// Step 1: Delete bodies older than fullRetentionHours (increment local_purge_seq while keeping capture_seq unchanged)
 	bodyCutoff := time.Now().Add(-time.Duration(fullRetentionHours) * time.Hour)
 	bodyResult, err := m.db.Exec(
-		m.convertQuery(`UPDATE request_debug_logs SET request_body = NULL, response_body = NULL WHERE created_at < ? AND (request_body IS NOT NULL OR response_body IS NOT NULL)`),
+		m.convertQuery(`UPDATE request_debug_logs SET request_body = NULL, response_body = NULL, local_purge_seq = local_purge_seq + 1 WHERE created_at < ? AND (request_body IS NOT NULL OR response_body IS NOT NULL)`),
 		bodyCutoff,
 	)
+	if err != nil && isMissingColumnErr(err, "local_purge_seq") {
+		bodyResult, err = m.db.Exec(
+			m.convertQuery(`UPDATE request_debug_logs SET request_body = NULL, response_body = NULL WHERE created_at < ? AND (request_body IS NOT NULL OR response_body IS NOT NULL)`),
+			bodyCutoff,
+		)
+	}
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to purge debug log bodies: %w", err)
 	}
@@ -523,7 +707,8 @@ func (m *Manager) PurgeAllDebugLogHeaders() (headersCleared, rowsDeleted int64, 
 	defer m.mu.Unlock()
 
 	updateQuery := `UPDATE request_debug_logs
-		SET request_headers = NULL, request_removed_headers = NULL, request_modified_headers = NULL, response_headers = NULL
+		SET request_headers = NULL, request_removed_headers = NULL, request_modified_headers = NULL, response_headers = NULL,
+		    local_purge_seq = local_purge_seq + 1
 		WHERE request_headers IS NOT NULL OR request_removed_headers IS NOT NULL OR request_modified_headers IS NOT NULL OR response_headers IS NOT NULL`
 	deleteQuery := `DELETE FROM request_debug_logs
 		WHERE request_headers IS NULL
@@ -534,6 +719,12 @@ func (m *Manager) PurgeAllDebugLogHeaders() (headersCleared, rowsDeleted int64, 
 		  AND (response_body IS NULL OR length(response_body) = 0)`
 
 	result, err := m.db.Exec(m.convertQuery(updateQuery))
+	if err != nil && isMissingColumnErr(err, "local_purge_seq") {
+		updateQuery = `UPDATE request_debug_logs
+			SET request_headers = NULL, request_removed_headers = NULL, request_modified_headers = NULL, response_headers = NULL
+			WHERE request_headers IS NOT NULL OR request_removed_headers IS NOT NULL OR request_modified_headers IS NOT NULL OR response_headers IS NOT NULL`
+		result, err = m.db.Exec(m.convertQuery(updateQuery))
+	}
 	if err != nil && isAnyMissingColumnErr(err) {
 		updateQuery = `UPDATE request_debug_logs
 			SET request_headers = NULL, request_removed_headers = NULL, response_headers = NULL

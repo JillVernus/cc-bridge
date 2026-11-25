@@ -3,6 +3,7 @@ import {
   FORWARD_PROXY_CHANNEL_NAME,
   FORWARD_PROXY_CHANNEL_NAME_LEGACY,
   FORWARD_PROXY_CHANNEL_UID,
+  resolveProviderGroupKey,
   resolveRequestLogChannelDisplayName
 } from './channelDisplay'
 
@@ -129,5 +130,73 @@ describe('resolveRequestLogChannelDisplayName', () => {
     )
 
     expect(result).toBe('Primary Channel')
+  })
+})
+
+describe('resolveProviderGroupKey', () => {
+  test('uses subscriptionAccountKey when present on forward-proxy logs', () => {
+    expect(
+      resolveProviderGroupKey({
+        channelUid: FORWARD_PROXY_CHANNEL_UID,
+        channelName: 'ChatGPT (plus)',
+        domain: 'chatgpt.com',
+        providerName: 'chatgpt.com',
+        subscriptionAccountKey: 'codex:acct-1'
+      })
+    ).toBe('codex:acct-1')
+  })
+
+  test('keeps meaningful forward-proxy channelName when subscriptionAccountKey is missing', () => {
+    expect(
+      resolveProviderGroupKey({
+        channelUid: FORWARD_PROXY_CHANNEL_UID,
+        channelName: 'Official Claude',
+        domain: 'api.anthropic.com',
+        providerName: 'api.anthropic.com',
+        type: 'claude'
+      })
+    ).toBe('Official Claude')
+  })
+
+  test('falls back from Forward Proxied placeholder to domain, non-placeholder providerName, or type', () => {
+    expect(
+      resolveProviderGroupKey({
+        channelUid: FORWARD_PROXY_CHANNEL_UID,
+        channelName: FORWARD_PROXY_CHANNEL_NAME,
+        domain: 'daily-cloudcode-pa.googleapis.com',
+        providerName: 'Antigravity',
+        type: 'gemini'
+      })
+    ).toBe('daily-cloudcode-pa.googleapis.com')
+
+    expect(
+      resolveProviderGroupKey({
+        channelId: 0,
+        channelName: FORWARD_PROXY_CHANNEL_NAME_LEGACY,
+        providerName: 'api.example.com',
+        type: 'forward-proxy'
+      })
+    ).toBe('api.example.com')
+
+    expect(
+      resolveProviderGroupKey({
+        channelUid: FORWARD_PROXY_CHANNEL_UID,
+        channelName: FORWARD_PROXY_CHANNEL_NAME,
+        providerName: FORWARD_PROXY_CHANNEL_NAME,
+        type: 'claude'
+      })
+    ).toBe('claude')
+  })
+
+  test('uses providerName then type for non-forward-proxy logs', () => {
+    expect(
+      resolveProviderGroupKey({
+        channelId: 3,
+        channelName: 'Backup Channel',
+        providerName: 'Primary Channel',
+        domain: 'ignored.example.com',
+        type: 'claude'
+      })
+    ).toBe('Primary Channel')
   })
 })

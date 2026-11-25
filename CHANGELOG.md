@@ -4,9 +4,37 @@
 
 - fix(security): Upgrade github.com/andybalholm/brotli to v1.2.7 (GO-2026-6888) and github.com/klauspost/compress to v1.20.2 (GO-2026-6865), fixing reachable decompression vulnerabilities. Keep Go 1.27.3; rebuild existing binaries/images to apply the dependency fixes.
 
+- fix: Preserve issued config snapshots during file hot-reload and synchronize global key-selection strategy reads, fixing races exercised by model-assignment routing during channel updates.
+
+- feat: Add admin-managed API key model assignments by API pool and exact client model. Try the assigned concrete upstream even when disabled, ahead of promotion and affinity; retain channel/model permissions and existing failover rules. Keep assigned requests on their upstream during configured capacity waits and return capacity errors without switching. Save assignments in migration 033 and preserve them across key rotation. Responses WebSocket selects from the first request, releases capacity at turn completion, and requires reconnection when a model needs a different route.
+
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.143
+
+- fix: Improve debug log body parsing to support data-only SSE streams (OpenAI Chat Completions, Gemini `?alt=sse`), Gemini JSON/array streams, Responses WebSocket JSONL streams, truncated JSON/stream recovery with a partial-view indicator, null-safe payload extraction, and error responses. Decompress single-codec compressed forward-proxy request bodies (`zstd`, `gzip`, `deflate`, `br`) for debug capture and metadata extraction without altering forwarded upstream bytes.
+
+## v1.5.142
+
+- fix: Group Devin forward proxy logs and statistics by account across workspaces, including historical logs. Session filters and stored usage remain unchanged.
+
+## v1.5.141
+
+- fix: Redact mapped models in every WebSocket debug frame, including truncated final frames. Apply Responses channel service-tier overrides to Messages bridges and bill/log the effective tier for OAuth and API-key targets, including standard-price priority and forced downgrades.
+
+- fix: Preserve the original client model for composite Responses billing and portal logs across HTTP, WebSocket and continuation requests. Restrict debug mapping redaction to protocol metadata, preserving tool inputs and user content.
+
+- feat: Add a separate channel toggle to bill standard model rates while Force priority is enabled, including explicitly requested priority. Default off preserves priority billing. Preserve actual priority log metadata, A/B pricing selection and channel multipliers; apply service-tier overrides to Responses WebSocket frames too.
+
+- feat: Import, persist and edit LiteLLM priority token/context prices. Replace fixed fast-mode 2x billing with priority rates across Responses, Messages bridges, WebSocket and continuation rounds; missing priority rates use standard prices, with channel multipliers preserved.
+
+- feat: Add an admin billing-model switch in Pricing Settings (requested A or returned B), alongside the existing portal mapping visibility control. Apply the policy across HTTP, WebSocket, hooks and continuation rounds; preserve saved charges and use request pricing when the returned model has no price.
+
 All notable changes to this project are documented here.
+
+## v1.5.137
+
+- fix: Record successful OpenAI Chat Completions streams and their token usage once `[DONE]` is forwarded, even if the client closes before upstream EOF.
 
 ## v1.5.136
 

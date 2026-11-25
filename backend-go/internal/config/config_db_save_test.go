@@ -218,6 +218,7 @@ func TestDBConfigStorage_SaveAndLoadCodexServiceTierOverride(t *testing.T) {
 		CurrentUpstream: 0,
 		LoadBalance:     "failover",
 		ResponsesUpstream: []UpstreamConfig{
+			{ID: "resp-priority-standard", Name: "Priority standard billing", BaseURL: "https://api.openai.com", ServiceType: "responses", Status: "active", CodexServiceTierOverride: " Force_Priority ", CodexPriorityStandardBilling: true},
 			{
 				ID:                       "resp-force-default",
 				Name:                     "Codex OAuth Default",
@@ -304,11 +305,12 @@ func TestDBConfigStorage_SaveAndLoadCodexServiceTierOverride(t *testing.T) {
 	}
 
 	wantStored := map[string]string{
-		"resp-force-default":  "force_default",
-		"resp-force-priority": "force_priority",
-		"resp-unknown":        "off",
-		"resp-empty":          "off",
-		"resp-ineligible":     "off",
+		"resp-priority-standard": "force_priority",
+		"resp-force-default":     "force_default",
+		"resp-force-priority":    "force_priority",
+		"resp-unknown":           "off",
+		"resp-empty":             "off",
+		"resp-ineligible":        "off",
 	}
 	if len(stored) != len(wantStored) {
 		t.Fatalf("stored row count = %d, want %d", len(stored), len(wantStored))
@@ -329,6 +331,9 @@ func TestDBConfigStorage_SaveAndLoadCodexServiceTierOverride(t *testing.T) {
 	}
 
 	for _, upstream := range loaded.ResponsesUpstream {
+		if upstream.CodexPriorityStandardBilling != (upstream.ID == "resp-priority-standard") {
+			t.Fatalf("billing toggle lost for %s", upstream.ID)
+		}
 		want, ok := wantStored[upstream.ID]
 		if !ok {
 			t.Fatalf("unexpected loaded channel ID %q", upstream.ID)
@@ -526,5 +531,59 @@ func TestDBConfigStorage_SaveAndLoadOutboundHeaderPolicy(t *testing.T) {
 	}
 	if string(gotJSON) != string(wantJSON) {
 		t.Fatalf("OutboundHeaderPolicy mismatch:\n got: %s\nwant: %s", gotJSON, wantJSON)
+	}
+}
+
+func TestPriorityStandardBillingToggleUpdatesPersist(t *testing.T) {
+	store, db := newConfigTestDBStorage(t)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	cfg := testChatConfig()
+	cfg.ResponsesUpstream = []UpstreamConfig{{ID: "billing-test", Name: "Billing", ServiceType: "responses", BaseURL: "https://example.com", CodexServiceTierOverride: CodexServiceTierOverrideForcePriority}}
+	for _, enabled := range []bool{false, true, false} {
+		cfg.ResponsesUpstream[0].CodexPriorityStandardBilling = enabled
+		if err := store.SaveConfigToDB(&cfg); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := store.LoadConfigFromDB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.ResponsesUpstream[0].CodexPriorityStandardBilling != enabled {
+			t.Fatal("billing toggle did not round-trip")
+		}
+	}
+}
+
+// SQLite accepts PostgreSQL's numbered parameters, so exercise both query branches without a server.
+type postgresQueryBranchDB struct{ database.DB }
+
+func (db postgresQueryBranchDB) Dialect() database.Dialect { return database.DialectPostgreSQL }
+
+func TestPriorityStandardBillingPostgresQueries(t *testing.T) {
+	_, db := newConfigTestDBStorage(t)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	store := NewDBConfigStorage(postgresQueryBranchDB{db}, time.Second)
+	cfg := testChatConfig()
+	cfg.ResponsesUpstream = []UpstreamConfig{{ID: "pg-billing", Name: "Billing", ServiceType: "responses", BaseURL: "https://example.com", CodexServiceTierOverride: CodexServiceTierOverrideForcePriority}}
+	for _, enabled := range []bool{false, true, false} {
+		cfg.ResponsesUpstream[0].CodexPriorityStandardBilling = enabled
+		if err := store.SaveConfigToDB(&cfg); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := store.LoadConfigFromDB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.ResponsesUpstream[0].CodexPriorityStandardBilling != enabled {
+			t.Fatal("PostgreSQL query branch lost toggle")
+		}
 	}
 }

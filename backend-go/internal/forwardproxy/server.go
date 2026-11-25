@@ -449,13 +449,15 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 	}
 	effectiveXInitiator := strings.TrimSpace(r.Header.Get("X-Initiator"))
 
+	captureReqBody := decodedNonCodeiumRequestBody(r, reqBody)
+
 	// Create pending log entry before forwarding (makes request visible in UI immediately)
 	var pendingLogID string
 	var reqInfo *codeiumRequestInfo
 	if s.requestLogManager != nil && intercept {
 		providerDisplayName := s.resolveInterceptedProviderName(hostOnly)
 		var pendingLog *requestlog.RequestLog
-		pendingLog, reqInfo = createInterceptedPendingLog(r, startTime, providerDisplayName, reqBody, originalXInitiator, effectiveXInitiator, hostOnly)
+		pendingLog, reqInfo = createInterceptedPendingLog(r, startTime, providerDisplayName, captureReqBody, originalXInitiator, effectiveXInitiator, hostOnly)
 		if err := s.requestLogManager.Add(pendingLog); err != nil {
 			log.Printf("[fwd-proxy] failed to create pending log: %v", err)
 		} else {
@@ -510,7 +512,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 
 	if isSSE {
 		kind := detectInterceptedRequestKind(r.URL.Path)
-		requestModel, _ := extractInterceptedRequestMeta(kind.logType, r.URL.Path, reqBody)
+		requestModel, _ := extractInterceptedRequestMeta(kind.logType, r.URL.Path, captureReqBody)
 		parser := newInterceptedStreamParser(r.URL.Path, requestModel)
 		resp.Body = wrapTerminalSSEResponseBody(r.URL.Path, resp.Body)
 
@@ -579,7 +581,7 @@ func (s *Server) handleHTTPForward(w http.ResponseWriter, r *http.Request) {
 		kind := detectInterceptedRequestKind(r.URL.Path)
 		var requestModel string
 		if kind.logType != codeiumLogType {
-			requestModel, _ = extractInterceptedRequestMeta(kind.logType, r.URL.Path, reqBody)
+			requestModel, _ = extractInterceptedRequestMeta(kind.logType, r.URL.Path, captureReqBody)
 		}
 		usage := parseInterceptedJSONResponse(r.URL.Path, requestModel, respCapture.Bytes())
 
@@ -905,6 +907,8 @@ func (s *Server) saveDebugLog(requestID string, req *http.Request, reqBody []byt
 		if decoded := codeiumResponseDebugJSON(respBody, respHeaders.Get("Content-Type")); decoded != nil {
 			respBody = decoded
 		}
+	} else if maxBodySize >= 0 {
+		req, reqBody = decodeRequestForCapture(req, reqBody)
 	}
 
 	entry := requestlog.CreateDebugLogEntry(requestID, req, reqBody, respStatus, respHeaders, respBody, maxBodySize)

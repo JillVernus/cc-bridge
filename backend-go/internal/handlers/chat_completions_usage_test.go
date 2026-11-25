@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"math"
@@ -298,6 +299,58 @@ func chatStreamUsageSingleLog(t *testing.T, reqLogManager *requestlog.Manager) *
 		t.Fatalf("expected 1 request log, got %d", len(recent.Requests))
 	}
 	return &recent.Requests[0]
+}
+
+type cancelOnChatDoneRecorder struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (r *cancelOnChatDoneRecorder) Flush() {
+	r.ResponseRecorder.Flush()
+	if strings.HasSuffix(r.Body.String(), "data: [DONE]\n\n") {
+		r.cancel()
+	}
+}
+
+func TestChatCompletionsStreamRecordsUsageWhenClientClosesAfterDone(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, err := io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\n"+
+			"data: {\"model\":\"gpt-5\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3,\"total_tokens\":15}}\n\n"+
+			"data: [DONE]\n\n")
+		if err != nil {
+			t.Errorf("write upstream stream: %v", err)
+			return
+		}
+		w.(http.Flusher).Flush()
+		// The client closes after [DONE], before upstream EOF.
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	router, logs := chatStreamUsageTestRouter(t, upstream.URL, "openai")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(
+		`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true}}`))
+	req.Header.Set("Authorization", "Bearer test-proxy-key")
+	req.Header.Set("Content-Type", "application/json")
+	rec := &cancelOnChatDoneRecorder{ResponseRecorder: httptest.NewRecorder(), cancel: cancel}
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "data: [DONE]\n\n") || ctx.Err() != context.Canceled {
+		t.Fatalf("expected a complete response followed by client cancellation, got HTTP %d, body %q, context %v", rec.Code, rec.Body, ctx.Err())
+	}
+	got := chatStreamUsageSingleLog(t, logs)
+	if got.HTTPStatus != http.StatusOK || got.Error != "" || got.InputTokens != 12 || got.OutputTokens != 3 || got.TotalTokens != 15 {
+		t.Fatalf("expected a successful log with 12 input and 3 output tokens, got HTTP %d, error %q, tokens %d/%d/%d",
+			got.HTTPStatus, got.Error, got.InputTokens, got.OutputTokens, got.TotalTokens)
+	}
+	if !strings.HasSuffix(rec.Body.String(), "data: [DONE]\n\n") {
+		t.Fatalf("unexpected response data after [DONE]: %q", rec.Body)
+	}
 }
 
 // TestChatCompletionsStreamClaudeBillsWithoutIncludeUsage covers a client that

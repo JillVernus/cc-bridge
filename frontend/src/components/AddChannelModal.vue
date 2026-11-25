@@ -287,6 +287,15 @@
                     :hint="t('addChannel.codexServiceTierOverrideHint')"
                     persistent-hint
                   />
+                  <v-switch
+                    v-if="form.codexServiceTierOverride === 'force_priority'"
+                    v-model="form.codexPriorityStandardBilling"
+                    :label="t('addChannel.codexPriorityStandardBilling')"
+                    :hint="t('addChannel.codexPriorityStandardBillingHint')"
+                    persistent-hint
+                    color="primary"
+                    density="compact"
+                  />
                 </v-col>
 
                 <v-col cols="12" md="6" v-if="showResponsesEncryptedReasoningMode">
@@ -1891,6 +1900,7 @@ const form = reactive({
     }
   >,
   oauthTokens: undefined as OAuthTokens | undefined,
+  codexPriorityStandardBilling: false,
   codexServiceTierOverride: 'off' as 'off' | 'force_priority' | 'force_default',
   responsesEncryptedReasoningMode: 'auto' as 'auto' | 'always' | 'off',
   responsesWebSocketEnabled: false,
@@ -2627,6 +2637,7 @@ const resetForm = () => {
   form.modelMapping = {}
   form.priceMultipliers = {}
   form.oauthTokens = undefined
+  form.codexPriorityStandardBilling = false
   form.codexServiceTierOverride = 'off'
   form.responsesEncryptedReasoningMode = 'auto'
   form.responsesWebSocketEnabled = false
@@ -2731,6 +2742,7 @@ const loadChannelData = (channel: Channel) => {
 
   form.modelMapping = { ...(channel.modelMapping || {}) }
   form.priceMultipliers = { ...(channel.priceMultipliers || {}) }
+  form.codexPriorityStandardBilling = channel.codexPriorityStandardBilling ?? false
   form.codexServiceTierOverride = channel.codexServiceTierOverride || 'off'
   form.responsesEncryptedReasoningMode = channel.responsesEncryptedReasoningMode || 'auto'
   form.responsesWebSocketEnabled = !!channel.responsesWebSocketEnabled
@@ -3132,6 +3144,7 @@ const handleSubmit = async () => {
     apiKeys: processedApiKeys,
     modelMapping: form.modelMapping,
     priceMultipliers: form.priceMultipliers,
+    codexPriorityStandardBilling: form.codexPriorityStandardBilling,
     codexServiceTierOverride: showCodexServiceTierOverride.value ? form.codexServiceTierOverride : undefined,
     responsesEncryptedReasoningMode: showResponsesEncryptedReasoningMode.value
       ? form.responsesEncryptedReasoningMode

@@ -161,7 +161,7 @@ func GeminiHandlerWithAPIKey(
 		}
 
 		// Check if multi-channel mode for Gemini
-		isMultiChannel := channelScheduler.IsGeminiMultiChannelMode()
+		isMultiChannel := applyAPIKeyModelAssignment(c, "gemini", model) || channelScheduler.IsGeminiMultiChannelMode()
 
 		if isMultiChannel {
 			handleMultiChannelGemini(c, envCfg, cfgManager, channelScheduler, bodyBytes, model, isStreaming, startTime, reqLogManager, requestLogID, usageManager, allowedChannels, failoverTracker, channelRateLimiter, apiKeyID)
@@ -251,6 +251,9 @@ func handleMultiChannelGemini(
 	lastFailedLogChannelName := ""
 
 	maxChannelAttempts := channelScheduler.GetActiveGeminiChannelCount()
+	if scheduler.AssignedChannel(c.Request.Context(), "gemini") != "" {
+		maxChannelAttempts++
+	}
 	shouldLogInfo := envCfg.ShouldLog("info")
 
 	for channelAttempt := 0; channelAttempt < maxChannelAttempts; channelAttempt++ {
@@ -283,6 +286,10 @@ func handleMultiChannelGemini(
 				finalizeSlotWaitDisconnect(reqLogManager, requestLogID, startTime, model, "/v1/gemini", upstream, logChannelIndex, logChannelName)
 				return
 			}
+			if stopAssignedCapacityFailure(c, reqLogManager, requestLogID, startTime, model, upstream, "gemini", concurrency.Error) {
+				return
+			}
+
 			failedChannels[channelIndex] = true
 			lastError = concurrency.Error
 			lastFailedUpstream = upstream
@@ -296,6 +303,10 @@ func handleMultiChannelGemini(
 		if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
 			result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "gemini")
 			if !result.Allowed {
+				if stopAssignedCapacityFailure(c, reqLogManager, requestLogID, startTime, model, upstream, "gemini", result.Error) {
+					concurrency.Release()
+					return
+				}
 				log.Printf("🚫 [Channel Rate Limit/Gemini] Channel %d (%s): %v",
 					channelIndex, upstream.Name, result.Error)
 				channelScheduler.RecordGeminiFailureWithStatusDetail(logChannelIndex, 429, model, logChannelName)
@@ -1460,13 +1471,8 @@ func handleGeminiSuccess(
 				}
 			}
 
-			// Pricing (prefer response model if priced, otherwise fall back to request model)
-			pricingModel := record.ResponseModel
-			if pricingModel == "" {
-				pricingModel = model
-			} else if pm := pricing.GetManager(); pm != nil && !pm.HasPricing(pricingModel) && model != "" {
-				pricingModel = model
-			}
+			// Apply the global billing model policy.
+			pricingModel := pricing.GetManager().SelectModel(model, record.ResponseModel)
 
 			if pm := pricing.GetManager(); pm != nil && pricingModel != "" {
 				var multipliers *pricing.PriceMultipliers
@@ -1592,13 +1598,8 @@ func handleGeminiSuccess(
 			}
 		}
 
-		// Pricing (prefer response model if priced, otherwise fall back to request model)
-		pricingModel := record.ResponseModel
-		if pricingModel == "" {
-			pricingModel = model
-		} else if pm := pricing.GetManager(); pm != nil && !pm.HasPricing(pricingModel) && model != "" {
-			pricingModel = model
-		}
+		// Apply the global billing model policy.
+		pricingModel := pricing.GetManager().SelectModel(model, record.ResponseModel)
 
 		if pm := pricing.GetManager(); pm != nil && pricingModel != "" {
 			var multipliers *pricing.PriceMultipliers

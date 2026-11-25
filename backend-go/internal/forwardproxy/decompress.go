@@ -2,6 +2,7 @@ package forwardproxy
 
 import (
 	"bufio"
+	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
@@ -262,4 +263,62 @@ func debugLogResponseHeaders(headers http.Header) http.Header {
 	adjusted.Del("Content-Encoding")
 	adjusted.Del("Content-Length")
 	return adjusted
+}
+
+// decodeBodyWithEncoding applies an HTTP Content-Encoding to a body for
+// parsing or debug capture. Returns nil when no decoding is needed, decoding
+// fails, or the decompressed payload exceeds maxDecodedBytes — the caller then
+// falls back to the raw bytes.
+func decodeBodyWithEncoding(body []byte, contentEncoding string) []byte {
+	decode := decoderFor(contentEncoding)
+	if decode == nil {
+		return nil
+	}
+	r, err := decode(bytes.NewReader(body))
+	if err != nil {
+		return nil
+	}
+	if closer, ok := r.(io.Closer); ok {
+		defer closer.Close()
+	}
+	out, err := io.ReadAll(io.LimitReader(r, maxDecodedBytes+1))
+	if err != nil {
+		return nil
+	}
+	if int64(len(out)) > maxDecodedBytes {
+		log.Printf("[fwd-proxy] %s body exceeded the %d byte decode ceiling, falling back to raw bytes", contentEncoding, int64(maxDecodedBytes))
+		return nil
+	}
+	return out
+}
+
+// decodeRequestForCapture decompresses a request body for debug logging and
+// strips Content-Encoding / Content-Length from a cloned request's headers
+// without mutating the caller's *http.Request.
+func decodeRequestForCapture(req *http.Request, reqBody []byte) (*http.Request, []byte) {
+	if req == nil || len(reqBody) == 0 {
+		return req, reqBody
+	}
+	decoded := decodeBodyWithEncoding(reqBody, responseContentEncoding(req.Header))
+	if decoded == nil {
+		return req, reqBody
+	}
+	reqCopy := *req
+	reqCopy.Header = req.Header.Clone()
+	reqCopy.Header.Del("Content-Encoding")
+	reqCopy.Header.Del("Content-Length")
+	return &reqCopy, decoded
+}
+
+// decodedNonCodeiumRequestBody returns the decompressed request body for
+// metadata extraction on non-Codeium protocols. Codeium requests are decoded
+// directly inside decodeCodeiumRequest so wire_bytes remains accurate.
+func decodedNonCodeiumRequestBody(req *http.Request, body []byte) []byte {
+	if req == nil || len(body) == 0 || detectInterceptedRequestKind(req.URL.Path).logType == codeiumLogType {
+		return body
+	}
+	if decoded := decodeBodyWithEncoding(body, responseContentEncoding(req.Header)); decoded != nil {
+		return decoded
+	}
+	return body
 }

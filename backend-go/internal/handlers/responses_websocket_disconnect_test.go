@@ -85,7 +85,7 @@ func TestResponsesWebSocketDisconnectDirection(t *testing.T) {
 				}
 				manager := newTestRequestLogManager(t)
 				tracker := &responsesWebSocketLogTracker{manager: manager, upstream: &config.UpstreamConfig{Name: "target", ServiceType: "responses"}, header: http.Header{}}
-				tracker.observeClientMessage([]byte(`{"type":"response.create","model":"test","input":[]}`))
+				tracker.observeClientMessage([]byte(`{"type":"response.create","model":"test","input":[]}`), "test")
 				tracker.finish(err)
 				logs, readErr := manager.GetRecent(&requestlog.RequestLogFilter{Limit: 1})
 				if readErr != nil {

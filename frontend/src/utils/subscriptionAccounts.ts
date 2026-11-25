@@ -1,4 +1,5 @@
 import type { ForwardProxyConfig, RequestLog } from '../services/api'
+import { FORWARD_PROXY_CHANNEL_UID } from './channelDisplay'
 
 export const maskSubscriptionAccountID = (id: string): string =>
   id.length > 12 ? `${id.slice(0, 8)}...${id.slice(-4)}` : id
@@ -41,10 +42,15 @@ export const canShowSubscriptionUsage = (
   isAdmin && !!config?.available && config.forwardingEnabled && config.enabled && config.running && accountCount > 0
 
 export const matchesChannelFilter = (
-  record: Pick<RequestLog, 'subscriptionAccountKey' | 'channelName' | 'providerName' | 'type'>,
+  record: Pick<
+    RequestLog,
+    'subscriptionAccountKey' | 'channelName' | 'providerName' | 'type' | 'domain' | 'channelUid'
+  >,
   selected: string | null
 ): boolean =>
-  !selected || [record.subscriptionAccountKey, record.channelName, record.providerName, record.type].includes(selected)
+  !selected ||
+  [record.subscriptionAccountKey, record.channelName, record.providerName, record.type].includes(selected) ||
+  (record.channelUid === FORWARD_PROXY_CHANNEL_UID && record.domain === selected)
 
 export const seedSubscriptionAliasDrafts = (
   drafts: Record<string, string>,

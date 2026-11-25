@@ -186,9 +186,24 @@ func (m *Manager) getPartialRecordForSSE(id string) (*RequestLog, error) {
 		       r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 		       r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
 		       r.api_key_id, r.error, r.upstream_error, r.failover_info, r.complete_time,
-		       r.channel_id, r.channel_uid, r.channel_name, COALESCE(r.subscription_account_key, ''), r.endpoint, r.stream, r.transport,
+		       r.channel_id, r.channel_uid, r.channel_name, COALESCE((` + subscriptionAccountGroupExpr + `), ''), r.endpoint, r.stream, r.transport,
 		       r.client_id, r.session_id, r.reasoning_effort, r.initial_time,
-		       CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
+		       CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
+		       COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
+		FROM request_logs r
+		LEFT JOIN request_debug_logs d ON r.id = d.request_id
+		WHERE r.id = ?
+	`)
+	legacyArchivedQuery := m.convertQuery(`
+		SELECT r.id, r.status, r.provider, r.provider_name, r.model, r.response_model,
+		       r.first_token_time, r.first_token_duration_ms, r.duration_ms, r.http_status, r.input_tokens, r.output_tokens,
+		       r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
+		       r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
+		       r.api_key_id, r.error, r.upstream_error, r.failover_info, r.complete_time,
+		       r.channel_id, r.channel_uid, r.channel_name, r.endpoint, r.stream,
+		       r.client_id, r.session_id, r.reasoning_effort, r.initial_time,
+		       CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
+		       COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
 		WHERE r.id = ?
@@ -201,7 +216,8 @@ func (m *Manager) getPartialRecordForSSE(id string) (*RequestLog, error) {
 		       r.api_key_id, r.error, r.upstream_error, r.failover_info, r.complete_time,
 		       r.channel_id, r.channel_uid, r.channel_name, r.endpoint, r.stream,
 		       r.client_id, r.session_id, r.reasoning_effort, r.initial_time,
-		       CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data
+		       CASE WHEN d.request_id IS NOT NULL THEN 1 ELSE 0 END as has_debug_data,
+		       FALSE as has_archived_debug
 		FROM request_logs r
 		LEFT JOIN request_debug_logs d ON r.id = d.request_id
 		WHERE r.id = ?
@@ -209,6 +225,7 @@ func (m *Manager) getPartialRecordForSSE(id string) (*RequestLog, error) {
 
 	var r RequestLog
 	var hasDebugData int
+	var hasArchivedDebug sql.NullBool
 	var channelID, apiKeyID sql.NullInt64
 	var serviceTierOverridden sql.NullBool
 	var pricedByTargetModel sql.NullBool
@@ -225,21 +242,27 @@ func (m *Manager) getPartialRecordForSSE(id string) (*RequestLog, error) {
 		&apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &completeTime,
 		&channelID, &channelUID, &channelName, &r.SubscriptionAccountKey, &endpoint, &r.Stream, &transport,
 		&clientID, &sessionID, &reasoningEffort, &r.InitialTime,
-		&hasDebugData,
+		&hasDebugData, &hasArchivedDebug,
 	)
 	if err != nil && isAnyMissingColumnErr(err) {
 		serviceTier = sql.NullString{}
 		serviceTierOverridden = sql.NullBool{}
-		err = m.db.QueryRow(legacyQuery, id).Scan(
-			&r.ID, &r.Status, &r.Type, &providerName, &model, &responseModel,
-			&firstTokenTime, &r.FirstTokenDurationMs, &r.DurationMs, &r.HTTPStatus, &r.InputTokens, &r.OutputTokens,
-			&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
-			&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
-			&apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &completeTime,
-			&channelID, &channelUID, &channelName, &endpoint, &r.Stream,
-			&clientID, &sessionID, &reasoningEffort, &r.InitialTime,
-			&hasDebugData,
-		)
+		scanLegacy := func(q string) error {
+			return m.db.QueryRow(q, id).Scan(
+				&r.ID, &r.Status, &r.Type, &providerName, &model, &responseModel,
+				&firstTokenTime, &r.FirstTokenDurationMs, &r.DurationMs, &r.HTTPStatus, &r.InputTokens, &r.OutputTokens,
+				&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
+				&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
+				&apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &completeTime,
+				&channelID, &channelUID, &channelName, &endpoint, &r.Stream,
+				&clientID, &sessionID, &reasoningEffort, &r.InitialTime,
+				&hasDebugData, &hasArchivedDebug,
+			)
+		}
+		err = scanLegacy(legacyArchivedQuery)
+		if err != nil && isMissingColumnErr(err, "has_archived_debug") {
+			err = scanLegacy(legacyQuery)
+		}
 	}
 
 	if err != nil {
@@ -247,6 +270,7 @@ func (m *Manager) getPartialRecordForSSE(id string) (*RequestLog, error) {
 	}
 
 	r.HasDebugData = hasDebugData == 1
+	r.HasArchivedDebug = hasArchivedDebug.Valid && hasArchivedDebug.Bool
 
 	if providerName.Valid {
 		r.ProviderName = providerName.String

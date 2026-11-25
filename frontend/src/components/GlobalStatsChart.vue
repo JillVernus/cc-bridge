@@ -166,7 +166,11 @@
 </template>
 
 <script setup lang="ts">
-import { useSubscriptionAccountLabels, subscriptionAliases } from '../composables/useSubscriptionAccounts'
+import {
+  getForwardProxyDomainAlias,
+  useSubscriptionAccountLabels,
+  subscriptionAliases
+} from '../composables/useSubscriptionAccounts'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
@@ -471,7 +475,7 @@ const chartSeries = computed(() => {
     const providers = providerHistoryData.value?.providers
     if (!providers) return []
     return providers.map(p => ({
-      name: displaySubscriptionAccount(p.provider),
+      name: getForwardProxyDomainAlias(p.provider) || displaySubscriptionAccount(p.provider),
       data: (() => {
         let cumulativeCost = toFiniteNumber(p.baselineCost) ?? 0
         return (p.dataPoints || [])

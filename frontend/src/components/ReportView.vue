@@ -448,7 +448,7 @@
 
 <script setup lang="ts">
 import { formatCSVRow } from '../utils/csv'
-import { useSubscriptionAccountLabels } from '../composables/useSubscriptionAccounts'
+import { getForwardProxyDomainAlias, useSubscriptionAccountLabels } from '../composables/useSubscriptionAccounts'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
@@ -762,7 +762,12 @@ async function loadAPIKeys() {
 }
 
 const channelRows = computed(() =>
-  sortBreakdownRows(toRows(stats.value?.byProvider).map(row => ({ ...row, name: displaySubscriptionAccount(row.key) })))
+  sortBreakdownRows(
+    toRows(stats.value?.byProvider).map(row => ({
+      ...row,
+      name: getForwardProxyDomainAlias(row.key) || displaySubscriptionAccount(row.key)
+    }))
+  )
 )
 const modelRows = computed(() => sortBreakdownRows(toRows(stats.value?.byModel)))
 const apiKeyRows = computed(() =>

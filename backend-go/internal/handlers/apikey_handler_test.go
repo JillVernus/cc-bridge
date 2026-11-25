@@ -137,6 +137,7 @@ func TestAPIKeyHandlerUserCreateForcesOwnerNonAdminAndDefaultsToProxyAccess(t *t
 		"isAdmin":          true,
 		"rateLimitRpm":     99,
 		"allowedEndpoints": []string{"messages_current_channel"},
+		"modelAssignments": []apikey.ModelAssignment{{Pool: "responses", Model: "model-a", ChannelID: "private"}},
 	}
 
 	rec := performAPIKeyRequest(handler, webauth.CurrentUser{ID: "user-1", Username: "user", Role: webauth.RoleUser}, http.MethodPost, "/api/keys", body)
@@ -153,6 +154,9 @@ func TestAPIKeyHandlerUserCreateForcesOwnerNonAdminAndDefaultsToProxyAccess(t *t
 	}
 	if len(response.AllowedEndpoints) != 0 {
 		t.Fatalf("expected unrestricted default endpoints, got %v", response.AllowedEndpoints)
+	}
+	if len(response.ModelAssignments) != 0 {
+		t.Fatal("normal user assigned an upstream")
 	}
 	validated := manager.Validate(response.Key)
 	if validated == nil {
@@ -256,6 +260,7 @@ func TestAPIKeyHandlerUserPutOnlyChangesNameAndDescription(t *testing.T) {
 		"isAdmin":          true,
 		"rateLimitRpm":     500,
 		"allowedEndpoints": []string{"messages_current_channel"},
+		"modelAssignments": []apikey.ModelAssignment{{Pool: "responses", Model: "model-a", ChannelID: "private"}},
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d body=%s", rec.Code, rec.Body.String())
@@ -267,6 +272,9 @@ func TestAPIKeyHandlerUserPutOnlyChangesNameAndDescription(t *testing.T) {
 	}
 	if response.Name != "renamed" || response.Description != "new" {
 		t.Fatalf("expected name/description update, got %#v", response)
+	}
+	if len(response.ModelAssignments) != 0 {
+		t.Fatal("normal user changed assignments")
 	}
 	if response.IsAdmin || response.RateLimitRPM != 0 || !sameStrings(response.AllowedEndpoints, []string{"messages", "responses", "gemini", "chat"}) {
 		t.Fatalf("expected user PUT to leave admin/rate/permissions unchanged, got %#v", response)

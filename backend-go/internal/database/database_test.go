@@ -639,6 +639,11 @@ func TestRunMigrations_AddsWebPortalAuthSchemaToExistingDatabase(t *testing.T) {
 			model TEXT NOT NULL,
 			stream BOOLEAN NOT NULL
 		);
+
+		-- A real database at version 22 already has request_debug_logs (created in 021).
+		CREATE TABLE request_debug_logs (
+			request_id TEXT PRIMARY KEY
+		);
 	`)
 	if err != nil {
 		t.Fatalf("Failed to set up existing schema: %v", err)
@@ -711,6 +716,11 @@ func TestRunMigrations_RetriesPartiallyAppliedWebPortalAuthSchema(t *testing.T) 
 			provider TEXT NOT NULL,
 			model TEXT NOT NULL,
 			stream BOOLEAN NOT NULL
+		);
+
+		-- A real database at version 22 already has request_debug_logs (created in 021).
+		CREATE TABLE request_debug_logs (
+			request_id TEXT PRIMARY KEY
 		);
 	`)
 	if err != nil {
@@ -861,4 +871,95 @@ func findMigration(t *testing.T, version int) Migration {
 
 	t.Fatalf("Expected migration %d to exist", version)
 	return Migration{}
+}
+
+func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
+	t.Run("fresh upgrade from v33", func(t *testing.T) {
+		db := newTestSQLiteDB(t)
+		defer db.Close()
+
+		_, err := db.Exec(`
+			CREATE TABLE schema_migrations (
+				version INTEGER PRIMARY KEY,
+				name TEXT NOT NULL,
+				applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			);
+			INSERT INTO schema_migrations (version, name) VALUES (33, 'api_key_model_assignments');
+            CREATE TABLE channels (id INTEGER PRIMARY KEY);
+			CREATE TABLE request_logs (
+				id TEXT PRIMARY KEY
+			);
+			CREATE TABLE request_debug_logs (
+				request_id TEXT PRIMARY KEY
+			);
+		`)
+		if err != nil {
+			t.Fatalf("setup v33 schema: %v", err)
+		}
+
+		if err := RunMigrations(db); err != nil {
+			t.Fatalf("RunMigrations failed: %v", err)
+		}
+
+		assertColumnExists(t, db.Raw(), "request_logs", "has_archived_debug")
+		assertColumnExists(t, db.Raw(), "request_logs", "debug_capture_seq")
+		assertColumnExists(t, db.Raw(), "request_debug_logs", "capture_seq")
+		assertColumnExists(t, db.Raw(), "request_debug_logs", "local_purge_seq")
+		for _, v := range []int{34, 35, 36, 37} {
+			assertMigrationRecorded(t, db.Raw(), v)
+		}
+	})
+
+	t.Run("partial upgrade with duplicate column ignores", func(t *testing.T) {
+		db := newTestSQLiteDB(t)
+		defer db.Close()
+
+		_, err := db.Exec(`
+			CREATE TABLE schema_migrations (
+				version INTEGER PRIMARY KEY,
+				name TEXT NOT NULL,
+				applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			);
+			INSERT INTO schema_migrations (version, name) VALUES (33, 'api_key_model_assignments');
+            CREATE TABLE channels (id INTEGER PRIMARY KEY);
+			CREATE TABLE request_logs (
+				id TEXT PRIMARY KEY,
+				has_archived_debug BOOLEAN NOT NULL DEFAULT 0
+			);
+			CREATE TABLE request_debug_logs (
+				request_id TEXT PRIMARY KEY,
+				capture_seq BIGINT NOT NULL DEFAULT 0
+			);
+		`)
+		if err != nil {
+			t.Fatalf("setup partial schema: %v", err)
+		}
+
+		if err := RunMigrations(db); err != nil {
+			t.Fatalf("RunMigrations partial failed: %v", err)
+		}
+
+		assertColumnExists(t, db.Raw(), "request_logs", "has_archived_debug")
+		assertColumnExists(t, db.Raw(), "request_logs", "debug_capture_seq")
+		assertColumnExists(t, db.Raw(), "request_debug_logs", "capture_seq")
+		assertColumnExists(t, db.Raw(), "request_debug_logs", "local_purge_seq")
+		for _, v := range []int{34, 35, 36, 37} {
+			assertMigrationRecorded(t, db.Raw(), v)
+		}
+	})
+
+	t.Run("postgres conversion", func(t *testing.T) {
+		m34 := findMigration(t, 34)
+		pg34 := convertMigrationSQL(m34.Up, DialectPostgreSQL)
+		if !strings.Contains(pg34, "BOOLEAN NOT NULL DEFAULT FALSE") {
+			t.Fatalf("expected PostgreSQL boolean default FALSE in 034, got:\n%s", pg34)
+		}
+		for _, v := range []int{35, 36, 37} {
+			m := findMigration(t, v)
+			pg := convertMigrationSQL(m.Up, DialectPostgreSQL)
+			if !strings.Contains(pg, "BIGINT NOT NULL DEFAULT 0") {
+				t.Fatalf("expected BIGINT NOT NULL DEFAULT 0 in %03d, got:\n%s", v, pg)
+			}
+		}
+	})
 }

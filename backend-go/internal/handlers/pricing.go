@@ -19,6 +19,7 @@ import (
 // price that billing actually applies — for an absent price that is the
 // derived fallback, which the admin pricing table renders as "-".
 type ModelCatalogEntry struct {
+	Priority                    *pricing.PriorityPricing   `json:"priority,omitempty"`
 	ID                          string                     `json:"id"`
 	Description                 string                     `json:"description,omitempty"`
 	InputPrice                  float64                    `json:"inputPrice"`
@@ -67,6 +68,7 @@ func GetModelCatalog() gin.HandlerFunc {
 			cacheCreation, cacheRead := effectiveCachePrices(pm, modelID)
 			models = append(models, ModelCatalogEntry{
 				ID:                          modelID,
+				Priority:                    modelPricing.Priority,
 				Description:                 modelPricing.Description,
 				InputPrice:                  modelPricing.InputPrice,
 				OutputPrice:                 modelPricing.OutputPrice,
@@ -100,6 +102,28 @@ func RefreshPricing() gin.HandlerFunc {
 			return
 		}
 		c.JSON(200, result)
+	}
+}
+
+func SetPricingModelPolicy() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req struct {
+			PriceByRequestModel *bool `json:"priceByRequestModel" binding:"required"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		pm := pricing.GetManager()
+		if pm == nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Pricing manager not initialized"})
+			return
+		}
+		if err := pm.SetPriceByRequestModel(*req.PriceByRequestModel); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save pricing policy: " + err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"message": "Pricing policy updated"})
 	}
 }
 
@@ -371,6 +395,7 @@ func ResetPricingToDefault() gin.HandlerFunc {
 		}
 
 		defaultConfig := pricing.GetDefaultPricingConfig()
+		defaultConfig.PriceByRequestModel = pm.GetConfig().PriceByRequestModel
 		if err := pm.UpdateConfig(defaultConfig); err != nil {
 			c.JSON(500, gin.H{"error": "Failed to reset pricing config: " + err.Error()})
 			return

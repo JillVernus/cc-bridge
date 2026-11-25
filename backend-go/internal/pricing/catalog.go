@@ -26,7 +26,7 @@ var officialProviders = map[string]bool{
 	"qwen_ai_platform": true, "qwencloud": true, "dashscope": true,
 }
 
-var contextRateKey = regexp.MustCompile(`^(input_cost_per_token|output_cost_per_token|cache_creation_input_token_cost|cache_read_input_token_cost)_above_([0-9]+)k_tokens$`)
+var contextRateKey = regexp.MustCompile(`^(input_cost_per_token|output_cost_per_token|cache_creation_input_token_cost|cache_read_input_token_cost)_above_([0-9]+)k_tokens(_priority)?$`)
 
 type RefreshResult struct {
 	Added   int           `json:"added"`
@@ -37,12 +37,16 @@ type RefreshResult struct {
 
 type catalogueEntry struct {
 	// shortcut: separate reasoning, modality and tool rates need per-kind usage tracking before import.
-	Provider      string   `json:"litellm_provider"`
-	Mode          string   `json:"mode"`
-	Input         *float64 `json:"input_cost_per_token"`
-	Output        *float64 `json:"output_cost_per_token"`
-	CacheRead     *float64 `json:"cache_read_input_token_cost"`
-	CacheCreation *float64 `json:"cache_creation_input_token_cost"`
+	Provider              string   `json:"litellm_provider"`
+	Mode                  string   `json:"mode"`
+	Input                 *float64 `json:"input_cost_per_token"`
+	Output                *float64 `json:"output_cost_per_token"`
+	CacheRead             *float64 `json:"cache_read_input_token_cost"`
+	CacheCreation         *float64 `json:"cache_creation_input_token_cost"`
+	PriorityInput         *float64 `json:"input_cost_per_token_priority"`
+	PriorityOutput        *float64 `json:"output_cost_per_token_priority"`
+	PriorityCacheRead     *float64 `json:"cache_read_input_token_cost_priority"`
+	PriorityCacheCreation *float64 `json:"cache_creation_input_token_cost_priority"`
 }
 
 func catalogueModelID(model string) string {
@@ -63,6 +67,14 @@ func perMillion(value *float64) *float64 {
 	return floatPtr(*value * 1_000_000)
 }
 
+// Missing priority rates stay absent; zero is a separately configured price.
+func priorityPerMillion(value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	return perMillion(value)
+}
+
 func parseCatalogue(reader io.Reader) (map[string]ModelPricing, int, error) {
 	var raw map[string]json.RawMessage
 	if err := json.NewDecoder(reader).Decode(&raw); err != nil {
@@ -78,11 +90,15 @@ func parseCatalogue(reader io.Reader) (map[string]ModelPricing, int, error) {
 			continue
 		}
 		price := ModelPricing{InputPrice: *perMillion(entry.Input), OutputPrice: *perMillion(entry.Output), CacheCreationPrice: perMillion(entry.CacheCreation), CacheReadPrice: perMillion(entry.CacheRead)}
+		if entry.PriorityInput != nil || entry.PriorityOutput != nil || entry.PriorityCacheRead != nil || entry.PriorityCacheCreation != nil {
+			price.Priority = &PriorityPricing{InputPrice: priorityPerMillion(entry.PriorityInput), OutputPrice: priorityPerMillion(entry.PriorityOutput), CacheReadPrice: priorityPerMillion(entry.PriorityCacheRead), CacheCreationPrice: priorityPerMillion(entry.PriorityCacheCreation)}
+		}
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw[key], &fields); err != nil {
 			return nil, skipped, err
 		}
 		tiers := make(map[int]*ContextPriceTier)
+		priorityTiers := make(map[int]*ContextPriceTier)
 		for field, value := range fields {
 			match := contextRateKey.FindStringSubmatch(field)
 			if match == nil {
@@ -96,23 +112,35 @@ func parseCatalogue(reader io.Reader) (map[string]ModelPricing, int, error) {
 			if err := json.Unmarshal(value, &rate); err != nil {
 				return nil, skipped, fmt.Errorf("invalid context price for %s: %w", key, err)
 			}
+			targetTiers := tiers
+			if match[3] != "" {
+				targetTiers = priorityTiers
+			}
 			threshold *= 1000
-			if tiers[threshold] == nil {
-				tiers[threshold] = &ContextPriceTier{AboveInputTokens: threshold}
+			if targetTiers[threshold] == nil {
+				targetTiers[threshold] = &ContextPriceTier{AboveInputTokens: threshold}
 			}
 			switch match[1] {
 			case "input_cost_per_token":
-				tiers[threshold].InputPrice = perMillion(&rate)
+				targetTiers[threshold].InputPrice = perMillion(&rate)
 			case "output_cost_per_token":
-				tiers[threshold].OutputPrice = perMillion(&rate)
+				targetTiers[threshold].OutputPrice = perMillion(&rate)
 			case "cache_creation_input_token_cost":
-				tiers[threshold].CacheCreationPrice = perMillion(&rate)
+				targetTiers[threshold].CacheCreationPrice = perMillion(&rate)
 			case "cache_read_input_token_cost":
-				tiers[threshold].CacheReadPrice = perMillion(&rate)
+				targetTiers[threshold].CacheReadPrice = perMillion(&rate)
 			}
 		}
 		for _, threshold := range slices.Sorted(maps.Keys(tiers)) {
 			price.LongContextTiers = append(price.LongContextTiers, *tiers[threshold])
+		}
+		if len(priorityTiers) > 0 {
+			if price.Priority == nil {
+				price.Priority = &PriorityPricing{}
+			}
+			for _, threshold := range slices.Sorted(maps.Keys(priorityTiers)) {
+				price.Priority.LongContextTiers = append(price.Priority.LongContextTiers, *priorityTiers[threshold])
+			}
 		}
 		if err := validateModelPricing(price); err != nil {
 			return nil, skipped, fmt.Errorf("invalid catalogue model %s: %w", key, err)
@@ -150,6 +178,17 @@ func validateModelPricing(price ModelPricing) error {
 			if rate != nil && !valid(*rate) {
 				return fmt.Errorf("context prices must be finite and nonnegative")
 			}
+		}
+	}
+	if price.Priority != nil {
+		p := price.Priority
+		for _, rate := range []*float64{p.InputPrice, p.OutputPrice, p.CacheCreationPrice, p.CacheReadPrice} {
+			if rate != nil && !valid(*rate) {
+				return fmt.Errorf("priority prices must be finite and nonnegative")
+			}
+		}
+		if err := validateModelPricing(ModelPricing{LongContextTiers: p.LongContextTiers}); err != nil {
+			return fmt.Errorf("priority: %w", err)
 		}
 	}
 	return nil

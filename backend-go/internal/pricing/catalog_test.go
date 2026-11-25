@@ -16,7 +16,7 @@ import (
 )
 
 const testCatalogue = `{
- "gpt-test":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0.000002,"output_cost_per_token":0.000010,"cache_read_input_token_cost":0.0000002,"input_cost_per_token_above_200k_tokens":0.000004,"output_cost_per_token_above_200k_tokens":0.000015,"cache_read_input_token_cost_above_200k_tokens":0.0000004,"input_cost_per_token_above_512k_tokens":0.000006,"input_cost_per_token_priority":0.123},
+ "gpt-test":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0.000002,"output_cost_per_token":0.000010,"cache_read_input_token_cost":0.0000002,"input_cost_per_token_above_200k_tokens":0.000004,"output_cost_per_token_above_200k_tokens":0.000015,"cache_read_input_token_cost_above_200k_tokens":0.0000004,"input_cost_per_token_above_512k_tokens":0.000006,"input_cost_per_token_priority":0.0000036,"output_cost_per_token_priority":0.000018,"cache_read_input_token_cost_priority":0.00000036,"input_cost_per_token_above_200k_tokens_priority":0.0000072},
  "openai/gpt-test":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0.999,"output_cost_per_token":0.999},
  "gemini/gemini-test":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000001,"output_cost_per_token":0.000005},
  "router/gpt-test":{"litellm_provider":"vercel_ai_gateway","mode":"chat","input_cost_per_token":0.111,"output_cost_per_token":0.111},
@@ -45,6 +45,9 @@ func TestParseCatalogue(t *testing.T) {
 	p := models["gpt-test"]
 	if p.InputPrice != 2 || p.OutputPrice != 10 || math.Abs(*p.CacheReadPrice-0.2) > 1e-12 {
 		t.Fatalf("USD/1M conversion: %+v", p)
+	}
+	if p.Priority == nil || math.Abs(*p.Priority.InputPrice-3.6) > 1e-12 || *p.Priority.OutputPrice != 18 || p.Priority.CacheCreationPrice != nil || len(p.Priority.LongContextTiers) != 1 || math.Abs(*p.Priority.LongContextTiers[0].InputPrice-7.2) > 1e-12 {
+		t.Fatalf("priority import: %+v", p.Priority)
 	}
 	if len(p.LongContextTiers) != 2 || p.LongContextTiers[0].AboveInputTokens != 200000 || p.LongContextTiers[1].AboveInputTokens != 512000 || *p.LongContextTiers[1].InputPrice != 6 {
 		t.Fatalf("tiers: %+v", p.LongContextTiers)
@@ -106,7 +109,7 @@ func TestPricingLongestPrefix(t *testing.T) {
 
 func TestRefreshCatalogueReplacesRatesAndKeepsSwitches(t *testing.T) {
 	visible := true
-	pm := &PricingManager{configFile: filepath.Join(t.TempDir(), "pricing.json"), config: PricingConfig{Currency: "USD", Models: map[string]ModelPricing{
+	pm := &PricingManager{configFile: filepath.Join(t.TempDir(), "pricing.json"), config: PricingConfig{PriceByRequestModel: true, Currency: "USD", Models: map[string]ModelPricing{
 		"gpt-test":        {InputPrice: 99, OutputPrice: 199, BaseRateOnly: true, ExportToModels: &visible, Description: "custom label"},
 		"openai/gpt-test": {InputPrice: 88},
 		"private-model":   {InputPrice: 7},
@@ -114,6 +117,9 @@ func TestRefreshCatalogueReplacesRatesAndKeepsSwitches(t *testing.T) {
 	result, err := pm.RefreshCatalogue(context.Background(), catalogueClient(testCatalogue, 200))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !result.Config.PriceByRequestModel {
+		t.Fatal("refresh changed billing model policy")
 	}
 	if result.Added != 1 || result.Updated != 2 || result.Skipped != 4 {
 		t.Fatalf("counts: %+v", result)
@@ -178,17 +184,23 @@ func TestDBPricingMetadataRoundTripAndRollback(t *testing.T) {
 	if err := pm.SetBaseRateOnly("gpt-test", true); err != nil {
 		t.Fatal(err)
 	}
+	if err := pm.SetPriceByRequestModel(true); err != nil {
+		t.Fatal(err)
+	}
 	loaded, err := store.LoadConfigFromDB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !loaded.Models["gpt-test"].BaseRateOnly || len(loaded.Models["gpt-test"].LongContextTiers) != 2 || loaded.RefreshedAt != config.RefreshedAt || loaded.Source != config.Source {
+	if !reflect.DeepEqual(loaded.Models["gpt-test"].Priority, models["gpt-test"].Priority) {
+		t.Fatal("priority metadata lost")
+	}
+	if !loaded.PriceByRequestModel || !loaded.Models["gpt-test"].BaseRateOnly || len(loaded.Models["gpt-test"].LongContextTiers) != 2 || loaded.RefreshedAt != config.RefreshedAt || loaded.Source != config.Source {
 		t.Fatalf("metadata round-trip: %+v", loaded)
 	}
 	other := &PricingManager{}
 	store.SetPricingManager(other)
 	store.checkForChanges()
-	if !other.config.Models["gpt-test"].BaseRateOnly {
+	if !other.config.PriceByRequestModel || !other.config.Models["gpt-test"].BaseRateOnly {
 		t.Fatal("poll did not load saved switch")
 	}
 	if err := pm.SetBaseRateOnly("gpt-test", false); err != nil {
@@ -206,6 +218,12 @@ func TestDBPricingMetadataRoundTripAndRollback(t *testing.T) {
 	}
 	if err := pm.SetBaseRateOnly("gpt-test", false); err == nil || !strings.Contains(err.Error(), "injected pricing metadata failure") {
 		t.Fatalf("expected injected save failure, got %v", err)
+	}
+	if err := pm.SetPriceByRequestModel(false); err == nil {
+		t.Fatal("expected policy save failure")
+	}
+	if !pm.config.PriceByRequestModel {
+		t.Fatal("failed save changed billing policy")
 	}
 	if !pm.config.Models["gpt-test"].BaseRateOnly {
 		t.Fatal("failed save changed live switch")

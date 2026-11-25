@@ -280,6 +280,9 @@ export default {
     codexServiceTierOverride: 'Codex Service Tier Override',
     codexServiceTierOverrideOff: 'Off',
     codexServiceTierOverrideForcePriority: 'Force priority for missing/default',
+    codexPriorityStandardBilling: 'Bill standard rates when forcing priority',
+    codexPriorityStandardBillingHint:
+      'On: use standard model prices. Off: use priority prices when available. Applies while Force priority is selected, including client-requested priority. Channel multipliers still apply.',
     codexServiceTierOverrideForceDefault: 'Force default for explicit priority',
     codexServiceTierOverrideHint:
       'Proxy override for this channel: force missing/default service_tier to "priority", or downgrade explicit "priority" to "default". The downgrade mode only rewrites explicit priority requests.',
@@ -645,6 +648,8 @@ export default {
     clearLogsDesc: 'Delete all request logs, this cannot be undone',
     confirmClear: 'Confirm Clear',
     confirmClearDesc: 'Are you sure you want to delete all log data? This cannot be undone.',
+    confirmClearArchiveWarning:
+      'Warning: Clearing request_logs also deletes the ownership and metadata index needed to view archived debug logs in the UI.',
     confirmDelete: 'Confirm Delete',
     autoRefreshing: 'Auto-refreshing...',
     autoRefreshOff: 'Auto-refresh off',
@@ -706,13 +711,27 @@ export default {
 
   // Pricing Settings
   pricing: {
+    priorityRates: 'Priority / Fast prices ($/1M tokens)',
+    priorityMissing: 'Standard rate (no priority price)',
+    priorityEditHint:
+      'Blank uses the corresponding standard rate; zero is an explicit free rate. Refresh imports LiteLLM priority prices and replaces matching model rates. Tier blanks inherit priority base rates.',
+    priorityThreshold: 'Above prompt tokens',
+    addPriorityTier: 'Add priority context tier',
+    removePriorityTier: 'Remove priority context tier',
+
+    useReturnedModel: 'Use returned model (B) for billing',
+    useReturnedModelHint:
+      'On: use the upstream returned model (B), falling back to requested model (A) if B has no price. Off: always use A. Applies to new billing calculations; saved charges stay unchanged.',
+
     title: 'Model Pricing Configuration',
     priceUnit: 'Set token prices per model (unit: $/1M tokens)',
     addModel: 'Add Model',
     resetDefault: 'Reset Default',
     refreshPrices: 'Refresh API prices',
-    refreshHint: 'Replaces matching prices with standard API token rates from LiteLLM. Unlisted models are kept; new models are not published to /v1/models.',
-    rateScope: 'Estimates cover standard token and context rates. Separate reasoning rates, audio, images, tools and special service-tier charges are not imported.',
+    refreshHint:
+      'Replaces matching prices with standard and priority API token rates from LiteLLM. Unlisted models are kept; new models are not published to /v1/models.',
+    rateScope:
+      'Estimates cover standard token and context rates. Priority token rates are included when published. Separate reasoning rates, audio, images and tools are not imported.',
     refreshSummary: '{added} added · {updated} replaced · {skipped} non-applicable catalogue entries skipped',
     refreshFailed: 'Failed to refresh API prices. Existing prices have not changed.',
     lastRefreshed: 'Last refreshed: {time}',
@@ -777,7 +796,7 @@ export default {
     prefixNote:
       'Model names are matched by prefix: a request for a name that is not listed is priced by any listed entry whose name is a prefix of it.',
     multiplierNote:
-      'These are list prices. A channel price multiplier, or Codex fast mode (2x), changes what is actually billed.'
+      'These are list prices. Channel multipliers apply to these rates. Fast mode uses the separate priority prices, not a fixed multiplier.'
   },
 
   // Model Aliases Settings
@@ -983,6 +1002,19 @@ export default {
     endpointMessagesCurrentChannelHint: 'Allow this key to call /api/messages/channels/current',
     allowedModels: 'Allowed Models',
     allowedModelsHint: 'Glob patterns (e.g., claude-sonnet-*, gpt-4*). One per line.',
+    modelRouting: 'Model routing',
+    modelRoutingHint:
+      'Assigned upstreams are tried first, even when disabled. Failover follows the existing rules. Capacity waits and timeouts follow the upstream settings; a full assigned upstream does not trigger a switch.',
+    assignmentCount: '{count} model assignments',
+    routingPool: 'API pool',
+    routingModel: 'Exact model',
+    preferredUpstream: 'Preferred upstream',
+    addAssignment: 'Add assignment',
+    removeAssignment: 'Remove assignment',
+    routingRequired: 'Required',
+    routingExactModel: 'Use an exact model name without wildcards or surrounding spaces.',
+    routingDuplicate: 'This pool and model already have an assignment.',
+
     allowedChannelsMsg: 'Allowed Channels (Messages)',
     allowedChannelsMsgHint: 'Select channels this key can use for Messages API',
     allowedChannelsResp: 'Allowed Channels (Responses)',
@@ -1161,7 +1193,7 @@ export default {
   debugLog: {
     showResponseModelToUsers: 'Show returned model to portal users',
     showResponseModelToUsersHint:
-      'Show the returned model and requested → returned tooltip when models differ. Off by default; independent of debug logging.',
+      'Show A → B mapping to portal users. When off, users see only requested model A; admins can still see B. Independent of billing and debug logging.',
     title: 'Debug Log Settings',
     enabled: 'Enabled',
     disabled: 'Disabled',
@@ -1179,20 +1211,46 @@ export default {
     maxSizeSection: 'Body Size Limit',
     maxBodySize: 'Max Body Size',
     maxSizeDescription: 'Request/response bodies larger than this will be truncated.',
-    storedLogs: '{count} debug log entries stored',
-    purgeAll: 'Purge All',
-    purgeHeaders: 'Purge Headers',
-    confirmPurge: 'Purge Debug Logs',
-    confirmPurgeDesc: 'Are you sure you want to delete all debug logs? This cannot be undone.',
-    confirmPurgeHeaders: 'Purge Headers',
+    archiveSection: 'Archive PostgreSQL (Permanent Offload)',
+    archiveUsers: 'Archive Users',
+    archiveUsersHint:
+      'Select portal users whose debug logs should be archived permanently to Archive PostgreSQL (includes their revoked historical API keys).',
+    archiveApiKeys: 'Explicit Archive API Key IDs',
+    archiveApiKeysHint: 'Optional explicit API key IDs (e.g. 0 for Master Key, never matches forward-proxy NULL rows).',
+    archiveMasterKeyOption: 'Master Key (ID 0)',
+    archiveStatusTitle: 'Archive Worker & Inventory Status (Read-Only)',
+    archiveConfigured: 'Configured',
+    archiveNotConfigured: 'Not Configured',
+    archiveConnected: 'Connected',
+    archiveDisconnected: 'Disconnected',
+    archiveSchemaReady: 'Schema Ready',
+    archiveSchemaNotReady: 'Schema Not Ready',
+    archivePendingCount: 'Pending Primary Backlog',
+    archiveInventoryUnavailable: 'Unavailable (inventory lookup failed)',
+    archiveInventoryUnknown: 'Unknown',
+    archiveOldestPendingAt: 'Oldest Pending',
+    archiveLastSuccessAt: 'Last Worker Success',
+    archiveLastErrorCategory: 'Last Error Category',
+    archiveWorkerNote:
+      'Connection and last success/error reflect this instance worker; pending count and oldest pending reflect shared Primary DB inventory.',
+    none: 'None',
+    storedLogs: '{count} Primary-only debug log entries stored',
+    primaryOnlyNote: 'Primary-only actions: archived debug logs in Archive PostgreSQL remain preserved and readable.',
+    purgeAll: 'Purge Primary All',
+    purgeHeaders: 'Purge Primary Headers',
+    confirmPurge: 'Purge Primary Debug Logs',
+    confirmPurgeDesc:
+      'Are you sure you want to delete all Primary-only debug logs? This cannot be undone. Archived debug logs in Archive PostgreSQL remain preserved and readable.',
+    confirmPurgeHeaders: 'Purge Primary Headers',
     confirmPurgeHeadersDesc:
-      'Are you sure you want to clear all stored request and response headers? Full body data will be kept where available.',
-    purged: 'Purged {count} debug log entries',
-    headersPurged: 'Cleared headers from {count} entries and removed {deleted} empty entries',
+      'Are you sure you want to clear all stored request and response headers on Primary only? Full body data on Primary and archived logs in Archive PostgreSQL will remain preserved.',
+    purged: 'Purged {count} Primary debug log entries',
+    headersPurged: 'Cleared headers from {count} Primary entries and removed {deleted} empty entries',
     purgeFailed: 'Failed to purge debug logs',
     purgeHeadersFailed: 'Failed to purge debug headers',
     loadFailed: 'Failed to load debug log configuration',
-    saveFailed: 'Failed to save debug log configuration'
+    saveFailed: 'Failed to save debug log configuration',
+    saveConflict: 'Configuration changed elsewhere; reloaded latest revision. Review and save again.'
   },
 
   // User-Agent Settings
@@ -1363,7 +1421,9 @@ export default {
     failoverInfo: 'Failover',
     upstreamError: 'Upstream Error',
     parse: 'Parse',
-    parsed: 'Parsed'
+    parsed: 'Parsed',
+    truncatedParsed: 'Truncated — showing partial parsed body',
+    emptyParsedBody: 'No structured fields found in body'
   },
 
   // Report

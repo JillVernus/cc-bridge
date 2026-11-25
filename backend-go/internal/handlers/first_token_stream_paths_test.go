@@ -81,6 +81,7 @@ func TestHandleStreamResponse_RecordsFirstTokenForMessagesPath(t *testing.T) {
 		1,
 		"messages-1",
 		false,
+		false,
 	)
 
 	got, err := reqLogManager.GetByID(requestLogID)
@@ -149,6 +150,7 @@ func TestHandleStreamResponse_FallsBackToFirstPayloadForMessagesPath(t *testing.
 		nil,
 		1,
 		"messages-1",
+		false,
 		false,
 	)
 
@@ -1636,7 +1638,7 @@ func TestStreamChunkChannelToClient_FallsBackToFirstPayload(t *testing.T) {
 	close(outCh)
 	close(errCh)
 
-	firstTokenTime, err := streamChunkChannelToClient(c, outCh, errCh, &capture, detector)
+	firstTokenTime, err := streamChunkChannelToClient(c, outCh, errCh, &capture, detector, false)
 	if err != nil {
 		t.Fatalf("streamChunkChannelToClient failed: %v", err)
 	}

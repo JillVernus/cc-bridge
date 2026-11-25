@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/httpclient"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/quota"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/gin-gonic/gin"
 )
@@ -390,30 +393,31 @@ func GetUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			priority := config.GetChannelPriority(&up, i)
 
 			upstreams[i] = gin.H{
-				"index":                    i,
-				"id":                       up.ID, // Unique stable ID for composite channel references
-				"name":                     up.Name,
-				"serviceType":              up.ServiceType,
-				"baseUrl":                  up.BaseURL,
-				"apiKeyCount":              len(up.APIKeys),
-				"maskedKeys":               buildMaskedKeys(up.APIKeys),
-				"description":              up.Description,
-				"website":                  up.Website,
-				"insecureSkipVerify":       up.InsecureSkipVerify,
-				"responseHeaderTimeout":    up.ResponseHeaderTimeoutSecs,
-				"modelMapping":             up.ModelMapping,
-				"priceMultipliers":         up.PriceMultipliers,
-				"codexServiceTierOverride": config.NormalizeCodexServiceTierOverride("messages", up.ServiceType, up.CodexServiceTierOverride),
-				"latency":                  nil,
-				"status":                   status,
-				"priority":                 priority,
-				"quotaType":                up.QuotaType,
-				"quotaLimit":               up.QuotaLimit,
-				"quotaResetAt":             up.QuotaResetAt,
-				"quotaResetInterval":       up.QuotaResetInterval,
-				"quotaResetUnit":           up.QuotaResetUnit,
-				"quotaModels":              up.QuotaModels,
-				"quotaResetMode":           up.QuotaResetMode,
+				"index":                        i,
+				"id":                           up.ID, // Unique stable ID for composite channel references
+				"name":                         up.Name,
+				"serviceType":                  up.ServiceType,
+				"baseUrl":                      up.BaseURL,
+				"apiKeyCount":                  len(up.APIKeys),
+				"maskedKeys":                   buildMaskedKeys(up.APIKeys),
+				"description":                  up.Description,
+				"website":                      up.Website,
+				"insecureSkipVerify":           up.InsecureSkipVerify,
+				"responseHeaderTimeout":        up.ResponseHeaderTimeoutSecs,
+				"modelMapping":                 up.ModelMapping,
+				"priceMultipliers":             up.PriceMultipliers,
+				"codexServiceTierOverride":     config.NormalizeCodexServiceTierOverride("messages", up.ServiceType, up.CodexServiceTierOverride),
+				"codexPriorityStandardBilling": up.CodexPriorityStandardBilling,
+				"latency":                      nil,
+				"status":                       status,
+				"priority":                     priority,
+				"quotaType":                    up.QuotaType,
+				"quotaLimit":                   up.QuotaLimit,
+				"quotaResetAt":                 up.QuotaResetAt,
+				"quotaResetInterval":           up.QuotaResetInterval,
+				"quotaResetUnit":               up.QuotaResetUnit,
+				"quotaModels":                  up.QuotaModels,
+				"quotaResetMode":               up.QuotaResetMode,
 				// Per-channel rate limiting
 				"rateLimitRpm": up.RateLimitRpm,
 				"queueEnabled": up.QueueEnabled,
@@ -1235,6 +1239,7 @@ func GetResponsesUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				"modelMapping":                    up.ModelMapping,
 				"priceMultipliers":                up.PriceMultipliers,
 				"codexServiceTierOverride":        config.NormalizeCodexServiceTierOverride("responses", up.ServiceType, up.CodexServiceTierOverride),
+				"codexPriorityStandardBilling":    up.CodexPriorityStandardBilling,
 				"responsesEncryptedReasoningMode": config.NormalizeResponsesEncryptedReasoningMode("responses", up.ServiceType, up.ResponsesEncryptedReasoningMode),
 				"responsesWebSocketEnabled":       up.ResponsesWebSocketEnabled,
 				"responsesWebSocketKeyRotation":   up.ResponsesWebSocketKeyRotation,
@@ -2016,30 +2021,83 @@ func buildResponsesChannelOAuthStatusPayload(channelIndex int, upstream *config.
 	return response, http.StatusOK
 }
 
+// DebugLogConfigDeps supplies optional read-only archive status and user existence validation.
+type DebugLogConfigDeps struct {
+	StatusProvider func(ctx context.Context) requestlog.ArchiveWorkerStatus
+	UserExists     func(ctx context.Context, userID string) (bool, error)
+}
+
+func buildDebugLogConfigResponse(
+	ctx context.Context,
+	cfg config.DebugLogConfig,
+	revision int64,
+	deps DebugLogConfigDeps,
+) gin.H {
+	archiveUserIDs := cfg.ArchiveUserIDs
+	if archiveUserIDs == nil {
+		archiveUserIDs = []string{}
+	}
+	archiveAPIKeyIDs := cfg.ArchiveAPIKeyIDs
+	if archiveAPIKeyIDs == nil {
+		archiveAPIKeyIDs = []int64{}
+	}
+
+	var status requestlog.ArchiveWorkerStatus
+	if deps.StatusProvider != nil {
+		status = deps.StatusProvider(ctx)
+	}
+
+	return gin.H{
+		"showResponseModelToUsers": cfg.ShowResponseModelToUsers,
+		"enabled":                  cfg.Enabled,
+		"retentionHours":           cfg.GetRetentionHours(), // legacy, for backward compatibility
+		"fullRetentionHours":       cfg.GetFullRetentionHours(),
+		"headerRetentionHours":     cfg.GetHeaderRetentionHours(),
+		"headerRetentionForever":   cfg.HeaderRetentionForever,
+		"maxBodySize":              cfg.GetMaxBodySize(),
+		"revision":                 revision,
+		"archiveUserIds":           archiveUserIDs,
+		"archiveApiKeyIds":         archiveAPIKeyIDs,
+		"archiveConfigured":        status.ArchiveConfigured,
+		"archiveConnected":         status.ArchiveConnected,
+		"archiveSchemaReady":       status.ArchiveSchemaReady,
+		"archiveLastSuccessAt":     status.ArchiveLastSuccessAt,
+		"archiveLastErrorCategory": status.ArchiveLastErrorCategory,
+		"archivePendingCount":      status.ArchivePendingCount,
+		"archiveOldestPendingAt":   status.ArchiveOldestPendingAt,
+		"archiveInventoryError":    status.ArchiveInventoryError,
+	}
+}
+
 func GetDebugLogConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
+	return GetDebugLogConfigWithDeps(cfgManager, DebugLogConfigDeps{})
+}
+
+func GetDebugLogConfigWithDeps(cfgManager *config.ConfigManager, deps DebugLogConfigDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		cfg := cfgManager.GetDebugLogConfig()
-		c.JSON(http.StatusOK, gin.H{
-			"showResponseModelToUsers": cfg.ShowResponseModelToUsers,
-			"enabled":                  cfg.Enabled,
-			"retentionHours":           cfg.GetRetentionHours(), // legacy, for backward compatibility
-			"fullRetentionHours":       cfg.GetFullRetentionHours(),
-			"headerRetentionHours":     cfg.GetHeaderRetentionHours(),
-			"headerRetentionForever":   cfg.HeaderRetentionForever,
-			"maxBodySize":              cfg.GetMaxBodySize(),
-		})
+		cfg, revision := cfgManager.GetDebugLogConfigWithRevision()
+		writeConfigRevisionETag(c, revision)
+		c.JSON(http.StatusOK, buildDebugLogConfigResponse(c.Request.Context(), cfg, revision, deps))
 	}
 }
 
 func UpdateDebugLogConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
+	return UpdateDebugLogConfigWithDeps(cfgManager, DebugLogConfigDeps{})
+}
+
+func UpdateDebugLogConfigWithDeps(cfgManager *config.ConfigManager, deps DebugLogConfigDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			ShowResponseModelToUsers *bool `json:"showResponseModelToUsers"`
-			Enabled                  *bool `json:"enabled"`
-			RetentionHours           *int  `json:"retentionHours"` // legacy, for backward compatibility
-			FullRetentionHours       *int  `json:"fullRetentionHours"`
-			HeaderRetentionHours     *int  `json:"headerRetentionHours"`
-			MaxBodySize              *int  `json:"maxBodySize"`
+			ShowResponseModelToUsers *bool     `json:"showResponseModelToUsers"`
+			Enabled                  *bool     `json:"enabled"`
+			RetentionHours           *int      `json:"retentionHours"` // legacy, for backward compatibility
+			FullRetentionHours       *int      `json:"fullRetentionHours"`
+			HeaderRetentionHours     *int      `json:"headerRetentionHours"`
+			HeaderRetentionForever   *bool     `json:"headerRetentionForever"`
+			MaxBodySize              *int      `json:"maxBodySize"`
+			ArchiveUserIDs           *[]string `json:"archiveUserIds"`
+			ArchiveAPIKeyIDs         *[]int64  `json:"archiveApiKeyIds"`
+			ExpectedRevision         *int64    `json:"expectedRevision"`
 		}
 
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -2047,42 +2105,72 @@ func UpdateDebugLogConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 
-		cfg := cfgManager.GetDebugLogConfig()
-
-		if req.ShowResponseModelToUsers != nil {
-			cfg.ShowResponseModelToUsers = *req.ShowResponseModelToUsers
+		headerRevision, ok := parseIfMatchExpectedRevision(c)
+		if !ok {
+			return
 		}
-		if req.Enabled != nil {
-			cfg.Enabled = *req.Enabled
+		expectedRevision := req.ExpectedRevision
+		if expectedRevision != nil && headerRevision != nil && *expectedRevision != *headerRevision {
+			c.JSON(http.StatusConflict, gin.H{"error": "Configuration changed; reload and retry"})
+			return
 		}
-		if req.RetentionHours != nil {
-			cfg.RetentionHours = *req.RetentionHours
-		}
-		if req.FullRetentionHours != nil {
-			cfg.FullRetentionHours = *req.FullRetentionHours
-		}
-		if req.HeaderRetentionHours != nil {
-			cfg.HeaderRetentionHours = *req.HeaderRetentionHours
-			cfg.HeaderRetentionForever = *req.HeaderRetentionHours == 0
-		}
-		if req.MaxBodySize != nil {
-			cfg.MaxBodySize = *req.MaxBodySize
+		if expectedRevision == nil {
+			expectedRevision = headerRevision
 		}
 
-		if err := cfgManager.UpdateDebugLogConfig(cfg); err != nil {
+		if req.ArchiveUserIDs != nil {
+			seen := make(map[string]struct{}, len(*req.ArchiveUserIDs))
+			for _, raw := range *req.ArchiveUserIDs {
+				uid := strings.TrimSpace(raw)
+				if uid == "" {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "archiveUserIds cannot contain empty user IDs"})
+					return
+				}
+				if _, exists := seen[uid]; exists {
+					continue
+				}
+				seen[uid] = struct{}{}
+				if deps.UserExists != nil {
+					exists, err := deps.UserExists(c.Request.Context(), uid)
+					if err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify archive user"})
+						return
+					}
+					if !exists {
+						c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Unknown archive user ID: %s", uid)})
+						return
+					}
+				}
+			}
+		}
+
+		patch := config.DebugLogConfigPatch{
+			ShowResponseModelToUsers: req.ShowResponseModelToUsers,
+			Enabled:                  req.Enabled,
+			RetentionHours:           req.RetentionHours,
+			FullRetentionHours:       req.FullRetentionHours,
+			HeaderRetentionHours:     req.HeaderRetentionHours,
+			HeaderRetentionForever:   req.HeaderRetentionForever,
+			MaxBodySize:              req.MaxBodySize,
+			ArchiveUserIDs:           req.ArchiveUserIDs,
+			ArchiveAPIKeyIDs:         req.ArchiveAPIKeyIDs,
+		}
+
+		cfg, revision, err := cfgManager.UpdateDebugLogConfigPatch(patch, expectedRevision)
+		if err != nil {
+			if writeStaleConfigConflict(c, err) {
+				return
+			}
+			if errors.Is(err, config.ErrInvalidDebugLogConfig) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 
-		c.JSON(http.StatusOK, gin.H{
-			"showResponseModelToUsers": cfg.ShowResponseModelToUsers,
-			"enabled":                  cfg.Enabled,
-			"retentionHours":           cfg.GetRetentionHours(), // legacy
-			"fullRetentionHours":       cfg.GetFullRetentionHours(),
-			"headerRetentionHours":     cfg.GetHeaderRetentionHours(),
-			"headerRetentionForever":   cfg.HeaderRetentionForever,
-			"maxBodySize":              cfg.GetMaxBodySize(),
-		})
+		writeConfigRevisionETag(c, revision)
+		c.JSON(http.StatusOK, buildDebugLogConfigResponse(c.Request.Context(), cfg, revision, deps))
 	}
 }
 

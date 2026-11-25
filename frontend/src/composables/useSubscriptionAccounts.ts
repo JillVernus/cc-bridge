@@ -68,6 +68,12 @@ export const receiveForwardProxyConfig = (
   )
 }
 
+export const getForwardProxyDomainAlias = (host?: string): string | null => {
+  const normalizedHost = host?.trim().toLowerCase() || ''
+  if (!normalizedHost) return null
+  return forwardProxyConfig.value?.domainAliases?.[normalizedHost] || null
+}
+
 export const displaySubscriptionAccount = (key: string, includeType = true): string => {
   const label = subscriptionAccountLabel(
     key,

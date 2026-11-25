@@ -561,3 +561,161 @@ func TestIsAIEndpointUnaffectedByPassthrough(t *testing.T) {
 		t.Error("isAIEndpoint(\"/health\") = true, want false")
 	}
 }
+
+func TestSaveDebugLogDecompressesNonCodeiumRequestBodies(t *testing.T) {
+	const jsonReq = `{"model":"gpt-5.6-luna","input":[{"role":"user","content":"hello"}],"stream":true}`
+
+	tests := []struct {
+		name          string
+		encoding      string
+		body          []byte
+		wantDecoded   bool
+		wantEncoding  string
+		wantDebugBody string
+	}{
+		{
+			name:          "zstd compressed request",
+			encoding:      "zstd",
+			body:          zstdBytes(t, jsonReq),
+			wantDecoded:   true,
+			wantDebugBody: jsonReq,
+		},
+		{
+			name:          "gzip compressed request",
+			encoding:      "gzip",
+			body:          gzipBytes(t, jsonReq),
+			wantDecoded:   true,
+			wantDebugBody: jsonReq,
+		},
+		{
+			name:          "stacked encoding left untouched",
+			encoding:      "gzip, br",
+			body:          []byte("raw-stacked-bytes"),
+			wantDecoded:   false,
+			wantEncoding:  "gzip, br",
+			wantDebugBody: "raw-stacked-bytes",
+		},
+		{
+			name:          "corrupt compressed body falls back to raw",
+			encoding:      "zstd",
+			body:          []byte("not-actually-zstd"),
+			wantDecoded:   false,
+			wantEncoding:  "zstd",
+			wantDebugBody: "not-actually-zstd",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := newForwardProxyTestRequestLogManager(t)
+			s := &Server{
+				requestLogManager: manager,
+				enabled:           true,
+				configProvider:    stubConfigProvider{debugEnabled: true, maxBodySize: 1 << 20},
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/responses", nil)
+			req.Header.Set("Content-Encoding", tc.encoding)
+			req.Header.Set("Content-Length", "999")
+
+			pendingLog, _ := createInterceptedPendingLog(req, time.Now(), "api.openai.com", decodedNonCodeiumRequestBody(req, tc.body), "", "", "api.openai.com")
+			if err := manager.Add(pendingLog); err != nil {
+				t.Fatalf("manager.Add: %v", err)
+			}
+			pending := pendingLog.ID
+
+			if tc.wantDecoded && pendingLog.Model != "gpt-5.6-luna" {
+				t.Errorf("pending Model = %q, want gpt-5.6-luna extracted from decoded body", pendingLog.Model)
+			}
+
+			s.saveDebugLog(pending, req, tc.body, http.StatusOK, http.Header{"Content-Type": []string{"application/json"}}, []byte(`{"ok":true}`), nil)
+
+			// Caller's request headers must not be mutated.
+			if got := req.Header.Get("Content-Encoding"); got != tc.encoding {
+				t.Fatalf("caller Content-Encoding mutated to %q, want %q", got, tc.encoding)
+			}
+			if got := req.Header.Get("Content-Length"); got != "999" {
+				t.Fatalf("caller Content-Length mutated to %q, want 999", got)
+			}
+
+			entry, err := manager.GetDebugLog(pending)
+			if err != nil {
+				t.Fatalf("GetDebugLog: %v", err)
+			}
+			if entry == nil {
+				t.Fatal("GetDebugLog returned nil")
+			}
+			if entry.RequestBody != tc.wantDebugBody {
+				t.Errorf("RequestBody = %q, want %q", entry.RequestBody, tc.wantDebugBody)
+			}
+			if tc.wantDecoded {
+				if _, ok := entry.RequestHeaders["Content-Encoding"]; ok {
+					t.Errorf("Content-Encoding should be stripped from stored debug headers, got %q", entry.RequestHeaders["Content-Encoding"])
+				}
+				if _, ok := entry.RequestHeaders["Content-Length"]; ok {
+					t.Errorf("Content-Length should be stripped from stored debug headers, got %q", entry.RequestHeaders["Content-Length"])
+				}
+			} else if got := entry.RequestHeaders["Content-Encoding"]; got != tc.wantEncoding {
+				t.Errorf("stored Content-Encoding = %q, want %q", got, tc.wantEncoding)
+			}
+		})
+	}
+}
+
+func TestDecodeBodyWithEncodingEnforcesMaxDecodedBytes(t *testing.T) {
+	// Build a highly compressible payload just above maxDecodedBytes.
+	oversized := bytes.Repeat([]byte("a"), maxDecodedBytes+1024)
+	var buf bytes.Buffer
+	w, err := zstd.NewWriter(&buf)
+	if err != nil {
+		t.Fatalf("zstd writer: %v", err)
+	}
+	if _, err := w.Write(oversized); err != nil {
+		t.Fatalf("zstd write: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("zstd close: %v", err)
+	}
+
+	if got := decodeBodyWithEncoding(buf.Bytes(), "zstd"); got != nil {
+		t.Errorf("decodeBodyWithEncoding returned %d bytes for oversized payload, want nil", len(got))
+	}
+}
+
+func TestSaveDebugLogHeaderOnlyPreservesWireRequestHeaders(t *testing.T) {
+	manager := newForwardProxyTestRequestLogManager(t)
+	s := &Server{
+		requestLogManager: manager,
+		enabled:           true,
+		configProvider:    stubConfigProvider{debugEnabled: false, maxBodySize: 1 << 20},
+	}
+
+	compressed := zstdBytes(t, `{"model":"gpt-5.6-luna","stream":true}`)
+	req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/responses", nil)
+	req.Header.Set("Content-Encoding", "zstd")
+	req.Header.Set("Content-Length", "123")
+
+	pendingLog, _ := createInterceptedPendingLog(req, time.Now(), "api.openai.com", decodedNonCodeiumRequestBody(req, compressed), "", "", "api.openai.com")
+	if err := manager.Add(pendingLog); err != nil {
+		t.Fatalf("manager.Add: %v", err)
+	}
+
+	s.saveDebugLog(pendingLog.ID, req, compressed, http.StatusOK, http.Header{"Content-Type": []string{"application/json"}}, []byte(`{"ok":true}`), nil)
+
+	entry, err := manager.GetDebugLog(pendingLog.ID)
+	if err != nil {
+		t.Fatalf("GetDebugLog: %v", err)
+	}
+	if entry == nil {
+		t.Fatal("GetDebugLog returned nil")
+	}
+	if entry.RequestBody != "" {
+		t.Errorf("RequestBody = %q, want empty in header-only mode", entry.RequestBody)
+	}
+	if got := entry.RequestHeaders["Content-Encoding"]; got != "zstd" {
+		t.Errorf("stored Content-Encoding = %q, want zstd in header-only mode", got)
+	}
+	if got := entry.RequestHeaders["Content-Length"]; got != "123" {
+		t.Errorf("stored Content-Length = %q, want 123 in header-only mode", got)
+	}
+}

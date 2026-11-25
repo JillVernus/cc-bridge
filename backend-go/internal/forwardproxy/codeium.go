@@ -158,14 +158,12 @@ type codeiumRequestInfo struct {
 	err       error
 }
 
-// subscriptionKey namespaces the account identity (#28,
-// "provider|uid:workspace-slug") for the attribution column, matching
-// "claude:"/"codex:". Empty when the request carries no account.
+// subscriptionKey groups workspaces under the same Devin account.
 func (i *codeiumRequestInfo) subscriptionKey() string {
-	if i == nil || i.account == "" {
-		return ""
+	if id := i.clientID(); id != "" {
+		return codeiumSubscriptionPrefix + id
 	}
-	return codeiumSubscriptionPrefix + i.account
+	return ""
 }
 
 // clientID is the principal half of the account identity ("github|123" out of
@@ -1210,23 +1208,4 @@ func parseJSONish(s string) any {
 		return v
 	}
 	return s
-}
-
-// decodeBodyWithEncoding applies an HTTP Content-Encoding to a body for
-// parsing. Returns nil when no decoding is needed or it fails — the caller
-// then works with the raw bytes.
-func decodeBodyWithEncoding(body []byte, contentEncoding string) []byte {
-	decode := decoderFor(contentEncoding)
-	if decode == nil {
-		return nil
-	}
-	r, err := decode(bytes.NewReader(body))
-	if err != nil {
-		return nil
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		return nil
-	}
-	return out
 }

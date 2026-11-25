@@ -25,16 +25,31 @@ const (
 	FailoverActionReturnErr  = "return_error"
 )
 
-// ForwardProxyChannelUID is the stable identifier a forward-proxied row carries in place of a
-// channel ID. The forward proxy writes it; the aggregates below read it. It lives here because
-// forwardproxy imports this package and not the other way round.
-const ForwardProxyChannelUID = "subscription:forward-proxy"
+const (
+	// ForwardProxyChannelUID is the stable identifier a forward-proxied row carries in place of a
+	// channel ID. The forward proxy writes it; the aggregates below read it. It lives here because
+	// forwardproxy imports this package and not the other way round.
+	ForwardProxyChannelUID = "subscription:forward-proxy"
+	// ForwardProxyChannelName and ForwardProxyChannelNameLegacy are bare placeholder labels for
+	// forward-proxied traffic without subscription identity; grouping falls back to domain/provider.
+	ForwardProxyChannelName       = "Forward Proxied"
+	ForwardProxyChannelNameLegacy = "Subscription (Forward Proxy)"
+)
 
-// providerGroupExpr keeps subscription identity stable across label and plan changes.
-// Historical rows without identity retain their original channel/provider grouping.
+// Legacy Devin logs already carry the workspace-free principal in client_id.
+const subscriptionAccountGroupExpr = `CASE
+		WHEN channel_uid = '` + ForwardProxyChannelUID + `' AND provider = 'codeium'
+			AND SUBSTR(subscription_account_key, 1, 6) = 'devin:' AND COALESCE(client_id, '') != ''
+		THEN 'devin:' || client_id
+		ELSE subscription_account_key
+	END`
+
+// providerGroupExpr keeps subscription identity stable across label and plan changes,
+// while falling back from placeholder forward-proxy channel names to the intercepted host/provider.
 const providerGroupExpr = `CASE
-		WHEN channel_uid = '` + ForwardProxyChannelUID + `' AND COALESCE(subscription_account_key, '') != '' THEN subscription_account_key
-		WHEN channel_uid = '` + ForwardProxyChannelUID + `' AND TRIM(COALESCE(channel_name, '')) != '' THEN channel_name
+		WHEN channel_uid = '` + ForwardProxyChannelUID + `' AND COALESCE(subscription_account_key, '') != '' THEN (` + subscriptionAccountGroupExpr + `)
+		WHEN channel_uid = '` + ForwardProxyChannelUID + `' AND TRIM(COALESCE(channel_name, '')) NOT IN ('', '` + ForwardProxyChannelName + `', '` + ForwardProxyChannelNameLegacy + `') THEN TRIM(channel_name)
+		WHEN channel_uid = '` + ForwardProxyChannelUID + `' OR ((channel_uid IS NULL OR TRIM(channel_uid) = '') AND channel_id = 0 AND TRIM(COALESCE(channel_name, '')) IN ('` + ForwardProxyChannelName + `', '` + ForwardProxyChannelNameLegacy + `')) THEN COALESCE(NULLIF(TRIM(domain), ''), NULLIF(NULLIF(NULLIF(TRIM(provider_name), ''), '` + ForwardProxyChannelName + `'), '` + ForwardProxyChannelNameLegacy + `'), provider)
 		ELSE COALESCE(provider_name, provider)
 	END`
 
@@ -99,6 +114,7 @@ type RequestLog struct {
 	UpstreamError            string     `json:"upstreamError,omitempty"`
 	FailoverInfo             string     `json:"failoverInfo,omitempty"` // Failover handling info: "429:QUOTA_EXHAUSTED > suspended > Failover to channel 2"
 	HasDebugData             bool       `json:"hasDebugData"`           // Whether debug data (headers/body) is available
+	HasArchivedDebug         bool       `json:"hasArchivedDebug,omitempty"`
 	CreatedAt                time.Time  `json:"createdAt"`
 }
 

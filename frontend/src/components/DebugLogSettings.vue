@@ -100,7 +100,7 @@
 
           <!-- Max Body Size -->
           <div class="section-title mb-2">{{ t('debugLog.maxSizeSection') }}</div>
-          <v-card variant="outlined" class="pa-3">
+          <v-card variant="outlined" class="mb-4 pa-3">
             <v-slider
               v-model="maxBodySizeKB"
               :min="64"
@@ -120,7 +120,90 @@
             <div class="text-caption text-grey mt-2">{{ t('debugLog.maxSizeDescription') }}</div>
           </v-card>
 
-          <!-- Stats -->
+          <!-- Archive PostgreSQL Section -->
+          <div class="section-title mb-2">{{ t('debugLog.archiveSection') }}</div>
+          <v-card variant="outlined" class="mb-4 pa-3">
+            <!-- Read-Only Status -->
+            <div class="text-caption font-weight-medium mb-2">{{ t('debugLog.archiveStatusTitle') }}</div>
+            <div class="d-flex flex-wrap ga-2 mb-3">
+              <v-chip size="x-small" :color="config.archiveConfigured ? 'primary' : 'default'" variant="tonal">
+                {{ config.archiveConfigured ? t('debugLog.archiveConfigured') : t('debugLog.archiveNotConfigured') }}
+              </v-chip>
+              <v-chip
+                v-if="config.archiveConfigured"
+                size="x-small"
+                :color="config.archiveConnected ? 'success' : 'error'"
+                variant="tonal"
+              >
+                {{ config.archiveConnected ? t('debugLog.archiveConnected') : t('debugLog.archiveDisconnected') }}
+              </v-chip>
+              <v-chip
+                v-if="config.archiveConfigured"
+                size="x-small"
+                :color="config.archiveSchemaReady ? 'success' : 'warning'"
+                variant="tonal"
+              >
+                {{ config.archiveSchemaReady ? t('debugLog.archiveSchemaReady') : t('debugLog.archiveSchemaNotReady') }}
+              </v-chip>
+            </div>
+
+            <div class="text-caption text-grey mb-3">
+              <div :class="inventoryDisplay.hasError ? 'text-error font-weight-medium' : ''">
+                {{ t('debugLog.archivePendingCount') }}: {{ inventoryDisplay.pendingText }}
+                <span v-if="config.archiveInventoryError"> ({{ config.archiveInventoryError }})</span>
+              </div>
+              <div :class="inventoryDisplay.hasError ? 'text-error' : ''">
+                {{ t('debugLog.archiveOldestPendingAt') }}:
+                {{ inventoryDisplay.oldestText }}
+              </div>
+              <div>
+                {{ t('debugLog.archiveLastSuccessAt') }}:
+                {{ formatTimestamp(config.archiveLastSuccessAt) }}
+              </div>
+              <div v-if="config.archiveLastErrorCategory" class="text-error">
+                {{ t('debugLog.archiveLastErrorCategory') }}: {{ config.archiveLastErrorCategory }}
+              </div>
+              <div class="mt-1">{{ t('debugLog.archiveWorkerNote') }}</div>
+            </div>
+
+            <!-- Editable Target Selectors -->
+            <v-autocomplete
+              v-model="editableArchiveUserIds"
+              :items="archiveUserItems"
+              item-title="title"
+              item-value="value"
+              :label="t('debugLog.archiveUsers')"
+              :hint="t('debugLog.archiveUsersHint')"
+              persistent-hint
+              multiple
+              chips
+              closable-chips
+              clearable
+              density="compact"
+              variant="outlined"
+              class="mb-3"
+            />
+
+            <v-combobox
+              v-model="editableArchiveApiKeyIds"
+              :items="archiveApiKeyItems"
+              item-title="title"
+              item-value="value"
+              :return-object="false"
+              :error-messages="archiveApiKeyErrorMessages"
+              :label="t('debugLog.archiveApiKeys')"
+              :hint="t('debugLog.archiveApiKeysHint')"
+              persistent-hint
+              multiple
+              chips
+              closable-chips
+              clearable
+              density="compact"
+              variant="outlined"
+            />
+          </v-card>
+
+          <!-- Stats (Primary-only) -->
           <div v-if="stats" class="mt-4 pa-3 bg-surface-variant rounded">
             <div class="d-flex align-center justify-space-between">
               <span class="text-caption">
@@ -142,6 +225,7 @@
                 </v-btn>
               </div>
             </div>
+            <div class="text-caption text-grey mt-1">{{ t('debugLog.primaryOnlyNote') }}</div>
           </div>
         </div>
         <div v-else class="text-center pa-4 text-grey">
@@ -210,7 +294,12 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, type DebugLogConfig } from '../services/api'
+import { api, ApiError, type APIKey, type DebugLogConfig, type PortalUser } from '../services/api'
+import {
+  buildDebugLogConfigUpdatePayload,
+  formatArchiveInventoryDisplay,
+  parseArchiveApiKeyIds
+} from '../utils/debugLogArchive'
 
 const { t } = useI18n()
 
@@ -223,6 +312,10 @@ const emit = defineEmits<{
 }>()
 
 const config = ref<DebugLogConfig | null>(null)
+const editableArchiveUserIds = ref<string[]>([])
+const editableArchiveApiKeyIds = ref<Array<number | string>>([])
+const availableUsers = ref<PortalUser[]>([])
+const availableKeys = ref<APIKey[]>([])
 const stats = ref<{ count: number } | null>(null)
 const loading = ref(false)
 const saving = ref(false)
@@ -302,6 +395,48 @@ const formatSize = (bytes: number): string => {
   return `${Math.round(bytes / 1024)} KB`
 }
 
+const formatTimestamp = (value?: string | null): string => {
+  if (!value) return t('debugLog.none')
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return value
+  return parsed.toLocaleString()
+}
+
+const archiveUserItems = computed(() => {
+  const byId = new Map<string, string>()
+  for (const user of availableUsers.value) {
+    byId.set(user.id, `${user.username} (${user.id})`)
+  }
+  for (const id of editableArchiveUserIds.value) {
+    if (!byId.has(id)) {
+      byId.set(id, id)
+    }
+  }
+  return Array.from(byId.entries()).map(([value, title]) => ({ value, title }))
+})
+
+const archiveApiKeyItems = computed(() => {
+  const byId = new Map<number, string>([[0, t('debugLog.archiveMasterKeyOption')]])
+  for (const key of availableKeys.value) {
+    byId.set(key.id, `${key.name} (ID ${key.id})`)
+  }
+  return Array.from(byId.entries()).map(([value, title]) => ({ value, title }))
+})
+
+const archiveApiKeyValidation = computed(() => parseArchiveApiKeyIds(editableArchiveApiKeyIds.value))
+const archiveApiKeyErrorMessages = computed(() =>
+  archiveApiKeyValidation.value.error ? [archiveApiKeyValidation.value.error] : []
+)
+
+const inventoryDisplay = computed(() =>
+  formatArchiveInventoryDisplay(config.value ?? {}, {
+    unavailable: t('debugLog.archiveInventoryUnavailable'),
+    unknown: t('debugLog.archiveInventoryUnknown'),
+    none: t('debugLog.none'),
+    formatTimestamp
+  })
+)
+
 // Load config when dialog opens
 watch(
   () => props.modelValue,
@@ -309,14 +444,31 @@ watch(
     if (newVal) {
       loadConfig()
       loadStats()
+      loadArchiveOptions()
     }
   }
 )
 
+const loadArchiveOptions = async () => {
+  try {
+    const [users, keyRes] = await Promise.all([
+      api.listUsers().catch(() => [] as PortalUser[]),
+      api.getAPIKeys({ limit: 1000 }).catch(() => ({ keys: [] as APIKey[] }))
+    ])
+    availableUsers.value = users
+    availableKeys.value = keyRes.keys ?? []
+  } catch {
+    // Non-fatal: selector remains usable with current IDs.
+  }
+}
+
 const loadConfig = async () => {
   loading.value = true
   try {
-    config.value = await api.getDebugLogConfig()
+    const loaded = await api.getDebugLogConfig()
+    config.value = loaded
+    editableArchiveUserIds.value = [...(loaded.archiveUserIds ?? [])]
+    editableArchiveApiKeyIds.value = [...(loaded.archiveApiKeyIds ?? [])]
   } catch (error) {
     console.error('Failed to load debug log config:', error)
     showSnackbar(t('debugLog.loadFailed'), 'error')
@@ -344,13 +496,28 @@ const saveConfig = async () => {
     config.value.headerRetentionHours = Math.max(config.value.headerRetentionHours, config.value.fullRetentionHours)
   }
 
+  const buildResult = buildDebugLogConfigUpdatePayload(
+    config.value,
+    editableArchiveUserIds.value,
+    editableArchiveApiKeyIds.value
+  )
+  if (!buildResult.ok) {
+    showSnackbar(buildResult.error, 'error')
+    return
+  }
+
   saving.value = true
   try {
-    await api.updateDebugLogConfig(config.value)
+    await api.updateDebugLogConfig(buildResult.payload)
     showSnackbar(t('common.success'), 'success')
     emit('update:modelValue', false)
   } catch (error) {
     console.error('Failed to save debug log config:', error)
+    if (error instanceof ApiError && error.status === 409) {
+      showSnackbar(t('debugLog.saveConflict'), 'warning')
+      await Promise.all([loadConfig(), loadStats()])
+      return
+    }
     showSnackbar(t('debugLog.saveFailed'), 'error')
   } finally {
     saving.value = false

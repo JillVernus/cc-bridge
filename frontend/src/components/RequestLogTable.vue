@@ -716,7 +716,12 @@
             <v-icon>mdi-check</v-icon>
           </v-btn>
         </v-card-title>
-        <v-card-text class="modal-content">{{ t('requestLog.confirmClearDesc') }}</v-card-text>
+        <v-card-text class="modal-content">
+          <div>{{ t('requestLog.confirmClearDesc') }}</div>
+          <v-alert type="warning" variant="tonal" density="compact" class="mt-3 text-caption">
+            {{ t('requestLog.confirmClearArchiveWarning') }}
+          </v-alert>
+        </v-card-text>
       </v-card>
     </v-dialog>
 
@@ -2005,14 +2010,14 @@ import {
   applySubscriptionAccountProfiles,
   captureSubscriptionMetadata,
   receiveForwardProxyConfig,
+  getForwardProxyDomainAlias,
   displaySubscriptionAccount
 } from '../composables/useSubscriptionAccounts'
 import { canShowSubscriptionUsage, matchesChannelFilter } from '../utils/subscriptionAccounts'
 import { canLoadForwardProxyConfig } from '../utils/authNavigation'
 import {
-  FORWARD_PROXY_CHANNEL_NAME,
-  FORWARD_PROXY_CHANNEL_NAME_LEGACY,
-  FORWARD_PROXY_CHANNEL_UID,
+  isForwardProxyLogItem,
+  resolveProviderGroupKey,
   resolveRequestLogChannelDisplayName
 } from '../utils/channelDisplay'
 import {
@@ -2221,7 +2226,9 @@ const channelFilterOptions = computed(() => {
 
   logs.value.forEach(item => {
     if (item.subscriptionAccountKey) addChannelFilterOption(channels, item.subscriptionAccountKey)
-    else {
+    else if (isForwardProxyLog(item)) {
+      addChannelFilterOption(channels, resolveProviderGroupKey(item))
+    } else {
       addChannelFilterOption(channels, item.channelName)
       addChannelFilterOption(channels, item.providerName)
     }
@@ -2231,7 +2238,7 @@ const channelFilterOptions = computed(() => {
 
   return [
     { label: t('requestLog.allChannels'), value: null },
-    ...sorted.map(ch => ({ label: displaySubscriptionAccount(ch), value: ch }))
+    ...sorted.map(ch => ({ label: getForwardProxyDomainAlias(ch) || displaySubscriptionAccount(ch), value: ch }))
   ]
 })
 
@@ -3488,13 +3495,9 @@ const handleLogUpdated = (payload: LogUpdatedPayload) => {
     // Update stats incrementally if request just completed (was pending, now has data)
     if (oldLog.status === 'pending' && payload.status !== 'pending' && stats.value) {
       const model = oldLog.model || payload.responseModel || 'unknown'
-      // Mirror providerGroupExpr: subscriptions group by stable account identity, with the
-      // captured channel name retained for legacy rows.
-      const channelName = (payload.channelName ?? oldLog.channelName ?? '').trim()
-      const provider =
-        (payload.channelUid ?? oldLog.channelUid) === 'subscription:forward-proxy' && channelName
-          ? updated.subscriptionAccountKey || channelName
-          : payload.providerName || 'unknown'
+      // Mirror providerGroupExpr: subscriptions group by stable account identity, while
+      // placeholder forward-proxy rows fall back to domain/provider.
+      const provider = resolveProviderGroupKey(updated)
       const client = oldLog.clientId || 'unknown'
       const session = oldLog.sessionId || 'unknown'
 
@@ -3768,13 +3771,7 @@ const OPENAI_FAMILY_TYPES = new Set(['openai', 'openaiold', 'openai_chat', 'open
 
 const isOpenAIFamilyType = (type: string): boolean => OPENAI_FAMILY_TYPES.has(type)
 
-const isForwardProxyLog = (item: RequestLog): boolean => {
-  if (item.channelUid) {
-    return item.channelUid === FORWARD_PROXY_CHANNEL_UID
-  }
-  if (item.channelId !== 0) return false
-  return item.channelName === FORWARD_PROXY_CHANNEL_NAME || item.channelName === FORWARD_PROXY_CHANNEL_NAME_LEGACY
-}
+const isForwardProxyLog = (item: RequestLog): boolean => isForwardProxyLogItem(item)
 
 const normalizeXInitiator = (value?: string): string => value?.trim().toLowerCase() || ''
 
@@ -3795,16 +3792,6 @@ const getXInitiatorIconColor = (item: RequestLog): string => {
 
 const getXInitiatorTooltip = (item: RequestLog): string => {
   return getXInitiatorIndicator(item) === 'override' ? 'user → agent' : 'user'
-}
-
-const normalizeForwardProxyHost = (value?: string): string => {
-  return value?.trim().toLowerCase() || ''
-}
-
-const getForwardProxyDomainAlias = (host?: string): string | null => {
-  const normalizedHost = normalizeForwardProxyHost(host)
-  if (!normalizedHost) return null
-  return forwardProxyConfig.value?.domainAliases?.[normalizedHost] || null
 }
 
 const getChannelDisplayName = (item: RequestLog): string => {

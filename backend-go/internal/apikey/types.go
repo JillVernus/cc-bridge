@@ -4,6 +4,13 @@ import (
 	"time"
 )
 
+// ModelAssignment pins an exact client model in an API pool to a stable channel ID.
+type ModelAssignment struct {
+	Pool      string `json:"pool"`
+	Model     string `json:"model"`
+	ChannelID string `json:"channelId"`
+}
+
 // API Key status constants
 const (
 	StatusActive   = "active"
@@ -27,12 +34,13 @@ type APIKey struct {
 	LastUsedAt    *time.Time `json:"lastUsedAt,omitempty"`
 
 	// Permission fields (nil/empty = unrestricted)
-	AllowedEndpoints      []string `json:"allowedEndpoints,omitempty"`      // ["messages"], ["responses"], ["gemini"], ["chat"], ["messages_current_channel"], or any combination
-	AllowedChannelsMsg    []string `json:"allowedChannelsMsg,omitempty"`    // stable channel IDs for /v1/messages
-	AllowedChannelsResp   []string `json:"allowedChannelsResp,omitempty"`   // stable channel IDs for /v1/responses
-	AllowedChannelsGemini []string `json:"allowedChannelsGemini,omitempty"` // stable channel IDs for /v1/gemini (GeminiUpstream)
-	AllowedChannelsChat   []string `json:"allowedChannelsChat,omitempty"`   // stable channel IDs for /v1/chat/completions (ChatUpstream)
-	AllowedModels         []string `json:"allowedModels,omitempty"`         // glob patterns: ["claude-sonnet-*"]
+	AllowedEndpoints      []string          `json:"allowedEndpoints,omitempty"`      // ["messages"], ["responses"], ["gemini"], ["chat"], ["messages_current_channel"], or any combination
+	AllowedChannelsMsg    []string          `json:"allowedChannelsMsg,omitempty"`    // stable channel IDs for /v1/messages
+	AllowedChannelsResp   []string          `json:"allowedChannelsResp,omitempty"`   // stable channel IDs for /v1/responses
+	AllowedChannelsGemini []string          `json:"allowedChannelsGemini,omitempty"` // stable channel IDs for /v1/gemini (GeminiUpstream)
+	AllowedChannelsChat   []string          `json:"allowedChannelsChat,omitempty"`   // stable channel IDs for /v1/chat/completions (ChatUpstream)
+	ModelAssignments      []ModelAssignment `json:"modelAssignments,omitempty"`
+	AllowedModels         []string          `json:"allowedModels,omitempty"` // glob patterns: ["claude-sonnet-*"]
 }
 
 // CreateAPIKeyRequest represents a request to create a new API key
@@ -44,12 +52,13 @@ type CreateAPIKeyRequest struct {
 	OwnerUserID  string `json:"ownerUserId,omitempty"`
 
 	// Permission fields (nil/empty = unrestricted)
-	AllowedEndpoints      []string `json:"allowedEndpoints,omitempty"` // Supports "messages_current_channel" for GET /api/messages/channels/current
-	AllowedChannelsMsg    []string `json:"allowedChannelsMsg,omitempty"`
-	AllowedChannelsResp   []string `json:"allowedChannelsResp,omitempty"`
-	AllowedChannelsGemini []string `json:"allowedChannelsGemini,omitempty"`
-	AllowedChannelsChat   []string `json:"allowedChannelsChat,omitempty"`
-	AllowedModels         []string `json:"allowedModels,omitempty"`
+	AllowedEndpoints      []string          `json:"allowedEndpoints,omitempty"` // Supports "messages_current_channel" for GET /api/messages/channels/current
+	AllowedChannelsMsg    []string          `json:"allowedChannelsMsg,omitempty"`
+	AllowedChannelsResp   []string          `json:"allowedChannelsResp,omitempty"`
+	AllowedChannelsGemini []string          `json:"allowedChannelsGemini,omitempty"`
+	AllowedChannelsChat   []string          `json:"allowedChannelsChat,omitempty"`
+	ModelAssignments      []ModelAssignment `json:"modelAssignments,omitempty"`
+	AllowedModels         []string          `json:"allowedModels,omitempty"`
 }
 
 // CreateAPIKeyResponse represents the response after creating a new API key
@@ -68,12 +77,13 @@ type UpdateAPIKeyRequest struct {
 	OwnerUserID  *string `json:"ownerUserId,omitempty"`
 
 	// Permission fields (nil = no change, empty slice = clear/unrestrict)
-	AllowedEndpoints      *[]string `json:"allowedEndpoints,omitempty"`
-	AllowedChannelsMsg    *[]string `json:"allowedChannelsMsg,omitempty"`
-	AllowedChannelsResp   *[]string `json:"allowedChannelsResp,omitempty"`
-	AllowedChannelsGemini *[]string `json:"allowedChannelsGemini,omitempty"`
-	AllowedChannelsChat   *[]string `json:"allowedChannelsChat,omitempty"`
-	AllowedModels         *[]string `json:"allowedModels,omitempty"`
+	AllowedEndpoints      *[]string          `json:"allowedEndpoints,omitempty"`
+	AllowedChannelsMsg    *[]string          `json:"allowedChannelsMsg,omitempty"`
+	AllowedChannelsResp   *[]string          `json:"allowedChannelsResp,omitempty"`
+	AllowedChannelsGemini *[]string          `json:"allowedChannelsGemini,omitempty"`
+	AllowedChannelsChat   *[]string          `json:"allowedChannelsChat,omitempty"`
+	ModelAssignments      *[]ModelAssignment `json:"modelAssignments,omitempty"`
+	AllowedModels         *[]string          `json:"allowedModels,omitempty"`
 }
 
 // APIKeyListResponse represents the response for listing API keys
@@ -109,6 +119,7 @@ type ValidatedKey struct {
 	AllowedChannelsGemini []string
 	AllowedChannelsChat   []string
 	AllowedModels         []string
+	ModelAssignments      []ModelAssignment
 
 	// Owner policy fields. These are an account-level ceiling applied before
 	// per-key endpoint/model restrictions.

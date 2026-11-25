@@ -4,6 +4,7 @@ import (
 	cryptorand "crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
@@ -324,7 +325,8 @@ type UpstreamConfig struct {
 	OAuthTokens *OAuthTokens `json:"oauthTokens,omitempty"`
 	// Codex Responses service tier override for eligible channels.
 	// Canonical values: off | force_priority | force_default.
-	CodexServiceTierOverride string `json:"codexServiceTierOverride,omitempty"`
+	CodexServiceTierOverride     string `json:"codexServiceTierOverride,omitempty"`
+	CodexPriorityStandardBilling bool   `json:"codexPriorityStandardBilling"`
 	// Encrypted reasoning include mode for native Responses-pool channels.
 	// Canonical values: auto | always | off.
 	ResponsesEncryptedReasoningMode string `json:"responsesEncryptedReasoningMode,omitempty"`
@@ -557,7 +559,8 @@ type UpstreamUpdate struct {
 	OAuthTokens *OAuthTokens `json:"oauthTokens"`
 	// Codex Responses service tier override for eligible channels.
 	// Canonical values: off | force_priority | force_default.
-	CodexServiceTierOverride *string `json:"codexServiceTierOverride"`
+	CodexServiceTierOverride     *string `json:"codexServiceTierOverride"`
+	CodexPriorityStandardBilling *bool   `json:"codexPriorityStandardBilling"`
 	// Encrypted reasoning include mode for native Responses-pool channels.
 	// Canonical values: auto | always | off.
 	ResponsesEncryptedReasoningMode *string `json:"responsesEncryptedReasoningMode"`
@@ -591,13 +594,31 @@ type UpstreamUpdate struct {
 }
 
 type DebugLogConfig struct {
-	ShowResponseModelToUsers bool `json:"showResponseModelToUsers"`
-	Enabled                  bool `json:"enabled"`
-	RetentionHours           int  `json:"retentionHours"`
-	FullRetentionHours       int  `json:"fullRetentionHours"`
-	HeaderRetentionHours     int  `json:"headerRetentionHours"`
-	HeaderRetentionForever   bool `json:"headerRetentionForever"`
-	MaxBodySize              int  `json:"maxBodySize"`
+	ShowResponseModelToUsers bool     `json:"showResponseModelToUsers"`
+	Enabled                  bool     `json:"enabled"`
+	RetentionHours           int      `json:"retentionHours"`
+	FullRetentionHours       int      `json:"fullRetentionHours"`
+	HeaderRetentionHours     int      `json:"headerRetentionHours"`
+	HeaderRetentionForever   bool     `json:"headerRetentionForever"`
+	MaxBodySize              int      `json:"maxBodySize"`
+	ArchiveUserIDs           []string `json:"archiveUserIds,omitempty"`
+	ArchiveAPIKeyIDs         []int64  `json:"archiveApiKeyIds,omitempty"`
+}
+
+// ErrInvalidDebugLogConfig indicates a validation error in debug log settings.
+var ErrInvalidDebugLogConfig = errors.New("invalid debug log config")
+
+// DebugLogConfigPatch represents a partial atomic update to DebugLogConfig.
+type DebugLogConfigPatch struct {
+	ShowResponseModelToUsers *bool     `json:"showResponseModelToUsers"`
+	Enabled                  *bool     `json:"enabled"`
+	RetentionHours           *int      `json:"retentionHours"`
+	FullRetentionHours       *int      `json:"fullRetentionHours"`
+	HeaderRetentionHours     *int      `json:"headerRetentionHours"`
+	HeaderRetentionForever   *bool     `json:"headerRetentionForever"`
+	MaxBodySize              *int      `json:"maxBodySize"`
+	ArchiveUserIDs           *[]string `json:"archiveUserIds"`
+	ArchiveAPIKeyIDs         *[]int64  `json:"archiveApiKeyIds"`
 }
 
 func (d *DebugLogConfig) GetRetentionHours() int {
@@ -949,9 +970,12 @@ func (cm *ConfigManager) loadConfig() error {
 		return err
 	}
 
-	if err := json.Unmarshal(data, &cm.config); err != nil {
+	// Readers retain shallow snapshots, so never decode into their shared channel slices.
+	loaded := cloneConfig(cm.config)
+	if err := json.Unmarshal(data, &loaded); err != nil {
 		return err
 	}
+	cm.config = loaded
 	normalizeConfigCodexServiceTierOverrides(&cm.config)
 
 	if cm.config.LoadBalance == "" {
@@ -1482,7 +1506,9 @@ func (cm *ConfigManager) startWatcher() error {
 func (cm *ConfigManager) GetConfig() Config {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
-	return cm.config
+	cfg := cm.config
+	cfg.DebugLog = cloneDebugLogConfig(cfg.DebugLog)
+	return cfg
 }
 
 // ConcurrencyLimit reports a channel's current concurrency limit, looked up by pool
@@ -1516,7 +1542,9 @@ func (cm *ConfigManager) ConcurrencyLimit(pool, channelID string) (limit int, ex
 func (cm *ConfigManager) GetConfigWithRevision() (Config, int64) {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
-	return cm.config, cm.revision
+	cfg := cm.config
+	cfg.DebugLog = cloneDebugLogConfig(cfg.DebugLog)
+	return cfg, cm.revision
 }
 
 func (cm *ConfigManager) GetCurrentUpstream() (*UpstreamConfig, error) {
@@ -1543,7 +1571,7 @@ func (cm *ConfigManager) GetNextAPIKey(upstream *UpstreamConfig, failedKeys map[
 	// Use per-channel key load balance setting if set, otherwise fall back to global
 	strategy := upstream.KeyLoadBalance
 	if strategy == "" {
-		strategy = cm.config.LoadBalance
+		strategy = cm.GetConfig().LoadBalance
 	}
 	return cm.getNextAPIKeyWithStrategy(upstream, failedKeys, strategy, &cm.requestCount)
 }
@@ -1552,7 +1580,7 @@ func (cm *ConfigManager) GetNextResponsesAPIKey(upstream *UpstreamConfig, failed
 	// Use per-channel key load balance setting if set, otherwise fall back to global
 	strategy := upstream.KeyLoadBalance
 	if strategy == "" {
-		strategy = cm.config.ResponsesLoadBalance
+		strategy = cm.GetConfig().ResponsesLoadBalance
 	}
 	return cm.getNextAPIKeyWithStrategy(upstream, failedKeys, strategy, &cm.responsesRequestCount)
 }
@@ -2026,6 +2054,9 @@ func (cm *ConfigManager) updateUpstream(index int, updates UpstreamUpdate, expec
 	}
 	if updates.PriceMultipliers != nil {
 		upstream.PriceMultipliers = updates.PriceMultipliers
+	}
+	if updates.CodexPriorityStandardBilling != nil {
+		upstream.CodexPriorityStandardBilling = *updates.CodexPriorityStandardBilling
 	}
 	if updates.CodexServiceTierOverride != nil {
 		upstream.CodexServiceTierOverride = strings.TrimSpace(*updates.CodexServiceTierOverride)
@@ -2921,6 +2952,9 @@ func (cm *ConfigManager) updateResponsesUpstream(index int, updates UpstreamUpda
 			log.Printf("Responses channel [%d] %s status restored after OAuth token update", index, upstream.Name)
 		}
 	}
+	if updates.CodexPriorityStandardBilling != nil {
+		upstream.CodexPriorityStandardBilling = *updates.CodexPriorityStandardBilling
+	}
 	if updates.CodexServiceTierOverride != nil {
 		upstream.CodexServiceTierOverride = strings.TrimSpace(*updates.CodexServiceTierOverride)
 	}
@@ -3654,10 +3688,63 @@ func (cm *ConfigManager) GetPromotedResponsesChannel() (int, bool) {
 	return -1, false
 }
 
+func cloneDebugLogConfig(cfg DebugLogConfig) DebugLogConfig {
+	if cfg.ArchiveUserIDs != nil {
+		cloned := make([]string, len(cfg.ArchiveUserIDs))
+		copy(cloned, cfg.ArchiveUserIDs)
+		cfg.ArchiveUserIDs = cloned
+	}
+	if cfg.ArchiveAPIKeyIDs != nil {
+		cloned := make([]int64, len(cfg.ArchiveAPIKeyIDs))
+		copy(cloned, cfg.ArchiveAPIKeyIDs)
+		cfg.ArchiveAPIKeyIDs = cloned
+	}
+	return cfg
+}
+
+func normalizeArchiveUserIDs(ids []string) ([]string, error) {
+	seen := make(map[string]struct{}, len(ids))
+	result := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return nil, fmt.Errorf("%w: archiveUserIds cannot contain empty user IDs", ErrInvalidDebugLogConfig)
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		result = append(result, trimmed)
+	}
+	return result, nil
+}
+
+func normalizeArchiveAPIKeyIDs(ids []int64) ([]int64, error) {
+	seen := make(map[int64]struct{}, len(ids))
+	result := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id < 0 {
+			return nil, fmt.Errorf("%w: archiveApiKeyIds must be >= 0, got %d", ErrInvalidDebugLogConfig, id)
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		result = append(result, id)
+	}
+	return result, nil
+}
+
 func (cm *ConfigManager) GetDebugLogConfig() DebugLogConfig {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
-	return cm.config.DebugLog
+	return cloneDebugLogConfig(cm.config.DebugLog)
+}
+
+func (cm *ConfigManager) GetDebugLogConfigWithRevision() (DebugLogConfig, int64) {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+	return cloneDebugLogConfig(cm.config.DebugLog), cm.revision
 }
 
 func normalizeOutboundHeaderPolicyConfig(cfg *utils.OutboundHeaderPolicy) bool {
@@ -3712,8 +3799,70 @@ func (cm *ConfigManager) UpdateDebugLogConfig(config DebugLogConfig) error {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	cm.config.DebugLog = config
-	return cm.saveConfigLocked(cm.config)
+	candidate := cloneConfig(cm.config)
+	candidate.DebugLog = cloneDebugLogConfig(config)
+	return cm.saveConfigLocked(candidate)
+}
+
+// UpdateDebugLogConfigPatch atomically applies a partial DebugLogConfig update with optimistic revision check.
+func (cm *ConfigManager) UpdateDebugLogConfigPatch(patch DebugLogConfigPatch, expectedRevision *int64) (DebugLogConfig, int64, error) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+
+	if err := cm.checkExpectedRevisionLocked(expectedRevision); err != nil {
+		return DebugLogConfig{}, 0, err
+	}
+
+	candidate := cloneConfig(cm.config)
+	next := cloneDebugLogConfig(candidate.DebugLog)
+
+	if patch.ShowResponseModelToUsers != nil {
+		next.ShowResponseModelToUsers = *patch.ShowResponseModelToUsers
+	}
+	if patch.Enabled != nil {
+		next.Enabled = *patch.Enabled
+	}
+	if patch.RetentionHours != nil {
+		next.RetentionHours = *patch.RetentionHours
+	}
+	if patch.FullRetentionHours != nil {
+		next.FullRetentionHours = *patch.FullRetentionHours
+	}
+	if patch.HeaderRetentionHours != nil {
+		next.HeaderRetentionHours = *patch.HeaderRetentionHours
+		if patch.HeaderRetentionForever == nil {
+			next.HeaderRetentionForever = *patch.HeaderRetentionHours == 0
+		}
+	}
+	if patch.HeaderRetentionForever != nil {
+		next.HeaderRetentionForever = *patch.HeaderRetentionForever
+		if *patch.HeaderRetentionForever && patch.HeaderRetentionHours == nil {
+			next.HeaderRetentionHours = 0
+		}
+	}
+	if patch.MaxBodySize != nil {
+		next.MaxBodySize = *patch.MaxBodySize
+	}
+	if patch.ArchiveUserIDs != nil {
+		normalized, err := normalizeArchiveUserIDs(*patch.ArchiveUserIDs)
+		if err != nil {
+			return DebugLogConfig{}, 0, err
+		}
+		next.ArchiveUserIDs = normalized
+	}
+	if patch.ArchiveAPIKeyIDs != nil {
+		normalized, err := normalizeArchiveAPIKeyIDs(*patch.ArchiveAPIKeyIDs)
+		if err != nil {
+			return DebugLogConfig{}, 0, err
+		}
+		next.ArchiveAPIKeyIDs = normalized
+	}
+
+	candidate.DebugLog = next
+	if err := cm.saveConfigLocked(candidate); err != nil {
+		return DebugLogConfig{}, 0, err
+	}
+	return cloneDebugLogConfig(cm.config.DebugLog), cm.revision, nil
 }
 
 func (cm *ConfigManager) GetOutboundHeaderPolicy() utils.OutboundHeaderPolicy {
@@ -3922,6 +4071,9 @@ func (cm *ConfigManager) updateGeminiUpstream(index int, updates UpstreamUpdate,
 	}
 	if updates.PriceMultipliers != nil {
 		upstream.PriceMultipliers = updates.PriceMultipliers
+	}
+	if updates.CodexPriorityStandardBilling != nil {
+		upstream.CodexPriorityStandardBilling = *updates.CodexPriorityStandardBilling
 	}
 	if updates.CodexServiceTierOverride != nil {
 		upstream.CodexServiceTierOverride = strings.TrimSpace(*updates.CodexServiceTierOverride)
@@ -4143,7 +4295,7 @@ func (cm *ConfigManager) GetNextGeminiAPIKey(upstream *UpstreamConfig, failedKey
 	// Use per-channel key load balance setting if set, otherwise fall back to global Gemini setting
 	strategy := upstream.KeyLoadBalance
 	if strategy == "" {
-		strategy = cm.config.GeminiLoadBalance
+		strategy = cm.GetConfig().GeminiLoadBalance
 	}
 	if strategy == "" {
 		strategy = "failover" // Default
@@ -4306,6 +4458,9 @@ func (cm *ConfigManager) updateChatUpstream(index int, updates UpstreamUpdate, e
 	}
 	if updates.PriceMultipliers != nil {
 		upstream.PriceMultipliers = updates.PriceMultipliers
+	}
+	if updates.CodexPriorityStandardBilling != nil {
+		upstream.CodexPriorityStandardBilling = *updates.CodexPriorityStandardBilling
 	}
 	if updates.CodexServiceTierOverride != nil {
 		upstream.CodexServiceTierOverride = strings.TrimSpace(*updates.CodexServiceTierOverride)
@@ -4527,7 +4682,7 @@ func (cm *ConfigManager) GetNextChatAPIKey(upstream *UpstreamConfig, failedKeys 
 	// Use per-channel key load balance setting if set, otherwise fall back to global Chat setting
 	strategy := upstream.KeyLoadBalance
 	if strategy == "" {
-		strategy = cm.config.ChatLoadBalance
+		strategy = cm.GetConfig().ChatLoadBalance
 	}
 	if strategy == "" {
 		strategy = "failover" // Default

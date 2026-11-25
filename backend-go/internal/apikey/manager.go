@@ -44,13 +44,14 @@ type apiKeyExecutor interface {
 
 // Manager manages API key storage and validation using SQLite
 type Manager struct {
-	db                  *sql.DB
-	mu                  sync.RWMutex
-	cache               map[string]*ValidatedKey // key_hash -> ValidatedKey
-	dialect             database.Dialect
-	channelIDResolver   ChannelIDResolver   // optional resolver for migrating int indices to string IDs
-	ownerStatusResolver OwnerStatusResolver // optional resolver for enforcing owner status/role
-	ownerPolicyResolver OwnerPolicyResolver // optional resolver for enforcing owner endpoint/model policy
+	assignmentChannelResolver func(pool, channelID string) bool
+	db                        *sql.DB
+	mu                        sync.RWMutex
+	cache                     map[string]*ValidatedKey // key_hash -> ValidatedKey
+	dialect                   database.Dialect
+	channelIDResolver         ChannelIDResolver   // optional resolver for migrating int indices to string IDs
+	ownerStatusResolver       OwnerStatusResolver // optional resolver for enforcing owner status/role
+	ownerPolicyResolver       OwnerPolicyResolver // optional resolver for enforcing owner endpoint/model policy
 }
 
 // NewManager creates a new API key manager with SQLite storage
@@ -117,6 +118,7 @@ func (m *Manager) initSchema() error {
 		"allowed_channels_gemini TEXT",
 		"allowed_channels_chat TEXT",
 		"allowed_models TEXT",
+		"model_assignments TEXT",
 	}
 	for _, col := range permissionColumns {
 		colName := strings.Split(col, " ")[0]
@@ -175,7 +177,7 @@ func (m *Manager) refreshCache() error {
 
 	query := `
 		SELECT id, name, key_hash, is_admin, rate_limit_rpm, owner_user_id,
-			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models
+			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models, model_assignments
 		FROM api_keys
 		WHERE status = ?
 	`
@@ -192,10 +194,10 @@ func (m *Manager) refreshCache() error {
 		var isAdmin bool
 		var rateLimitRPM int
 		var ownerUserID sql.NullString
-		var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels sql.NullString
+		var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, modelAssignments sql.NullString
 
 		if err := rows.Scan(&id, &name, &keyHash, &isAdmin, &rateLimitRPM,
-			&ownerUserID, &allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels); err != nil {
+			&ownerUserID, &allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels, &modelAssignments); err != nil {
 			return err
 		}
 		newCache[keyHash] = &ValidatedKey{
@@ -210,6 +212,7 @@ func (m *Manager) refreshCache() error {
 			AllowedChannelsGemini: m.unmarshalChannelIDs(allowedChannelsGemini, "gemini"),
 			AllowedChannelsChat:   m.unmarshalChannelIDs(allowedChannelsChat, "chat"),
 			AllowedModels:         unmarshalStringSlice(allowedModels),
+			ModelAssignments:      unmarshalModelAssignments(modelAssignments),
 		}
 	}
 
@@ -255,6 +258,9 @@ func (m *Manager) Create(req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, error
 }
 
 func (m *Manager) createRecord(ctx context.Context, exec apiKeyExecutor, req *CreateAPIKeyRequest) (*CreateAPIKeyResponse, string, *ValidatedKey, error) {
+	if err := m.validateModelAssignments(&ValidatedKey{OwnerUserID: req.OwnerUserID, AllowedEndpoints: req.AllowedEndpoints, AllowedModels: req.AllowedModels, AllowedChannelsMsg: req.AllowedChannelsMsg, AllowedChannelsResp: req.AllowedChannelsResp, AllowedChannelsGemini: req.AllowedChannelsGemini, AllowedChannelsChat: req.AllowedChannelsChat, ModelAssignments: req.ModelAssignments}); err != nil {
+		return nil, "", nil, err
+	}
 	ownerUserID := strings.TrimSpace(req.OwnerUserID)
 	if err := m.validateOwnerForAdminKey(ownerUserID, req.IsAdmin); err != nil {
 		return nil, "", nil, err
@@ -276,6 +282,7 @@ func (m *Manager) createRecord(ctx context.Context, exec apiKeyExecutor, req *Cr
 	allowedChannelsGemini := marshalJSONNullable(req.AllowedChannelsGemini)
 	allowedChannelsChat := marshalJSONNullable(req.AllowedChannelsChat)
 	allowedModels := marshalJSONNullable(req.AllowedModels)
+	modelAssignments := marshalJSONNullable(req.ModelAssignments)
 
 	var id int64
 
@@ -283,24 +290,24 @@ func (m *Manager) createRecord(ctx context.Context, exec apiKeyExecutor, req *Cr
 		// PostgreSQL doesn't support LastInsertId(), use RETURNING instead
 		query := `
 			INSERT INTO api_keys (name, key_hash, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
-				allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
+				allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models, model_assignments,
 				created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			RETURNING id
 		`
 		err = exec.QueryRowContext(ctx, m.convertQuery(query), req.Name, keyHash, keyPrefixStr, req.Description, StatusActive, req.IsAdmin, req.RateLimitRPM, nullStringFromValue(ownerUserID),
-			allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, now, now).Scan(&id)
+			allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, modelAssignments, now, now).Scan(&id)
 		if err != nil {
 			return nil, "", nil, fmt.Errorf("failed to insert API key: %w", err)
 		}
 	} else {
 		result, err := exec.ExecContext(ctx, `
 			INSERT INTO api_keys (name, key_hash, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
-				allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
+				allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models, model_assignments,
 				created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, req.Name, keyHash, keyPrefixStr, req.Description, StatusActive, req.IsAdmin, req.RateLimitRPM, nullStringFromValue(ownerUserID),
-			allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, now, now)
+			allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, modelAssignments, now, now)
 		if err != nil {
 			return nil, "", nil, fmt.Errorf("failed to insert API key: %w", err)
 		}
@@ -323,6 +330,7 @@ func (m *Manager) createRecord(ctx context.Context, exec apiKeyExecutor, req *Cr
 		AllowedChannelsGemini: req.AllowedChannelsGemini,
 		AllowedChannelsChat:   req.AllowedChannelsChat,
 		AllowedModels:         req.AllowedModels,
+		ModelAssignments:      req.ModelAssignments,
 	}
 
 	return &CreateAPIKeyResponse{
@@ -341,6 +349,7 @@ func (m *Manager) createRecord(ctx context.Context, exec apiKeyExecutor, req *Cr
 			AllowedChannelsGemini: req.AllowedChannelsGemini,
 			AllowedChannelsChat:   req.AllowedChannelsChat,
 			AllowedModels:         req.AllowedModels,
+			ModelAssignments:      req.ModelAssignments,
 			CreatedAt:             now,
 			UpdatedAt:             now,
 		},
@@ -448,16 +457,16 @@ func (m *Manager) GetByID(id int64) (*APIKey, error) {
 	var lastUsedAt sql.NullString
 	var description sql.NullString
 	var ownerUserID sql.NullString
-	var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels sql.NullString
+	var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, modelAssignments sql.NullString
 
 	err := m.db.QueryRow(m.convertQuery(`
 		SELECT id, name, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
-			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
+			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models, model_assignments,
 			   created_at, updated_at, last_used_at
 		FROM api_keys
 		WHERE id = ?
 	`), id).Scan(&key.ID, &key.Name, &key.KeyPrefix, &description, &key.Status, &key.IsAdmin, &key.RateLimitRPM, &ownerUserID,
-		&allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels,
+		&allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels, &modelAssignments,
 		&createdAt, &updatedAt, &lastUsedAt)
 
 	if err == sql.ErrNoRows {
@@ -485,6 +494,7 @@ func (m *Manager) GetByID(id int64) (*APIKey, error) {
 	key.AllowedChannelsGemini = m.unmarshalChannelIDs(allowedChannelsGemini, "gemini")
 	key.AllowedChannelsChat = m.unmarshalChannelIDs(allowedChannelsChat, "chat")
 	key.AllowedModels = unmarshalStringSlice(allowedModels)
+	key.ModelAssignments = unmarshalModelAssignments(modelAssignments)
 
 	return &key, nil
 }
@@ -543,7 +553,7 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 	// Get records
 	query := m.convertQuery(fmt.Sprintf(`
 		SELECT id, name, key_prefix, description, status, is_admin, rate_limit_rpm, owner_user_id,
-			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models,
+			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models, model_assignments,
 			   created_at, updated_at, last_used_at
 		FROM api_keys
 		%s
@@ -566,10 +576,10 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 		var lastUsedAt sql.NullString
 		var description sql.NullString
 		var ownerUserID sql.NullString
-		var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels sql.NullString
+		var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, modelAssignments sql.NullString
 
 		err := rows.Scan(&key.ID, &key.Name, &key.KeyPrefix, &description, &key.Status, &key.IsAdmin, &key.RateLimitRPM, &ownerUserID,
-			&allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels,
+			&allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels, &modelAssignments,
 			&createdAt, &updatedAt, &lastUsedAt)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan API key: %w", err)
@@ -593,6 +603,7 @@ func (m *Manager) List(filter *APIKeyFilter) (*APIKeyListResponse, error) {
 		key.AllowedChannelsGemini = m.unmarshalChannelIDs(allowedChannelsGemini, "gemini")
 		key.AllowedChannelsChat = m.unmarshalChannelIDs(allowedChannelsChat, "chat")
 		key.AllowedModels = unmarshalStringSlice(allowedModels)
+		key.ModelAssignments = unmarshalModelAssignments(modelAssignments)
 
 		keys = append(keys, key)
 	}
@@ -640,6 +651,40 @@ func (m *Manager) Update(id int64, req *UpdateAPIKeyRequest) (*APIKey, error) {
 		}
 	}
 
+	current, err := m.GetByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil {
+		return nil, fmt.Errorf("API key not found")
+	}
+	candidate := &ValidatedKey{OwnerUserID: current.OwnerUserID, AllowedEndpoints: current.AllowedEndpoints, AllowedModels: current.AllowedModels, AllowedChannelsMsg: current.AllowedChannelsMsg, AllowedChannelsResp: current.AllowedChannelsResp, AllowedChannelsGemini: current.AllowedChannelsGemini, AllowedChannelsChat: current.AllowedChannelsChat, ModelAssignments: current.ModelAssignments}
+	if req.AllowedEndpoints != nil {
+		candidate.AllowedEndpoints = *req.AllowedEndpoints
+	}
+	if req.AllowedModels != nil {
+		candidate.AllowedModels = *req.AllowedModels
+	}
+	if req.AllowedChannelsMsg != nil {
+		candidate.AllowedChannelsMsg = *req.AllowedChannelsMsg
+	}
+	if req.AllowedChannelsResp != nil {
+		candidate.AllowedChannelsResp = *req.AllowedChannelsResp
+	}
+	if req.AllowedChannelsGemini != nil {
+		candidate.AllowedChannelsGemini = *req.AllowedChannelsGemini
+	}
+	if req.AllowedChannelsChat != nil {
+		candidate.AllowedChannelsChat = *req.AllowedChannelsChat
+	}
+	if req.ModelAssignments != nil {
+		candidate.ModelAssignments = *req.ModelAssignments
+	}
+	if req.ModelAssignments != nil || req.AllowedEndpoints != nil || req.AllowedModels != nil || req.AllowedChannelsMsg != nil || req.AllowedChannelsResp != nil || req.AllowedChannelsGemini != nil || req.AllowedChannelsChat != nil {
+		if err := m.validateModelAssignments(candidate); err != nil {
+			return nil, err
+		}
+	}
 	// Build update query dynamically
 	var updates []string
 	var args []interface{}
@@ -660,6 +705,12 @@ func (m *Manager) Update(id int64, req *UpdateAPIKeyRequest) (*APIKey, error) {
 	if req.IsAdmin != nil {
 		updates = append(updates, "is_admin = ?")
 		args = append(args, *req.IsAdmin)
+	}
+
+	if req.ModelAssignments != nil {
+		updates = append(updates, "model_assignments = ?")
+		args = append(args, marshalJSONNullable(*req.ModelAssignments))
+		permissionsChanged = true
 	}
 
 	// Handle permission fields
@@ -793,6 +844,7 @@ func (m *Manager) Rotate(id int64) (*CreateAPIKeyResponse, error) {
 			AllowedChannelsGemini: rotated.AllowedChannelsGemini,
 			AllowedChannelsChat:   rotated.AllowedChannelsChat,
 			AllowedModels:         rotated.AllowedModels,
+			ModelAssignments:      rotated.ModelAssignments,
 		}
 	}
 	m.mu.Unlock()
@@ -907,15 +959,15 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 	var isAdmin bool
 	var rateLimitRPM int
 	var ownerUserID sql.NullString
-	var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels sql.NullString
+	var allowedEndpoints, allowedChannelsMsg, allowedChannelsResp, allowedChannelsGemini, allowedChannelsChat, allowedModels, modelAssignments sql.NullString
 
 	err := m.db.QueryRow(m.convertQuery(`
 		SELECT id, name, status, is_admin, rate_limit_rpm, owner_user_id,
-			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models
+			   allowed_endpoints, allowed_channels_msg, allowed_channels_resp, allowed_channels_gemini, allowed_channels_chat, allowed_models, model_assignments
 		FROM api_keys
 		WHERE key_hash = ?
 	`), keyHash).Scan(&id, &name, &status, &isAdmin, &rateLimitRPM,
-		&ownerUserID, &allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels)
+		&ownerUserID, &allowedEndpoints, &allowedChannelsMsg, &allowedChannelsResp, &allowedChannelsGemini, &allowedChannelsChat, &allowedModels, &modelAssignments)
 
 	if err != nil || status != StatusActive {
 		return nil
@@ -937,6 +989,7 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 		AllowedChannelsGemini: m.unmarshalChannelIDs(allowedChannelsGemini, "gemini"),
 		AllowedChannelsChat:   m.unmarshalChannelIDs(allowedChannelsChat, "chat"),
 		AllowedModels:         unmarshalStringSlice(allowedModels),
+		ModelAssignments:      unmarshalModelAssignments(modelAssignments),
 	}
 	vk = m.withOwnerPolicy(vk)
 	if vk == nil {
@@ -1194,4 +1247,88 @@ func (m *Manager) migrateChannelIndices(indices []int, endpointType string) []st
 		result = append(result, channelID)
 	}
 	return result
+}
+
+// ListIDsByOwnerUserIDs returns all API key IDs (including revoked/disabled historical keys)
+// owned by any of the given user IDs, paginating beyond 1,000 rows.
+func (m *Manager) ListIDsByOwnerUserIDs(ctx context.Context, ownerUserIDs []string) ([]int64, error) {
+	if m == nil || m.db == nil || len(ownerUserIDs) == 0 {
+		return nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	owners := make([]string, 0, len(ownerUserIDs))
+	seenOwners := make(map[string]struct{}, len(ownerUserIDs))
+	for _, raw := range ownerUserIDs {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seenOwners[trimmed]; exists {
+			continue
+		}
+		seenOwners[trimmed] = struct{}{}
+		owners = append(owners, trimmed)
+	}
+	if len(owners) == 0 {
+		return nil, nil
+	}
+
+	const pageSize = 1000
+	var ids []int64
+	var lastID int64
+	hasLastID := false
+
+	placeholders := make([]string, len(owners))
+	baseArgs := make([]interface{}, len(owners))
+	for i, owner := range owners {
+		placeholders[i] = "?"
+		baseArgs[i] = owner
+	}
+	inClause := strings.Join(placeholders, ", ")
+
+	for {
+		args := make([]interface{}, 0, len(baseArgs)+2)
+		args = append(args, baseArgs...)
+		query := fmt.Sprintf(`SELECT id FROM api_keys WHERE owner_user_id IN (%s)`, inClause)
+		if hasLastID {
+			query += ` AND id > ?`
+			args = append(args, lastID)
+		}
+		query += ` ORDER BY id ASC LIMIT ?`
+		args = append(args, pageSize)
+
+		rows, err := m.db.QueryContext(ctx, m.convertQuery(query), args...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list API key IDs by owner: %w", err)
+		}
+
+		pageCount := 0
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("failed to scan API key ID: %w", err)
+			}
+			ids = append(ids, id)
+			lastID = id
+			hasLastID = true
+			pageCount++
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("failed to iterate API key IDs: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, fmt.Errorf("failed to close API key IDs rows: %w", err)
+		}
+
+		if pageCount < pageSize {
+			break
+		}
+	}
+
+	return ids, nil
 }

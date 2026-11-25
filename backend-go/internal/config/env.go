@@ -51,6 +51,13 @@ type EnvConfig struct {
 	ForwardProxyInterceptDomains         []string // FORWARD_PROXY_INTERCEPT_DOMAINS, default: "api.anthropic.com"
 	ForwardProxyCertDir                  string   // FORWARD_PROXY_CERT_DIR, default: ".config/certs"
 	ForwardProxyAllowPrivateDestinations bool     // FORWARD_PROXY_ALLOW_PRIVATE_DESTINATIONS, default: false
+	// Debug log archive PostgreSQL configuration
+	ArchiveDatabaseURL       string // ARCHIVE_DATABASE_URL (empty = archive disabled)
+	ArchiveIntervalSeconds   int    // ARCHIVE_INTERVAL_SECONDS, default: 300 (> 0)
+	ArchiveBatchSize         int    // ARCHIVE_BATCH_SIZE, default: 200 (1..1000)
+	ArchiveMaxBatchesPerPass int    // ARCHIVE_MAX_BATCHES_PER_PASS, default: 20 (> 0)
+	ArchivePassByteBudgetMB  int    // ARCHIVE_PASS_BYTE_BUDGET_MB, default: 128 (> 0)
+	archiveEnvErr            error
 }
 
 func NewEnvConfig() *EnvConfig {
@@ -60,6 +67,17 @@ func NewEnvConfig() *EnvConfig {
 	}
 
 	trustedProxies := parseTrustedProxies(getEnv("TRUSTED_PROXIES", ""))
+	archiveIntervalSeconds, archiveIntervalErr := parseStrictEnvInt("ARCHIVE_INTERVAL_SECONDS", 300)
+	archiveBatchSize, archiveBatchSizeErr := parseStrictEnvInt("ARCHIVE_BATCH_SIZE", 200)
+	archiveMaxBatchesPerPass, archiveMaxBatchesErr := parseStrictEnvInt("ARCHIVE_MAX_BATCHES_PER_PASS", 20)
+	archivePassByteBudgetMB, archiveByteBudgetErr := parseStrictEnvInt("ARCHIVE_PASS_BYTE_BUDGET_MB", 128)
+	var archiveEnvErr error
+	for _, err := range []error{archiveIntervalErr, archiveBatchSizeErr, archiveMaxBatchesErr, archiveByteBudgetErr} {
+		if err != nil {
+			archiveEnvErr = err
+			break
+		}
+	}
 
 	return &EnvConfig{
 		Port:                 getEnvAsInt("PORT", 3000),
@@ -108,6 +126,12 @@ func NewEnvConfig() *EnvConfig {
 		// dial is reachable by anything that can reach the proxy port. Turn this on only when a
 		// deployment genuinely needs to relay to an internal host.
 		ForwardProxyAllowPrivateDestinations: getEnv("FORWARD_PROXY_ALLOW_PRIVATE_DESTINATIONS", "false") == "true",
+		ArchiveDatabaseURL:                   strings.TrimSpace(getEnv("ARCHIVE_DATABASE_URL", "")),
+		ArchiveIntervalSeconds:               archiveIntervalSeconds,
+		ArchiveBatchSize:                     archiveBatchSize,
+		ArchiveMaxBatchesPerPass:             archiveMaxBatchesPerPass,
+		ArchivePassByteBudgetMB:              archivePassByteBudgetMB,
+		archiveEnvErr:                        archiveEnvErr,
 	}
 }
 
@@ -127,6 +151,29 @@ func (c *EnvConfig) ValidateProductionSafety() error {
 		return nil
 	}
 	return fmt.Errorf("web UI requires ENV=production for public-safe cookies, proxy trust, and CORS behavior; set ALLOW_INSECURE_WEB_UI=true only for local development")
+}
+
+// ValidateArchiveConfig validates archive worker environment settings.
+func (c *EnvConfig) ValidateArchiveConfig() error {
+	if c == nil {
+		return nil
+	}
+	if c.archiveEnvErr != nil {
+		return c.archiveEnvErr
+	}
+	if c.ArchiveIntervalSeconds <= 0 {
+		return fmt.Errorf("ARCHIVE_INTERVAL_SECONDS must be > 0, got %d", c.ArchiveIntervalSeconds)
+	}
+	if c.ArchiveBatchSize < 1 || c.ArchiveBatchSize > 1000 {
+		return fmt.Errorf("ARCHIVE_BATCH_SIZE must be between 1 and 1000, got %d", c.ArchiveBatchSize)
+	}
+	if c.ArchiveMaxBatchesPerPass <= 0 {
+		return fmt.Errorf("ARCHIVE_MAX_BATCHES_PER_PASS must be > 0, got %d", c.ArchiveMaxBatchesPerPass)
+	}
+	if c.ArchivePassByteBudgetMB <= 0 {
+		return fmt.Errorf("ARCHIVE_PASS_BYTE_BUDGET_MB must be > 0, got %d", c.ArchivePassByteBudgetMB)
+	}
+	return nil
 }
 
 // UseDatabaseStorage returns true if database storage backend is enabled
@@ -174,6 +221,18 @@ func getEnvAsInt(key string, defaultValue int) int {
 		}
 	}
 	return defaultValue
+}
+
+func parseStrictEnvInt(key string, defaultValue int) (int, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return defaultValue, nil
+	}
+	intValue, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a valid integer, got %q", key, value)
+	}
+	return intValue, nil
 }
 
 func parseTrustedProxies(value string) []string {

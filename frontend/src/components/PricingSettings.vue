@@ -67,6 +67,29 @@
           {{ t('pricing.lastRefreshed', { time: new Date(pricingConfig.refreshedAt).toLocaleString('en-US') }) }}
           · <a :href="pricingConfig.source" target="_blank" rel="noopener noreferrer">LiteLLM</a>
         </div>
+        <div v-if="pricingConfig" class="mb-4">
+          <v-switch
+            :model-value="!pricingConfig.priceByRequestModel"
+            :label="t('pricing.useReturnedModel')"
+            :hint="t('pricing.useReturnedModelHint')"
+            :disabled="busy"
+            persistent-hint
+            color="primary"
+            density="compact"
+            @update:model-value="setModelPolicy(!!$event)"
+          />
+          <v-switch
+            v-if="mappingVisibility !== null"
+            :model-value="mappingVisibility"
+            :label="t('debugLog.showResponseModelToUsers')"
+            :hint="t('debugLog.showResponseModelToUsersHint')"
+            :disabled="busy"
+            persistent-hint
+            color="primary"
+            density="compact"
+            @update:model-value="setMappingVisibility(!!$event)"
+          />
+        </div>
         <v-text-field
           v-model="search"
           :label="t('pricing.searchModels')"
@@ -96,6 +119,7 @@
               <td class="text-caption font-weight-medium">
                 {{ model }}
                 <span v-if="pricing.description" class="text-grey ml-1">({{ pricing.description }})</span>
+                <PriorityPricingDetails :pricing="pricing.priority" :base-rate-only="pricing.baseRateOnly" />
                 <ContextPricingDetails
                   v-if="pricing.longContextTiers?.length"
                   :tiers="pricing.longContextTiers"
@@ -108,7 +132,7 @@
               <td class="text-end text-caption">{{ formatCachePrice(pricing.cacheReadPrice) }}</td>
               <td class="text-center">
                 <v-switch
-                  v-if="pricing.longContextTiers?.length"
+                  v-if="pricing.longContextTiers?.length || pricing.priority?.longContextTiers?.length"
                   :model-value="!pricing.baseRateOnly"
                   :disabled="busy"
                   :loading="togglingContext === model"
@@ -277,6 +301,49 @@
             />
           </v-col>
         </v-row>
+        <div class="text-subtitle-2 mt-4">{{ t('pricing.priorityRates') }}</div>
+        <div class="text-caption text-medium-emphasis mb-2">{{ t('pricing.priorityEditHint') }}</div>
+        <v-row>
+          <v-col v-for="field in priorityFields" :key="field" cols="6">
+            <v-text-field
+              :model-value="modelForm.priority?.[field]"
+              @update:model-value="setPriorityRate(field, $event)"
+              :label="t('pricing.' + field)"
+              type="number"
+              min="0"
+              step="any"
+              clearable
+              density="compact"
+            />
+          </v-col>
+        </v-row>
+        <div v-for="(tier, index) in modelForm.priority?.longContextTiers || []" :key="index" class="mb-3">
+          <v-text-field
+            v-model.number="tier.aboveInputTokens"
+            :label="t('pricing.priorityThreshold')"
+            type="number"
+            min="1"
+            density="compact"
+          />
+          <v-row>
+            <v-col v-for="field in priorityFields" :key="field" cols="6">
+              <v-text-field
+                :model-value="tier[field]"
+                @update:model-value="setPriorityTierRate(index, field, $event)"
+                :label="t('pricing.' + field)"
+                type="number"
+                min="0"
+                step="any"
+                clearable
+                density="compact"
+              />
+            </v-col>
+          </v-row>
+          <v-btn size="small" variant="text" @click="modelForm.priority?.longContextTiers?.splice(index, 1)">
+            {{ t('pricing.removePriorityTier') }}
+          </v-btn>
+        </div>
+        <v-btn size="small" variant="text" @click="addPriorityTier">{{ t('pricing.addPriorityTier') }}</v-btn>
         <v-checkbox
           v-model="modelForm.exportToModels"
           :label="t('pricing.exportToModels')"
@@ -343,6 +410,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type PricingConfig, type ModelPricing } from '../services/api'
 import ContextPricingDetails from './ContextPricingDetails.vue'
+import PriorityPricingDetails from './PriorityPricingDetails.vue'
 
 // i18n
 const { t } = useI18n()
@@ -358,6 +426,8 @@ const emit = defineEmits<{
 // Pricing configuration
 const pricingConfig = ref<PricingConfig | null>(null)
 const loadingPricing = ref(false)
+const savingPolicy = ref(false)
+const mappingVisibility = ref<boolean | null>(null)
 const showAddModelDialog = ref(false)
 const showDeleteModelDialog = ref(false)
 const showResetPricingDialog = ref(false)
@@ -376,6 +446,7 @@ const page = ref(1)
 const busy = computed(
   () =>
     loadingPricing.value ||
+    savingPolicy.value ||
     refreshingPricing.value ||
     resettingPricing.value ||
     savingPricing.value ||
@@ -413,7 +484,7 @@ const modelForm = ref<ModelPricing & { name: string }>({
 watch(
   () => props.modelValue,
   newVal => {
-    if (newVal && !pricingConfig.value) {
+    if (newVal) {
       loadPricing()
     }
   }
@@ -422,11 +493,40 @@ watch(
 const loadPricing = async () => {
   loadingPricing.value = true
   try {
-    pricingConfig.value = await api.getPricing()
+    const [prices, visibility] = await Promise.all([api.getPricing(), api.getDebugLogConfig()])
+    pricingConfig.value = prices
+    mappingVisibility.value = visibility.showResponseModelToUsers ?? false
   } catch (error) {
-    console.error('Failed to load pricing:', error)
+    errorMessage.value = error instanceof Error ? error.message : String(error)
   } finally {
     loadingPricing.value = false
+  }
+}
+
+const setModelPolicy = async (useReturnedModel: boolean) => {
+  if (!pricingConfig.value) return
+  savingPolicy.value = true
+  errorMessage.value = ''
+  try {
+    await api.setPricingModelPolicy(!useReturnedModel)
+    pricingConfig.value.priceByRequestModel = !useReturnedModel
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    savingPolicy.value = false
+  }
+}
+
+const setMappingVisibility = async (showResponseModelToUsers: boolean) => {
+  savingPolicy.value = true
+  errorMessage.value = ''
+  try {
+    const config = await api.updateDebugLogConfig({ showResponseModelToUsers })
+    mappingVisibility.value = config.showResponseModelToUsers ?? false
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    savingPolicy.value = false
   }
 }
 
@@ -436,6 +536,9 @@ const editModel = (model: string) => {
   if (pricing) {
     modelForm.value = {
       ...pricing,
+      priority: pricing.priority
+        ? { ...pricing.priority, longContextTiers: pricing.priority.longContextTiers?.map(tier => ({ ...tier })) }
+        : undefined,
       name: model,
       description: pricing.description || '',
       inputPrice: pricing.inputPrice,
@@ -454,6 +557,9 @@ const duplicateModel = (model: string) => {
     editingModel.value = null
     modelForm.value = {
       ...pricing,
+      priority: pricing.priority
+        ? { ...pricing.priority, longContextTiers: pricing.priority.longContextTiers?.map(tier => ({ ...tier })) }
+        : undefined,
       name: model + '-copy',
       description: pricing.description || '',
       inputPrice: pricing.inputPrice,
@@ -480,6 +586,24 @@ const cancelModelEdit = () => {
   }
 }
 
+const priorityFields = ['inputPrice', 'outputPrice', 'cacheCreationPrice', 'cacheReadPrice'] as const
+type PriorityField = (typeof priorityFields)[number]
+
+const setPriorityRate = (field: PriorityField, value: string | number | null) => {
+  modelForm.value.priority ??= {}
+  modelForm.value.priority[field] = value === '' || value === null ? null : Number(value)
+}
+const setPriorityTierRate = (index: number, field: PriorityField, value: string | number | null) => {
+  const tier = modelForm.value.priority?.longContextTiers?.[index]
+  if (tier) tier[field] = value === '' || value === null ? undefined : Number(value)
+}
+const addPriorityTier = () => {
+  modelForm.value.priority ??= {}
+  modelForm.value.priority.longContextTiers ??= []
+  const tiers = modelForm.value.priority.longContextTiers
+  tiers.push({ aboveInputTokens: (tiers[tiers.length - 1]?.aboveInputTokens ?? 0) + 200000 })
+}
+
 const saveModelPricing = async () => {
   if (!modelForm.value.name) return
 
@@ -494,13 +618,14 @@ const saveModelPricing = async () => {
       description: modelForm.value.description || undefined,
       exportToModels: modelForm.value.exportToModels,
       longContextTiers: modelForm.value.longContextTiers,
-      baseRateOnly: modelForm.value.baseRateOnly
+      baseRateOnly: modelForm.value.baseRateOnly,
+      priority: modelForm.value.priority
     }
     await api.setModelPricing(modelForm.value.name, pricing)
     await loadPricing()
     cancelModelEdit()
   } catch (error) {
-    console.error('Failed to save model pricing:', error)
+    errorMessage.value = error instanceof Error ? error.message : String(error)
   } finally {
     savingPricing.value = false
   }

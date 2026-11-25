@@ -21,8 +21,37 @@ export interface ResolveChannelDisplayNameOptions {
   getDomainAlias: (host?: string) => string | null
 }
 
-const isPlaceholderForwardProxyChannelName = (channelName: string): boolean => {
+export const isPlaceholderForwardProxyChannelName = (channelName: string): boolean => {
   return !channelName || channelName === FORWARD_PROXY_CHANNEL_NAME || channelName === FORWARD_PROXY_CHANNEL_NAME_LEGACY
+}
+
+export const isForwardProxyLogItem = (
+  item: Pick<ChannelDisplayLogItem, 'channelId' | 'channelUid' | 'channelName'>
+): boolean => {
+  if (item.channelUid) {
+    return item.channelUid === FORWARD_PROXY_CHANNEL_UID
+  }
+  if (item.channelId !== 0) return false
+  const channelName = item.channelName?.trim() || ''
+  return channelName === FORWARD_PROXY_CHANNEL_NAME || channelName === FORWARD_PROXY_CHANNEL_NAME_LEGACY
+}
+
+// Mirrors backend providerGroupExpr so live incremental updates land in the same stats bucket.
+export const resolveProviderGroupKey = (item: ChannelDisplayLogItem): string => {
+  const channelName = item.channelName?.trim() || ''
+  const providerName = item.providerName?.trim() || ''
+  const domain = item.domain?.trim() || ''
+  const fallback = item.type?.trim() || ''
+
+  if (isForwardProxyLogItem(item)) {
+    const accountKey = item.subscriptionAccountKey?.trim()
+    if (accountKey) return accountKey
+    if (!isPlaceholderForwardProxyChannelName(channelName)) return channelName
+    const nonPlaceholderProvider = isPlaceholderForwardProxyChannelName(providerName) ? '' : providerName
+    return domain || nonPlaceholderProvider || fallback || 'unknown'
+  }
+
+  return providerName || fallback || 'unknown'
 }
 
 export const resolveRequestLogChannelDisplayName = (

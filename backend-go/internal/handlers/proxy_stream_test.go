@@ -131,6 +131,7 @@ func TestHandleStreamResponse_TreatsClaudeSSEErrorBeforeContentAsUpstreamError(t
 		26,
 		"100xlabs",
 		false,
+		false,
 	)
 
 	if strings.Contains(rec.Body.String(), `"type":"error"`) {
@@ -196,6 +197,7 @@ func TestHandleStreamResponse_RecordsClaudeSSEErrorAfterContent(t *testing.T) {
 		1,
 		"messages-1",
 		false,
+		false,
 	)
 
 	if !strings.Contains(rec.Body.String(), `"type":"error"`) {
@@ -256,6 +258,7 @@ func TestHandleStreamResponse_WaitsForErrorChannelBeforeCompleting(t *testing.T)
 		nil,
 		1,
 		"messages-1",
+		false,
 		false,
 	)
 
@@ -322,6 +325,7 @@ func TestHandleStreamResponse_CompletesResponsesBridgeRequestLog(t *testing.T) {
 			7,
 			"codex-oauth",
 			true,
+			false,
 		)
 		close(done)
 	}()

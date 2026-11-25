@@ -880,6 +880,11 @@ func TestPortalResponseModelSetting(t *testing.T) {
 		ID: "mapped", InitialTime: time.Now().UTC(), APIKeyID: &userKey,
 		Model: "requested", ResponseModel: "returned", ChannelName: "private-channel",
 	})
+	if err := manager.AddDebugLog(&requestlog.DebugLogEntry{
+		RequestID: "mapped", RequestBody: `{"model":"returned"}`, ResponseBody: "{\"type\":\"response.created\",\"response\":{\"model\":\"returned\"}}\n{\"type\":\"response.completed\",\"response\":{\"model\":\"returned\",\"output\":[{\"model\":\"Civic\"}]}}", CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	user := webauth.CurrentUser{ID: "user-1", Role: webauth.RoleUser}
 	for _, enabled := range []bool{false, true, false} {
 		body, err := json.Marshal(map[string]bool{"showResponseModelToUsers": enabled})
@@ -910,6 +915,32 @@ func TestPortalResponseModelSetting(t *testing.T) {
 		want := ""
 		if enabled {
 			want = "returned"
+		}
+		debug := performRequestLogHandlerRequest(handler, user, http.MethodGet, "/api/logs/mapped/debug", nil)
+		var bodies struct {
+			RequestBody  string `json:"requestBody"`
+			ResponseBody string `json:"responseBody"`
+		}
+		if err := json.Unmarshal(debug.Body.Bytes(), &bodies); err != nil {
+			t.Fatal(err)
+		}
+		visibleModel := "requested"
+		if enabled {
+			visibleModel = "returned"
+		}
+		if debug.Code != http.StatusOK || !strings.Contains(bodies.RequestBody, visibleModel) || !strings.Contains(bodies.ResponseBody, visibleModel) {
+			t.Fatalf("debug visibility: %s", debug.Body.String())
+		}
+		if !enabled && strings.Contains(bodies.ResponseBody, "returned") {
+			t.Fatalf("later WebSocket frame exposed mapping: %s", bodies.ResponseBody)
+		}
+		if !strings.Contains(bodies.ResponseBody, "Civic") {
+			t.Fatalf("tool data changed: %s", bodies.ResponseBody)
+		}
+		admin := webauth.CurrentUser{ID: "admin", Role: webauth.RoleAdmin}
+		adminDebug := performRequestLogHandlerRequest(handler, admin, http.MethodGet, "/api/logs/mapped/debug", nil)
+		if adminDebug.Code != http.StatusOK || !strings.Contains(adminDebug.Body.String(), "returned") {
+			t.Fatalf("admin debug: %s", adminDebug.Body.String())
 		}
 		if payload.Requests[0].ResponseModel != want || payload.Requests[0].ChannelName != "" {
 			t.Fatalf("unexpected visibility: %+v", payload.Requests[0])

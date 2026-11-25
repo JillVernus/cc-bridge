@@ -119,6 +119,14 @@ func TestConfigManagerAddAndUpdateResponsesUpstream_NormalizesCodexServiceTierOv
 		t.Fatalf("added CodexServiceTierOverride = %q, want force_default", got)
 	}
 
+	for _, enabled := range []bool{true, false} {
+		if _, err := cm.UpdateResponsesUpstream(0, UpstreamUpdate{CodexPriorityStandardBilling: &enabled}); err != nil {
+			t.Fatal(err)
+		}
+		if cm.GetConfig().ResponsesUpstream[0].CodexPriorityStandardBilling != enabled {
+			t.Fatal("toggle patch lost")
+		}
+	}
 	serviceType := "openai"
 	if _, err := cm.UpdateResponsesUpstream(0, UpstreamUpdate{ServiceType: &serviceType}); err != nil {
 		t.Fatalf("UpdateResponsesUpstream() failed: %v", err)

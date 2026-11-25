@@ -240,3 +240,54 @@ func TestResolveEffectiveResponsesServiceTier(t *testing.T) {
 func strPtr(v string) *string {
 	return &v
 }
+
+func TestForcePriorityWithStandardBilling(t *testing.T) {
+	for _, service := range []string{"responses", "openai-oauth"} {
+		for _, tier := range []string{"", "default", "priority", "flex"} {
+			t.Run(service+"/"+tier, func(t *testing.T) {
+				upstream := &config.UpstreamConfig{ServiceType: service, CodexServiceTierOverride: config.CodexServiceTierOverrideForcePriority, CodexPriorityStandardBilling: true}
+				body, err := json.Marshal(map[string]string{"type": "response.create", "model": "test", "service_tier": tier})
+				if err != nil {
+					t.Fatal(err)
+				}
+				resolved, actual, fast, _, err := resolveEffectiveResponsesServiceTier(body, upstream)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := "priority"
+				if tier == "flex" {
+					want = "flex"
+				}
+				if actual != want || fast != (want == "priority") || billPriorityRates(upstream, fast) {
+					t.Fatalf("tier=%s fast=%v", actual, fast)
+				}
+				var request map[string]string
+				if err := json.Unmarshal(resolved, &request); err != nil {
+					t.Fatal(err)
+				}
+				if request["service_tier"] != want {
+					t.Fatal(request)
+				}
+				if err := json.Unmarshal(prepareResponsesWebSocketClientPayload(upstream, body), &request); err != nil {
+					t.Fatal(err)
+				}
+				if request["service_tier"] != want {
+					t.Fatal(request)
+				}
+			})
+		}
+	}
+	for _, mode := range []string{"off", "force_priority", "force_default"} {
+		if !billPriorityRates(&config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: mode}, true) {
+			t.Fatalf("existing mode %s changed billing", mode)
+		}
+	}
+}
+
+func TestStandardBillingToggleRequiresForcePriority(t *testing.T) {
+	for _, mode := range []string{"off", "force_default"} {
+		if !billPriorityRates(&config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: mode, CodexPriorityStandardBilling: true}, true) {
+			t.Fatalf("inactive toggle changed %s billing", mode)
+		}
+	}
+}

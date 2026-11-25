@@ -127,7 +127,7 @@ func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigM
 			}
 		}
 
-		isMultiChannel := channelScheduler.IsMultiChannelMode(false)
+		isMultiChannel := applyAPIKeyModelAssignment(c, "messages", claudeReq.Model) || channelScheduler.IsMultiChannelMode(false)
 
 		// Get allowed channels from API key permissions
 		var allowedChannelsMsg []string
@@ -302,6 +302,9 @@ func handleMultiChannelProxy(
 
 	// Get active channel count as max retry attempts
 	maxChannelAttempts := channelScheduler.GetActiveChannelCount(false)
+	if scheduler.AssignedChannel(c.Request.Context(), "messages") != "" {
+		maxChannelAttempts++
+	}
 	shouldLogInfo := envCfg.ShouldLog("info")
 
 	// Track current selection for composite failover chain
@@ -480,6 +483,10 @@ func handleMultiChannelProxy(
 				finalizeSlotWaitDisconnect(reqLogManager, requestLogID, startTime, claudeReq.Model, "/v1/messages", upstream, logChannelIndex, logChannelName)
 				return
 			}
+			if stopAssignedCapacityFailure(c, reqLogManager, requestLogID, startTime, claudeReq.Model, upstream, targetLimiterPool(selection.TargetPool), concurrency.Error) {
+				return
+			}
+
 			failedKey := channelIndex
 			if selection.FailedChannelKey >= 0 {
 				failedKey = selection.FailedChannelKey
@@ -497,6 +504,10 @@ func handleMultiChannelProxy(
 			rateLimitType := targetLimiterPool(selection.TargetPool)
 			result := channelRateLimiter.Acquire(c.Request.Context(), upstream, rateLimitType)
 			if !result.Allowed {
+				if stopAssignedCapacityFailure(c, reqLogManager, requestLogID, startTime, claudeReq.Model, upstream, targetLimiterPool(selection.TargetPool), result.Error) {
+					concurrency.Release()
+					return
+				}
 				if result.Queued {
 					// Request was queued but timed out or client disconnected
 					log.Printf("⏰ [Channel Rate Limit] Channel %d (%s): request failed after queue - %v",
@@ -875,6 +886,7 @@ func tryChannelWithAllKeys(
 		logChannelIndex = upstream.Index
 	}
 	currentServiceTier := serviceTierForFastMode(isFastModeForMessagesBridge(claudeReq.Speed, upstream.ServiceType))
+	serviceTierOverridden := false
 
 	maxRetries := len(upstream.APIKeys)
 	failedKeys := make(map[string]bool)
@@ -922,6 +934,14 @@ func tryChannelWithAllKeys(
 			failedKeys[apiKey] = true
 			continue
 		}
+		if upstream.ServiceType == "responses" {
+			currentServiceTier, serviceTierOverridden, err = applyMessagesServiceTierOverride(providerReq, upstream)
+			if err != nil {
+				log.Printf("failed to apply Messages bridge service tier: %v", err)
+				failedKeys[apiKey] = true
+				continue
+			}
+		}
 		applyMessagesUserAgentPolicy(c, cfgManager, upstream, providerReq)
 		ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
@@ -931,16 +951,17 @@ func tryChannelWithAllKeys(
 				if reqLogManager != nil && currentRequestLogID != "" {
 					completeTime := time.Now()
 					record := &requestlog.RequestLog{
-						Status:       requestlog.StatusError,
-						CompleteTime: completeTime,
-						DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
-						Type:         upstream.ServiceType,
-						ProviderName: upstream.Name,
-						ServiceTier:  currentServiceTier,
-						HTTPStatus:   499,
-						ChannelID:    logChannelIndex,
-						ChannelName:  logChannelName,
-						Error:        "client disconnected during upstream request",
+						Status:                requestlog.StatusError,
+						CompleteTime:          completeTime,
+						DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+						Type:                  upstream.ServiceType,
+						ProviderName:          upstream.Name,
+						ServiceTier:           currentServiceTier,
+						ServiceTierOverridden: serviceTierOverridden,
+						HTTPStatus:            499,
+						ChannelID:             logChannelIndex,
+						ChannelName:           logChannelName,
+						Error:                 "client disconnected during upstream request",
 					}
 					_ = reqLogManager.Update(currentRequestLogID, record)
 				}
@@ -1022,18 +1043,19 @@ func tryChannelWithAllKeys(
 					if reqLogManager != nil && currentRequestLogID != "" {
 						completeTime := time.Now()
 						retryWaitRecord := &requestlog.RequestLog{
-							Status:        requestlog.StatusRetryWait,
-							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
-							Type:          upstream.ServiceType,
-							ProviderName:  upstream.Name,
-							ServiceTier:   currentServiceTier,
-							HTTPStatus:    resp.StatusCode,
-							ChannelID:     logChannelIndex,
-							ChannelName:   logChannelName,
-							Error:         fmt.Sprintf("429 %s - retrying after %v", decision.Reason, decision.Wait),
-							UpstreamError: string(respBodyBytes),
-							FailoverInfo:  failoverInfo,
+							Status:                requestlog.StatusRetryWait,
+							CompleteTime:          completeTime,
+							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							Type:                  upstream.ServiceType,
+							ProviderName:          upstream.Name,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							HTTPStatus:            resp.StatusCode,
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							Error:                 fmt.Sprintf("429 %s - retrying after %v", decision.Reason, decision.Wait),
+							UpstreamError:         string(respBodyBytes),
+							FailoverInfo:          failoverInfo,
 						}
 						if err := reqLogManager.Update(currentRequestLogID, retryWaitRecord); err != nil {
 							log.Printf("⚠️ Failed to update retry_wait log: %v", err)
@@ -1044,17 +1066,18 @@ func tryChannelWithAllKeys(
 
 						// Create new pending log for the retry attempt
 						newPendingLog := &requestlog.RequestLog{
-							Status:      requestlog.StatusPending,
-							InitialTime: time.Now(),
-							Model:       claudeReq.Model,
-							ServiceTier: currentServiceTier,
-							Stream:      claudeReq.Stream,
-							Endpoint:    "/v1/messages",
-							ChannelID:   logChannelIndex,
-							ChannelName: logChannelName,
-							ClientID:    clientID,
-							SessionID:   sessionID,
-							APIKeyID:    apiKeyID,
+							Status:                requestlog.StatusPending,
+							InitialTime:           time.Now(),
+							Model:                 claudeReq.Model,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							Stream:                claudeReq.Stream,
+							Endpoint:              "/v1/messages",
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							ClientID:              clientID,
+							SessionID:             sessionID,
+							APIKeyID:              apiKeyID,
 						}
 						if err := reqLogManager.Add(newPendingLog); err != nil {
 							log.Printf("⚠️ Failed to create retry pending log: %v", err)
@@ -1086,16 +1109,17 @@ func tryChannelWithAllKeys(
 						if reqLogManager != nil && currentRequestLogID != "" {
 							completeTime := time.Now()
 							record := &requestlog.RequestLog{
-								Status:       requestlog.StatusError,
-								CompleteTime: completeTime,
-								DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
-								Type:         upstream.ServiceType,
-								ProviderName: upstream.Name,
-								ServiceTier:  currentServiceTier,
-								HTTPStatus:   499,
-								ChannelID:    logChannelIndex,
-								ChannelName:  logChannelName,
-								Error:        "client disconnected during retry wait",
+								Status:                requestlog.StatusError,
+								CompleteTime:          completeTime,
+								DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+								Type:                  upstream.ServiceType,
+								ProviderName:          upstream.Name,
+								ServiceTier:           currentServiceTier,
+								ServiceTierOverridden: serviceTierOverridden,
+								HTTPStatus:            499,
+								ChannelID:             logChannelIndex,
+								ChannelName:           logChannelName,
+								Error:                 "client disconnected during retry wait",
 							}
 							_ = reqLogManager.Update(currentRequestLogID, record)
 						}
@@ -1161,18 +1185,19 @@ func tryChannelWithAllKeys(
 					if reqLogManager != nil && currentRequestLogID != "" {
 						completeTime := time.Now()
 						record := &requestlog.RequestLog{
-							Status:        requestlog.StatusError,
-							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
-							Type:          upstream.ServiceType,
-							ProviderName:  upstream.Name,
-							ServiceTier:   currentServiceTier,
-							HTTPStatus:    resp.StatusCode,
-							ChannelID:     logChannelIndex,
-							ChannelName:   logChannelName,
-							Error:         fmt.Sprintf("429 %s (returning error)", decision.Reason),
-							UpstreamError: string(respBodyBytes),
-							FailoverInfo:  requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionReturnErr, decision.Reason),
+							Status:                requestlog.StatusError,
+							CompleteTime:          completeTime,
+							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							Type:                  upstream.ServiceType,
+							ProviderName:          upstream.Name,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							HTTPStatus:            resp.StatusCode,
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							Error:                 fmt.Sprintf("429 %s (returning error)", decision.Reason),
+							UpstreamError:         string(respBodyBytes),
+							FailoverInfo:          requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionReturnErr, decision.Reason),
 						}
 						_ = reqLogManager.Update(currentRequestLogID, record)
 					}
@@ -1206,18 +1231,19 @@ func tryChannelWithAllKeys(
 					if reqLogManager != nil && currentRequestLogID != "" {
 						completeTime := time.Now()
 						retryWaitRecord := &requestlog.RequestLog{
-							Status:        requestlog.StatusRetryWait,
-							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
-							Type:          upstream.ServiceType,
-							ProviderName:  upstream.Name,
-							ServiceTier:   currentServiceTier,
-							HTTPStatus:    resp.StatusCode,
-							ChannelID:     logChannelIndex,
-							ChannelName:   logChannelName,
-							Error:         fmt.Sprintf("%d %s - retrying after %v", resp.StatusCode, decision.Reason, decision.Wait),
-							UpstreamError: string(respBodyBytes),
-							FailoverInfo:  failoverInfo,
+							Status:                requestlog.StatusRetryWait,
+							CompleteTime:          completeTime,
+							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							Type:                  upstream.ServiceType,
+							ProviderName:          upstream.Name,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							HTTPStatus:            resp.StatusCode,
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							Error:                 fmt.Sprintf("%d %s - retrying after %v", resp.StatusCode, decision.Reason, decision.Wait),
+							UpstreamError:         string(respBodyBytes),
+							FailoverInfo:          failoverInfo,
 						}
 						if err := reqLogManager.Update(currentRequestLogID, retryWaitRecord); err != nil {
 							log.Printf("⚠️ Failed to update retry_wait log: %v", err)
@@ -1228,17 +1254,18 @@ func tryChannelWithAllKeys(
 
 						// Create new pending log for the retry attempt
 						newPendingLog := &requestlog.RequestLog{
-							Status:      requestlog.StatusPending,
-							InitialTime: time.Now(),
-							Model:       claudeReq.Model,
-							ServiceTier: currentServiceTier,
-							Stream:      claudeReq.Stream,
-							Endpoint:    "/v1/messages",
-							ChannelID:   logChannelIndex,
-							ChannelName: logChannelName,
-							ClientID:    clientID,
-							SessionID:   sessionID,
-							APIKeyID:    apiKeyID,
+							Status:                requestlog.StatusPending,
+							InitialTime:           time.Now(),
+							Model:                 claudeReq.Model,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							Stream:                claudeReq.Stream,
+							Endpoint:              "/v1/messages",
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							ClientID:              clientID,
+							SessionID:             sessionID,
+							APIKeyID:              apiKeyID,
 						}
 						if err := reqLogManager.Add(newPendingLog); err != nil {
 							log.Printf("⚠️ Failed to create retry pending log: %v", err)
@@ -1270,16 +1297,17 @@ func tryChannelWithAllKeys(
 						if reqLogManager != nil && currentRequestLogID != "" {
 							completeTime := time.Now()
 							record := &requestlog.RequestLog{
-								Status:       requestlog.StatusError,
-								CompleteTime: completeTime,
-								DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
-								Type:         upstream.ServiceType,
-								ProviderName: upstream.Name,
-								ServiceTier:  currentServiceTier,
-								HTTPStatus:   499,
-								ChannelID:    logChannelIndex,
-								ChannelName:  logChannelName,
-								Error:        "client disconnected during retry wait",
+								Status:                requestlog.StatusError,
+								CompleteTime:          completeTime,
+								DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+								Type:                  upstream.ServiceType,
+								ProviderName:          upstream.Name,
+								ServiceTier:           currentServiceTier,
+								ServiceTierOverridden: serviceTierOverridden,
+								HTTPStatus:            499,
+								ChannelID:             logChannelIndex,
+								ChannelName:           logChannelName,
+								Error:                 "client disconnected during retry wait",
 							}
 							_ = reqLogManager.Update(currentRequestLogID, record)
 						}
@@ -1349,18 +1377,19 @@ func tryChannelWithAllKeys(
 					if reqLogManager != nil && currentRequestLogID != "" {
 						completeTime := time.Now()
 						record := &requestlog.RequestLog{
-							Status:        requestlog.StatusError,
-							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
-							Type:          upstream.ServiceType,
-							ProviderName:  upstream.Name,
-							ServiceTier:   currentServiceTier,
-							HTTPStatus:    resp.StatusCode,
-							ChannelID:     logChannelIndex,
-							ChannelName:   logChannelName,
-							Error:         fmt.Sprintf("upstream returned status %d", resp.StatusCode),
-							UpstreamError: string(respBodyBytes),
-							FailoverInfo:  requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionReturnErr, ""),
+							Status:                requestlog.StatusError,
+							CompleteTime:          completeTime,
+							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							Type:                  upstream.ServiceType,
+							ProviderName:          upstream.Name,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							HTTPStatus:            resp.StatusCode,
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							Error:                 fmt.Sprintf("upstream returned status %d", resp.StatusCode),
+							UpstreamError:         string(respBodyBytes),
+							FailoverInfo:          requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionReturnErr, ""),
 						}
 						_ = reqLogManager.Update(currentRequestLogID, record)
 					}
@@ -1381,18 +1410,19 @@ func tryChannelWithAllKeys(
 				if reqLogManager != nil && currentRequestLogID != "" {
 					completeTime := time.Now()
 					record := &requestlog.RequestLog{
-						Status:        requestlog.StatusError,
-						CompleteTime:  completeTime,
-						DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
-						Type:          upstream.ServiceType,
-						ProviderName:  upstream.Name,
-						ServiceTier:   currentServiceTier,
-						HTTPStatus:    resp.StatusCode,
-						ChannelID:     logChannelIndex,
-						ChannelName:   logChannelName,
-						Error:         fmt.Sprintf("upstream returned status %d", resp.StatusCode),
-						UpstreamError: string(respBodyBytes),
-						FailoverInfo:  requestlog.FormatFailoverInfo(resp.StatusCode, "", requestlog.FailoverActionReturnErr, ""),
+						Status:                requestlog.StatusError,
+						CompleteTime:          completeTime,
+						DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+						Type:                  upstream.ServiceType,
+						ProviderName:          upstream.Name,
+						ServiceTier:           currentServiceTier,
+						ServiceTierOverridden: serviceTierOverridden,
+						HTTPStatus:            resp.StatusCode,
+						ChannelID:             logChannelIndex,
+						ChannelName:           logChannelName,
+						Error:                 fmt.Sprintf("upstream returned status %d", resp.StatusCode),
+						UpstreamError:         string(respBodyBytes),
+						FailoverInfo:          requestlog.FormatFailoverInfo(resp.StatusCode, "", requestlog.FailoverActionReturnErr, ""),
 					}
 					_ = reqLogManager.Update(currentRequestLogID, record)
 				}
@@ -1419,11 +1449,11 @@ func tryChannelWithAllKeys(
 			}
 		}
 
-		isFastMode := isFastModeForMessagesBridge(claudeReq.Speed, upstream.ServiceType)
+		isFastMode := currentServiceTier == "priority"
 		if claudeReq.Stream {
-			handleStreamResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode)
+			handleStreamResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
 		} else {
-			handleNormalResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode)
+			handleNormalResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
 		}
 		return true, nil, currentRequestLogID
 	}
@@ -1522,7 +1552,7 @@ func tryMessagesChannelWithOAuth(
 	// Keep stream intent aligned with the original Claude request.
 	responsesReq.Stream = claudeReq.Stream
 
-	providerReq, _, err := buildCodexOAuthRequest(c, cfgManager, upstream, responsesBody, responsesReq, accessToken, accountID, false, false)
+	providerReq, serviceTierOverridden, err := buildCodexOAuthRequest(c, cfgManager, upstream, responsesBody, responsesReq, accessToken, accountID, false, false)
 	if err != nil {
 		return false, makeError(500, fmt.Sprintf("Failed to build OAuth request: %s", err.Error()))
 	}
@@ -1564,11 +1594,11 @@ func tryMessagesChannelWithOAuth(
 	quotaRefreshCtx := codexOAuthQuotaRefreshContextFromUpstream(cfgManager, upstream, logChannelIndex, logChannelName, accessToken, accountID)
 
 	provider := &providers.ResponsesUpstreamProvider{}
-	isFastMode := isFastModeForMessagesBridge(claudeReq.Speed, upstream.ServiceType)
+	_, isFastMode, _ := resolveResponsesServiceTierLogMetadata(responsesBody, upstream, false)
 	if claudeReq.Stream {
-		handleStreamResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode)
+		handleStreamResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
 	} else {
-		handleNormalResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode)
+		handleNormalResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
 	}
 	if quotaRefreshCtx != nil {
 		go refreshCodexOAuthQuotaAfterCompletion(quotaRefreshCtx)
@@ -1877,6 +1907,7 @@ func handleSingleChannelProxy(
 	currentStartTime := startTime
 	currentRequestLogID := requestLogID
 	currentServiceTier := serviceTierForFastMode(isFastModeForMessagesBridge(claudeReq.Speed, upstream.ServiceType))
+	serviceTierOverridden := false
 
 	for attempt := 0; attempt < maxRetries || retryWaitPending; {
 		retryWaitPending = false // Clear at start of each iteration
@@ -1915,6 +1946,14 @@ func handleSingleChannelProxy(
 			continue
 		}
 		lastOriginalBodyBytes = originalBodyBytes
+		if upstream.ServiceType == "responses" {
+			currentServiceTier, serviceTierOverridden, err = applyMessagesServiceTierOverride(providerReq, upstream)
+			if err != nil {
+				log.Printf("failed to apply Messages bridge service tier: %v", err)
+				failedKeys[apiKey] = true
+				continue
+			}
+		}
 		applyMessagesUserAgentPolicy(c, cfgManager, upstream, providerReq)
 		ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
@@ -2025,18 +2064,19 @@ func handleSingleChannelProxy(
 					if reqLogManager != nil && currentRequestLogID != "" {
 						completeTime := time.Now()
 						retryWaitRecord := &requestlog.RequestLog{
-							Status:        requestlog.StatusRetryWait,
-							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
-							Type:          upstream.ServiceType,
-							ProviderName:  upstream.Name,
-							ServiceTier:   currentServiceTier,
-							HTTPStatus:    resp.StatusCode,
-							ChannelID:     logChannelIndex,
-							ChannelName:   logChannelName,
-							Error:         fmt.Sprintf("429 %s - retrying after %v", decision.Reason, decision.Wait),
-							UpstreamError: string(respBodyBytes),
-							FailoverInfo:  failoverInfo,
+							Status:                requestlog.StatusRetryWait,
+							CompleteTime:          completeTime,
+							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							Type:                  upstream.ServiceType,
+							ProviderName:          upstream.Name,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							HTTPStatus:            resp.StatusCode,
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							Error:                 fmt.Sprintf("429 %s - retrying after %v", decision.Reason, decision.Wait),
+							UpstreamError:         string(respBodyBytes),
+							FailoverInfo:          failoverInfo,
 						}
 						if err := reqLogManager.Update(currentRequestLogID, retryWaitRecord); err != nil {
 							log.Printf("⚠️ Failed to update retry_wait log: %v", err)
@@ -2047,17 +2087,18 @@ func handleSingleChannelProxy(
 
 						// Create new pending log for the retry attempt
 						newPendingLog := &requestlog.RequestLog{
-							Status:      requestlog.StatusPending,
-							InitialTime: time.Now(),
-							Model:       claudeReq.Model,
-							ServiceTier: currentServiceTier,
-							Stream:      claudeReq.Stream,
-							Endpoint:    "/v1/messages",
-							ChannelID:   logChannelIndex,
-							ChannelName: logChannelName,
-							ClientID:    clientID,
-							SessionID:   sessionID,
-							APIKeyID:    apiKeyID,
+							Status:                requestlog.StatusPending,
+							InitialTime:           time.Now(),
+							Model:                 claudeReq.Model,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							Stream:                claudeReq.Stream,
+							Endpoint:              "/v1/messages",
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							ClientID:              clientID,
+							SessionID:             sessionID,
+							APIKeyID:              apiKeyID,
 						}
 						if err := reqLogManager.Add(newPendingLog); err != nil {
 							log.Printf("⚠️ Failed to create retry pending log: %v", err)
@@ -2126,18 +2167,19 @@ func handleSingleChannelProxy(
 					if reqLogManager != nil && currentRequestLogID != "" {
 						completeTime := time.Now()
 						record := &requestlog.RequestLog{
-							Status:        requestlog.StatusError,
-							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
-							Type:          upstream.ServiceType,
-							ProviderName:  upstream.Name,
-							ServiceTier:   currentServiceTier,
-							HTTPStatus:    resp.StatusCode,
-							ChannelID:     logChannelIndex,
-							ChannelName:   logChannelName,
-							Error:         fmt.Sprintf("429 %s (channel suspended)", decision.Reason),
-							UpstreamError: string(respBodyBytes),
-							FailoverInfo:  requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionSuspended, "no fallback"),
+							Status:                requestlog.StatusError,
+							CompleteTime:          completeTime,
+							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							Type:                  upstream.ServiceType,
+							ProviderName:          upstream.Name,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							HTTPStatus:            resp.StatusCode,
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							Error:                 fmt.Sprintf("429 %s (channel suspended)", decision.Reason),
+							UpstreamError:         string(respBodyBytes),
+							FailoverInfo:          requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionSuspended, "no fallback"),
 						}
 						_ = reqLogManager.Update(currentRequestLogID, record)
 					}
@@ -2154,18 +2196,19 @@ func handleSingleChannelProxy(
 					if reqLogManager != nil && currentRequestLogID != "" {
 						completeTime := time.Now()
 						record := &requestlog.RequestLog{
-							Status:        requestlog.StatusError,
-							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
-							Type:          upstream.ServiceType,
-							ProviderName:  upstream.Name,
-							ServiceTier:   currentServiceTier,
-							HTTPStatus:    resp.StatusCode,
-							ChannelID:     logChannelIndex,
-							ChannelName:   logChannelName,
-							Error:         fmt.Sprintf("429 %s (returning error)", decision.Reason),
-							UpstreamError: string(respBodyBytes),
-							FailoverInfo:  requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionReturnErr, decision.Reason),
+							Status:                requestlog.StatusError,
+							CompleteTime:          completeTime,
+							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							Type:                  upstream.ServiceType,
+							ProviderName:          upstream.Name,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							HTTPStatus:            resp.StatusCode,
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							Error:                 fmt.Sprintf("429 %s (returning error)", decision.Reason),
+							UpstreamError:         string(respBodyBytes),
+							FailoverInfo:          requestlog.FormatFailoverInfo(resp.StatusCode, decision.Reason, requestlog.FailoverActionReturnErr, decision.Reason),
 						}
 						_ = reqLogManager.Update(currentRequestLogID, record)
 					}
@@ -2192,18 +2235,19 @@ func handleSingleChannelProxy(
 					if reqLogManager != nil && currentRequestLogID != "" {
 						completeTime := time.Now()
 						retryWaitRecord := &requestlog.RequestLog{
-							Status:        requestlog.StatusRetryWait,
-							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
-							Type:          upstream.ServiceType,
-							ProviderName:  upstream.Name,
-							ServiceTier:   currentServiceTier,
-							HTTPStatus:    resp.StatusCode,
-							ChannelID:     logChannelIndex,
-							ChannelName:   logChannelName,
-							Error:         fmt.Sprintf("%d %s - retrying after %v", resp.StatusCode, decision.Reason, decision.Wait),
-							UpstreamError: string(respBodyBytes),
-							FailoverInfo:  failoverInfo,
+							Status:                requestlog.StatusRetryWait,
+							CompleteTime:          completeTime,
+							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							Type:                  upstream.ServiceType,
+							ProviderName:          upstream.Name,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							HTTPStatus:            resp.StatusCode,
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							Error:                 fmt.Sprintf("%d %s - retrying after %v", resp.StatusCode, decision.Reason, decision.Wait),
+							UpstreamError:         string(respBodyBytes),
+							FailoverInfo:          failoverInfo,
 						}
 						if err := reqLogManager.Update(currentRequestLogID, retryWaitRecord); err != nil {
 							log.Printf("⚠️ Failed to update retry_wait log: %v", err)
@@ -2214,17 +2258,18 @@ func handleSingleChannelProxy(
 
 						// Create new pending log for the retry attempt
 						newPendingLog := &requestlog.RequestLog{
-							Status:      requestlog.StatusPending,
-							InitialTime: time.Now(),
-							Model:       claudeReq.Model,
-							ServiceTier: currentServiceTier,
-							Stream:      claudeReq.Stream,
-							Endpoint:    "/v1/messages",
-							ChannelID:   logChannelIndex,
-							ChannelName: logChannelName,
-							ClientID:    clientID,
-							SessionID:   sessionID,
-							APIKeyID:    apiKeyID,
+							Status:                requestlog.StatusPending,
+							InitialTime:           time.Now(),
+							Model:                 claudeReq.Model,
+							ServiceTier:           currentServiceTier,
+							ServiceTierOverridden: serviceTierOverridden,
+							Stream:                claudeReq.Stream,
+							Endpoint:              "/v1/messages",
+							ChannelID:             logChannelIndex,
+							ChannelName:           logChannelName,
+							ClientID:              clientID,
+							SessionID:             sessionID,
+							APIKeyID:              apiKeyID,
 						}
 						if err := reqLogManager.Add(newPendingLog); err != nil {
 							log.Printf("⚠️ Failed to create retry pending log: %v", err)
@@ -2416,13 +2461,13 @@ func handleSingleChannelProxy(
 			}
 		}
 
-		isFastMode := isFastModeForMessagesBridge(claudeReq.Speed, upstream.ServiceType)
+		isFastMode := currentServiceTier == "priority"
 		if claudeReq.Stream {
 			recordSingleSuccess(resp.StatusCode)
-			handleStreamResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode)
+			handleStreamResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
 		} else {
 			recordSingleSuccess(resp.StatusCode)
-			handleNormalResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode)
+			handleNormalResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
 		}
 		return
 	}
@@ -2573,6 +2618,7 @@ func handleNormalResponse(
 	logChannelIndex int,
 	logChannelName string,
 	isFastMode bool,
+	serviceTierOverridden bool,
 ) {
 	defer resp.Body.Close()
 
@@ -2654,24 +2700,20 @@ func handleNormalResponse(
 			}
 		}
 
-		pricingModel := responseModel
-		if pricingModel == "" {
-			pricingModel = requestModel
-		} else if pm := pricing.GetManager(); pm != nil && !pm.HasPricing(pricingModel) && requestModel != "" {
-			pricingModel = requestModel
-		}
+		pricingModel := pricing.GetManager().SelectModel(requestModel, responseModel)
 
 		record := &requestlog.RequestLog{
-			Status:        requestlog.StatusCompleted,
-			CompleteTime:  completeTime,
-			DurationMs:    durationMs,
-			Type:          upstream.ServiceType,
-			ProviderName:  upstream.Name,
-			ServiceTier:   serviceTierForFastMode(isFastMode),
-			ResponseModel: responseModel,
-			HTTPStatus:    resp.StatusCode,
-			ChannelID:     logChannelIndex,
-			ChannelName:   logChannelName,
+			Status:                requestlog.StatusCompleted,
+			CompleteTime:          completeTime,
+			DurationMs:            durationMs,
+			Type:                  upstream.ServiceType,
+			ProviderName:          upstream.Name,
+			ServiceTier:           serviceTierForFastMode(isFastMode),
+			ServiceTierOverridden: serviceTierOverridden,
+			ResponseModel:         responseModel,
+			HTTPStatus:            resp.StatusCode,
+			ChannelID:             logChannelIndex,
+			ChannelName:           logChannelName,
 		}
 
 		if usage != nil {
@@ -2691,15 +2733,13 @@ func handleNormalResponse(
 						CacheReadMultiplier:     channelMult.GetEffectiveMultiplier("cacheRead"),
 					}
 				}
-				multipliers = pricing.ApplyFastModeMultiplier(multipliers, isFastMode)
-				breakdown := pm.CalculateCostWithBreakdown(
+				breakdown := pm.CalculateCostForServiceTier(
 					pricingModel,
 					usage.InputTokens,
 					usage.OutputTokens,
 					usage.CacheCreationInputTokens,
 					usage.CacheReadInputTokens,
-					multipliers,
-				)
+					multipliers, billPriorityRates(upstream, isFastMode))
 				record.Price = breakdown.TotalCost
 				record.InputCost = breakdown.InputCost
 				record.OutputCost = breakdown.OutputCost
@@ -2738,6 +2778,7 @@ func handleStreamResponse(
 	logChannelIndex int,
 	logChannelName string,
 	isFastMode bool,
+	serviceTierOverridden bool,
 ) {
 	defer resp.Body.Close()
 
@@ -2916,29 +2957,25 @@ func handleStreamResponse(
 				responseModel = synthesizer.GetModel()
 			}
 
-			pricingModel := responseModel
-			if pricingModel == "" {
-				pricingModel = requestModel
-			} else if pm := pricing.GetManager(); pm != nil && !pm.HasPricing(pricingModel) && requestModel != "" {
-				pricingModel = requestModel
-			}
+			pricingModel := pricing.GetManager().SelectModel(requestModel, responseModel)
 			if firstTokenTime == nil && firstStreamPayloadTime != nil {
 				firstTokenTime = firstStreamPayloadTime
 			}
 
 			record := &requestlog.RequestLog{
-				Status:               requestlog.StatusCompleted,
-				CompleteTime:         completeTime,
-				DurationMs:           durationMs,
-				FirstTokenTime:       firstTokenTime,
-				FirstTokenDurationMs: firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
-				Type:                 upstream.ServiceType,
-				ProviderName:         upstream.Name,
-				ServiceTier:          serviceTierForFastMode(isFastMode),
-				ResponseModel:        responseModel,
-				HTTPStatus:           resp.StatusCode,
-				ChannelID:            logChannelIndex,
-				ChannelName:          logChannelName,
+				Status:                requestlog.StatusCompleted,
+				CompleteTime:          completeTime,
+				DurationMs:            durationMs,
+				FirstTokenTime:        firstTokenTime,
+				FirstTokenDurationMs:  firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
+				Type:                  upstream.ServiceType,
+				ProviderName:          upstream.Name,
+				ServiceTier:           serviceTierForFastMode(isFastMode),
+				ServiceTierOverridden: serviceTierOverridden,
+				ResponseModel:         responseModel,
+				HTTPStatus:            resp.StatusCode,
+				ChannelID:             logChannelIndex,
+				ChannelName:           logChannelName,
 			}
 
 			if usage != nil {
@@ -2958,15 +2995,13 @@ func handleStreamResponse(
 							CacheReadMultiplier:     channelMult.GetEffectiveMultiplier("cacheRead"),
 						}
 					}
-					multipliers = pricing.ApplyFastModeMultiplier(multipliers, isFastMode)
-					breakdown := pm.CalculateCostWithBreakdown(
+					breakdown := pm.CalculateCostForServiceTier(
 						pricingModel,
 						usage.InputTokens,
 						usage.OutputTokens,
 						usage.CacheCreationInputTokens,
 						usage.CacheReadInputTokens,
-						multipliers,
-					)
+						multipliers, billPriorityRates(upstream, isFastMode))
 					record.Price = breakdown.TotalCost
 					record.InputCost = breakdown.InputCost
 					record.OutputCost = breakdown.OutputCost
@@ -3007,19 +3042,20 @@ func handleStreamResponse(
 				firstTokenTime = firstStreamPayloadTime
 			}
 			record := &requestlog.RequestLog{
-				Status:               requestlog.StatusError,
-				CompleteTime:         completeTime,
-				DurationMs:           completeTime.Sub(startTime).Milliseconds(),
-				FirstTokenTime:       firstTokenTime,
-				FirstTokenDurationMs: firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
-				Type:                 upstream.ServiceType,
-				ProviderName:         upstream.Name,
-				ServiceTier:          serviceTierForFastMode(isFastMode),
-				HTTPStatus:           resp.StatusCode,
-				ChannelID:            logChannelIndex,
-				ChannelName:          logChannelName,
-				Error:                streamErr.Error(),
-				UpstreamError:        logBuffer.String(),
+				Status:                requestlog.StatusError,
+				CompleteTime:          completeTime,
+				DurationMs:            completeTime.Sub(startTime).Milliseconds(),
+				FirstTokenTime:        firstTokenTime,
+				FirstTokenDurationMs:  firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
+				Type:                  upstream.ServiceType,
+				ProviderName:          upstream.Name,
+				ServiceTier:           serviceTierForFastMode(isFastMode),
+				ServiceTierOverridden: serviceTierOverridden,
+				HTTPStatus:            resp.StatusCode,
+				ChannelID:             logChannelIndex,
+				ChannelName:           logChannelName,
+				Error:                 streamErr.Error(),
+				UpstreamError:         logBuffer.String(),
 			}
 			_ = reqLogManager.Update(requestLogID, record)
 			SaveDebugLog(c, cfgManager, reqLogManager, requestLogID, resp.StatusCode, resp.Header, logBuffer.Bytes())

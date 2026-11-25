@@ -450,13 +450,15 @@ func (s *Server) proxyRequest(clientConn io.Writer, upstreamConn net.Conn, upstr
 	_, windowedCostWindow := s.applyXInitiatorOverrideWithWindow(hostOnly, req.Header)
 	effectiveXInitiator := strings.TrimSpace(req.Header.Get("X-Initiator"))
 
+	captureReqBody := decodedNonCodeiumRequestBody(req, reqBody)
+
 	// Create pending log entry before forwarding (makes request visible in UI immediately)
 	var pendingLogID string
 	var reqInfo *codeiumRequestInfo
 	if s.requestLogManager != nil {
 		providerDisplayName := s.resolveInterceptedProviderName(hostOnly)
 		var pendingLog *requestlog.RequestLog
-		pendingLog, reqInfo = createInterceptedPendingLog(req, startTime, providerDisplayName, reqBody, originalXInitiator, effectiveXInitiator, hostOnly)
+		pendingLog, reqInfo = createInterceptedPendingLog(req, startTime, providerDisplayName, captureReqBody, originalXInitiator, effectiveXInitiator, hostOnly)
 		if err := s.requestLogManager.Add(pendingLog); err != nil {
 			log.Printf("[fwd-proxy] failed to create pending log: %v", err)
 		} else {
@@ -516,7 +518,7 @@ func (s *Server) proxySSEResponse(clientConn io.Writer, resp *http.Response, req
 	s.observeAnthropicQuotaHeaders(resp.Header, hostOnly)
 
 	kind := detectInterceptedRequestKind(req.URL.Path)
-	requestModel, _ := extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
+	requestModel, _ := extractInterceptedRequestMeta(kind.logType, req.URL.Path, decodedNonCodeiumRequestBody(req, reqBody))
 	parser := newInterceptedStreamParser(req.URL.Path, requestModel)
 	resp.Body = wrapTerminalSSEResponseBody(req.URL.Path, resp.Body)
 
@@ -586,7 +588,7 @@ func (s *Server) proxyJSONResponse(clientConn io.Writer, resp *http.Response, re
 	kind := detectInterceptedRequestKind(req.URL.Path)
 	var requestModel string
 	if kind.logType != codeiumLogType {
-		requestModel, _ = extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
+		requestModel, _ = extractInterceptedRequestMeta(kind.logType, req.URL.Path, decodedNonCodeiumRequestBody(req, reqBody))
 	}
 	usage := parseInterceptedJSONResponse(req.URL.Path, requestModel, captureBuf.Bytes())
 

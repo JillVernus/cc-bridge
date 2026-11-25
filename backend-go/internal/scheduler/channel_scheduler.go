@@ -194,6 +194,14 @@ func (s *ChannelScheduler) selectChannel(
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	pool := "messages"
+	if isResponses {
+		pool = "responses"
+	}
+	if selected, err := s.selectAssignedChannel(ctx, pool, failedChannels, allowedChannels); selected != nil || err != nil {
+		return selected, err
+	}
+
 	activeChannels := s.getActiveChannels(isResponses)
 	if len(activeChannels) == 0 {
 		return nil, fmt.Errorf("no active channels available")
@@ -1100,6 +1108,10 @@ func (s *ChannelScheduler) SelectGeminiChannel(
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	if selected, err := s.selectAssignedChannel(ctx, "gemini", failedChannels, allowedChannels); selected != nil || err != nil {
+		return selected, err
+	}
+
 	// Get active Gemini channels
 	activeChannels := s.getActiveGeminiChannels()
 	if len(activeChannels) == 0 {
@@ -1330,6 +1342,10 @@ func (s *ChannelScheduler) SelectChatChannel(
 ) (*SelectionResult, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+
+	if selected, err := s.selectAssignedChannel(ctx, "chat", failedChannels, allowedChannels); selected != nil || err != nil {
+		return selected, err
+	}
 
 	// Get active Chat channels
 	activeChannels := s.getActiveChatChannels()

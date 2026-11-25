@@ -48,3 +48,20 @@ describe('UserManagement admin UI', () => {
     expect(source).toContain("defineEmits<{ (e: 'users-updated'): void }>()")
   })
 })
+
+describe('API key model routing', () => {
+  test('keeps assignments separate from permission controls and submits them only as admin', async () => {
+    const source = await readAPIKeyManagementSource()
+    expect(source).toContain('v-model="assignment.pool"')
+    expect(source).toContain('v-model="assignment.model"')
+    expect(source).toContain('v-model="assignment.channelId"')
+    expect(source).toContain(".filter(c => c.serviceType !== 'composite')")
+    expect(source).toContain("${c.status || 'active'}")
+    expect(source).toContain('(key.modelAssignments || []).map(a => ({ ...a }))')
+    expect(source.match(/modelAssignments: form.value.modelAssignments/g)?.length).toBe(2)
+    const userCreate = source.split('const buildUserCreateRequest')[1].split('const buildAdminCreateRequest')[0]
+    const userUpdate = source.split('const buildUserUpdateRequest')[1].split('const buildAdminUpdateRequest')[0]
+    expect(userCreate).not.toContain('modelAssignments')
+    expect(userUpdate).not.toContain('modelAssignments')
+  })
+})

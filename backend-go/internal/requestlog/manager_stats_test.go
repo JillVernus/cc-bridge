@@ -692,3 +692,118 @@ func TestGetStats_GroupsForwardProxiedRowsByChannelName(t *testing.T) {
 		t.Fatalf("a normal channel must still group by provider name, got %#v", channel)
 	}
 }
+
+func TestGetStats_GroupsPlaceholderForwardProxiedRowsByDomainOrProvider(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "request_logs_forward_proxy_placeholder_stats.db")
+	manager, err := NewManager(dbPath)
+	if err != nil {
+		t.Fatalf("failed to create manager: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = manager.Close()
+	})
+
+	base := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	records := []*RequestLog{
+		{
+			Status:       StatusCompleted,
+			InitialTime:  base,
+			Type:         "gemini",
+			ProviderName: "daily-cloudcode-pa.googleapis.com",
+			Domain:       "daily-cloudcode-pa.googleapis.com",
+			Model:        "gemini-2.5-pro",
+			OutputTokens: 10,
+			DurationMs:   1000,
+			HTTPStatus:   200,
+			ChannelID:    0,
+			ChannelUID:   ForwardProxyChannelUID,
+			ChannelName:  ForwardProxyChannelName,
+			Endpoint:     "/v1internal:generateContent",
+			Price:        0.15,
+		},
+		{
+			// Logged after a domain alias was configured; must stay in the same domain bucket.
+			Status:       StatusCompleted,
+			InitialTime:  base.Add(time.Second),
+			Type:         "gemini",
+			ProviderName: "Antigravity",
+			Domain:       "daily-cloudcode-pa.googleapis.com",
+			Model:        "gemini-2.5-pro",
+			OutputTokens: 10,
+			DurationMs:   1000,
+			HTTPStatus:   200,
+			ChannelID:    0,
+			ChannelUID:   ForwardProxyChannelUID,
+			ChannelName:  ForwardProxyChannelName,
+			Endpoint:     "/v1internal:generateContent",
+			Price:        0.25,
+		},
+		{
+			// Legacy row without domain or channel_uid.
+			Status:       StatusCompleted,
+			InitialTime:  base.Add(2 * time.Second),
+			Type:         "forward-proxy",
+			ProviderName: "api.example.com",
+			Model:        "custom-model",
+			OutputTokens: 10,
+			DurationMs:   1000,
+			HTTPStatus:   200,
+			ChannelID:    0,
+			ChannelName:  ForwardProxyChannelNameLegacy,
+			Endpoint:     "/v1/messages",
+			Price:        0.10,
+		},
+		{
+			// Placeholder provider_name without domain falls back to request type.
+			Status:       StatusCompleted,
+			InitialTime:  base.Add(3 * time.Second),
+			Type:         "claude",
+			ProviderName: ForwardProxyChannelName,
+			Model:        "claude-sonnet-4-5",
+			OutputTokens: 10,
+			DurationMs:   1000,
+			HTTPStatus:   200,
+			ChannelID:    0,
+			ChannelUID:   ForwardProxyChannelUID,
+			ChannelName:  ForwardProxyChannelName,
+			Endpoint:     "/v1/messages",
+			Price:        0.30,
+		},
+	}
+	for _, record := range records {
+		if err := manager.Add(record); err != nil {
+			t.Fatalf("failed to add record: %v", err)
+		}
+	}
+
+	stats, err := manager.GetStats(&RequestLogFilter{})
+	if err != nil {
+		t.Fatalf("GetStats: %v", err)
+	}
+
+	if _, ok := stats.ByProvider[ForwardProxyChannelName]; ok {
+		t.Fatalf("placeholder %q leaked into ByProvider: %#v", ForwardProxyChannelName, stats.ByProvider)
+	}
+	if _, ok := stats.ByProvider[ForwardProxyChannelNameLegacy]; ok {
+		t.Fatalf("legacy placeholder %q leaked into ByProvider: %#v", ForwardProxyChannelNameLegacy, stats.ByProvider)
+	}
+
+	antigravity, ok := stats.ByProvider["daily-cloudcode-pa.googleapis.com"]
+	if !ok || antigravity.Count != 2 || math.Abs(antigravity.Cost-0.40) > 1e-9 {
+		t.Fatalf("expected combined domain bucket for daily-cloudcode-pa.googleapis.com, got %#v (all=%#v)", antigravity, stats.ByProvider)
+	}
+	if legacy, ok := stats.ByProvider["api.example.com"]; !ok || legacy.Count != 1 {
+		t.Fatalf("expected legacy provider bucket api.example.com, got %#v", stats.ByProvider)
+	}
+	if fallback, ok := stats.ByProvider["claude"]; !ok || fallback.Count != 1 {
+		t.Fatalf("expected type fallback bucket claude, got %#v", stats.ByProvider)
+	}
+
+	filtered, err := manager.GetRecent(&RequestLogFilter{Channel: "daily-cloudcode-pa.googleapis.com"})
+	if err != nil {
+		t.Fatalf("GetRecent by domain channel filter: %v", err)
+	}
+	if filtered.Total != 2 {
+		t.Fatalf("expected 2 rows matching domain filter even when one captured an alias, got %d", filtered.Total)
+	}
+}

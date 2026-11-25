@@ -49,7 +49,7 @@ func NewPostgreSQL(cfg Config) (*PostgreSQLDB, error) {
 		},
 	}
 
-	log.Printf("📦 PostgreSQL database connected: %s", maskConnString(connStr))
+	log.Printf("📦 PostgreSQL database connected: %s", MaskConnString(connStr))
 	return pgDB, nil
 }
 
@@ -69,13 +69,13 @@ func buildPostgresConnString(cfg Config) string {
 // parsed, so a malformed string can never leak its credential section.
 const unparseableConnString = "<unparseable connection string>"
 
-// maskConnString masks sensitive parts of a connection string for logging.
+// MaskConnString masks sensitive parts of a connection string for logging.
 //
 // It must never return the password: the credential section of a URL sits near
 // the front of the string, so neither the previous full-string return (for
 // strings of 50 characters or fewer) nor the previous connStr[:30] truncation
 // hid it.
-func maskConnString(connStr string) string {
+func MaskConnString(connStr string) string {
 	if connStr == "" {
 		return ""
 	}
@@ -85,6 +85,10 @@ func maskConnString(connStr string) string {
 	}
 
 	return maskKeyValueConnString(connStr)
+}
+
+func maskConnString(connStr string) string {
+	return MaskConnString(connStr)
 }
 
 // maskKeyValueConnString masks the password field of a key=value connection

@@ -27,6 +27,7 @@ import (
 )
 
 type chatExecuteError struct {
+	StopFailover   bool
 	StatusCode     int
 	Body           []byte
 	FirstTokenTime *time.Time
@@ -81,7 +82,7 @@ func ChatCompletionsHandlerWithAPIKey(
 	channelRateLimiter *middleware.ChannelRateLimiter,
 ) gin.HandlerFunc {
 	return gin.HandlerFunc(func(c *gin.Context) {
-		_ = failoverTracker
+		c.Set("modelAssignmentFailoverTracker", failoverTracker)
 
 		if _, exists := c.Get(middleware.ContextKeyAPIKeyID); !exists {
 			middleware.ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager)(c)
@@ -184,7 +185,7 @@ func ChatCompletionsHandlerWithAPIKey(
 			}
 		}
 
-		if channelScheduler.IsChatMultiChannelMode() {
+		if applyAPIKeyModelAssignment(c, "chat", req.Model) || channelScheduler.IsChatMultiChannelMode() {
 			handleChatMultiChannel(c, envCfg, cfgManager, channelScheduler, reqLogManager, usageManager, channelRateLimiter, &req, startTime, requestLogID, allowedChannels)
 			return
 		}
@@ -282,6 +283,9 @@ func handleChatMultiChannel(
 ) {
 	failedChannels := make(map[int]bool)
 	maxAttempts := channelScheduler.GetActiveChatChannelCount()
+	if scheduler.AssignedChannel(c.Request.Context(), "chat") != "" {
+		maxAttempts++
+	}
 	if maxAttempts <= 0 {
 		finalizeChatErrorLog(reqLogManager, requestLogID, startTime, time.Time{}, req.Model, nil, http.StatusServiceUnavailable, "No active Chat channels", nil)
 		WriteJSONWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, http.StatusServiceUnavailable, gin.H{"error": "No active Chat channels"})
@@ -309,6 +313,10 @@ func handleChatMultiChannel(
 				finalizeChatErrorLog(reqLogManager, requestLogID, startTime, time.Time{}, req.Model, upstream, 499, slotWaitDisconnectedError, nil)
 				return
 			}
+			if stopAssignedCapacityFailure(c, reqLogManager, requestLogID, startTime, req.Model, upstream, "chat", concurrency.Error) {
+				return
+			}
+
 			failedChannels[channelIndex] = true
 			lastErr = concurrency.Error
 			continue
@@ -318,6 +326,10 @@ func handleChatMultiChannel(
 		if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
 			result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "chat")
 			if !result.Allowed {
+				if stopAssignedCapacityFailure(c, reqLogManager, requestLogID, startTime, req.Model, upstream, "chat", result.Error) {
+					concurrency.Release()
+					return
+				}
 				channelScheduler.RecordChatFailureWithStatusDetail(channelIndex, http.StatusTooManyRequests, req.Model, upstream.Name)
 				failedChannels[channelIndex] = true
 				lastErr = result.Error
@@ -337,6 +349,9 @@ func handleChatMultiChannel(
 					ce.FirstTokenTime = firstTokenTime
 					ce.FirstTokenBase = firstTokenBase
 				}
+			}
+			if ce, ok := err.(*chatExecuteError); ok && ce.StopFailover {
+				break
 			}
 			if c.Request.Context().Err() != nil {
 				return
@@ -386,9 +401,14 @@ func executeChatRequest(
 
 	failedKeys := make(map[string]bool)
 	maxKeyAttempts := len(upstream.APIKeys)
+	retryKey := ""
 
 	for keyAttempt := 0; keyAttempt < maxKeyAttempts; keyAttempt++ {
 		apiKey, err := cfgManager.GetNextChatAPIKey(upstream, failedKeys)
+		if retryKey != "" {
+			apiKey, err = retryKey, nil
+			retryKey = ""
+		}
 		if err != nil {
 			return 0, nil, time.Time{}, nil, &chatExecuteError{StatusCode: http.StatusServiceUnavailable, Err: err}
 		}
@@ -424,6 +444,36 @@ func executeChatRequest(
 
 		statusCode, firstTokenTime, firstTokenBase, usage, execErr := handleChatUpstreamResponse(c, cfgManager, upstream, req, resp, requestLogID, reqLogManager)
 		if execErr != nil {
+			if upstream.ID != "" && upstream.ID == scheduler.AssignedChannel(c.Request.Context(), "chat") && !c.Writer.Written() {
+				if value, exists := c.Get("modelAssignmentFailoverTracker"); exists {
+					if tracker, ok := value.(*config.FailoverTracker); ok && tracker != nil {
+						fc := cfgManager.GetFailoverConfig()
+						var ce *chatExecuteError
+						if errors.As(execErr, &ce) {
+							decision := tracker.DecideAction(upstream.Index, apiKey, ce.StatusCode, ce.Body, &fc)
+							applyAssignedFailoverState(cfgManager, reqLogManager, upstream, "chat", apiKey, ce.StatusCode, decision)
+							switch decision.Action {
+							case config.ActionNone:
+								ce.StopFailover = true
+								return statusCode, firstTokenTime, firstTokenBase, nil, ce
+							case config.ActionRetrySameKey:
+								timer := time.NewTimer(decision.Wait)
+								select {
+								case <-c.Request.Context().Done():
+									timer.Stop()
+									ce.StopFailover = true
+									return statusCode, firstTokenTime, firstTokenBase, nil, ce
+								case <-timer.C:
+								}
+								retryKey = apiKey
+								keyAttempt--
+								continue
+							}
+						}
+					}
+				}
+			}
+
 			var ce *chatExecuteError
 			if errors.As(execErr, &ce) {
 				if ce.FirstTokenTime == nil {
@@ -446,6 +496,11 @@ func executeChatRequest(
 			continue
 		}
 
+		if value, exists := c.Get("modelAssignmentFailoverTracker"); exists {
+			if tracker, ok := value.(*config.FailoverTracker); ok && tracker != nil && upstream.ID != "" && upstream.ID == scheduler.AssignedChannel(c.Request.Context(), "chat") {
+				tracker.ResetOnSuccess(upstream.Index, apiKey)
+			}
+		}
 		return statusCode, firstTokenTime, firstTokenBase, usage, nil
 	}
 
@@ -640,12 +695,12 @@ func streamClaudeToChat(c *gin.Context, body io.ReadCloser, req *types.ChatCompl
 
 func streamGeminiToChat(c *gin.Context, body io.ReadCloser, req *types.ChatCompletionsRequest, capture *bytes.Buffer, detector *utils.FirstTokenDetector, usage *converters.ChatStreamUsage) (*time.Time, error) {
 	outCh, errCh := converters.ConvertGeminiStreamToChat(c.Request.Context(), body, req.Model, req.ShouldIncludeUsage(), usage)
-	return streamChunkChannelToClient(c, outCh, errCh, capture, detector)
+	return streamChunkChannelToClient(c, outCh, errCh, capture, detector, false)
 }
 
 func streamOpenAIToChat(c *gin.Context, body io.ReadCloser, capture *bytes.Buffer, detector *utils.FirstTokenDetector) (*time.Time, error) {
 	outCh, errCh := converters.ConvertOpenAIStreamToChat(c.Request.Context(), body)
-	return streamChunkChannelToClient(c, outCh, errCh, capture, detector)
+	return streamChunkChannelToClient(c, outCh, errCh, capture, detector, true)
 }
 
 func streamReaderToClient(c *gin.Context, reader io.Reader, capture *bytes.Buffer, detector *utils.FirstTokenDetector) (*time.Time, error) {
@@ -681,7 +736,7 @@ func streamReaderToClient(c *gin.Context, reader io.Reader, capture *bytes.Buffe
 	return firstTokenTime, scanner.Err()
 }
 
-func streamChunkChannelToClient(c *gin.Context, outCh <-chan string, errCh <-chan error, capture *bytes.Buffer, detector *utils.FirstTokenDetector) (*time.Time, error) {
+func streamChunkChannelToClient(c *gin.Context, outCh <-chan string, errCh <-chan error, capture *bytes.Buffer, detector *utils.FirstTokenDetector, upstreamDoneMarker bool) (*time.Time, error) {
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {
 		return nil, fmt.Errorf("response writer does not support flushing")
@@ -689,14 +744,12 @@ func streamChunkChannelToClient(c *gin.Context, outCh <-chan string, errCh <-cha
 
 	var firstTokenTime *time.Time
 	var firstStreamPayloadTime *time.Time
+stream:
 	for {
 		select {
 		case chunk, ok := <-outCh:
 			if !ok {
-				if firstTokenTime == nil && firstStreamPayloadTime != nil {
-					firstTokenTime = firstStreamPayloadTime
-				}
-				return firstTokenTime, nil
+				break stream
 			}
 			markFirstSSEPayloadInChunkIfPresent(chunk, &firstStreamPayloadTime)
 			if detector != nil && firstTokenTime == nil {
@@ -712,6 +765,10 @@ func streamChunkChannelToClient(c *gin.Context, outCh <-chan string, errCh <-cha
 				capture.WriteString(chunk)
 			}
 			flusher.Flush()
+			// A forwarded upstream [DONE] completes the response without waiting for EOF.
+			if upstreamDoneMarker && strings.TrimSpace(chunk) == "data: [DONE]" {
+				break stream
+			}
 		case err, ok := <-errCh:
 			if ok && err != nil {
 				if firstTokenTime == nil && firstStreamPayloadTime != nil {
@@ -726,6 +783,10 @@ func streamChunkChannelToClient(c *gin.Context, outCh <-chan string, errCh <-cha
 			return firstTokenTime, c.Request.Context().Err()
 		}
 	}
+	if firstTokenTime == nil {
+		firstTokenTime = firstStreamPayloadTime
+	}
+	return firstTokenTime, nil
 }
 
 func finalizeChatSuccessLog(reqLogManager *requestlog.Manager, requestLogID string, startTime time.Time, firstTokenBase time.Time, requestModel string, upstream *config.UpstreamConfig, statusCode int, firstTokenTime *time.Time, usage *chatUsageMetrics) {
@@ -771,12 +832,7 @@ func applyChatPricing(record *requestlog.RequestLog, requestModel string, upstre
 		return
 	}
 
-	pricingModel := usage.ResponseModel
-	if pricingModel == "" {
-		pricingModel = requestModel
-	} else if !pm.HasPricing(pricingModel) && requestModel != "" {
-		pricingModel = requestModel
-	}
+	pricingModel := pm.SelectModel(requestModel, usage.ResponseModel)
 
 	var multipliers *pricing.PriceMultipliers
 	if upstream != nil {

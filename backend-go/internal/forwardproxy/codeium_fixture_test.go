@@ -124,7 +124,7 @@ func TestCodeiumFixtureRequests(t *testing.T) {
 			if info.model != tc.reqModel {
 				t.Fatalf("model = %q, want %q", info.model, tc.reqModel)
 			}
-			if got := info.subscriptionKey(); got != "devin:github|000000000:test-workspace" {
+			if got := info.subscriptionKey(); got != "devin:github|000000000" {
 				t.Fatalf("subscriptionKey = %q", got)
 			}
 			if info.sessionID != "00000000-0000-4000-8000-000000000000" {

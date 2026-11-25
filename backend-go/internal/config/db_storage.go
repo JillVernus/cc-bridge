@@ -371,8 +371,8 @@ func (s *DBConfigStorage) insertChannelTx(tx *database.Tx, channelType string, i
 				rate_limit_rpm, queue_enabled, queue_timeout, key_load_balance,
 				api_keys, model_mapping, price_multipliers, oauth_tokens, codex_service_tier_override, responses_websocket_enabled, responses_websocket_key_rotation, responses_encrypted_reasoning_mode, continue_thinking_enabled,
 				quota_models, composite_mappings, content_filter,
-				max_concurrent, concurrency_queue_enabled, concurrency_queue_timeout
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)
+				max_concurrent, concurrency_queue_enabled, concurrency_queue_timeout, codex_priority_standard_billing
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38)
 		`
 	} else {
 		query = `
@@ -384,8 +384,8 @@ func (s *DBConfigStorage) insertChannelTx(tx *database.Tx, channelType string, i
 				rate_limit_rpm, queue_enabled, queue_timeout, key_load_balance,
 				api_keys, model_mapping, price_multipliers, oauth_tokens, codex_service_tier_override, responses_websocket_enabled, responses_websocket_key_rotation, responses_encrypted_reasoning_mode, continue_thinking_enabled,
 				quota_models, composite_mappings, content_filter,
-				max_concurrent, concurrency_queue_enabled, concurrency_queue_timeout
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				max_concurrent, concurrency_queue_enabled, concurrency_queue_timeout, codex_priority_standard_billing
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`
 	}
 
@@ -399,7 +399,7 @@ func (s *DBConfigStorage) insertChannelTx(tx *database.Tx, channelType string, i
 		upstream.KeyLoadBalance, string(apiKeys), string(modelMapping),
 		string(priceMultipliers), string(oauthTokens), codexServiceTierOverride, upstream.ResponsesWebSocketEnabled, upstream.ResponsesWebSocketKeyRotation, responsesEncryptedReasoningMode, upstream.ContinueThinkingEnabled, string(quotaModels),
 		string(compositeMappings), string(contentFilter),
-		upstream.MaxConcurrent, upstream.ConcurrencyQueueEnabled, upstream.ConcurrencyQueueTimeout,
+		upstream.MaxConcurrent, upstream.ConcurrencyQueueEnabled, upstream.ConcurrencyQueueTimeout, upstream.CodexPriorityStandardBilling,
 	)
 	return err
 }
@@ -521,7 +521,7 @@ func (s *DBConfigStorage) loadChannelsFrom(q channelQuerier, channelType string)
 			rate_limit_rpm, queue_enabled, queue_timeout, key_load_balance,
 			api_keys, model_mapping, price_multipliers, oauth_tokens, codex_service_tier_override, responses_websocket_enabled, responses_websocket_key_rotation, responses_encrypted_reasoning_mode, continue_thinking_enabled,
 			quota_models, composite_mappings, content_filter,
-			max_concurrent, concurrency_queue_enabled, concurrency_queue_timeout
+			max_concurrent, concurrency_queue_enabled, concurrency_queue_timeout, codex_priority_standard_billing
 		FROM channels
 		WHERE channel_type = ?
 		ORDER BY priority, id
@@ -535,7 +535,7 @@ func (s *DBConfigStorage) loadChannelsFrom(q channelQuerier, channelType string)
 				rate_limit_rpm, queue_enabled, queue_timeout, key_load_balance,
 				api_keys, model_mapping, price_multipliers, oauth_tokens, codex_service_tier_override, responses_websocket_enabled, responses_websocket_key_rotation, responses_encrypted_reasoning_mode, continue_thinking_enabled,
 				quota_models, composite_mappings, content_filter,
-				max_concurrent, concurrency_queue_enabled, concurrency_queue_timeout
+				max_concurrent, concurrency_queue_enabled, concurrency_queue_timeout, codex_priority_standard_billing
 			FROM channels
 			WHERE channel_type = $1
 			ORDER BY priority, id
@@ -584,6 +584,7 @@ func (s *DBConfigStorage) loadChannelsFrom(q channelQuerier, channelType string)
 			maxConcurrent            sql.NullInt64
 			concurrencyQueueEnabled  sql.NullBool
 			concurrencyQueueTimeout  sql.NullInt64
+			priorityStandardBilling  bool
 		)
 
 		err := rows.Scan(
@@ -594,7 +595,7 @@ func (s *DBConfigStorage) loadChannelsFrom(q channelQuerier, channelType string)
 			&rateLimitRpm, &queueEnabled, &queueTimeout, &keyLoadBalance,
 			&apiKeysJSON, &modelMappingJSON, &priceMultipliersJSON, &oauthTokensJSON, &codexServiceTierOverride,
 			&responsesWebSocket, &responsesWSKeyRotation, &encryptedReasoningMode, &continueThinking, &quotaModelsJSON, &compositeMappingsJSON, &contentFilterJSON,
-			&maxConcurrent, &concurrencyQueueEnabled, &concurrencyQueueTimeout,
+			&maxConcurrent, &concurrencyQueueEnabled, &concurrencyQueueTimeout, &priorityStandardBilling,
 		)
 		if err != nil {
 			log.Printf("⚠️ Failed to scan channel: %v", err)
@@ -603,6 +604,7 @@ func (s *DBConfigStorage) loadChannelsFrom(q channelQuerier, channelType string)
 
 		upstream := UpstreamConfig{
 			Index:                         len(channels),
+			CodexPriorityStandardBilling:  priorityStandardBilling,
 			ID:                            channelID,
 			Name:                          name.String,
 			Description:                   desc.String,
@@ -921,9 +923,9 @@ func (s *DBConfigStorage) updateChannelTx(tx *database.Tx, channelType string, c
 				oauth_tokens = $24, codex_service_tier_override = $25, responses_websocket_enabled = $26,
 				responses_websocket_key_rotation = $27,
 				responses_encrypted_reasoning_mode = $28, continue_thinking_enabled = $29, quota_models = $30, composite_mappings = $31, content_filter = $32,
-				max_concurrent = $33, concurrency_queue_enabled = $34, concurrency_queue_timeout = $35,
+				max_concurrent = $33, concurrency_queue_enabled = $34, concurrency_queue_timeout = $35, codex_priority_standard_billing = $36,
 				updated_at = CURRENT_TIMESTAMP
-			WHERE channel_id = $36 AND channel_type = $37
+			WHERE channel_id = $37 AND channel_type = $38
 		`
 	} else {
 		query = `
@@ -938,7 +940,7 @@ func (s *DBConfigStorage) updateChannelTx(tx *database.Tx, channelType string, c
 				oauth_tokens = ?, codex_service_tier_override = ?, responses_websocket_enabled = ?,
 				responses_websocket_key_rotation = ?,
 				responses_encrypted_reasoning_mode = ?, continue_thinking_enabled = ?, quota_models = ?, composite_mappings = ?, content_filter = ?,
-				max_concurrent = ?, concurrency_queue_enabled = ?, concurrency_queue_timeout = ?,
+				max_concurrent = ?, concurrency_queue_enabled = ?, concurrency_queue_timeout = ?, codex_priority_standard_billing = ?,
 				updated_at = CURRENT_TIMESTAMP
 			WHERE channel_id = ? AND channel_type = ?
 		`
@@ -954,7 +956,7 @@ func (s *DBConfigStorage) updateChannelTx(tx *database.Tx, channelType string, c
 		string(apiKeys), string(modelMapping), string(priceMultipliers),
 		string(oauthTokens), codexServiceTierOverride, upstream.ResponsesWebSocketEnabled, upstream.ResponsesWebSocketKeyRotation, responsesEncryptedReasoningMode, upstream.ContinueThinkingEnabled,
 		string(quotaModels), string(compositeMappings), string(contentFilter),
-		upstream.MaxConcurrent, upstream.ConcurrencyQueueEnabled, upstream.ConcurrencyQueueTimeout,
+		upstream.MaxConcurrent, upstream.ConcurrencyQueueEnabled, upstream.ConcurrencyQueueTimeout, upstream.CodexPriorityStandardBilling,
 		channelID, channelType,
 	)
 	return err

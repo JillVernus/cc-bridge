@@ -16,12 +16,14 @@ import (
 
 // Extra pricing fields share a transaction with base rates without changing the legacy table schema.
 type pricingMetadata struct {
-	Source      string                          `json:"source,omitempty"`
-	RefreshedAt string                          `json:"refreshedAt,omitempty"`
-	Models      map[string]modelPricingMetadata `json:"models"`
+	PriceByRequestModel bool                            `json:"priceByRequestModel"`
+	Source              string                          `json:"source,omitempty"`
+	RefreshedAt         string                          `json:"refreshedAt,omitempty"`
+	Models              map[string]modelPricingMetadata `json:"models"`
 }
 
 type modelPricingMetadata struct {
+	Priority         *PriorityPricing   `json:"priority,omitempty"`
 	LongContextTiers []ContextPriceTier `json:"longContextTiers,omitempty"`
 	BaseRateOnly     bool               `json:"baseRateOnly,omitempty"`
 }
@@ -184,9 +186,11 @@ func (s *DBPricingStorage) LoadConfigFromDB() (PricingConfig, error) {
 			return config, fmt.Errorf("decode pricing metadata: %w", err)
 		}
 		config.Source, config.RefreshedAt = metadata.Source, metadata.RefreshedAt
+		config.PriceByRequestModel = metadata.PriceByRequestModel
 		for model, extra := range metadata.Models {
 			if price, ok := config.Models[model]; ok {
 				price.LongContextTiers, price.BaseRateOnly = extra.LongContextTiers, extra.BaseRateOnly
+				price.Priority = extra.Priority
 				config.Models[model] = price
 			}
 		}
@@ -230,10 +234,10 @@ func (s *DBPricingStorage) SaveConfigToDB(config PricingConfig) error {
 	if err != nil {
 		return fmt.Errorf("failed to save currency setting: %w", err)
 	}
-	metadata := pricingMetadata{Source: config.Source, RefreshedAt: config.RefreshedAt, Models: make(map[string]modelPricingMetadata)}
+	metadata := pricingMetadata{PriceByRequestModel: config.PriceByRequestModel, Source: config.Source, RefreshedAt: config.RefreshedAt, Models: make(map[string]modelPricingMetadata)}
 	for model, price := range config.Models {
-		if len(price.LongContextTiers) > 0 || price.BaseRateOnly {
-			metadata.Models[model] = modelPricingMetadata{LongContextTiers: price.LongContextTiers, BaseRateOnly: price.BaseRateOnly}
+		if len(price.LongContextTiers) > 0 || price.BaseRateOnly || price.Priority != nil {
+			metadata.Models[model] = modelPricingMetadata{Priority: price.Priority, LongContextTiers: price.LongContextTiers, BaseRateOnly: price.BaseRateOnly}
 		}
 	}
 	raw, err := json.Marshal(metadata)

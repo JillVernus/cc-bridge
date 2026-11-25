@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -284,12 +285,7 @@ func (h *RequestLogHandler) IngestAnthropicHookLog(c *gin.Context) {
 	// Auto-calculate pricing when hook payload does not provide any cost values.
 	pricedByTargetModel := false
 	if shouldAutoCalculateHookCost(req) {
-		pricingModel := responseModel
-		if pricingModel == "" {
-			pricingModel = model
-		} else if pm := pricing.GetManager(); pm != nil && !pm.HasPricing(pricingModel) && model != "" {
-			pricingModel = model
-		}
+		pricingModel := pricing.GetManager().SelectModel(model, responseModel)
 		pricedByTargetModel = pricingModel == responseModel && responseModel != "" && responseModel != model
 
 		if pm := pricing.GetManager(); pm != nil && pricingModel != "" {
@@ -1076,8 +1072,22 @@ func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
 		return
 	}
 
-	entry, err := h.manager.GetDebugLog(requestID)
+	entry, err := h.manager.GetDebugLogContext(c.Request.Context(), requestID)
 	if err != nil {
+		if errors.Is(err, requestlog.ErrArchiveUnavailable) {
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"error": "archive_unavailable",
+				"code":  "archive_unavailable",
+			})
+			return
+		}
+		if errors.Is(err, requestlog.ErrArchiveIntegrity) {
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"error": "archive_integrity_error",
+				"code":  "archive_integrity_error",
+			})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -1088,6 +1098,7 @@ func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
 	}
 
 	if userBodyOnly {
+		requestBody := entry.RequestBody
 		responseBody := entry.ResponseBody
 		if scopedRecord != nil {
 			status := scopedRecord.HTTPStatus
@@ -1104,9 +1115,13 @@ func (h *RequestLogHandler) GetDebugLog(c *gin.Context) {
 				responseBody = requestlog.RedactDebugBodyForRecord(responseBody, scopedRecord)
 			}
 		}
+		if scopedRecord != nil && !h.showResponseModelToUsers() {
+			requestBody = requestlog.HideDebugModelMapping(requestBody, scopedRecord.Model)
+			responseBody = requestlog.HideDebugModelMapping(responseBody, scopedRecord.Model)
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"requestId":    entry.RequestID,
-			"requestBody":  entry.RequestBody,
+			"requestBody":  requestBody,
 			"responseBody": responseBody,
 		})
 		return

@@ -776,8 +776,7 @@ func saveContinueThinkingRoundDebug(
 }
 
 // computeContinueThinkingCost mirrors the pricing logic in handleResponsesSuccess:
-// prefer the response model, fall back to the request model when it has no
-// pricing config. Returns nil when no pricing manager is available.
+// use the configured billing model. Returns nil when no pricing manager is available.
 func computeContinueThinkingCost(
 	upstream *config.UpstreamConfig,
 	originalReq *types.ResponsesRequest,
@@ -789,13 +788,7 @@ func computeContinueThinkingCost(
 	if pm == nil {
 		return nil
 	}
-	pricingModel := u.ResponseModel
-	if pricingModel == "" && originalReq != nil {
-		pricingModel = originalReq.Model
-	}
-	if pricingModel != "" && !pm.HasPricing(pricingModel) && originalReq != nil && originalReq.Model != "" {
-		pricingModel = originalReq.Model
-	}
+	pricingModel := pm.SelectModel(modelOf(originalReq), u.ResponseModel)
 	if pricingModel == "" {
 		return nil
 	}
@@ -808,8 +801,7 @@ func computeContinueThinkingCost(
 			CacheReadMultiplier:     channelMult.GetEffectiveMultiplier("cacheRead"),
 		}
 	}
-	multipliers = pricing.ApplyFastModeMultiplier(multipliers, isFastMode)
-	b := pm.CalculateCostWithBreakdown(pricingModel, tokens.InputTokens, u.OutputTokens, tokens.CacheCreationInputTokens, tokens.CacheReadInputTokens, multipliers)
+	b := pm.CalculateCostForServiceTier(pricingModel, tokens.InputTokens, u.OutputTokens, tokens.CacheCreationInputTokens, tokens.CacheReadInputTokens, multipliers, billPriorityRates(upstream, isFastMode))
 	return &b
 }
 

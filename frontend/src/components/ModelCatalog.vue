@@ -66,6 +66,7 @@
                   <div v-if="model.description" class="text-caption text-medium-emphasis">
                     {{ model.description }}
                   </div>
+                  <PriorityPricingDetails :pricing="model.priority" :base-rate-only="model.baseRateOnly" />
                   <ContextPricingDetails
                     v-if="model.longContextTiers?.length"
                     :tiers="model.longContextTiers"
@@ -120,6 +121,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type ModelCatalogEntry } from '../services/api'
 import ContextPricingDetails from './ContextPricingDetails.vue'
+import PriorityPricingDetails from './PriorityPricingDetails.vue'
 
 const { t } = useI18n()
 

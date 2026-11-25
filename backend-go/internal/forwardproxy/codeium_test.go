@@ -706,7 +706,7 @@ func TestCreateInterceptedPendingLogCodeium(t *testing.T) {
 	if pending.Model != "swe-2-high" || !pending.Stream {
 		t.Fatalf("model=%q stream=%v", pending.Model, pending.Stream)
 	}
-	if pending.SubscriptionAccountKey != "devin:github|123:test-workspace" {
+	if pending.SubscriptionAccountKey != "devin:github|123" {
 		t.Fatalf("subscriptionAccountKey = %q", pending.SubscriptionAccountKey)
 	}
 	if pending.ClientID != "github|123" {
@@ -747,7 +747,7 @@ func TestCodeiumModelEffort(t *testing.T) {
 
 func TestSubscriptionAccountKeyCodeium(t *testing.T) {
 	key := decodeCodeiumRequest(testCodeiumRequest(t), "").subscriptionKey()
-	if key != "devin:github|123:test-workspace" {
+	if key != "devin:github|123" {
 		t.Fatalf("key = %q", key)
 	}
 }

@@ -200,6 +200,7 @@ func TestSubscriptionAccountsPostgreSQL(t *testing.T) {
 	exerciseSubscriptionIdentity(t, manager)
 	exerciseSubscriptionAliases(t, manager, db)
 	exerciseSubscriptionAliasMapRollback(t, manager)
+	t.Run("DevinChannelGrouping", func(t *testing.T) { exerciseDevinChannelGrouping(t, manager) })
 }
 
 func TestClearingAllSubscriptionAliasesBroadcastsEmptyMap(t *testing.T) {

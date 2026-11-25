@@ -51,6 +51,13 @@
           <span v-else class="text-grey">{{ t('apiKeys.useGlobal') }}</span>
         </template>
 
+        <template v-slot:item.modelAssignments="{ item }">
+          <span v-if="item.modelAssignments?.length">{{
+            t('apiKeys.assignmentCount', { count: item.modelAssignments.length })
+          }}</span>
+          <span v-else class="text-medium-emphasis">—</span>
+        </template>
+
         <!-- Last Used -->
         <template v-slot:item.lastUsedAt="{ item }">
           <span v-if="item.lastUsedAt">{{ formatDate(item.lastUsedAt) }}</span>
@@ -156,6 +163,7 @@
             color="primary"
             :loading="saving"
             :disabled="!formValid"
+            :aria-label="t('common.save')"
             @click="saveKey"
             class="modal-action-btn"
           >
@@ -299,6 +307,51 @@
                 persistent-hint
                 class="mt-2"
               />
+              <v-divider class="my-6" />
+              <div class="text-subtitle-1 mb-2">{{ t('apiKeys.modelRouting') }}</div>
+              <p class="text-body-2 text-medium-emphasis mb-4">{{ t('apiKeys.modelRoutingHint') }}</p>
+              <div v-for="(assignment, index) in form.modelAssignments" :key="index" class="model-assignment-row mb-4">
+                <v-select
+                  v-model="assignment.pool"
+                  :items="routingPools"
+                  :label="t('apiKeys.routingPool')"
+                  :rules="[requiredRoutingField]"
+                  variant="outlined"
+                  density="comfortable"
+                  @update:model-value="assignment.channelId = ''"
+                />
+                <v-combobox
+                  v-model="assignment.model"
+                  class="assignment-model"
+                  :items="routingModels"
+                  :label="t('apiKeys.routingModel')"
+                  :rules="[requiredRoutingField, exactRoutingModel, () => uniqueRoutingModel(index)]"
+                  variant="outlined"
+                  density="comfortable"
+                />
+                <v-select
+                  v-model="assignment.channelId"
+                  class="assignment-upstream"
+                  :items="routingChannelOptions(assignment.pool)"
+                  :label="t('apiKeys.preferredUpstream')"
+                  :rules="[requiredRoutingField]"
+                  variant="outlined"
+                  density="comfortable"
+                />
+                <v-btn
+                  icon="mdi-delete-outline"
+                  variant="text"
+                  :aria-label="t('apiKeys.removeAssignment')"
+                  @click="form.modelAssignments.splice(index, 1)"
+                />
+              </div>
+              <v-btn
+                variant="tonal"
+                prepend-icon="mdi-plus"
+                @click="form.modelAssignments.push({ pool: 'responses', model: '', channelId: '' })"
+              >
+                {{ t('apiKeys.addAssignment') }}
+              </v-btn>
             </template>
           </v-form>
         </v-card-text>
@@ -438,6 +491,7 @@ import {
   type CreateAPIKeyRequest,
   type UpdateAPIKeyRequest,
   type Channel,
+  type ModelAssignment,
   type PortalUser
 } from '../services/api'
 import UserManagement from './UserManagement.vue'
@@ -483,6 +537,7 @@ const newKeyDialogMode = ref<'created' | 'rotated'>('created')
 // Form state with permissions
 interface FormState extends CreateAPIKeyRequest {
   allowedModelsText: string // For textarea input
+  modelAssignments: ModelAssignment[]
 }
 
 const formRef = ref()
@@ -498,6 +553,7 @@ const form = ref<FormState>({
   allowedChannelsGemini: [],
   allowedChannelsChat: [],
   allowedModels: [],
+  modelAssignments: [],
   ownerUserId: '',
   allowedModelsText: ''
 })
@@ -530,6 +586,7 @@ const headers = computed(() => [
   { title: t('apiKeys.status.label'), key: 'status', sortable: true },
   { title: t('apiKeys.owner'), key: 'ownerUsername', sortable: true },
   { title: t('apiKeys.role'), key: 'isAdmin', sortable: true },
+  { title: t('apiKeys.modelRouting'), key: 'modelAssignments', sortable: false },
   { title: t('apiKeys.rateLimit'), key: 'rateLimitRpm', sortable: true },
   { title: t('apiKeys.lastUsed'), key: 'lastUsedAt', sortable: true },
   { title: t('apiKeys.createdAt'), key: 'createdAt', sortable: true },
@@ -539,6 +596,7 @@ const headers = computed(() => [
 const visibleHeaders = computed(() =>
   headers.value.filter(h => {
     if (isAdminUser.value) return true
+    if (h.key === 'modelAssignments') return false
     return h.key !== 'ownerUsername' && h.key !== 'isAdmin' && h.key !== 'rateLimitRpm'
   })
 )
@@ -558,6 +616,34 @@ const defaultOwnerUserId = computed(() => {
   }
   return ownerOptions.value[0]?.value || ''
 })
+
+const routingPools: ModelAssignment['pool'][] = ['messages', 'responses', 'gemini', 'chat']
+const routingModels = ref<string[]>([])
+const requiredRoutingField = (value: string) => !!value?.trim() || t('apiKeys.routingRequired')
+const exactRoutingModel = (value: string) =>
+  (!!value && !/[*?\[\]]/.test(value) && value === value.trim()) || t('apiKeys.routingExactModel')
+const uniqueRoutingModel = (index: number) => {
+  const assignment = form.value.modelAssignments[index]
+  return (
+    !form.value.modelAssignments.some(
+      (a, i) => i !== index && a.pool === assignment.pool && a.model === assignment.model
+    ) || t('apiKeys.routingDuplicate')
+  )
+}
+const routingChannelOptions = (pool: ModelAssignment['pool']) => {
+  const channels = {
+    messages: messagesChannels.value,
+    responses: responsesChannels.value,
+    gemini: geminiChannels.value,
+    chat: chatChannels.value
+  }[pool]
+  return channels
+    .filter(c => c.serviceType !== 'composite')
+    .map(c => ({
+      title: `${c.name} · ${c.status || 'active'}`,
+      value: c.id
+    }))
+}
 
 // Methods
 const loadKeys = async () => {
@@ -584,6 +670,7 @@ const loadChannels = async () => {
     responsesChannels.value = respResp.channels || []
     geminiChannels.value = gemResp.channels || []
     chatChannels.value = chatResp.channels || []
+    routingModels.value = (await api.getModelCatalog()).models.map(m => m.id)
   } catch (error) {
     console.error('Failed to load channels:', error)
   }
@@ -611,6 +698,7 @@ const openCreateDialog = () => {
     allowedChannelsGemini: [],
     allowedChannelsChat: [],
     allowedModels: [],
+    modelAssignments: [],
     ownerUserId: isAdminUser.value ? defaultOwnerUserId.value : '',
     allowedModelsText: ''
   }
@@ -630,6 +718,7 @@ const openEditDialog = (key: APIKey) => {
     allowedChannelsGemini: key.allowedChannelsGemini || [],
     allowedChannelsChat: key.allowedChannelsChat || [],
     allowedModels: key.allowedModels || [],
+    modelAssignments: (key.modelAssignments || []).map(a => ({ ...a })),
     ownerUserId: key.ownerUserId || '',
     allowedModelsText: (key.allowedModels || []).join('\n')
   }
@@ -653,7 +742,8 @@ const buildAdminCreateRequest = (allowedModels: string[]): CreateAPIKeyRequest =
   allowedChannelsResp: form.value.allowedChannelsResp,
   allowedChannelsGemini: form.value.allowedChannelsGemini,
   allowedChannelsChat: form.value.allowedChannelsChat,
-  allowedModels
+  allowedModels,
+  modelAssignments: form.value.modelAssignments
 })
 
 const buildCreateRequest = (allowedModels: string[]): CreateAPIKeyRequest => {
@@ -675,7 +765,8 @@ const buildAdminUpdateRequest = (allowedModels: string[]): UpdateAPIKeyRequest =
   allowedChannelsResp: form.value.allowedChannelsResp,
   allowedChannelsGemini: form.value.allowedChannelsGemini,
   allowedChannelsChat: form.value.allowedChannelsChat,
-  allowedModels
+  allowedModels,
+  modelAssignments: form.value.modelAssignments
 })
 
 const buildUpdateRequest = (allowedModels: string[]): UpdateAPIKeyRequest => {
@@ -691,6 +782,8 @@ const saveKey = async () => {
     .split('\n')
     .map(s => s.trim())
     .filter(s => s.length > 0)
+
+  if (!(await formRef.value?.validate())?.valid) return
 
   saving.value = true
   try {
@@ -898,6 +991,31 @@ onMounted(() => {
   background-color: rgba(var(--v-theme-surface-variant), 0.5);
   padding: 2px 6px;
   border-radius: 4px;
+}
+
+.model-assignment-row {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) 40px;
+  gap: 12px;
+}
+
+.assignment-model {
+  grid-column: 2 / 4;
+}
+
+.assignment-upstream {
+  grid-column: 1 / 3;
+}
+
+@media (max-width: 500px) {
+  .model-assignment-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .assignment-model,
+  .assignment-upstream {
+    grid-column: auto;
+  }
 }
 
 .gap-1 {
