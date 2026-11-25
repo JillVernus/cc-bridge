@@ -1423,7 +1423,19 @@ export default {
     parse: 'Parse',
     parsed: 'Parsed',
     truncatedParsed: 'Truncated — showing partial parsed body',
-    emptyParsedBody: 'No structured fields found in body'
+    emptyParsedBody: 'No structured fields found in body',
+    parsedSections: {
+      system: 'System Prompt',
+      conversation: 'Conversation',
+      output: 'Output',
+      tools: 'Tools',
+      otherFields: 'Other Fields',
+      streamEvents: 'Stream Events',
+      showMore: 'Show more ({count} chars left)',
+      sealedNote: 'Sealed by vendor ({bytes})',
+      emptyValue: 'Empty',
+      estimatedTokens: '~{tokens} tok'
+    }
   },
 
   // Report

@@ -10,6 +10,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.145
+
+- feat: Redesign the debug log body parser (`debugBodyParser.ts`) and viewer (`ParsedBody.vue`) with a unified piece-based model covering Claude Messages, OpenAI Chat Completions, OpenAI Responses (HTTP/SSE/WebSocket JSONL), Gemini/Antigravity (`request` and `response` envelopes), and Codeium/Devin payloads. Adds protocol badges, token estimates, clickable tool schema previews, `call_id`/`tool_use_id` tool-name correlation, sealed/encrypted reasoning & `thoughtSignature` rendering, safe raster-only inline image zoom, O(N) SSE/stream reconstruction with truncation guards, and zero-data-loss `Other Fields` fallback for unrecognized keys.
+
 ## v1.5.144
 
 - fix(security): Upgrade `github.com/gorilla/websocket` to `v1.5.4-0.20250319132907-e064f32e3674` to fix `GO-2026-6278` (weak PRNG for WebSocket mask keys).
