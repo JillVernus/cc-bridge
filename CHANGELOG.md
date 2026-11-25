@@ -12,6 +12,7 @@
 
 ## v1.5.143
 
+- fix(security): Upgrade `github.com/gorilla/websocket` to `v1.5.4-0.20250319132907-e064f32e3674` to fix `GO-2026-6278` (weak PRNG for WebSocket mask keys).
 - fix: Improve debug log body parsing to support data-only SSE streams (OpenAI Chat Completions, Gemini `?alt=sse`), Gemini JSON/array streams, Responses WebSocket JSONL streams, truncated JSON/stream recovery with a partial-view indicator, null-safe payload extraction, and error responses. Decompress single-codec compressed forward-proxy request bodies (`zstd`, `gzip`, `deflate`, `br`) for debug capture and metadata extraction without altering forwarded upstream bytes.
 
 ## v1.5.142
