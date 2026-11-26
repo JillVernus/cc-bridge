@@ -426,10 +426,7 @@ func extractInterceptedReasoningEffort(logType string, body []byte) string {
 	case "openai":
 		return normalizeInterceptedReasoningEffort(gjson.GetBytes(body, "reasoning_effort").String())
 	case "gemini":
-		return normalizeInterceptedReasoningEffort(firstNonEmptyString(
-			gjson.GetBytes(body, "request.generationConfig.thinkingConfig.thinkingLevel").String(),
-			gjson.GetBytes(body, "generationConfig.thinkingConfig.thinkingLevel").String(),
-		))
+		return geminiInterceptedReasoningEffort(body)
 	default:
 		return ""
 	}
@@ -463,6 +460,27 @@ func claudeInterceptedReasoningEffort(body []byte) string {
 		return "low"
 	default:
 		return ""
+	}
+}
+
+// geminiInterceptedReasoningEffort reads Gemini/Antigravity's thinkingLevel.
+// Standard proto enum values arrive as strings ("MINIMAL", "LOW", "MEDIUM", "HIGH"), while
+// Antigravity serializes xhigh as the numeric proto enum value 100 in JSON.
+func geminiInterceptedReasoningEffort(body []byte) string {
+	effort := normalizeInterceptedReasoningEffort(firstNonEmptyString(
+		gjson.GetBytes(body, "request.generationConfig.thinkingConfig.thinkingLevel").String(),
+		gjson.GetBytes(body, "generationConfig.thinkingConfig.thinkingLevel").String(),
+		gjson.GetBytes(body, "request.generation_config.thinking_config.thinking_level").String(),
+		gjson.GetBytes(body, "generation_config.thinking_config.thinking_level").String(),
+	))
+	effort = strings.TrimPrefix(effort, "thinking_level_")
+	switch effort {
+	case "", "0", "unspecified":
+		return ""
+	case "100", "extra_high", "extra-high", "x_high", "x-high":
+		return "xhigh"
+	default:
+		return effort
 	}
 }
 

@@ -140,3 +140,24 @@ func TestAntigravityStreamCapture(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateInterceptedPendingLog_AntigravityXHighNumericThinkingLevel(t *testing.T) {
+	// Sanitized request shape from req_1795682424922514100 where Antigravity encodes xhigh as numeric 100.
+	const body = `{"model":"gemini-4-neon-xhigh","request":{"contents":[],"generationConfig":{"maxOutputTokens":262144,"thinkingConfig":{"includeThoughts":true,"thinkingLevel":100}}}}`
+	req := httptest.NewRequest(http.MethodPost, "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	pending, _ := createInterceptedPendingLog(req, time.Now(), "Antigravity", []byte(body), "", "", "daily-cloudcode-pa.googleapis.com")
+	if pending.Type != "gemini" {
+		t.Errorf("Type = %q, want gemini", pending.Type)
+	}
+	if pending.Model != "gemini-4-neon-xhigh" {
+		t.Errorf("Model = %q, want gemini-4-neon-xhigh", pending.Model)
+	}
+	if pending.ReasoningEffort != "xhigh" {
+		t.Errorf("ReasoningEffort = %q, want xhigh", pending.ReasoningEffort)
+	}
+	if !pending.Stream {
+		t.Errorf("Stream = %v, want true", pending.Stream)
+	}
+}

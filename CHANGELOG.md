@@ -10,6 +10,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.147
+
+- fix: Normalize Gemini/Antigravity forward-proxied `thinkingLevel` values so numeric enum `100` (and string variants like `EXTRA_HIGH` / `THINKING_LEVEL_XHIGH`, including snake_case `thinking_level`) records as `xhigh` for the request-log effort badge instead of `100`, and ignore unspecified sentinel values (`0` / `THINKING_LEVEL_UNSPECIFIED`).
+
 ## v1.5.146
 
 - feat: Move invoice service provider branding (company name, bank account details, uploaded PNG/JPEG/WebP logo and stamp) and portal-user customer billing profiles (company name, multiline address, attn) into the database and WebUI. Adds admin-only Invoice Settings modal and Portal Users billing profile editor (migration 039), embeds uploaded images as immutable `data:` URIs on issued invoices while preserving legacy filesystem assets for historical template invoices, and automatically takes precedence over bundled demo templates once provider settings are configured.
