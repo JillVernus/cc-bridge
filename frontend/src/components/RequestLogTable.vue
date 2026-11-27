@@ -3484,7 +3484,7 @@ const handleLogUpdated = (payload: LogUpdatedPayload) => {
     updated.upstreamError = payload.upstreamError
     updated.failoverInfo = payload.failoverInfo
     updated.responseModel = payload.responseModel
-    updated.reasoningEffort = payload.reasoningEffort
+    updated.reasoningEffort = payload.reasoningEffort || oldLog.reasoningEffort
     updated.serviceTier = payload.serviceTier ?? oldLog.serviceTier
     updated.serviceTierOverridden = payload.serviceTierOverridden ?? oldLog.serviceTierOverridden ?? false
     updated.originalXInitiator = payload.originalXInitiator ?? oldLog.originalXInitiator

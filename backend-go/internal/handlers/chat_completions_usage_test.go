@@ -531,3 +531,68 @@ data: [DONE]
 		t.Fatalf("expected price %.12f, got %.12f", expectedPrice, got.Price)
 	}
 }
+
+func TestChatCompletionsHandler_RecordsReasoningEffort(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ensureChatTestPricingManager(t)
+
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "top-level reasoning_effort normalized",
+			body: `{"model":"gpt-5.6-sol","reasoning_effort":" HIGH ","messages":[{"role":"user","content":"hi"}]}`,
+			want: "high",
+		},
+		{
+			name: "nested reasoning.effort fallback",
+			body: `{"model":"gpt-5.6-sol","reasoning":{"effort":"xhigh"},"messages":[{"role":"user","content":"hi"}]}`,
+			want: "xhigh",
+		},
+		{
+			name: "top-level reasoning_effort takes precedence over nested reasoning.effort",
+			body: `{"model":"gpt-5.6-sol","reasoning_effort":"medium","reasoning":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`,
+			want: "medium",
+		},
+		{
+			name: "oversized effort is capped at 32 chars",
+			body: `{"model":"gpt-5.6-sol","reasoning_effort":"` + strings.Repeat("x", 64) + `","messages":[{"role":"user","content":"hi"}]}`,
+			want: strings.Repeat("x", 32),
+		},
+		{
+			name: "absent reasoning effort stays empty",
+			body: `{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"hi"}]}`,
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"id":"chatcmpl-1","object":"chat.completion","created":1778721028,"model":"gpt-5.6-sol","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`)
+			}))
+			defer upstreamServer.Close()
+
+			router, reqLogManager := chatStreamUsageTestRouter(t, upstreamServer.URL, "openai_chat")
+
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(tt.body))
+			req.Header.Set("Authorization", "Bearer test-proxy-key")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status 200, got %d body=%s", rec.Code, rec.Body.String())
+			}
+
+			got := chatStreamUsageSingleLog(t, reqLogManager)
+			if got.ReasoningEffort != tt.want {
+				t.Fatalf("ReasoningEffort = %q, want %q", got.ReasoningEffort, tt.want)
+			}
+		})
+	}
+}

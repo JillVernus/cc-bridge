@@ -10,6 +10,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.148
+
+- fix: Record Chat Completions reasoning effort (`reasoning_effort`, with fallback to nested `reasoning.effort`, normalized and capped to 32 chars) on request logs so the main log table renders the reasoning-effort badge for `/v1/chat/completions` and forward-proxied Chat Completions requests, and preserve existing `reasoningEffort` across partial SSE log updates.
+
 ## v1.5.147
 
 - fix: Normalize Gemini/Antigravity forward-proxied `thinkingLevel` values so numeric enum `100` (and string variants like `EXTRA_HIGH` / `THINKING_LEVEL_XHIGH`, including snake_case `thinking_level`) records as `xhigh` for the request-log effort badge instead of `100`, and ignore unspecified sentinel values (`0` / `THINKING_LEVEL_UNSPECIFIED`).

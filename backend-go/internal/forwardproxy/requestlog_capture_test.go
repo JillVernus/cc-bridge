@@ -1177,6 +1177,12 @@ func TestExtractInterceptedReasoningEffort(t *testing.T) {
 			want:    "xhigh",
 		},
 		{
+			name:    "openai falls back to nested reasoning.effort",
+			logType: "openai",
+			body:    `{"model":"gpt-6","reasoning":{"effort":"high"}}`,
+			want:    "high",
+		},
+		{
 			name:    "antigravity reads the wrapped explicit thinking level",
 			logType: "gemini",
 			body:    `{"model":"gemini-test-low","request":{"generationConfig":{"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"HIGH"}}}}`,

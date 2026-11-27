@@ -424,7 +424,10 @@ func extractInterceptedReasoningEffort(logType string, body []byte) string {
 	case "responses":
 		return normalizeInterceptedReasoningEffort(gjson.GetBytes(body, "reasoning.effort").String())
 	case "openai":
-		return normalizeInterceptedReasoningEffort(gjson.GetBytes(body, "reasoning_effort").String())
+		return normalizeInterceptedReasoningEffort(firstNonEmptyString(
+			gjson.GetBytes(body, "reasoning_effort").String(),
+			gjson.GetBytes(body, "reasoning.effort").String(),
+		))
 	case "gemini":
 		return geminiInterceptedReasoningEffort(body)
 	default:

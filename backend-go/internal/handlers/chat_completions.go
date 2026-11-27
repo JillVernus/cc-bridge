@@ -24,6 +24,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/types"
 	"github.com/JillVernus/cc-bridge/internal/utils"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 type chatExecuteError struct {
@@ -151,6 +152,7 @@ func ChatCompletionsHandlerWithAPIKey(
 		if sessionID == "" {
 			sessionID = utils.GetSessionIDHeader(c.Request.Header)
 		}
+		reasoningEffort := extractChatReasoningEffort(&req, bodyBytes)
 
 		var apiKeyID *int64
 		if id, exists := c.Get(middleware.ContextKeyAPIKeyID); exists {
@@ -162,14 +164,15 @@ func ChatCompletionsHandlerWithAPIKey(
 		var requestLogID string
 		if reqLogManager != nil {
 			pendingLog := &requestlog.RequestLog{
-				Status:      requestlog.StatusPending,
-				InitialTime: startTime,
-				Model:       req.Model,
-				Stream:      req.Stream,
-				Endpoint:    "/v1/chat/completions",
-				ClientID:    userID,
-				SessionID:   sessionID,
-				APIKeyID:    apiKeyID,
+				Status:          requestlog.StatusPending,
+				InitialTime:     startTime,
+				Model:           req.Model,
+				ReasoningEffort: reasoningEffort,
+				Stream:          req.Stream,
+				Endpoint:        "/v1/chat/completions",
+				ClientID:        userID,
+				SessionID:       sessionID,
+				APIKeyID:        apiKeyID,
 			}
 			if err := reqLogManager.Add(pendingLog); err != nil {
 				log.Printf("⚠️ text chat pending text: %v", err)
@@ -1051,4 +1054,21 @@ func joinOpenAIChatCompletionsURL(baseURL string) string {
 		return base + "/chat/completions"
 	}
 	return base + "/v1/chat/completions"
+}
+
+const maxChatReasoningEffort = 32
+
+func extractChatReasoningEffort(req *types.ChatCompletionsRequest, bodyBytes []byte) string {
+	effort := ""
+	if req != nil {
+		effort = req.ReasoningEffort
+	}
+	if strings.TrimSpace(effort) == "" && len(bodyBytes) > 0 {
+		effort = gjson.GetBytes(bodyBytes, "reasoning.effort").String()
+	}
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if len(effort) > maxChatReasoningEffort {
+		return effort[:maxChatReasoningEffort]
+	}
+	return effort
 }
