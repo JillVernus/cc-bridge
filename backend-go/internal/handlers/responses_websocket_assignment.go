@@ -191,7 +191,7 @@ func serveAssignedResponsesWebSocket(
 	// Replay the frames consumed while resolving the route, in their original order.
 	replayed := append(append([][]byte{}, pendingFrames...), firstFrame)
 	for _, frame := range replayed {
-		payload := prepareResponsesWebSocketClientPayload(upstream, frame)
+		payload, overridden := prepareResponsesWebSocketClientPayload(upstream, frame)
 		// These frames were buffered before the route was known, so they have not passed the
 		// relay's per-request authorization yet.
 		if errFrame, ok := authorizer.authorize(payload); !ok {
@@ -208,7 +208,7 @@ func serveAssignedResponsesWebSocket(
 			_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, http.StatusTooManyRequests, "upstream_capacity_unavailable", err.Error()))
 			return
 		}
-		logTracker.observeClientMessage(payload, strings.TrimSpace(gjson.GetBytes(frame, "model").String()))
+		logTracker.observeClientMessage(payload, strings.TrimSpace(gjson.GetBytes(frame, "model").String()), overridden)
 		sentAt := time.Now()
 		if err := upstreamConn.WriteMessage(websocket.TextMessage, payload); err != nil {
 			logTracker.finish(err)

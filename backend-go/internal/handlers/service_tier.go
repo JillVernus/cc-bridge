@@ -3,8 +3,10 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
@@ -46,35 +48,42 @@ func resolveEffectiveResponsesServiceTier(
 	bodyBytes []byte,
 	upstream *config.UpstreamConfig,
 ) ([]byte, string, bool, bool, error) {
-	var reqMap map[string]interface{}
+	var reqMap map[string]json.RawMessage
 	if err := json.Unmarshal(bodyBytes, &reqMap); err != nil {
 		return nil, "", false, false, err
 	}
 
-	serviceTier := ""
-	if rawTier, ok := reqMap["service_tier"].(string); ok {
-		serviceTier = normalizeResponsesServiceTier(rawTier)
+	var rawTier string
+	if raw := reqMap["service_tier"]; len(raw) > 0 && raw[0] == '"' {
+		if err := json.Unmarshal(raw, &rawTier); err != nil {
+			return nil, "", false, false, err
+		}
 	}
-
 	mode := config.CodexServiceTierOverrideOff
 	if upstream != nil {
 		mode = config.NormalizeCodexServiceTierOverride("responses", upstream.ServiceType, upstream.CodexServiceTierOverride)
 	}
-	switch {
-	case mode == config.CodexServiceTierOverrideForceFast && (serviceTier == "" || serviceTier == "default"):
-		serviceTier = "priority"
-		reqMap["service_tier"] = serviceTier
-	case mode == config.CodexServiceTierOverrideForceUltrafast && (serviceTier == "" || serviceTier == "default"):
-		serviceTier = "ultrafast"
-		reqMap["service_tier"] = serviceTier
-	case mode == config.CodexServiceTierOverrideForceDefault && (serviceTier == "priority" || serviceTier == "ultrafast"):
-		serviceTier = ""
-		delete(reqMap, "service_tier")
+	var tier string
+	switch mode {
+	case config.CodexServiceTierOverrideForceFast:
+		tier = "priority"
+	case config.CodexServiceTierOverrideForceUltrafast:
+		tier = "ultrafast"
+	case config.CodexServiceTierOverrideForceDefault:
+		tier = "default"
 	default:
-		return bodyBytes, serviceTier, serviceTier == "priority", false, nil
+		tier = normalizeResponsesServiceTier(rawTier)
+		return bodyBytes, tier, tier == "priority", false, nil
 	}
+	if rawTier == tier {
+		return bodyBytes, tier, tier == "priority", false, nil
+	}
+	if reqMap == nil {
+		return nil, "", false, false, errors.New("expected a Responses request object")
+	}
+	reqMap["service_tier"] = json.RawMessage(strconv.Quote(tier))
 	effectiveBody, err := json.Marshal(reqMap)
-	return effectiveBody, serviceTier, serviceTier == "priority", true, err
+	return effectiveBody, tier, tier == "priority", true, err
 }
 
 func resolveResponsesServiceTierLogMetadata(

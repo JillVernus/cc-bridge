@@ -224,7 +224,7 @@ func foldResponsesWebSocketFrames(
 
 		// Mirror the raw proxy: sanitize OAuth encrypted-reasoning state carried in
 		// the client's own frame before it reaches upstream.
-		payload = prepareResponsesWebSocketClientPayload(fc.upstream, payload)
+		payload, overridden := prepareResponsesWebSocketClientPayload(fc.upstream, payload)
 
 		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) != "response.create" {
 			// Pass-through non-request frames (e.g. control messages).
@@ -263,7 +263,7 @@ func foldResponsesWebSocketFrames(
 				continue
 			}
 		}
-		turnErr := runResponsesWebSocketFoldTurn(fc, clientConn, upstreamConn, payload, requestModel)
+		turnErr := runResponsesWebSocketFoldTurn(fc, clientConn, upstreamConn, payload, requestModel, overridden)
 		if fc.routeGuard != nil {
 			fc.routeGuard.slots.release()
 		}
@@ -282,6 +282,7 @@ func runResponsesWebSocketFoldTurn(
 	upstreamConn *websocket.Conn,
 	createFrame []byte,
 	requestModel string,
+	overridden bool,
 ) error {
 	startTime := time.Now()
 
@@ -318,16 +319,18 @@ func runResponsesWebSocketFoldTurn(
 	var requestLogID string
 	if fc.reqLog != nil {
 		pending := &requestlog.RequestLog{
-			Status:          requestlog.StatusPending,
-			InitialTime:     startTime,
-			Model:           requestModel,
-			ReasoningEffort: strings.TrimSpace(gjson.GetBytes(createFrame, "reasoning.effort").String()),
-			Stream:          true,
-			Transport:       "ws",
-			Endpoint:        "/v1/responses",
-			ClientID:        client.clientID,
-			SessionID:       client.sessionID,
-			APIKeyID:        client.apiKeyID,
+			Status:                requestlog.StatusPending,
+			ServiceTier:           serviceTier,
+			ServiceTierOverridden: overridden,
+			InitialTime:           startTime,
+			Model:                 requestModel,
+			ReasoningEffort:       strings.TrimSpace(gjson.GetBytes(createFrame, "reasoning.effort").String()),
+			Stream:                true,
+			Transport:             "ws",
+			Endpoint:              "/v1/responses",
+			ClientID:              client.clientID,
+			SessionID:             client.sessionID,
+			APIKeyID:              client.apiKeyID,
 		}
 
 		if err := fc.reqLog.Add(pending); err != nil {
@@ -349,7 +352,7 @@ func runResponsesWebSocketFoldTurn(
 			}
 			id := createContinueThinkingPendingRoundLog(
 				fc.reqLog, round, requestBody, sentAt, fc.upstream, originalReq,
-				fc.channelID, fc.channelName, serviceTier, false, "ws", client,
+				fc.channelID, fc.channelName, serviceTier, overridden, "ws", client,
 			)
 			if id != "" {
 				pendingRoundLogIDs[round] = id
@@ -362,7 +365,7 @@ func runResponsesWebSocketFoldTurn(
 			}
 			markContinueThinkingPendingRoundError(
 				fc.reqLog, roundLogID, round, sentAt, statusCode, err, fc.upstream,
-				originalReq, fc.channelID, fc.channelName, serviceTier, false, "ws",
+				originalReq, fc.channelID, fc.channelName, serviceTier, overridden, "ws",
 			)
 		},
 	}
@@ -386,7 +389,7 @@ func runResponsesWebSocketFoldTurn(
 			}
 			roundLogID = finalizeContinueThinkingRoundLog(
 				fc.reqLog, roundLogID, round, u, fc.upstream, originalReq,
-				fc.channelID, fc.channelName, isFastMode, serviceTier, false, startTime, "ws", client,
+				fc.channelID, fc.channelName, isFastMode, serviceTier, overridden, startTime, "ws", client,
 			)
 			if debugLogEnabled && roundLogID != "" {
 				saveContinueThinkingRoundDebug(fc.reqLog, fc.cfgManager, fc.c, roundLogID, u.Trace)

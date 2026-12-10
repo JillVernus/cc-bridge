@@ -32,7 +32,7 @@ func TestMessagesBridgeEffectivePriorityBilling(t *testing.T) {
 					{"forced priority", "force_fast", "", "priority", false, true, 5},
 					{"forced standard billing", "force_fast", "", "priority", true, true, 2},
 					{"explicit priority standard billing", "force_fast", "fast", "priority", true, false, 2},
-					{"forced downgrade", "force_default", "fast", "", false, true, 2},
+					{"forced downgrade", "force_default", "fast", "default", false, true, 2},
 					{"explicit priority", "off", "fast", "priority", true, false, 5},
 				} {
 					t.Run(fmt.Sprintf("%s/single=%v/stream=%v/%s", service, single, stream, tc.name), func(t *testing.T) {

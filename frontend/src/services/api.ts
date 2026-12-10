@@ -1978,7 +1978,7 @@ export interface RequestLog {
   responseModel?: string
   reasoningEffort?: string // Codex reasoning effort (low/medium/high/xhigh/max/ultra)
   serviceTier?: string // Effective Responses service tier after proxy rewrite
-  serviceTierOverridden?: boolean // Whether the proxy rewrote service_tier (forced priority or disabled priority)
+  serviceTierOverridden?: boolean // Whether the proxy rewrote service_tier
   originalXInitiator?: string
   effectiveXInitiator?: string
   inputTokens: number

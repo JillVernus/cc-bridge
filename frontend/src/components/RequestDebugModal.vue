@@ -565,7 +565,7 @@ const getServiceTierColor = (serviceTier: string | undefined): string => {
 }
 
 const getServiceTierOverrideLabel = (item: RequestLog): string => {
-  if (!item.serviceTier || item.serviceTier === 'default') {
+  if (!item.serviceTier) {
     return t('requestLog.priorityDisabledByProxy')
   }
   return t('requestLog.serviceTierOverridden')

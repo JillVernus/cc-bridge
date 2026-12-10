@@ -1281,7 +1281,7 @@ func TestHandleResponsesSuccess_PreservesDowngradedDefaultServiceTier(t *testing
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"stream":true}`))
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"stream":true,"service_tier":"priority"}`))
 
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
@@ -1314,7 +1314,7 @@ func TestHandleResponsesSuccess_PreservesDowngradedDefaultServiceTier(t *testing
 		nil,
 		startTime,
 		&types.ResponsesRequest{Model: "gpt-5", Stream: true},
-		[]byte(`{"model":"gpt-5","stream":true}`),
+		[]byte(`{"model":"gpt-5","stream":true,"service_tier":"default"}`),
 		reqLogManager,
 		requestLogID,
 		nil,
@@ -1332,8 +1332,8 @@ func TestHandleResponsesSuccess_PreservesDowngradedDefaultServiceTier(t *testing
 	if got == nil {
 		t.Fatalf("expected request log")
 	}
-	if got.ServiceTier != "" {
-		t.Fatalf("expected serviceTier cleared, got %q", got.ServiceTier)
+	if got.ServiceTier != "default" {
+		t.Fatalf("expected serviceTier=default, got %q", got.ServiceTier)
 	}
 	if !got.ServiceTierOverridden {
 		t.Fatalf("expected serviceTierOverridden=true")

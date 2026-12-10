@@ -654,7 +654,7 @@ func TestSanitizeCodexOAuthWebSocketClientPayload_StripsEncryptedReasoning(t *te
 		]
 	}`)
 
-	sanitized := prepareResponsesWebSocketClientPayload(
+	sanitized, _ := prepareResponsesWebSocketClientPayload(
 		&config.UpstreamConfig{ServiceType: "openai-oauth"},
 		payload,
 	)
@@ -695,7 +695,7 @@ func TestResponsesWebSocketLogTracker_FirstTokenDurationUsesUpstreamDispatchTime
 		ServiceType: "responses",
 	}
 	tracker := newResponsesWebSocketLogTracker(nil, nil, reqLogManager, upstream, nil, nil)
-	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5","input":[]}`), "gpt-5")
+	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5","input":[]}`), "gpt-5", false)
 
 	tracker.mu.Lock()
 	tracker.startTime = time.Now().Add(-20 * time.Second)
@@ -727,7 +727,7 @@ func TestResponsesWebSocketLogTracker_UsesFirstPayloadBeforeContent(t *testing.T
 		ServiceType: "responses",
 	}
 	tracker := newResponsesWebSocketLogTracker(nil, nil, reqLogManager, upstream, nil, nil)
-	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5","input":[]}`), "gpt-5")
+	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5","input":[]}`), "gpt-5", false)
 	tracker.markUpstreamRequestSent(time.Now())
 	tracker.observeUpstreamMessage([]byte(`{"type":"response.created","response":{"id":"resp_1","model":"gpt-5"}}`))
 	time.Sleep(80 * time.Millisecond)
@@ -1144,7 +1144,7 @@ func TestResponsesWebSocketResponseDoneRestoresAsRecentCallSuccess(t *testing.T)
 		firstTokenDetector: streamDetectorForServiceType("openai-oauth"),
 	}
 
-	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5","input":[]}`), "gpt-5")
+	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5","input":[]}`), "gpt-5", false)
 	tracker.observeUpstreamMessage([]byte(`{"type":"response.done","response":{"id":"resp_done","model":"gpt-5","status":"completed","output":[],"usage":{"input_tokens":5,"output_tokens":1,"total_tokens":6}}}`))
 	tracker.finish(nil)
 

@@ -10,6 +10,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.150
+
+- fix: Enforce the configured Codex service tier on every request, including explicit client tiers. Force Default sends `default`. Off preserves the client request.
+
 ## v1.5.149
 
 - feat: Add a Codex channel override for Ultrafast on requests with missing/default service tiers. Use `force_fast` for channel configuration and accept the legacy `force_priority` value. Sync independent Ultrafast base and context rates from LiteLLM and use them for billing.

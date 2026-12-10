@@ -591,10 +591,10 @@ func TestBuildCodexOAuthRequest_AppliesCodexPriorityOverride(t *testing.T) {
 			wantOverridden: false,
 		},
 		{
-			name:           "priority tier removed when forced default and preserves unrelated fields",
+			name:           "priority tier replaced when forced default and preserves unrelated fields",
 			body:           `{"model":"gpt-5-codex","stream":true,"store":true,"service_tier":"priority","metadata":{"source":"task3"}}`,
 			overrideMode:   config.CodexServiceTierOverrideForceDefault,
-			wantTier:       "",
+			wantTier:       "default",
 			wantOverridden: true,
 			wantSource:     "task3",
 		},

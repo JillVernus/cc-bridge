@@ -280,14 +280,14 @@ export default {
     responseTimeoutHint: 'Max wait time for upstream to start responding, default 120s',
     codexServiceTierOverride: 'Codex Service Tier Override',
     codexServiceTierOverrideOff: 'Off',
-    codexServiceTierOverrideForceFast: 'Force Fast for missing/default',
-    codexServiceTierOverrideForceUltrafast: 'Force Ultrafast for missing/default',
+    codexServiceTierOverrideForceFast: 'Force Fast',
+    codexServiceTierOverrideForceUltrafast: 'Force Ultrafast',
     codexPriorityStandardBilling: 'Bill standard rates when forcing Fast',
     codexPriorityStandardBillingHint:
       'On: use standard model prices. Off: use priority prices when available. Applies while Force Fast is selected, including client-requested Fast. Channel multipliers still apply.',
-    codexServiceTierOverrideForceDefault: 'Disable explicit Fast or Ultrafast',
+    codexServiceTierOverrideForceDefault: 'Force Default',
     codexServiceTierOverrideHint:
-      'Force Fast or Ultrafast when the request omits the tier or selects default. Disable removes an explicit fast, priority, or ultrafast tier.',
+      'Every request uses the selected tier. Off preserves the client’s choice.',
     responsesEncryptedReasoningMode: 'Encrypted Reasoning',
     responsesEncryptedReasoningModeAuto: 'Auto',
     responsesEncryptedReasoningModeAlways: 'Always include',

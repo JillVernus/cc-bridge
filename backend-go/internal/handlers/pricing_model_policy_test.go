@@ -69,7 +69,7 @@ func TestBillingModelPolicyAPIAndCosts(t *testing.T) {
 		cost := computeContinueThinkingCost(&config.UpstreamConfig{}, &types.ResponsesRequest{Model: "A"}, continuethinking.RoundUsage{ResponseModel: "B"}, utils.OpenAIInputTokenBreakdown{InputTokens: 1000000}, "")
 		manager := newTestRequestLogManager(t)
 		tracker := newResponsesWebSocketLogTracker(nil, nil, manager, &config.UpstreamConfig{ServiceType: "responses"}, nil, nil)
-		tracker.observeClientMessage([]byte(`{"type":"response.create","model":"A","input":[]}`), "A")
+		tracker.observeClientMessage([]byte(`{"type":"response.create","model":"A","input":[]}`), "A", false)
 		tracker.observeUpstreamMessage([]byte(`{"type":"response.completed","response":{"id":"test","model":"B","output":[],"usage":{"input_tokens":1000000,"output_tokens":0}}}`))
 		log, err := manager.GetByID(tracker.requestLogID)
 		if err != nil {
@@ -112,7 +112,7 @@ func TestPriorityBillingUsesSelectedModelAndStandardFallback(t *testing.T) {
 			}
 			manager := newTestRequestLogManager(t)
 			tracker := newResponsesWebSocketLogTracker(nil, nil, manager, upstream, nil, nil)
-			tracker.observeClientMessage([]byte(`{"type":"response.create","model":"A","service_tier":"priority","input":[]}`), "A")
+			tracker.observeClientMessage([]byte(`{"type":"response.create","model":"A","service_tier":"priority","input":[]}`), "A", false)
 			tracker.observeUpstreamMessage([]byte(`{"type":"response.completed","response":{"id":"test","model":"B","output":[],"usage":{"input_tokens":1000000,"output_tokens":0}}}`))
 			record, err := manager.GetByID(tracker.requestLogID)
 			if err != nil {

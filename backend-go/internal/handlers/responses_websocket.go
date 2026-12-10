@@ -443,7 +443,7 @@ func serveCompositeResponsesWebSocket(
 	// Replay the frames consumed while resolving the route, in their original order.
 	replayed := append(append([][]byte{}, pendingFrames...), firstFrame)
 	for _, frame := range replayed {
-		payload := prepareResponsesWebSocketClientPayload(upstream, frame)
+		payload, overridden := prepareResponsesWebSocketClientPayload(upstream, frame)
 		// These frames were buffered before the route was known, so they have not passed the
 		// relay's per-request authorization yet.
 		if errFrame, ok := authorizer.authorize(payload); !ok {
@@ -456,7 +456,7 @@ func serveCompositeResponsesWebSocket(
 			_ = clientConn.WriteMessage(websocket.TextMessage, errFrame)
 			return
 		}
-		logTracker.observeClientMessage(payload, strings.TrimSpace(gjson.GetBytes(frame, "model").String()))
+		logTracker.observeClientMessage(payload, strings.TrimSpace(gjson.GetBytes(frame, "model").String()), overridden)
 		sentAt := time.Now()
 		if err := upstreamConn.WriteMessage(websocket.TextMessage, payload); err != nil {
 			logTracker.finish(err)
@@ -808,7 +808,7 @@ func newResponsesWebSocketLogTracker(c *gin.Context, cfgManager *config.ConfigMa
 	return tracker
 }
 
-func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte, requestModel string) {
+func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte, requestModel string, overridden bool) {
 	if t == nil || t.manager == nil || strings.TrimSpace(gjson.GetBytes(payload, "type").String()) != "response.create" {
 		return
 	}
@@ -850,21 +850,22 @@ func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte, requ
 	t.serviceTier = serviceTier
 
 	record := &requestlog.RequestLog{
-		Status:          requestlog.StatusPending,
-		InitialTime:     t.startTime,
-		Type:            upstreamServiceType(t.upstream),
-		ProviderName:    upstreamName(t.upstream),
-		Model:           t.model,
-		ReasoningEffort: gjson.GetBytes(payload, "reasoning.effort").String(),
-		ServiceTier:     serviceTier,
-		Stream:          true,
-		Transport:       "ws",
-		Endpoint:        "/v1/responses",
-		ChannelID:       t.channelID,
-		ChannelName:     t.channelName,
-		ClientID:        userID,
-		SessionID:       sessionID,
-		APIKeyID:        t.apiKeyID,
+		Status:                requestlog.StatusPending,
+		InitialTime:           t.startTime,
+		Type:                  upstreamServiceType(t.upstream),
+		ProviderName:          upstreamName(t.upstream),
+		Model:                 t.model,
+		ReasoningEffort:       gjson.GetBytes(payload, "reasoning.effort").String(),
+		ServiceTier:           serviceTier,
+		ServiceTierOverridden: overridden,
+		Stream:                true,
+		Transport:             "ws",
+		Endpoint:              "/v1/responses",
+		ChannelID:             t.channelID,
+		ChannelName:           t.channelName,
+		ClientID:              userID,
+		SessionID:             sessionID,
+		APIKeyID:              t.apiKeyID,
 	}
 	if err := t.manager.Add(record); err != nil {
 		log.Printf("⚠️ failed to create Responses WebSocket request log: %v", err)
@@ -1326,8 +1327,9 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 				continue
 			}
 			requestModel := strings.TrimSpace(gjson.GetBytes(payload, "model").String())
+			var overridden bool
 			if logTracker != nil && src == clientConn {
-				payload = prepareResponsesWebSocketClientPayload(logTracker.upstream, payload)
+				payload, overridden = prepareResponsesWebSocketClientPayload(logTracker.upstream, payload)
 			}
 			// Authorization runs before routing: a request the key may not make must be refused
 			// whether or not this connection could have carried it.
@@ -1364,7 +1366,7 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 			}
 			if logTracker != nil {
 				if src == clientConn {
-					logTracker.observeClientMessage(payload, requestModel)
+					logTracker.observeClientMessage(payload, requestModel, overridden)
 				} else {
 					logTracker.observeUpstreamMessage(payload)
 				}
@@ -1389,30 +1391,30 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 	return <-errCh
 }
 
-func prepareResponsesWebSocketClientPayload(upstream *config.UpstreamConfig, payload []byte) []byte {
+func prepareResponsesWebSocketClientPayload(upstream *config.UpstreamConfig, payload []byte) ([]byte, bool) {
 	if upstream == nil || !isResponsesFastModeUpstream(upstream.ServiceType) {
-		return payload
+		return payload, false
 	}
 	if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) != "response.create" {
-		return payload
+		return payload, false
 	}
 
-	resolved, _, _, _, err := resolveEffectiveResponsesServiceTier(payload, upstream)
+	resolved, _, _, overridden, err := resolveEffectiveResponsesServiceTier(payload, upstream)
 	if err != nil {
-		return payload
+		return payload, false
 	}
 	payload = resolved
 	if upstream.ServiceType != "openai-oauth" {
-		return payload
+		return payload, overridden
 	}
 	var frame map[string]interface{}
 	if err := json.Unmarshal(payload, &frame); err != nil {
-		return payload
+		return payload, overridden
 	}
 	sanitizeCodexOAuthEncryptedReasoningState(frame)
 	sanitized, err := json.Marshal(frame)
 	if err != nil {
-		return payload
+		return payload, overridden
 	}
-	return sanitized
+	return sanitized, overridden
 }
