@@ -551,21 +551,21 @@ const requestHeaderEntries = computed(() =>
 )
 
 const getServiceTierLabel = (serviceTier: string | undefined): string => {
-  if (serviceTier === 'priority') {
+  if (serviceTier === 'priority' || serviceTier === 'fast') {
     return t('requestLog.fastMode')
   }
   return serviceTier || '-'
 }
 
 const getServiceTierColor = (serviceTier: string | undefined): string => {
-  if (serviceTier === 'priority') {
+  if (serviceTier === 'priority' || serviceTier === 'fast') {
     return 'warning'
   }
   return 'grey'
 }
 
 const getServiceTierOverrideLabel = (item: RequestLog): string => {
-  if (item.serviceTierOverridden && item.serviceTier !== 'priority') {
+  if (!item.serviceTier || item.serviceTier === 'default') {
     return t('requestLog.priorityDisabledByProxy')
   }
   return t('requestLog.serviceTierOverridden')

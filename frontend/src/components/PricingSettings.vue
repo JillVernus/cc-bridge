@@ -120,6 +120,7 @@
                 {{ model }}
                 <span v-if="pricing.description" class="text-grey ml-1">({{ pricing.description }})</span>
                 <PriorityPricingDetails :pricing="pricing.priority" :base-rate-only="pricing.baseRateOnly" />
+                <PriorityPricingDetails v-if="pricing.ultrafast" ultrafast :pricing="pricing.ultrafast" :base-rate-only="pricing.baseRateOnly" />
                 <ContextPricingDetails
                   v-if="pricing.longContextTiers?.length"
                   :tiers="pricing.longContextTiers"
@@ -132,7 +133,7 @@
               <td class="text-end text-caption">{{ formatCachePrice(pricing.cacheReadPrice) }}</td>
               <td class="text-center">
                 <v-switch
-                  v-if="pricing.longContextTiers?.length || pricing.priority?.longContextTiers?.length"
+                  v-if="pricing.longContextTiers?.length || pricing.priority?.longContextTiers?.length || pricing.ultrafast?.longContextTiers?.length"
                   :model-value="!pricing.baseRateOnly"
                   :disabled="busy"
                   :loading="togglingContext === model"
@@ -301,35 +302,14 @@
             />
           </v-col>
         </v-row>
-        <div class="text-subtitle-2 mt-4">{{ t('pricing.priorityRates') }}</div>
-        <div class="text-caption text-medium-emphasis mb-2">{{ t('pricing.priorityEditHint') }}</div>
-        <v-row>
-          <v-col v-for="field in priorityFields" :key="field" cols="6">
-            <v-text-field
-              :model-value="modelForm.priority?.[field]"
-              @update:model-value="setPriorityRate(field, $event)"
-              :label="t('pricing.' + field)"
-              type="number"
-              min="0"
-              step="any"
-              clearable
-              density="compact"
-            />
-          </v-col>
-        </v-row>
-        <div v-for="(tier, index) in modelForm.priority?.longContextTiers || []" :key="index" class="mb-3">
-          <v-text-field
-            v-model.number="tier.aboveInputTokens"
-            :label="t('pricing.priorityThreshold')"
-            type="number"
-            min="1"
-            density="compact"
-          />
+        <template v-for="rateGroup in rateGroups" :key="rateGroup">
+          <div class="text-subtitle-2 mt-4">{{ t(rateGroup === 'priority' ? 'pricing.priorityRates' : 'pricing.ultrafastRates') }}</div>
+          <div class="text-caption text-medium-emphasis mb-2">{{ t(rateGroup === 'priority' ? 'pricing.priorityEditHint' : 'pricing.ultrafastEditHint') }}</div>
           <v-row>
             <v-col v-for="field in priorityFields" :key="field" cols="6">
               <v-text-field
-                :model-value="tier[field]"
-                @update:model-value="setPriorityTierRate(index, field, $event)"
+                :model-value="modelForm[rateGroup]?.[field]"
+                @update:model-value="setPriorityRate(rateGroup, field, $event)"
                 :label="t('pricing.' + field)"
                 type="number"
                 min="0"
@@ -339,11 +319,34 @@
               />
             </v-col>
           </v-row>
-          <v-btn size="small" variant="text" @click="modelForm.priority?.longContextTiers?.splice(index, 1)">
-            {{ t('pricing.removePriorityTier') }}
-          </v-btn>
-        </div>
-        <v-btn size="small" variant="text" @click="addPriorityTier">{{ t('pricing.addPriorityTier') }}</v-btn>
+          <div v-for="(tier, index) in modelForm[rateGroup]?.longContextTiers || []" :key="index" class="mb-3">
+            <v-text-field
+              v-model.number="tier.aboveInputTokens"
+              :label="t('pricing.priorityThreshold')"
+              type="number"
+              min="1"
+              density="compact"
+            />
+            <v-row>
+              <v-col v-for="field in priorityFields" :key="field" cols="6">
+                <v-text-field
+                  :model-value="tier[field]"
+                  @update:model-value="setPriorityTierRate(rateGroup, index, field, $event)"
+                  :label="t('pricing.' + field)"
+                  type="number"
+                  min="0"
+                  step="any"
+                  clearable
+                  density="compact"
+                />
+              </v-col>
+            </v-row>
+            <v-btn size="small" variant="text" @click="modelForm[rateGroup]?.longContextTiers?.splice(index, 1)">
+              {{ t('pricing.removeContextTier') }}
+            </v-btn>
+          </div>
+          <v-btn size="small" variant="text" @click="addPriorityTier(rateGroup)">{{ t('pricing.addContextTier') }}</v-btn>
+        </template>
         <v-checkbox
           v-model="modelForm.exportToModels"
           :label="t('pricing.exportToModels')"
@@ -536,6 +539,9 @@ const editModel = (model: string) => {
   if (pricing) {
     modelForm.value = {
       ...pricing,
+      ultrafast: pricing.ultrafast
+        ? { ...pricing.ultrafast, longContextTiers: pricing.ultrafast.longContextTiers?.map(tier => ({ ...tier })) }
+        : undefined,
       priority: pricing.priority
         ? { ...pricing.priority, longContextTiers: pricing.priority.longContextTiers?.map(tier => ({ ...tier })) }
         : undefined,
@@ -557,6 +563,9 @@ const duplicateModel = (model: string) => {
     editingModel.value = null
     modelForm.value = {
       ...pricing,
+      ultrafast: pricing.ultrafast
+        ? { ...pricing.ultrafast, longContextTiers: pricing.ultrafast.longContextTiers?.map(tier => ({ ...tier })) }
+        : undefined,
       priority: pricing.priority
         ? { ...pricing.priority, longContextTiers: pricing.priority.longContextTiers?.map(tier => ({ ...tier })) }
         : undefined,
@@ -586,21 +595,23 @@ const cancelModelEdit = () => {
   }
 }
 
+const rateGroups = ['priority', 'ultrafast'] as const
+type RateGroup = (typeof rateGroups)[number]
 const priorityFields = ['inputPrice', 'outputPrice', 'cacheCreationPrice', 'cacheReadPrice'] as const
 type PriorityField = (typeof priorityFields)[number]
 
-const setPriorityRate = (field: PriorityField, value: string | number | null) => {
-  modelForm.value.priority ??= {}
-  modelForm.value.priority[field] = value === '' || value === null ? null : Number(value)
+const setPriorityRate = (group: RateGroup, field: PriorityField, value: string | number | null) => {
+  modelForm.value[group] ??= {}
+  modelForm.value[group][field] = value === '' || value === null ? null : Number(value)
 }
-const setPriorityTierRate = (index: number, field: PriorityField, value: string | number | null) => {
-  const tier = modelForm.value.priority?.longContextTiers?.[index]
+const setPriorityTierRate = (group: RateGroup, index: number, field: PriorityField, value: string | number | null) => {
+  const tier = modelForm.value[group]?.longContextTiers?.[index]
   if (tier) tier[field] = value === '' || value === null ? undefined : Number(value)
 }
-const addPriorityTier = () => {
-  modelForm.value.priority ??= {}
-  modelForm.value.priority.longContextTiers ??= []
-  const tiers = modelForm.value.priority.longContextTiers
+const addPriorityTier = (group: RateGroup) => {
+  modelForm.value[group] ??= {}
+  modelForm.value[group].longContextTiers ??= []
+  const tiers = modelForm.value[group].longContextTiers
   tiers.push({ aboveInputTokens: (tiers[tiers.length - 1]?.aboveInputTokens ?? 0) + 200000 })
 }
 
@@ -619,6 +630,7 @@ const saveModelPricing = async () => {
       exportToModels: modelForm.value.exportToModels,
       longContextTiers: modelForm.value.longContextTiers,
       baseRateOnly: modelForm.value.baseRateOnly,
+      ultrafast: modelForm.value.ultrafast,
       priority: modelForm.value.priority
     }
     await api.setModelPricing(modelForm.value.name, pricing)

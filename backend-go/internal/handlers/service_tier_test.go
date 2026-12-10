@@ -50,12 +50,30 @@ func TestResolveEffectiveResponsesServiceTier(t *testing.T) {
 		wantServiceTier *string
 	}{
 		{
+			name:     "missing tier forced to ultrafast",
+			body:     `{"type":"response.create"}`,
+			upstream: &config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: "force_ultrafast"},
+			wantTier: "ultrafast", wantOverridden: true, wantServiceTier: strPtr("ultrafast"),
+		},
+		{
+			name:     "oauth default forced to ultrafast",
+			body:     `{"service_tier":"default"}`,
+			upstream: &config.UpstreamConfig{ServiceType: "openai-oauth", CodexServiceTierOverride: "force_ultrafast"},
+			wantTier: "ultrafast", wantOverridden: true, wantServiceTier: strPtr("ultrafast"),
+		},
+		{
+			name:     "explicit fast preserved under force ultrafast",
+			body:     `{"service_tier":"fast"}`,
+			upstream: &config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: "force_ultrafast"},
+			wantTier: "priority", wantFast: true, wantServiceTier: strPtr("fast"),
+		},
+		{
 			name:  "missing tier forced to priority",
 			body:  `{"model":"gpt-5-codex","input":"hi"}`,
 			model: "gpt-5-codex",
 			upstream: &config.UpstreamConfig{
 				ServiceType:              "responses",
-				CodexServiceTierOverride: config.CodexServiceTierOverrideForcePriority,
+				CodexServiceTierOverride: config.CodexServiceTierOverrideForceFast,
 			},
 			wantTier:        "priority",
 			wantFast:        true,
@@ -68,7 +86,7 @@ func TestResolveEffectiveResponsesServiceTier(t *testing.T) {
 			model: "gpt-5-codex",
 			upstream: &config.UpstreamConfig{
 				ServiceType:              "openai-oauth",
-				CodexServiceTierOverride: config.CodexServiceTierOverrideForcePriority,
+				CodexServiceTierOverride: config.CodexServiceTierOverrideForceFast,
 			},
 			wantTier:        "priority",
 			wantFast:        true,
@@ -81,7 +99,7 @@ func TestResolveEffectiveResponsesServiceTier(t *testing.T) {
 			model: "gpt-5-codex",
 			upstream: &config.UpstreamConfig{
 				ServiceType:              "responses",
-				CodexServiceTierOverride: config.CodexServiceTierOverrideForcePriority,
+				CodexServiceTierOverride: config.CodexServiceTierOverrideForceFast,
 			},
 			wantTier:        "priority",
 			wantFast:        true,
@@ -94,7 +112,7 @@ func TestResolveEffectiveResponsesServiceTier(t *testing.T) {
 			model: "gpt-5-codex",
 			upstream: &config.UpstreamConfig{
 				ServiceType:              "responses",
-				CodexServiceTierOverride: config.CodexServiceTierOverrideForcePriority,
+				CodexServiceTierOverride: config.CodexServiceTierOverrideForceFast,
 			},
 			wantTier:        "flex",
 			wantFast:        false,
@@ -107,7 +125,7 @@ func TestResolveEffectiveResponsesServiceTier(t *testing.T) {
 			model: "gpt-5",
 			upstream: &config.UpstreamConfig{
 				ServiceType:              "responses",
-				CodexServiceTierOverride: config.CodexServiceTierOverrideForcePriority,
+				CodexServiceTierOverride: config.CodexServiceTierOverrideForceFast,
 			},
 			wantTier:        "priority",
 			wantFast:        true,
@@ -241,11 +259,11 @@ func strPtr(v string) *string {
 	return &v
 }
 
-func TestForcePriorityWithStandardBilling(t *testing.T) {
+func TestForceFastWithStandardBilling(t *testing.T) {
 	for _, service := range []string{"responses", "openai-oauth"} {
 		for _, tier := range []string{"", "default", "priority", "flex"} {
 			t.Run(service+"/"+tier, func(t *testing.T) {
-				upstream := &config.UpstreamConfig{ServiceType: service, CodexServiceTierOverride: config.CodexServiceTierOverrideForcePriority, CodexPriorityStandardBilling: true}
+				upstream := &config.UpstreamConfig{ServiceType: service, CodexServiceTierOverride: config.CodexServiceTierOverrideForceFast, CodexPriorityStandardBilling: true}
 				body, err := json.Marshal(map[string]string{"type": "response.create", "model": "test", "service_tier": tier})
 				if err != nil {
 					t.Fatal(err)
@@ -258,7 +276,7 @@ func TestForcePriorityWithStandardBilling(t *testing.T) {
 				if tier == "flex" {
 					want = "flex"
 				}
-				if actual != want || fast != (want == "priority") || billPriorityRates(upstream, fast) {
+				if actual != want || fast != (want == "priority") || billingServiceTier(upstream, actual) == "priority" {
 					t.Fatalf("tier=%s fast=%v", actual, fast)
 				}
 				var request map[string]string
@@ -277,16 +295,16 @@ func TestForcePriorityWithStandardBilling(t *testing.T) {
 			})
 		}
 	}
-	for _, mode := range []string{"off", "force_priority", "force_default"} {
-		if !billPriorityRates(&config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: mode}, true) {
+	for _, mode := range []string{"off", "force_fast", "force_default"} {
+		if billingServiceTier(&config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: mode}, "priority") != "priority" {
 			t.Fatalf("existing mode %s changed billing", mode)
 		}
 	}
 }
 
-func TestStandardBillingToggleRequiresForcePriority(t *testing.T) {
+func TestStandardBillingToggleRequiresForceFast(t *testing.T) {
 	for _, mode := range []string{"off", "force_default"} {
-		if !billPriorityRates(&config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: mode, CodexPriorityStandardBilling: true}, true) {
+		if billingServiceTier(&config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: mode, CodexPriorityStandardBilling: true}, "priority") != "priority" {
 			t.Fatalf("inactive toggle changed %s billing", mode)
 		}
 	}

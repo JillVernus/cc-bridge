@@ -24,6 +24,7 @@ type pricingMetadata struct {
 
 type modelPricingMetadata struct {
 	Priority         *PriorityPricing   `json:"priority,omitempty"`
+	Ultrafast        *PriorityPricing   `json:"ultrafast,omitempty"`
 	LongContextTiers []ContextPriceTier `json:"longContextTiers,omitempty"`
 	BaseRateOnly     bool               `json:"baseRateOnly,omitempty"`
 }
@@ -191,6 +192,7 @@ func (s *DBPricingStorage) LoadConfigFromDB() (PricingConfig, error) {
 			if price, ok := config.Models[model]; ok {
 				price.LongContextTiers, price.BaseRateOnly = extra.LongContextTiers, extra.BaseRateOnly
 				price.Priority = extra.Priority
+				price.Ultrafast = extra.Ultrafast
 				config.Models[model] = price
 			}
 		}
@@ -236,8 +238,8 @@ func (s *DBPricingStorage) SaveConfigToDB(config PricingConfig) error {
 	}
 	metadata := pricingMetadata{PriceByRequestModel: config.PriceByRequestModel, Source: config.Source, RefreshedAt: config.RefreshedAt, Models: make(map[string]modelPricingMetadata)}
 	for model, price := range config.Models {
-		if len(price.LongContextTiers) > 0 || price.BaseRateOnly || price.Priority != nil {
-			metadata.Models[model] = modelPricingMetadata{Priority: price.Priority, LongContextTiers: price.LongContextTiers, BaseRateOnly: price.BaseRateOnly}
+		if len(price.LongContextTiers) > 0 || price.BaseRateOnly || price.Priority != nil || price.Ultrafast != nil {
+			metadata.Models[model] = modelPricingMetadata{Priority: price.Priority, Ultrafast: price.Ultrafast, LongContextTiers: price.LongContextTiers, BaseRateOnly: price.BaseRateOnly}
 		}
 	}
 	raw, err := json.Marshal(metadata)

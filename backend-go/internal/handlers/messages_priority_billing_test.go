@@ -28,9 +28,10 @@ func TestMessagesBridgeEffectivePriorityBilling(t *testing.T) {
 					standard, overridden    bool
 					cost                    float64
 				}{
-					{"forced priority", "force_priority", "", "priority", false, true, 5},
-					{"forced standard billing", "force_priority", "", "priority", true, true, 2},
-					{"explicit priority standard billing", "force_priority", "fast", "priority", true, false, 2},
+					{"forced ultrafast", "force_ultrafast", "", "ultrafast", false, true, 11},
+					{"forced priority", "force_fast", "", "priority", false, true, 5},
+					{"forced standard billing", "force_fast", "", "priority", true, true, 2},
+					{"explicit priority standard billing", "force_fast", "fast", "priority", true, false, 2},
 					{"forced downgrade", "force_default", "fast", "", false, true, 2},
 					{"explicit priority", "off", "fast", "priority", true, false, 5},
 				} {
@@ -39,8 +40,8 @@ func TestMessagesBridgeEffectivePriorityBilling(t *testing.T) {
 						pm := pricing.GetManager()
 						before := pm.GetConfig()
 						t.Cleanup(func() { pm.UpdateConfigFromDB(before) })
-						rate := 5.0
-						pm.UpdateConfigFromDB(pricing.PricingConfig{Models: map[string]pricing.ModelPricing{"B": {InputPrice: 2, Priority: &pricing.PriorityPricing{InputPrice: &rate}}}})
+						rate, ultra := 5.0, 11.0
+						pm.UpdateConfigFromDB(pricing.PricingConfig{Models: map[string]pricing.ModelPricing{"B": {InputPrice: 2, Ultrafast: &pricing.PriorityPricing{InputPrice: &ultra}, Priority: &pricing.PriorityPricing{InputPrice: &rate}}}})
 						var oauth *codexOAuthStub
 						if service == "openai-oauth" {
 							oauth = newCodexOAuthStub(t)

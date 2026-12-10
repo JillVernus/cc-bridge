@@ -3160,7 +3160,7 @@ func handleResponsesSuccess(
 						codexUsage.OutputTokens,
 						tokens.CacheCreationInputTokens,
 						tokens.CacheReadInputTokens,
-						multipliers, billPriorityRates(upstream, isFastMode))
+						multipliers, billingServiceTier(upstream, effectiveServiceTier))
 					record.Price = breakdown.TotalCost
 					record.InputCost = breakdown.InputCost
 					record.OutputCost = breakdown.OutputCost
@@ -3266,7 +3266,7 @@ func handleResponsesSuccess(
 					codexUsage.OutputTokens,
 					tokens.CacheCreationInputTokens,
 					tokens.CacheReadInputTokens,
-					multipliers, billPriorityRates(upstream, isFastMode))
+					multipliers, billingServiceTier(upstream, effectiveServiceTier))
 				record.Price = breakdown.TotalCost
 				record.InputCost = breakdown.InputCost
 				record.OutputCost = breakdown.OutputCost

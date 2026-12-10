@@ -42,9 +42,10 @@ type ResponsesWebSocketConfig struct {
 }
 
 const (
-	CodexServiceTierOverrideOff           = "off"
-	CodexServiceTierOverrideForcePriority = "force_priority"
-	CodexServiceTierOverrideForceDefault  = "force_default"
+	CodexServiceTierOverrideOff            = "off"
+	CodexServiceTierOverrideForceFast      = "force_fast"
+	CodexServiceTierOverrideForceUltrafast = "force_ultrafast"
+	CodexServiceTierOverrideForceDefault   = "force_default"
 
 	ResponsesEncryptedReasoningModeAuto   = "auto"
 	ResponsesEncryptedReasoningModeAlways = "always"
@@ -61,8 +62,10 @@ func NormalizeCodexServiceTierOverride(channelType string, serviceType string, r
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", CodexServiceTierOverrideOff:
 		return CodexServiceTierOverrideOff
-	case CodexServiceTierOverrideForcePriority:
-		return CodexServiceTierOverrideForcePriority
+	case CodexServiceTierOverrideForceFast, "force_priority":
+		return CodexServiceTierOverrideForceFast
+	case CodexServiceTierOverrideForceUltrafast:
+		return CodexServiceTierOverrideForceUltrafast
 	case CodexServiceTierOverrideForceDefault:
 		return CodexServiceTierOverrideForceDefault
 	default:
@@ -324,7 +327,7 @@ type UpstreamConfig struct {
 	// OpenAI OAuth configuration (for serviceType="openai-oauth")
 	OAuthTokens *OAuthTokens `json:"oauthTokens,omitempty"`
 	// Codex Responses service tier override for eligible channels.
-	// Canonical values: off | force_priority | force_default.
+	// Canonical values: off | force_fast | force_ultrafast | force_default.
 	CodexServiceTierOverride     string `json:"codexServiceTierOverride,omitempty"`
 	CodexPriorityStandardBilling bool   `json:"codexPriorityStandardBilling"`
 	// Encrypted reasoning include mode for native Responses-pool channels.
@@ -558,7 +561,7 @@ type UpstreamUpdate struct {
 	// OpenAI OAuth configuration
 	OAuthTokens *OAuthTokens `json:"oauthTokens"`
 	// Codex Responses service tier override for eligible channels.
-	// Canonical values: off | force_priority | force_default.
+	// Canonical values: off | force_fast | force_ultrafast | force_default.
 	CodexServiceTierOverride     *string `json:"codexServiceTierOverride"`
 	CodexPriorityStandardBilling *bool   `json:"codexPriorityStandardBilling"`
 	// Encrypted reasoning include mode for native Responses-pool channels.

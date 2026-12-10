@@ -435,7 +435,7 @@ export interface Channel {
   oauthTokens?: OAuthTokens
   // Codex Responses service_tier override policy for eligible channels
   codexPriorityStandardBilling?: boolean
-  codexServiceTierOverride?: 'off' | 'force_priority' | 'force_default'
+  codexServiceTierOverride?: 'off' | 'force_fast' | 'force_ultrafast' | 'force_default'
   // Encrypted reasoning include policy for native Responses-pool channels
   responsesEncryptedReasoningMode?: 'auto' | 'always' | 'off'
   // Responses WebSocket transport support for compatible Responses-pool channels
@@ -2111,6 +2111,7 @@ export interface PriorityPricing {
 
 export interface ModelPricing {
   priority?: PriorityPricing
+  ultrafast?: PriorityPricing
   inputPrice: number
   outputPrice: number
   cacheCreationPrice?: number | null
@@ -2142,6 +2143,7 @@ export interface PricingConfig {
 // fallbacks, flagged by the *Derived booleans.
 export interface ModelCatalogEntry {
   priority?: PriorityPricing
+  ultrafast?: PriorityPricing
   id: string
   description?: string
   inputPrice: number

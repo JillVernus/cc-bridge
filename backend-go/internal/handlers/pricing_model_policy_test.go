@@ -66,7 +66,7 @@ func TestBillingModelPolicyAPIAndCosts(t *testing.T) {
 		if record.Price != tc.wantCost || record.PricedByTargetModel != tc.target {
 			t.Fatalf("chat cost/flag: %+v", record)
 		}
-		cost := computeContinueThinkingCost(&config.UpstreamConfig{}, &types.ResponsesRequest{Model: "A"}, continuethinking.RoundUsage{ResponseModel: "B"}, utils.OpenAIInputTokenBreakdown{InputTokens: 1000000}, false)
+		cost := computeContinueThinkingCost(&config.UpstreamConfig{}, &types.ResponsesRequest{Model: "A"}, continuethinking.RoundUsage{ResponseModel: "B"}, utils.OpenAIInputTokenBreakdown{InputTokens: 1000000}, "")
 		manager := newTestRequestLogManager(t)
 		tracker := newResponsesWebSocketLogTracker(nil, nil, manager, &config.UpstreamConfig{ServiceType: "responses"}, nil, nil)
 		tracker.observeClientMessage([]byte(`{"type":"response.create","model":"A","input":[]}`), "A")
@@ -105,8 +105,8 @@ func TestPriorityBillingUsesSelectedModelAndStandardFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pm.UpdateConfigFromDB(pricing.PricingConfig{PriceByRequestModel: tc.byRequest, Models: map[string]pricing.ModelPricing{"A": {InputPrice: 2}, "B": {InputPrice: 5, Priority: tc.priority}}})
-			upstream := &config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: config.CodexServiceTierOverrideForcePriority, CodexPriorityStandardBilling: tc.standard}
-			cost := computeContinueThinkingCost(upstream, &types.ResponsesRequest{Model: "A"}, continuethinking.RoundUsage{ResponseModel: "B"}, utils.OpenAIInputTokenBreakdown{InputTokens: 1000000}, true)
+			upstream := &config.UpstreamConfig{ServiceType: "responses", CodexServiceTierOverride: config.CodexServiceTierOverrideForceFast, CodexPriorityStandardBilling: tc.standard}
+			cost := computeContinueThinkingCost(upstream, &types.ResponsesRequest{Model: "A"}, continuethinking.RoundUsage{ResponseModel: "B"}, utils.OpenAIInputTokenBreakdown{InputTokens: 1000000}, "priority")
 			if cost.TotalCost != tc.want {
 				t.Fatalf("continuation = %v want %v", cost.TotalCost, tc.want)
 			}

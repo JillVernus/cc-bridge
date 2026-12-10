@@ -278,7 +278,8 @@
                     :label="t('addChannel.codexServiceTierOverride')"
                     :items="[
                       { title: t('addChannel.codexServiceTierOverrideOff'), value: 'off' },
-                      { title: t('addChannel.codexServiceTierOverrideForcePriority'), value: 'force_priority' },
+                      { title: t('addChannel.codexServiceTierOverrideForceFast'), value: 'force_fast' },
+                      { title: t('addChannel.codexServiceTierOverrideForceUltrafast'), value: 'force_ultrafast' },
                       { title: t('addChannel.codexServiceTierOverrideForceDefault'), value: 'force_default' }
                     ]"
                     prepend-inner-icon="mdi-flash"
@@ -288,7 +289,7 @@
                     persistent-hint
                   />
                   <v-switch
-                    v-if="form.codexServiceTierOverride === 'force_priority'"
+                    v-if="form.codexServiceTierOverride === 'force_fast'"
                     v-model="form.codexPriorityStandardBilling"
                     :label="t('addChannel.codexPriorityStandardBilling')"
                     :hint="t('addChannel.codexPriorityStandardBillingHint')"
@@ -1901,7 +1902,7 @@ const form = reactive({
   >,
   oauthTokens: undefined as OAuthTokens | undefined,
   codexPriorityStandardBilling: false,
-  codexServiceTierOverride: 'off' as 'off' | 'force_priority' | 'force_default',
+  codexServiceTierOverride: 'off' as 'off' | 'force_fast' | 'force_ultrafast' | 'force_default',
   responsesEncryptedReasoningMode: 'auto' as 'auto' | 'always' | 'off',
   responsesWebSocketEnabled: false,
   responsesWebSocketKeyRotation: false,

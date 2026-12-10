@@ -10,6 +10,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.149
+
+- feat: Add a Codex channel override for Ultrafast on requests with missing/default service tiers. Use `force_fast` for channel configuration and accept the legacy `force_priority` value. Sync independent Ultrafast base and context rates from LiteLLM and use them for billing.
+
 ## v1.5.148
 
 - fix: Record Chat Completions reasoning effort (`reasoning_effort`, with fallback to nested `reasoning.effort`, normalized and capped to 32 chars) on request logs so the main log table renders the reasoning-effort badge for `/v1/chat/completions` and forward-proxied Chat Completions requests, and preserve existing `reasoningEffort` across partial SSE log updates.

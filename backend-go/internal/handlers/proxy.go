@@ -1449,11 +1449,10 @@ func tryChannelWithAllKeys(
 			}
 		}
 
-		isFastMode := currentServiceTier == "priority"
 		if claudeReq.Stream {
-			handleStreamResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
+			handleStreamResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
 		} else {
-			handleNormalResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
+			handleNormalResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
 		}
 		return true, nil, currentRequestLogID
 	}
@@ -1594,11 +1593,11 @@ func tryMessagesChannelWithOAuth(
 	quotaRefreshCtx := codexOAuthQuotaRefreshContextFromUpstream(cfgManager, upstream, logChannelIndex, logChannelName, accessToken, accountID)
 
 	provider := &providers.ResponsesUpstreamProvider{}
-	_, isFastMode, _ := resolveResponsesServiceTierLogMetadata(responsesBody, upstream, false)
+	currentServiceTier, _, _ := resolveResponsesServiceTierLogMetadata(responsesBody, upstream, false)
 	if claudeReq.Stream {
-		handleStreamResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
+		handleStreamResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
 	} else {
-		handleNormalResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
+		handleNormalResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
 	}
 	if quotaRefreshCtx != nil {
 		go refreshCodexOAuthQuotaAfterCompletion(quotaRefreshCtx)
@@ -2461,13 +2460,12 @@ func handleSingleChannelProxy(
 			}
 		}
 
-		isFastMode := currentServiceTier == "priority"
 		if claudeReq.Stream {
 			recordSingleSuccess(resp.StatusCode)
-			handleStreamResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
+			handleStreamResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
 		} else {
 			recordSingleSuccess(resp.StatusCode)
-			handleNormalResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, isFastMode, serviceTierOverridden)
+			handleNormalResponse(c, resp, provider, envCfg, cfgManager, currentStartTime, upstream, reqLogManager, currentRequestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
 		}
 		return
 	}
@@ -2617,7 +2615,7 @@ func handleNormalResponse(
 	usageManager *quota.UsageManager,
 	logChannelIndex int,
 	logChannelName string,
-	isFastMode bool,
+	serviceTier string,
 	serviceTierOverridden bool,
 ) {
 	defer resp.Body.Close()
@@ -2708,7 +2706,7 @@ func handleNormalResponse(
 			DurationMs:            durationMs,
 			Type:                  upstream.ServiceType,
 			ProviderName:          upstream.Name,
-			ServiceTier:           serviceTierForFastMode(isFastMode),
+			ServiceTier:           serviceTier,
 			ServiceTierOverridden: serviceTierOverridden,
 			ResponseModel:         responseModel,
 			HTTPStatus:            resp.StatusCode,
@@ -2739,7 +2737,7 @@ func handleNormalResponse(
 					usage.OutputTokens,
 					usage.CacheCreationInputTokens,
 					usage.CacheReadInputTokens,
-					multipliers, billPriorityRates(upstream, isFastMode))
+					multipliers, billingServiceTier(upstream, serviceTier))
 				record.Price = breakdown.TotalCost
 				record.InputCost = breakdown.InputCost
 				record.OutputCost = breakdown.OutputCost
@@ -2777,7 +2775,7 @@ func handleStreamResponse(
 	usageManager *quota.UsageManager,
 	logChannelIndex int,
 	logChannelName string,
-	isFastMode bool,
+	serviceTier string,
 	serviceTierOverridden bool,
 ) {
 	defer resp.Body.Close()
@@ -2970,7 +2968,7 @@ func handleStreamResponse(
 				FirstTokenDurationMs:  firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
 				Type:                  upstream.ServiceType,
 				ProviderName:          upstream.Name,
-				ServiceTier:           serviceTierForFastMode(isFastMode),
+				ServiceTier:           serviceTier,
 				ServiceTierOverridden: serviceTierOverridden,
 				ResponseModel:         responseModel,
 				HTTPStatus:            resp.StatusCode,
@@ -3001,7 +2999,7 @@ func handleStreamResponse(
 						usage.OutputTokens,
 						usage.CacheCreationInputTokens,
 						usage.CacheReadInputTokens,
-						multipliers, billPriorityRates(upstream, isFastMode))
+						multipliers, billingServiceTier(upstream, serviceTier))
 					record.Price = breakdown.TotalCost
 					record.InputCost = breakdown.InputCost
 					record.OutputCost = breakdown.OutputCost
@@ -3049,7 +3047,7 @@ func handleStreamResponse(
 				FirstTokenDurationMs:  firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
 				Type:                  upstream.ServiceType,
 				ProviderName:          upstream.Name,
-				ServiceTier:           serviceTierForFastMode(isFastMode),
+				ServiceTier:           serviceTier,
 				ServiceTierOverridden: serviceTierOverridden,
 				HTTPStatus:            resp.StatusCode,
 				ChannelID:             logChannelIndex,

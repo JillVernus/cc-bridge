@@ -21,7 +21,7 @@ func TestPriorityCost(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := ModelPricing{InputPrice: 1, BaseRateOnly: tc.baseOnly, Priority: &PriorityPricing{InputPrice: floatPtr(1.8), OutputPrice: floatPtr(3.6), LongContextTiers: []ContextPriceTier{{AboveInputTokens: 200000, InputPrice: floatPtr(7.2), CacheReadPrice: floatPtr(0.18)}}}}
 			pm := &PricingManager{config: PricingConfig{Models: map[string]ModelPricing{"test": p}}}
-			got := pm.CalculateCostForServiceTier("test", tc.tokens, 0, 0, tc.cached, &PriceMultipliers{InputMultiplier: 3.6}, true)
+			got := pm.CalculateCostForServiceTier("test", tc.tokens, 0, 0, tc.cached, &PriceMultipliers{InputMultiplier: 3.6}, "priority")
 			if math.Abs(got.TotalCost-tc.want) > 1e-10 {
 				t.Fatalf("cost = %v want %v", got.TotalCost, tc.want)
 			}
@@ -31,10 +31,10 @@ func TestPriorityCost(t *testing.T) {
 		})
 	}
 	pm := &PricingManager{config: PricingConfig{Models: map[string]ModelPricing{"free": {Priority: &PriorityPricing{InputPrice: floatPtr(0)}}}}}
-	if got := pm.CalculateCostForServiceTier("free", 100, 0, 0, 0, nil, true); got.TotalCost != 0 {
+	if got := pm.CalculateCostForServiceTier("free", 100, 0, 0, 0, nil, "priority"); got.TotalCost != 0 {
 		t.Fatal(got)
 	}
-	if got := pm.CalculateCostForServiceTier("missing", 100, 0, 0, 0, nil, true); got.TotalCost != 0 {
+	if got := pm.CalculateCostForServiceTier("missing", 100, 0, 0, 0, nil, "priority"); got.TotalCost != 0 {
 		t.Fatal(got)
 	}
 }
@@ -45,7 +45,7 @@ func TestMissingPriorityInheritsStandardContextRates(t *testing.T) {
 		LongContextTiers: []ContextPriceTier{{AboveInputTokens: 200000, InputPrice: floatPtr(4), CacheReadPrice: floatPtr(0.4)}},
 		Priority:         &PriorityPricing{OutputPrice: floatPtr(18)},
 	}}}}
-	got := pm.CalculateCostForServiceTier("test", 100001, 1000000, 0, 100000, nil, true)
+	got := pm.CalculateCostForServiceTier("test", 100001, 1000000, 0, 100000, nil, "priority")
 	want := 0.100001*4 + 18 + 0.1*0.4
 	if math.Abs(got.TotalCost-want) > 1e-10 {
 		t.Fatalf("cost=%v want=%v", got.TotalCost, want)

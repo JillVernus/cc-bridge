@@ -130,7 +130,7 @@ func TestHandleStreamResponse_TreatsClaudeSSEErrorBeforeContentAsUpstreamError(t
 		nil,
 		26,
 		"100xlabs",
-		false,
+		"",
 		false,
 	)
 
@@ -196,7 +196,7 @@ func TestHandleStreamResponse_RecordsClaudeSSEErrorAfterContent(t *testing.T) {
 		nil,
 		1,
 		"messages-1",
-		false,
+		"",
 		false,
 	)
 
@@ -258,7 +258,7 @@ func TestHandleStreamResponse_WaitsForErrorChannelBeforeCompleting(t *testing.T)
 		nil,
 		1,
 		"messages-1",
-		false,
+		"",
 		false,
 	)
 
@@ -324,7 +324,7 @@ func TestHandleStreamResponse_CompletesResponsesBridgeRequestLog(t *testing.T) {
 			nil,
 			7,
 			"codex-oauth",
-			true,
+			"priority",
 			false,
 		)
 		close(done)

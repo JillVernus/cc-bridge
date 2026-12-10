@@ -305,9 +305,9 @@ func TestDBConfigStorage_SaveAndLoadCodexServiceTierOverride(t *testing.T) {
 	}
 
 	wantStored := map[string]string{
-		"resp-priority-standard": "force_priority",
+		"resp-priority-standard": "force_fast",
 		"resp-force-default":     "force_default",
-		"resp-force-priority":    "force_priority",
+		"resp-force-priority":    "force_fast",
 		"resp-unknown":           "off",
 		"resp-empty":             "off",
 		"resp-ineligible":        "off",
@@ -542,7 +542,7 @@ func TestPriorityStandardBillingToggleUpdatesPersist(t *testing.T) {
 		}
 	})
 	cfg := testChatConfig()
-	cfg.ResponsesUpstream = []UpstreamConfig{{ID: "billing-test", Name: "Billing", ServiceType: "responses", BaseURL: "https://example.com", CodexServiceTierOverride: CodexServiceTierOverrideForcePriority}}
+	cfg.ResponsesUpstream = []UpstreamConfig{{ID: "billing-test", Name: "Billing", ServiceType: "responses", BaseURL: "https://example.com", CodexServiceTierOverride: CodexServiceTierOverrideForceFast}}
 	for _, enabled := range []bool{false, true, false} {
 		cfg.ResponsesUpstream[0].CodexPriorityStandardBilling = enabled
 		if err := store.SaveConfigToDB(&cfg); err != nil {
@@ -572,7 +572,7 @@ func TestPriorityStandardBillingPostgresQueries(t *testing.T) {
 	})
 	store := NewDBConfigStorage(postgresQueryBranchDB{db}, time.Second)
 	cfg := testChatConfig()
-	cfg.ResponsesUpstream = []UpstreamConfig{{ID: "pg-billing", Name: "Billing", ServiceType: "responses", BaseURL: "https://example.com", CodexServiceTierOverride: CodexServiceTierOverrideForcePriority}}
+	cfg.ResponsesUpstream = []UpstreamConfig{{ID: "pg-billing", Name: "Billing", ServiceType: "responses", BaseURL: "https://example.com", CodexServiceTierOverride: CodexServiceTierOverrideForceFast}}
 	for _, enabled := range []bool{false, true, false} {
 		cfg.ResponsesUpstream[0].CodexPriorityStandardBilling = enabled
 		if err := store.SaveConfigToDB(&cfg); err != nil {

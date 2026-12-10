@@ -1005,7 +1005,7 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 					}
 				}
 			}
-			breakdown := pm.CalculateCostForServiceTier(pricingModel, record.InputTokens, record.OutputTokens, record.CacheCreationInputTokens, record.CacheReadInputTokens, multipliers, billPriorityRates(t.upstream, strings.EqualFold(strings.TrimSpace(record.ServiceTier), "priority")))
+			breakdown := pm.CalculateCostForServiceTier(pricingModel, record.InputTokens, record.OutputTokens, record.CacheCreationInputTokens, record.CacheReadInputTokens, multipliers, billingServiceTier(t.upstream, record.ServiceTier))
 			record.Price = breakdown.TotalCost
 			record.InputCost = breakdown.InputCost
 			record.OutputCost = breakdown.OutputCost

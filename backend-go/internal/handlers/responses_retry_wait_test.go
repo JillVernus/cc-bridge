@@ -77,7 +77,7 @@ func TestTryResponsesChannelWithAllKeys_RetryWaitPreservesEffectiveServiceTierMe
 				ServiceType:              "responses",
 				Status:                   "active",
 				APIKeys:                  []string{"sk-retry"},
-				CodexServiceTierOverride: "force_priority",
+				CodexServiceTierOverride: "force_fast",
 				Index:                    0,
 			},
 		},

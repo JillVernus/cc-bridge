@@ -16,7 +16,7 @@ import (
 )
 
 const testCatalogue = `{
- "gpt-test":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0.000002,"output_cost_per_token":0.000010,"cache_read_input_token_cost":0.0000002,"input_cost_per_token_above_200k_tokens":0.000004,"output_cost_per_token_above_200k_tokens":0.000015,"cache_read_input_token_cost_above_200k_tokens":0.0000004,"input_cost_per_token_above_512k_tokens":0.000006,"input_cost_per_token_priority":0.0000036,"output_cost_per_token_priority":0.000018,"cache_read_input_token_cost_priority":0.00000036,"input_cost_per_token_above_200k_tokens_priority":0.0000072},
+ "gpt-test":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0.000002,"output_cost_per_token":0.000010,"cache_read_input_token_cost":0.0000002,"input_cost_per_token_above_200k_tokens":0.000004,"output_cost_per_token_above_200k_tokens":0.000015,"cache_read_input_token_cost_above_200k_tokens":0.0000004,"input_cost_per_token_above_512k_tokens":0.000006,"input_cost_per_token_ultrafast":0.000006,"output_cost_per_token_ultrafast":0.00003,"cache_read_input_token_cost_ultrafast":0,"input_cost_per_token_above_272k_tokens_ultrafast":0.000012,"input_cost_per_token_priority":0.0000036,"output_cost_per_token_priority":0.000018,"cache_read_input_token_cost_priority":0.00000036,"input_cost_per_token_above_200k_tokens_priority":0.0000072},
  "openai/gpt-test":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0.999,"output_cost_per_token":0.999},
  "gemini/gemini-test":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000001,"output_cost_per_token":0.000005},
  "router/gpt-test":{"litellm_provider":"vercel_ai_gateway","mode":"chat","input_cost_per_token":0.111,"output_cost_per_token":0.111},
@@ -45,6 +45,9 @@ func TestParseCatalogue(t *testing.T) {
 	p := models["gpt-test"]
 	if p.InputPrice != 2 || p.OutputPrice != 10 || math.Abs(*p.CacheReadPrice-0.2) > 1e-12 {
 		t.Fatalf("USD/1M conversion: %+v", p)
+	}
+	if u := p.Ultrafast; u == nil || *u.InputPrice != 6 || *u.OutputPrice != 30 || *u.CacheReadPrice != 0 || u.CacheCreationPrice != nil || len(u.LongContextTiers) != 1 || u.LongContextTiers[0].AboveInputTokens != 272000 || *u.LongContextTiers[0].InputPrice != 12 {
+		t.Fatalf("ultrafast import: %+v", u)
 	}
 	if p.Priority == nil || math.Abs(*p.Priority.InputPrice-3.6) > 1e-12 || *p.Priority.OutputPrice != 18 || p.Priority.CacheCreationPrice != nil || len(p.Priority.LongContextTiers) != 1 || math.Abs(*p.Priority.LongContextTiers[0].InputPrice-7.2) > 1e-12 {
 		t.Fatalf("priority import: %+v", p.Priority)
@@ -190,6 +193,9 @@ func TestDBPricingMetadataRoundTripAndRollback(t *testing.T) {
 	loaded, err := store.LoadConfigFromDB()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(loaded.Models["gpt-test"].Ultrafast, models["gpt-test"].Ultrafast) {
+		t.Fatal("ultrafast metadata lost")
 	}
 	if !reflect.DeepEqual(loaded.Models["gpt-test"].Priority, models["gpt-test"].Priority) {
 		t.Fatal("priority metadata lost")

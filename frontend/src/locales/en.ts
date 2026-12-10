@@ -280,13 +280,14 @@ export default {
     responseTimeoutHint: 'Max wait time for upstream to start responding, default 120s',
     codexServiceTierOverride: 'Codex Service Tier Override',
     codexServiceTierOverrideOff: 'Off',
-    codexServiceTierOverrideForcePriority: 'Force priority for missing/default',
-    codexPriorityStandardBilling: 'Bill standard rates when forcing priority',
+    codexServiceTierOverrideForceFast: 'Force Fast for missing/default',
+    codexServiceTierOverrideForceUltrafast: 'Force Ultrafast for missing/default',
+    codexPriorityStandardBilling: 'Bill standard rates when forcing Fast',
     codexPriorityStandardBillingHint:
-      'On: use standard model prices. Off: use priority prices when available. Applies while Force priority is selected, including client-requested priority. Channel multipliers still apply.',
-    codexServiceTierOverrideForceDefault: 'Force default for explicit priority',
+      'On: use standard model prices. Off: use priority prices when available. Applies while Force Fast is selected, including client-requested Fast. Channel multipliers still apply.',
+    codexServiceTierOverrideForceDefault: 'Disable explicit Fast or Ultrafast',
     codexServiceTierOverrideHint:
-      'Proxy override for this channel: force missing/default service_tier to "priority", or downgrade explicit "priority" to "default". The downgrade mode only rewrites explicit priority requests.',
+      'Force Fast or Ultrafast when the request omits the tier or selects default. Disable removes an explicit fast, priority, or ultrafast tier.',
     responsesEncryptedReasoningMode: 'Encrypted Reasoning',
     responsesEncryptedReasoningModeAuto: 'Auto',
     responsesEncryptedReasoningModeAlways: 'Always include',
@@ -674,8 +675,8 @@ export default {
     failoverInfo: 'Failover',
     reasoningEffort: 'Reasoning Effort:',
     fastMode: 'Fast mode',
-    serviceTierOverridden: 'Priority forced by proxy',
-    priorityDisabledByProxy: 'Priority disabled by proxy',
+    serviceTierOverridden: 'Service tier forced by proxy',
+    priorityDisabledByProxy: 'Accelerated tier disabled by proxy',
     costBreakdown: 'Cost Breakdown',
     inputCost: 'Input:',
     outputCost: 'Output:',
@@ -712,10 +713,15 @@ export default {
 
   // Pricing Settings
   pricing: {
+    ultrafastRates: 'Ultrafast prices ($/1M tokens)',
+    ultrafastEditHint: 'Blank uses the corresponding standard rate. Zero is free. Refresh imports published LiteLLM Ultrafast prices and replaces matching model rates.',
+    standardRateFallback: 'Standard rate',
     priorityRates: 'Priority / Fast prices ($/1M tokens)',
     priorityMissing: 'Standard rate (no priority price)',
     priorityEditHint:
       'Blank uses the corresponding standard rate; zero is an explicit free rate. Refresh imports LiteLLM priority prices and replaces matching model rates. Tier blanks inherit priority base rates.',
+    removeContextTier: 'Remove context tier',
+    addContextTier: 'Add context tier',
     priorityThreshold: 'Above prompt tokens',
     addPriorityTier: 'Add priority context tier',
     removePriorityTier: 'Remove priority context tier',
@@ -730,9 +736,9 @@ export default {
     resetDefault: 'Reset Default',
     refreshPrices: 'Refresh API prices',
     refreshHint:
-      'Replaces matching prices with standard and priority API token rates from LiteLLM. Unlisted models are kept; new models are not published to /v1/models.',
+      'Replaces matching prices with standard, Fast and Ultrafast API token rates from LiteLLM. Unlisted models are kept; new models are not published to /v1/models.',
     rateScope:
-      'Estimates cover standard token and context rates. Priority token rates are included when published. Separate reasoning rates, audio, images and tools are not imported.',
+      'Estimates cover standard token and context rates. Fast and Ultrafast token rates are included when published. Separate reasoning rates, audio, images and tools are not imported.',
     refreshSummary: '{added} added · {updated} replaced · {skipped} non-applicable catalogue entries skipped',
     refreshFailed: 'Failed to refresh API prices. Existing prices have not changed.',
     lastRefreshed: 'Last refreshed: {time}',

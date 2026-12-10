@@ -1487,7 +1487,7 @@
                     >{{ getReasoningEffortLabel(item.reasoningEffort) }}</span
                   >
                   <v-icon v-else-if="hasModelMapping(item)" size="10" class="ml-1">mdi-swap-horizontal</v-icon>
-                  <v-icon v-if="isPriorityServiceTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
+                  <v-icon v-if="hasAcceleratedTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
                   <v-icon v-if="item.serviceTierOverridden" size="12" class="ml-1" color="info">mdi-auto-fix</v-icon>
                   <v-icon
                     v-if="getXInitiatorIndicator(item)"
@@ -1523,8 +1523,8 @@
               <div v-if="hasModelMapping(item)">
                 <strong>{{ t('requestLog.requestedModel') }}:</strong> {{ item.model }} → {{ item.responseModel }}
               </div>
-              <div v-if="isPriorityServiceTier(item)">
-                <strong>{{ t('requestLog.fastMode') }}:</strong> {{ t('common.yes') }}
+              <div v-if="hasAcceleratedTier(item)">
+                <strong>{{ speedLabel(item) }}:</strong> {{ t('common.yes') }}
               </div>
               <div v-if="item.serviceTierOverridden">
                 <strong>{{ getServiceTierOverrideLabel(item) }}:</strong> {{ t('common.yes') }}
@@ -1584,7 +1584,7 @@
                   getReasoningEffortLabel(item.reasoningEffort)
                 }}</span>
                 <v-icon v-if="hasModelMapping(item)" size="12" class="ml-1">mdi-swap-horizontal</v-icon>
-                <v-icon v-if="isPriorityServiceTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
+                <v-icon v-if="hasAcceleratedTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
                 <v-icon v-if="item.serviceTierOverridden" size="12" class="ml-1" color="info">mdi-auto-fix</v-icon>
                 <v-icon
                   v-if="getXInitiatorIndicator(item)"
@@ -1605,8 +1605,8 @@
                 <span class="ml-2 effort-label">{{ t('requestLog.requestedModel') }}</span>
                 <span>{{ item.model }} → {{ item.responseModel }}</span>
               </template>
-              <v-icon v-if="isPriorityServiceTier(item)" size="14" color="warning">mdi-flash</v-icon>
-              <span v-if="isPriorityServiceTier(item)" class="effort-label">{{ t('requestLog.fastMode') }}</span>
+              <v-icon v-if="hasAcceleratedTier(item)" size="14" color="warning">mdi-flash</v-icon>
+              <span v-if="hasAcceleratedTier(item)" class="effort-label">{{ speedLabel(item) }}</span>
               <v-icon v-if="item.serviceTierOverridden" size="14" class="ml-2" color="info">mdi-auto-fix</v-icon>
               <span v-if="item.serviceTierOverridden" class="ml-1">{{ getServiceTierOverrideLabel(item) }}</span>
               <span v-if="getXInitiatorIndicator(item)" class="ml-2 effort-label">X-Initiator</span>
@@ -1619,7 +1619,7 @@
               <span v-bind="props" class="text-caption font-weight-medium model-with-mapping">
                 {{ getLogDisplayModel(item) }}
                 <v-icon size="12" class="ml-1">mdi-swap-horizontal</v-icon>
-                <v-icon v-if="isPriorityServiceTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
+                <v-icon v-if="hasAcceleratedTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
                 <v-icon v-if="item.serviceTierOverridden" size="12" class="ml-1" color="info">mdi-auto-fix</v-icon>
                 <v-icon
                   v-if="getXInitiatorIndicator(item)"
@@ -1635,8 +1635,8 @@
               <span class="request-model">{{ item.model }}</span>
               <v-icon size="14" class="mx-1">mdi-arrow-right</v-icon>
               <span class="response-model">{{ item.responseModel }}</span>
-              <v-icon v-if="isPriorityServiceTier(item)" size="14" class="ml-2" color="warning">mdi-flash</v-icon>
-              <span v-if="isPriorityServiceTier(item)" class="ml-1">{{ t('requestLog.fastMode') }}</span>
+              <v-icon v-if="hasAcceleratedTier(item)" size="14" class="ml-2" color="warning">mdi-flash</v-icon>
+              <span v-if="hasAcceleratedTier(item)" class="ml-1">{{ speedLabel(item) }}</span>
               <v-icon v-if="item.serviceTierOverridden" size="14" class="ml-2" color="info">mdi-auto-fix</v-icon>
               <span v-if="item.serviceTierOverridden" class="ml-1">{{ getServiceTierOverrideLabel(item) }}</span>
               <span v-if="getXInitiatorIndicator(item)" class="ml-2">- {{ getXInitiatorTooltip(item) }}</span>
@@ -1646,7 +1646,7 @@
             <template v-slot:activator="{ props }">
               <span v-bind="props" class="text-caption font-weight-medium">
                 {{ getLogDisplayModel(item) }}
-                <v-icon v-if="isPriorityServiceTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
+                <v-icon v-if="hasAcceleratedTier(item)" size="12" class="ml-1" color="warning">mdi-flash</v-icon>
                 <v-icon v-if="item.serviceTierOverridden" size="12" class="ml-1" color="info">mdi-auto-fix</v-icon>
                 <v-icon
                   v-if="getXInitiatorIndicator(item)"
@@ -1658,8 +1658,8 @@
                 </v-icon>
               </span>
             </template>
-            <span v-if="isPriorityServiceTier(item)">{{ t('requestLog.fastMode') }}</span>
-            <span v-if="isPriorityServiceTier(item) && item.serviceTierOverridden"> - </span>
+            <span v-if="hasAcceleratedTier(item)">{{ speedLabel(item) }}</span>
+            <span v-if="hasAcceleratedTier(item) && item.serviceTierOverridden"> - </span>
             <span v-if="item.serviceTierOverridden">{{ getServiceTierOverrideLabel(item) }}</span>
             <span v-if="getXInitiatorIndicator(item) && hasServiceTierIndicator(item)"> - </span>
             <span v-if="getXInitiatorIndicator(item)">{{ getXInitiatorTooltip(item) }}</span>
@@ -2933,13 +2933,15 @@ const hasModelMapping = (item: RequestLog): boolean => !!item.responseModel && i
 const getLogDisplayModel = (item: RequestLog): string =>
   stripModelEffortSuffix(item, hasModelMapping(item) ? item.responseModel! : item.model || '')
 
-const isPriorityServiceTier = (item: RequestLog): boolean => item.serviceTier === 'priority'
+const hasAcceleratedTier = (item: RequestLog): boolean => ['priority', 'fast', 'ultrafast'].includes(item.serviceTier ?? '')
+
+const speedLabel = (item: RequestLog) => item.serviceTier === 'ultrafast' ? 'Ultrafast' : t('requestLog.fastMode')
 
 const hasServiceTierIndicator = (item: RequestLog): boolean =>
-  isPriorityServiceTier(item) || !!item.serviceTierOverridden
+  hasAcceleratedTier(item) || !!item.serviceTierOverridden
 
 const getServiceTierOverrideLabel = (item: RequestLog): string => {
-  if (item.serviceTierOverridden && item.serviceTier !== 'priority') {
+  if (!item.serviceTier || item.serviceTier === 'default') {
     return t('requestLog.priorityDisabledByProxy')
   }
   return t('requestLog.serviceTierOverridden')

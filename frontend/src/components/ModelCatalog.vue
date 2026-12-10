@@ -67,6 +67,7 @@
                     {{ model.description }}
                   </div>
                   <PriorityPricingDetails :pricing="model.priority" :base-rate-only="model.baseRateOnly" />
+                  <PriorityPricingDetails v-if="model.ultrafast" ultrafast :pricing="model.ultrafast" :base-rate-only="model.baseRateOnly" />
                   <ContextPricingDetails
                     v-if="model.longContextTiers?.length"
                     :tiers="model.longContextTiers"

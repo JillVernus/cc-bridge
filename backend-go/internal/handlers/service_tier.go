@@ -20,7 +20,8 @@ func isFastModeForMessagesBridge(speed, upstreamServiceType string) bool {
 }
 
 func normalizeResponsesServiceTier(serviceTier string) string {
-	if strings.EqualFold(strings.TrimSpace(serviceTier), "priority") {
+	switch strings.ToLower(strings.TrimSpace(serviceTier)) {
+	case "fast", "priority":
 		return "priority"
 	}
 	return strings.TrimSpace(serviceTier)
@@ -33,30 +34,12 @@ func serviceTierForFastMode(isFastMode bool) string {
 	return ""
 }
 
-func shouldForceCodexPriorityOverride(upstream *config.UpstreamConfig) bool {
-	if upstream == nil {
-		return false
-	}
-	if upstream.ServiceType != "responses" && upstream.ServiceType != "openai-oauth" {
-		return false
-	}
-	mode := strings.ToLower(strings.TrimSpace(upstream.CodexServiceTierOverride))
-	return mode == config.CodexServiceTierOverrideForcePriority
-}
-
 // Keep the actual service tier in logs while applying the channel's billing policy.
-func billPriorityRates(upstream *config.UpstreamConfig, isFastMode bool) bool {
-	return isFastMode && !(upstream != nil && upstream.CodexPriorityStandardBilling && isResponsesFastModeUpstream(upstream.ServiceType) && strings.EqualFold(strings.TrimSpace(upstream.CodexServiceTierOverride), config.CodexServiceTierOverrideForcePriority))
-}
-
-func shouldForceCodexDefaultOverride(upstream *config.UpstreamConfig) bool {
-	if upstream == nil {
-		return false
+func billingServiceTier(upstream *config.UpstreamConfig, tier string) string {
+	if normalizeResponsesServiceTier(tier) == "priority" && upstream != nil && upstream.CodexPriorityStandardBilling && config.NormalizeCodexServiceTierOverride("responses", upstream.ServiceType, upstream.CodexServiceTierOverride) == config.CodexServiceTierOverrideForceFast {
+		return ""
 	}
-	if upstream.ServiceType != "responses" && upstream.ServiceType != "openai-oauth" {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSpace(upstream.CodexServiceTierOverride), config.CodexServiceTierOverrideForceDefault)
+	return tier
 }
 
 func resolveEffectiveResponsesServiceTier(
@@ -73,25 +56,25 @@ func resolveEffectiveResponsesServiceTier(
 		serviceTier = normalizeResponsesServiceTier(rawTier)
 	}
 
-	if shouldForceCodexPriorityOverride(upstream) && (serviceTier == "" || serviceTier == "default") {
-		reqMap["service_tier"] = "priority"
-		effectiveBody, err := json.Marshal(reqMap)
-		if err != nil {
-			return nil, "", false, false, err
-		}
-		return effectiveBody, "priority", true, true, nil
+	mode := config.CodexServiceTierOverrideOff
+	if upstream != nil {
+		mode = config.NormalizeCodexServiceTierOverride("responses", upstream.ServiceType, upstream.CodexServiceTierOverride)
 	}
-
-	if shouldForceCodexDefaultOverride(upstream) && serviceTier == "priority" {
+	switch {
+	case mode == config.CodexServiceTierOverrideForceFast && (serviceTier == "" || serviceTier == "default"):
+		serviceTier = "priority"
+		reqMap["service_tier"] = serviceTier
+	case mode == config.CodexServiceTierOverrideForceUltrafast && (serviceTier == "" || serviceTier == "default"):
+		serviceTier = "ultrafast"
+		reqMap["service_tier"] = serviceTier
+	case mode == config.CodexServiceTierOverrideForceDefault && (serviceTier == "priority" || serviceTier == "ultrafast"):
+		serviceTier = ""
 		delete(reqMap, "service_tier")
-		effectiveBody, err := json.Marshal(reqMap)
-		if err != nil {
-			return nil, "", false, false, err
-		}
-		return effectiveBody, "", false, true, nil
+	default:
+		return bodyBytes, serviceTier, serviceTier == "priority", false, nil
 	}
-
-	return bodyBytes, serviceTier, serviceTier == "priority", false, nil
+	effectiveBody, err := json.Marshal(reqMap)
+	return effectiveBody, serviceTier, serviceTier == "priority", true, err
 }
 
 func resolveResponsesServiceTierLogMetadata(

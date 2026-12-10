@@ -15,6 +15,7 @@ import (
 
 type ModelPricing struct {
 	Priority           *PriorityPricing   `json:"priority,omitempty"`
+	Ultrafast          *PriorityPricing   `json:"ultrafast,omitempty"`
 	InputPrice         float64            `json:"inputPrice"`
 	OutputPrice        float64            `json:"outputPrice"`
 	CacheCreationPrice *float64           `json:"cacheCreationPrice"`
@@ -168,11 +169,11 @@ func (pm *PricingManager) CalculateCost(model string, inputTokens, outputTokens,
 }
 
 func (pm *PricingManager) CalculateCostWithBreakdown(model string, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int, multipliers *PriceMultipliers) CostBreakdown {
-	return pm.CalculateCostForServiceTier(model, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, multipliers, false)
+	return pm.CalculateCostForServiceTier(model, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, multipliers, "")
 }
 
 // Missing priority rates use the corresponding standard rates, including context tiers.
-func (pm *PricingManager) CalculateCostForServiceTier(model string, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int, multipliers *PriceMultipliers, priority bool) CostBreakdown {
+func (pm *PricingManager) CalculateCostForServiceTier(model string, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int, multipliers *PriceMultipliers, serviceTier string) CostBreakdown {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 
@@ -182,10 +183,10 @@ func (pm *PricingManager) CalculateCostForServiceTier(model string, inputTokens,
 	if pricing == nil {
 		return result
 	}
-	return calculateCost(*pricing, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, multipliers, priority)
+	return calculateCost(*pricing, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, multipliers, serviceTier)
 }
 
-func calculateCost(price ModelPricing, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int, multipliers *PriceMultipliers, priority bool) CostBreakdown {
+func calculateCost(price ModelPricing, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int, multipliers *PriceMultipliers, serviceTier string) CostBreakdown {
 	result := CostBreakdown{}
 	pricing := &price
 	effective := *pricing
@@ -216,8 +217,14 @@ func calculateCost(price ModelPricing, inputTokens, outputTokens, cacheCreationT
 	if effective.CacheReadPrice == nil {
 		effective.CacheReadPrice = floatPtr(effective.InputPrice * 0.1)
 	}
-	if priority && price.Priority != nil {
-		p := price.Priority
+	var p *PriorityPricing
+	switch serviceTier {
+	case "fast", "priority":
+		p = price.Priority
+	case "ultrafast":
+		p = price.Ultrafast
+	}
+	if p != nil {
 		rates := []ContextPriceTier{{InputPrice: p.InputPrice, OutputPrice: p.OutputPrice, CacheCreationPrice: p.CacheCreationPrice, CacheReadPrice: p.CacheReadPrice}}
 		if !price.BaseRateOnly {
 			rates = append(rates, p.LongContextTiers...)

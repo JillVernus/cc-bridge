@@ -20,6 +20,7 @@ import (
 // derived fallback, which the admin pricing table renders as "-".
 type ModelCatalogEntry struct {
 	Priority                    *pricing.PriorityPricing   `json:"priority,omitempty"`
+	Ultrafast                   *pricing.PriorityPricing   `json:"ultrafast,omitempty"`
 	ID                          string                     `json:"id"`
 	Description                 string                     `json:"description,omitempty"`
 	InputPrice                  float64                    `json:"inputPrice"`
@@ -69,6 +70,7 @@ func GetModelCatalog() gin.HandlerFunc {
 			models = append(models, ModelCatalogEntry{
 				ID:                          modelID,
 				Priority:                    modelPricing.Priority,
+				Ultrafast:                   modelPricing.Ultrafast,
 				Description:                 modelPricing.Description,
 				InputPrice:                  modelPricing.InputPrice,
 				OutputPrice:                 modelPricing.OutputPrice,

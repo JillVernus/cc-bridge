@@ -553,7 +553,7 @@ func finalizeContinueThinkingRoundLog(
 ) string {
 	completeTime := time.Now()
 	tokens := utils.NormalizeOpenAIInputTokens(u.InputTokens, u.CachedTokens, u.CacheWriteTokens, u.ResponseModel, modelOf(originalReq))
-	costBreakdown := computeContinueThinkingCost(upstream, originalReq, u, tokens, isFastMode)
+	costBreakdown := computeContinueThinkingCost(upstream, originalReq, u, tokens, effectiveServiceTier)
 
 	// Per-round timing: TTFT = first upstream payload − request dispatch;
 	// duration = request dispatch → round complete. Round 1's dispatch base is
@@ -782,7 +782,7 @@ func computeContinueThinkingCost(
 	originalReq *types.ResponsesRequest,
 	u continuethinking.RoundUsage,
 	tokens utils.OpenAIInputTokenBreakdown,
-	isFastMode bool,
+	serviceTier string,
 ) *pricing.CostBreakdown {
 	pm := pricing.GetManager()
 	if pm == nil {
@@ -801,7 +801,7 @@ func computeContinueThinkingCost(
 			CacheReadMultiplier:     channelMult.GetEffectiveMultiplier("cacheRead"),
 		}
 	}
-	b := pm.CalculateCostForServiceTier(pricingModel, tokens.InputTokens, u.OutputTokens, tokens.CacheCreationInputTokens, tokens.CacheReadInputTokens, multipliers, billPriorityRates(upstream, isFastMode))
+	b := pm.CalculateCostForServiceTier(pricingModel, tokens.InputTokens, u.OutputTokens, tokens.CacheCreationInputTokens, tokens.CacheReadInputTokens, multipliers, billingServiceTier(upstream, serviceTier))
 	return &b
 }
 

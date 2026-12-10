@@ -80,7 +80,7 @@ func TestHandleStreamResponse_RecordsFirstTokenForMessagesPath(t *testing.T) {
 		nil,
 		1,
 		"messages-1",
-		false,
+		"",
 		false,
 	)
 
@@ -150,7 +150,7 @@ func TestHandleStreamResponse_FallsBackToFirstPayloadForMessagesPath(t *testing.
 		nil,
 		1,
 		"messages-1",
-		false,
+		"",
 		false,
 	)
 

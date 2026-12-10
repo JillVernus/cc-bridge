@@ -1,8 +1,8 @@
 <template>
   <details class="text-caption mt-1">
-    <summary class="cursor-pointer">{{ t('pricing.priorityRates') }}</summary>
+    <summary class="cursor-pointer">{{ t(ultrafast ? 'pricing.ultrafastRates' : 'pricing.priorityRates') }}</summary>
     <div v-for="field in fields" :key="field">
-      {{ t('pricing.' + field) }}: {{ pricing?.[field] == null ? t('pricing.priorityMissing') : '$' + pricing[field] }}
+      {{ t('pricing.' + field) }}: {{ pricing?.[field] == null ? t('pricing.standardRateFallback') : '$' + pricing[field] }}
     </div>
     <ContextPricingDetails
       v-if="pricing?.longContextTiers?.length"
@@ -17,7 +17,7 @@ import { useI18n } from 'vue-i18n'
 import type { PriorityPricing } from '../services/api'
 import ContextPricingDetails from './ContextPricingDetails.vue'
 
-defineProps<{ pricing?: PriorityPricing; baseRateOnly?: boolean }>()
+defineProps<{ ultrafast?: boolean; pricing?: PriorityPricing; baseRateOnly?: boolean }>()
 const { t } = useI18n()
 const fields = ['inputPrice', 'outputPrice', 'cacheCreationPrice', 'cacheReadPrice'] as const
 </script>
