@@ -19,7 +19,7 @@ COPY backend-go/ ./backend-go/
 
 RUN if [ "$VERSION" != "v0.0.0-dev" ]; then echo "$VERSION" > VERSION; fi
 
-RUN cd frontend && bun install
+RUN cd frontend && bun install --frozen-lockfile
 
 RUN cd backend-go && go mod tidy && go mod download
 

@@ -10,6 +10,11 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.151
+
+- fix(deps): Update Vue, Vue I18n, Vite, PostCSS and affected transitive dependencies. Include the frontend Bun lockfile and use it for frozen installs in Docker builds.
+- fix(deps): Update golang.org/x/net to v0.62.0 and golang.org/x/crypto to v0.59.0 to address GO-2026-6866, GO-2026-6860 and GO-2026-5932.
+
 ## v1.5.150
 
 - fix: Enforce the configured Codex service tier on every request, including explicit client tiers. Force Default sends `default`. Off preserves the client request.
