@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- fix: Remove temporary Chat Completions file logging and replace captured formatting test data with synthetic examples.
+- fix: Require an explicit PostgreSQL password for the Compose sample and live migrations. Existing volumes must use the current database role password.
+- docs: Document local image builds separately from published images and add security reporting and issue templates.
+
 - fix(security): Upgrade github.com/andybalholm/brotli to v1.2.7 (GO-2026-6888) and github.com/klauspost/compress to v1.20.2 (GO-2026-6865), fixing reachable decompression vulnerabilities. Keep Go 1.27.3; rebuild existing binaries/images to apply the dependency fixes.
 
 - fix: Preserve issued config snapshots during file hot-reload and synchronize global key-selection strategy reads, fixing races exercised by model-assignment routing during channel updates.

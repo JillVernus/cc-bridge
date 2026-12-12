@@ -4,19 +4,48 @@ This document summarizes the local development flow for CC-Bridge.
 
 ## Requirements
 
-- Go 1.27.3+
+- Go 1.27.5+
 - Bun
-- SQLite for local development
+- Make
+- PostgreSQL for the standard deployment; SQLite for isolated tests and legacy development
+
+## Local Docker image
+
+From the repository root, build a local image independently of GitHub Actions:
+
+```bash
+docker build -t cc-bridge:local .
+```
+
+The Dockerfile reads `VERSION` unless you supply a `VERSION` build argument. It builds the web UI, Go service and migration tool, and runs the Go vulnerability scan. No running database or deployment credentials are needed to build the image.
+
+To use it with the PostgreSQL sample, keep the original Compose file and add an ignored `tmp/local-image.yml` override:
+
+```yaml
+services:
+  cc-bridge:
+    image: cc-bridge:local
+    pull_policy: never
+```
+
+After setting up credentials as described in the [quick start](README.md#quick-start-docker-compose--postgresql), check the merged settings without printing secrets:
+
+```bash
+docker compose -f docker-compose.postgres.yml -f tmp/local-image.yml config --quiet
+```
+
+Use the same two files with `up -d` when ready. Keep the project name, volume names and mounts of an existing installation. A local image build alone never restarts a service.
 
 ## Common Commands
 
+From the repository root:
+
 ```bash
-make dev
+(cd frontend && bun install --frozen-lockfile)
 make build
-cd backend-go && go test ./...
-cd frontend && bun run dev
-cd frontend && bun run type-check
-cd frontend && bun test
+(cd backend-go && go test ./...)
+(cd frontend && bun run type-check && bun test)
+make dev
 ```
 
 ## Go Vulnerability Checks

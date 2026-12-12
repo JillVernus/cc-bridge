@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest a change to CC-Bridge.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the workflow and where it falls short. Omit private data and credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: How should it work?
+      description: Include an example of the result you would expect.
+    validations:
+      required: true

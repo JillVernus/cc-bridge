@@ -1,19 +1,17 @@
-# Release Guide
+# Release guide
 
-Use this checklist for CC-Bridge releases.
+A [local image build](DEVELOPMENT.md#local-docker-image) does not require a release, a tag or a push. Follow these steps only to distribute an image through GitHub Container Registry.
 
-1. Ensure the working tree only contains release changes.
-2. Run backend and frontend verification.
-3. Update `VERSION`.
-4. Update `CHANGELOG.md`.
-5. Build release artifacts.
-6. Tag the release with `vX.Y.Z`.
-7. Push the tag and publish the GitHub release after CI finishes.
+1. Review the changes and update `VERSION` and `CHANGELOG.md`. Run `make sync-version` to update `frontend/package.json`.
+2. Verify the candidate from the repository root:
 
-## Verification
+   ```bash
+   (cd frontend && bun install --frozen-lockfile && bun run type-check && bun test)
+   make build
+   (cd backend-go && go test ./...)
+   make -C backend-go vulncheck
+   ```
 
-```bash
-cd backend-go && go test ./...
-cd frontend && bun run type-check && bun test && bun run build
-make build
-```
+3. Commit the reviewed changes, push to `main` and check the Vulnerability Scan for that commit.
+4. From a clean checkout of that commit, run `./release.sh` only when authorized to publish. It pushes `main` and the version tag. The tag triggers the Docker workflow.
+5. Verify the workflow and the published image in [GHCR](https://github.com/JillVernus/cc-bridge/pkgs/container/cc-bridge) before announcing it. A GitHub Release page is optional.

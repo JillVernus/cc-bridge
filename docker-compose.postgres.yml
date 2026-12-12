@@ -10,7 +10,7 @@ services:
     environment:
       POSTGRES_DB: ccbridge
       POSTGRES_USER: ccbridge
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env to the PostgreSQL role password}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -48,7 +48,7 @@ services:
       # PostgreSQL storage backend
       - STORAGE_BACKEND=database
       - DATABASE_TYPE=postgresql
-      - DATABASE_URL=postgres://ccbridge:${DB_PASSWORD:-changeme}@postgres:5432/ccbridge?sslmode=disable
+      - DATABASE_URL=postgres://ccbridge:${DB_PASSWORD:?set DB_PASSWORD in .env to the PostgreSQL role password}@postgres:5432/ccbridge?sslmode=disable
     depends_on:
       postgres:
         condition: service_healthy

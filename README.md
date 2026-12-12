@@ -1,6 +1,6 @@
 # CC-Bridge
 
-[![GitHub release](https://img.shields.io/github/v/release/JillVernus/cc-bridge)](https://github.com/JillVernus/cc-bridge/releases/latest)
+[![Latest tag](https://img.shields.io/github/v/tag/JillVernus/cc-bridge)](https://github.com/JillVernus/cc-bridge/tags)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Docker Image](https://img.shields.io/badge/ghcr.io-jillvernus%2Fcc--bridge-blue?logo=docker)](https://github.com/JillVernus/cc-bridge/pkgs/container/cc-bridge)
 
@@ -151,6 +151,7 @@ Use the web UI for channel configuration, model aliases, pricing, access keys, a
 | `CC_BRIDGE_ADMIN_RESET` | Intentionally reset the bootstrap admin password; leave `false` normally. |
 | `ENV` | Use `production` for deployed web portals. |
 | `STORAGE_BACKEND` | Set to `database` for database-backed configuration; already set by the PostgreSQL Compose file. |
+| `DB_PASSWORD` | Required by the PostgreSQL Compose sample. Use a URL-safe value, such as the hexadecimal password generated above. |
 | `DATABASE_TYPE` / `DATABASE_URL` | Select/connect the database; already set by the PostgreSQL Compose file. |
 | `FORWARD_PROXY_ENABLED` | Disable the separate proxy entirely with `false`. |
 
@@ -170,7 +171,9 @@ The container ships a fictional demo invoice template, logo, and stamp, marked f
 
 ### Upgrading and troubleshooting
 
-After backing up and reviewing the [changelog](CHANGELOG.md):
+For an existing PostgreSQL volume, set `DB_PASSWORD` to the **current** password of the `ccbridge` role before running Compose. Changing the environment variable alone does not change the database password. If you used the old default, rotate it in PostgreSQL and update the deployment together.
+
+For the published image, after backing up and reviewing the [changelog](CHANGELOG.md):
 
 ```bash
 docker compose -f docker-compose.postgres.yml pull
@@ -190,6 +193,8 @@ Do not delete `.config/` or database volumes as a troubleshooting shortcut: they
 
 ## Build and contribute
 
+To build your own image locally from the repository root, run `docker build -t cc-bridge:local .`. This uses the checked-out `VERSION` and does not require a GitHub release. The sample Compose file uses the published image; see [local builds](DEVELOPMENT.md#local-docker-image) to use your own.
+
 The source build requires **Go 1.27.5+**, **Bun**, and **Make**. From the repository root:
 
 ```bash
@@ -207,6 +212,7 @@ Bug reports and focused pull requests are welcome. Include the version, client/p
 - [Architecture and data flow](ARCHITECTURE.md)
 - [Development guide](DEVELOPMENT.md)
 - [Contributing](CONTRIBUTING.md)
+- [Reporting security issues privately](SECURITY.md)
 - [Changelog](CHANGELOG.md)
 - [Release process](RELEASE.md)
 

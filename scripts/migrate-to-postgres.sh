@@ -19,7 +19,7 @@ PG_HOST="${DB_HOST:-localhost}"
 PG_PORT="${DB_PORT:-5432}"
 PG_DB="${DB_NAME:-ccbridge}"
 PG_USER="${DB_USER:-ccbridge}"
-PG_PASSWORD="${DB_PASSWORD:-changeme}"
+PG_PASSWORD="${DB_PASSWORD:-}"
 PG_SSLMODE="${DB_SSLMODE:-disable}"
 
 # Parse arguments
@@ -62,7 +62,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --pg-port PORT      PostgreSQL port (default: 5432)"
             echo "  --pg-db DB          PostgreSQL database name (default: ccbridge)"
             echo "  --pg-user USER      PostgreSQL user (default: ccbridge)"
-            echo "  --pg-password PASS  PostgreSQL password (default: changeme)"
+            echo "  --pg-password PASS  PostgreSQL password (or set DB_PASSWORD)"
             echo "  --dry-run           Print SQL without executing"
             echo "  --help              Show this help"
             exit 0
@@ -73,6 +73,11 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ "$DRY_RUN" != true && -z "$PG_PASSWORD" ]]; then
+    echo "Set DB_PASSWORD or pass --pg-password before migrating." >&2
+    exit 1
+fi
 
 # Build PostgreSQL connection string
 PG_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${PG_DB}?sslmode=${PG_SSLMODE}"
@@ -128,7 +133,7 @@ else
     echo "1. Update your docker-compose.yml or environment variables:"
     echo "   STORAGE_BACKEND=database"
     echo "   DATABASE_TYPE=postgresql"
-    echo "   DATABASE_URL=$PG_URL"
+    echo "   DATABASE_URL=postgres://${PG_USER}:<password>@${PG_HOST}:${PG_PORT}/${PG_DB}?sslmode=${PG_SSLMODE}"
     echo ""
     echo "2. Restart cc-bridge:"
     echo "   docker compose -f docker-compose.postgres.yml up -d"

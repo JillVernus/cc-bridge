@@ -300,7 +300,7 @@ func TestCodexResponsesFormat(t *testing.T) {
 	}
 
 	if !strings.Contains(result, `"encrypted_content": "`+encrypted[:100]+`..."`) {
-		t.Error("encrypted_content should be truncated")
+		t.Error("encrypted_content should retain only the first 100 characters and an ellipsis")
 	}
 
 	t.Logf("Codex Responses formatted result:\n%s", result)

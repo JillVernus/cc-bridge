@@ -200,10 +200,13 @@ vite.config.ts.timestamp-*
 
 # Custom
 .agent-relaypad/
-.claude/*
-!.claude/skills/
-.claude/skills/*
-!.claude/skills/version-bump/
+/.claude/
+/.agent.md
+/.cursor/
+/.codegraph/
+/.github/SETUP.md
+/.github/copilot-instructions.md
+/.github/instructions/
 
 .aider*
 *.log
@@ -225,6 +228,7 @@ test-*.ts
 refs/
 request_samples/
 sample_request/
+/sample_oauth/
 .ace-tool/
 .antigravitycli/
 .codex-tasks/
@@ -234,9 +238,8 @@ sample_request/
 # Local scratch space (UAT runs, captured output, throwaway scripts)
 /tmp/
 
-# Claude Code context files (keep root CLAUDE.md only)
+# Local Claude Code context files
 **/CLAUDE.md
-!/CLAUDE.md
 
 # Reference material (CodexCont), not part of build
 sample_source/

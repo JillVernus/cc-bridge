@@ -1,0 +1,31 @@
+name: Bug report
+description: Report unexpected behavior in CC-Bridge.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, follow [SECURITY.md](https://github.com/JillVernus/cc-bridge/blob/main/SECURITY.md).
+        Use synthetic examples only. Do not paste credentials, raw logs, prompts or personal data.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Environment
+      description: Include the build method, database, client and API protocol where relevant.
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect, and what happened instead?
+    validations:
+      required: true

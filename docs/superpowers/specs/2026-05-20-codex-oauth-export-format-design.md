@@ -7,7 +7,7 @@
 1. **Codex CLI auth.json (nested):** `{ OPENAI_API_KEY, last_refresh, tokens: { access_token, account_id, id_token, refresh_token } }`
 2. **Flat format** (frontend-only convenience): tokens at root level.
 
-A user has surfaced a third shape (see `sample_oauth/sample.json`) produced by an external Codex account exporter:
+An external Codex account exporter produces a third shape, illustrated below with synthetic values:
 
 ```json
 {

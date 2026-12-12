@@ -2,6 +2,8 @@
 
 Thanks for helping improve CC-Bridge. Keep changes focused, tested, and easy to review.
 
+For security issues, follow [SECURITY.md](SECURITY.md) instead of opening a public bug report.
+
 ## Workflow
 
 1. Create a branch for the change.
@@ -24,6 +26,7 @@ The project follows Semantic Versioning. Update `VERSION` for releases and keep 
 Before submitting, run the checks that match your change:
 
 ```bash
-cd backend-go && go test ./...
-cd frontend && bun run type-check && bun test && bun run build
+(cd frontend && bun install --frozen-lockfile && bun run type-check && bun test)
+make embed-frontend
+(cd backend-go && go test ./...)
 ```

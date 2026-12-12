@@ -1,6 +1,12 @@
 .git
 .gitignore
 .github
+.claude
+.cursor
+.codegraph
+.agent.md
+CLAUDE.md
+sample_oauth
 
 node_modules
 frontend/node_modules
