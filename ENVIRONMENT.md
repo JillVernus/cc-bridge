@@ -34,10 +34,23 @@ CC-Bridge is configured through environment variables and `.config/config.json`.
 | `FORWARD_PROXY_CERT_DIR` | Directory for the generated CA and leaf certificates. | `.config/certs` |
 | `FORWARD_PROXY_ALLOW_PRIVATE_DESTINATIONS` | Allows relaying to loopback, RFC1918, link-local, and CGNAT addresses. Leave `false` unless a deployment genuinely proxies to an internal host. | `false` |
 
-Two switches in the web UI sit below these, both persisted in `.config/forward-proxy.json` and unaffected by a restart:
+Two switches in the web UI sit below these, both persisted in `.config/forward-proxy.json` (alongside intercept domains and domain aliases) and unaffected by a restart:
 
 - **Forwarding** is the master switch. Off closes the listener and every connection through it, so the port is no longer bound and nothing can connect. It is the runtime equivalent of `FORWARD_PROXY_ENABLED=false`, without the restart.
 - **Intercept** decides only whether traffic to a domain in the intercept list is MITM-decrypted for request logging. With it off the proxy still relays everything as blind tunnels — this is not a way to stop forwarding.
+
+Subscription quota snapshots and account labels are stored separately in the shared database `settings` table.
+
+## Debug Log Archiving & Invoicing
+
+| Variable | Description | Default |
+|---|---|---|
+| `ARCHIVE_DATABASE_URL` | Optional dedicated PostgreSQL connection string for archiving selected users'/API keys' debug logs. Empty disables archiving. | Empty |
+| `ARCHIVE_INTERVAL_SECONDS` | Background archive worker poll interval in seconds (`> 0`). | `300` |
+| `ARCHIVE_BATCH_SIZE` | Maximum debug log rows archived per batch (`1`–`1000`). | `200` |
+| `ARCHIVE_MAX_BATCHES_PER_PASS` | Maximum batches processed per archive worker pass (`> 0`). | `20` |
+| `ARCHIVE_PASS_BYTE_BUDGET_MB` | Soft byte budget in MiB per archive pass (`> 0`). | `128` |
+| `INVOICE_TEMPLATE_DIR` | Optional directory for a custom private HTML invoice template (`invoice-template.html` and `assets/`). Database-configured provider branding in the web UI takes precedence once configured. | Empty (falls back to `.config/invoice` if present, else bundled demo template) |
 
 ## Security Notes
 

@@ -12,12 +12,19 @@ Built with Go and Vue 3. Run it as a Docker container or a single binary with th
 
 ## Why CC-Bridge?
 
-- **Multi-protocol AI proxy.** Provider adapters and protocol converters bridge supported Claude, OpenAI, and Gemini request/response formats, including streaming, WebSockets, and tool calls.
-- **Resilient upstream routing.** Configure priority, failover, round-robin or random scheduling, composite channels, model mappings, quotas, circuit breakers, trace affinity, and concurrency limits.
-- **Request & payload audit.** Live SSE request logs record latency, TPS, provider/channel and user/key attribution, and token/cache breakdowns, with optional parsed request/response debug body inspection and configurable retention.
-- **Native client audit (Forward proxy).** A separate TLS-intercepting forward proxy captures supported Claude Code and Codex traffic without protocol conversion—recording SSE/WebSocket exchanges, discovered endpoints, and subscription quota readings into the same audit logs.
-- **Access control, cost & credit audit.** Portal users, scoped API keys, endpoint/model/channel permissions, configurable model pricing, usage/cost reports, credit grant/debit ledgers, and invoice settings support shared deployments.
-- **Self-hosted storage & control.** PostgreSQL-backed runtime state, configurable debug-log retention and archiving, and backup/restore tools are part of the service.
+CC-Bridge combines a **multi-protocol AI proxy** and an **AI traffic, payload, and usage audit gateway** in one service:
+
+### Proxy gateway
+
+- **Multi-protocol AI proxy.** Provider adapters and protocol converters bridge supported Claude Messages, OpenAI Responses (HTTP/SSE and WebSockets), Gemini, and Chat Completions formats, including streaming and tool calls.
+- **Resilient upstream routing.** Configure priority, failover, round-robin or random scheduling, composite channels (with optional model-mismatch detection and cooldown failover), model mappings, per-key model assignments, Codex service-tier overrides, quotas, circuit breakers, trace affinity, and concurrency limits.
+
+### Audit, observability, and billing
+
+- **Request & debug payload audit.** Live SSE request logs record latency, TPS, channel/provider and user/key attribution, reasoning effort, service tier, and token/cache breakdowns. Optional debug logging captures masked headers, removed/modified header diffs, and structured parsed request/response bodies, with two-tier retention and optional archiving to a dedicated PostgreSQL database.
+- **Native client audit (Forward proxy).** A separate TLS-intercepting forward proxy captures native client traffic without protocol conversion—supporting Claude Code, Codex/ChatGPT, Gemini/Antigravity, and Devin CLI (Codeium)—with subscription account attribution, live quota tracking, and endpoint discovery in the same audit logs.
+- **Access control, cost & credit audit.** Portal roles (`admin`/`user`), scoped API keys, endpoint/model/channel permissions, LiteLLM-synced model pricing, interactive usage/cost reports with CSV export, a user-facing model price catalog, credit grant/debit ledgers, and DB-backed invoicing support shared deployments.
+- **Self-hosted storage & control.** PostgreSQL-backed runtime state, automatic startup migrations, and backup/restore tools are part of the service.
 
 Protocol conversion depends on the selected upstream and its supported features. Use a matching upstream protocol when you need provider-specific behavior preserved.
 
@@ -132,14 +139,25 @@ Add `"stream": true` to these request bodies for SSE streaming and use `curl -N`
 
 Beyond proxying, CC-Bridge provides an integrated audit trail across gateway requests and intercepted native-client traffic:
 
-- **Live request & debug payload audit:** View real-time request logs (via SSE) with status, latency, TPS, channel/provider attribution, user/API-key attribution, reasoning effort, and input/output/cache token breakdowns. When debug logging is enabled, inspect parsed request and response bodies in the UI with configurable retention, archiving, and cleanup.
-- **Usage & cost reporting:** Aggregate request volume, token usage, and estimated cost by user, API key, channel, and model using configurable model pricing (including context-window and priority/service-tier pricing).
-- **Credit ledger & invoicing:** Track per-user credit grants and per-request debits with token/cost breakdowns in **Credit History**, and configure invoice branding and customer billing metadata in the web UI.
-- **Routing feedback loop:** Recorded request outcomes feed the channel scheduler's suspension and circuit-breaker checks so failing upstreams are automatically deprioritized.
+- **Live request log & routing feedback:** Stream real-time request logs (via SSE) with status, latency, time-to-first-token, TPS, channel/provider attribution, user/API-key attribution, reasoning effort, service tier, and input/output/cache/thinking token breakdowns. Recorded outcomes also feed the channel scheduler's suspension and circuit-breaker checks so failing upstreams are automatically deprioritized.
+- **Structured debug payload & header audit:** When debug logging is enabled, inspect parsed request and response bodies in the UI across Claude Messages, OpenAI Chat Completions, OpenAI Responses (HTTP/SSE/WebSocket JSONL), Gemini/Antigravity, and Codeium/Devin—with protocol badges, tool schemas, `call_id`/`tool_use_id` correlation, reasoning/thinking blocks, inline raster image previews, masked sensitive headers, and removed/modified request header diffs. Compressed forward-proxy request bodies (`zstd`, `gzip`, `deflate`, `br`) are decompressed for capture without altering forwarded bytes.
+- **Two-tier retention & external archive DB:** Configure separate retention windows for full debug records (headers + bodies) vs headers-only, purge on demand, and optionally archive selected users or API keys to a dedicated PostgreSQL database (`ARCHIVE_DATABASE_URL`).
+- **Usage reports, pricing & model catalog:** Analyze volume, token usage, TPS, and estimated cost by user, API key, channel, and model with interactive charts and CSV export. Sync standard, long-context, and priority/Ultrafast token prices from LiteLLM, choose whether billing follows the requested or returned model, and expose published list rates to portal users on the **Models** page.
+- **Credit ledger, invoicing & role isolation:** Track per-user credit grants and per-request debits in **Credit History**, issue invoices with database-managed provider branding and customer billing profiles, and keep non-admin portal users scoped strictly to their own keys, logs, and reports (with upstream channel/provider details hidden).
 
 ## Forward proxy: audit native client traffic
 
-The forward proxy is a **separate ingress**, not another protocol-conversion endpoint. A client configured with `HTTPS_PROXY` continues speaking its native protocol to the upstream. For configured interception domains, CC-Bridge decrypts traffic using its generated CA and records supported exchanges—including SSE streams, WebSocket frames, endpoint discovery entries, and subscription quota readings—into the same request logs as gateway traffic.
+The forward proxy is a **separate ingress**, not another protocol-conversion endpoint. A client configured with `HTTPS_PROXY` continues speaking its native protocol to the upstream. For configured interception domains, CC-Bridge decrypts traffic using its generated CA and records supported exchanges into the same request logs as gateway traffic:
+
+- **Supported native protocols & clients:**
+  - **Claude Code / Anthropic Messages:** distinguishes OAuth subscriptions from API-key traffic, attributes organizations (`Anthropic-Organization-Id`), and tracks unified rate-limit quota headers.
+  - **Codex / ChatGPT:** captures OpenAI Responses (HTTP/SSE and WebSocket) and Chat Completions, identifies subscription plans/accounts, and tracks Codex subscription quotas.
+  - **Gemini / Antigravity:** captures `generateContent` / `streamGenerateContent` exchanges, including thinking tokens and normalized reasoning effort.
+  - **Devin CLI (Codeium):** decodes `GetChatMessage` Connect RPC / protobuf streams on `server.codeium.com` tee-only, recording token usage, reasoning effort, account attribution, and credential-redacted debug payloads (requires adding `server.codeium.com` to the intercept domains).
+- **Subscription quota monitoring & account labels:** Identify and rename multiple Claude organizations and Codex accounts directly in the UI, view remaining quotas as cards or compact rows with countdowns or local reset times, and receive live updates across instances over SSE.
+- **Endpoint discovery:** Inspect hosts, ports, transports, capture status, and request headers observed by the forward proxy in **Discovery**, and assign readable domain aliases.
+
+Operational and security requirements:
 
 - Clients must trust the generated CA for HTTPS interception. Protect the CA private key and install the CA only on clients you control.
 - The default proxy port is `3001`. **It has no client authentication.** Keep it on a trusted interface/network or behind a firewall; do not publish it as an open internet proxy.
@@ -162,13 +180,14 @@ Use the web UI for channel configuration, model aliases, pricing, access keys, a
 | `STORAGE_BACKEND` | Set to `database` for database-backed configuration; already set by the PostgreSQL Compose file. |
 | `DB_PASSWORD` | Required by the PostgreSQL Compose sample. Use a URL-safe value, such as the hexadecimal password generated above. |
 | `DATABASE_TYPE` / `DATABASE_URL` | Select/connect the database; already set by the PostgreSQL Compose file. |
+| `ARCHIVE_DATABASE_URL` | Optional dedicated PostgreSQL database for selective debug-log archiving. |
 | `FORWARD_PROXY_ENABLED` | Disable the separate proxy entirely with `false`. |
 
 Environment changes require a restart. Supported configuration changes made through the UI apply without restarting. When adding an environment setting to a Compose deployment, pass it through the service's `environment` section; putting an unused variable in `.env` alone does not pass it to the container.
 
 The basic [docker-compose.yml](docker-compose.yml) retains the legacy SQLite fallback for local evaluation. Do not switch an existing deployment between storage backends without migrating its data.
 
-The container ships a fictional demo invoice template, logo, and stamp, marked for testing only. For real invoicing, supply your own private template directory through `INVOICE_TEMPLATE_DIR`. Keep private inputs under `.config/` or `invoice_template/`, which are excluded from Git and the public Docker build context.
+The container ships a fictional demo invoice template, logo, and stamp, marked for testing only. For real invoicing, configure your service-provider branding (company name, bank details, and uploaded PNG/JPEG/WebP logo and stamp) in the web UI's **Invoice Settings** and customer billing profiles under **Users**—database-configured branding automatically takes precedence over the bundled demo template. `INVOICE_TEMPLATE_DIR` remains optional if you prefer to supply a custom private HTML template on disk (keep private inputs under `.config/` or `invoice_template/`, which are excluded from Git and the public Docker build context).
 
 ### Before sharing a deployment
 
