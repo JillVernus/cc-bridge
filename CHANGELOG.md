@@ -14,6 +14,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.155
+
+- fix: Align progress bars and percentages across wide compact quota rows in both countdown and local reset time views.
+
 ## v1.5.154
 
 - feat: Show reset countdowns in compact subscription rows. Click a countdown to switch all rows to local reset times and back.

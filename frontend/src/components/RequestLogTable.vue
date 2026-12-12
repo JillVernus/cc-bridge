@@ -854,7 +854,7 @@
           t('forwardProxy.identifyNeedsLive')
         }}</span>
       </div>
-      <div class="quota-grid" :class="{ compact: quotaCompact }">
+      <div class="quota-grid" :class="{ compact: quotaCompact, 'show-reset-time': showResetTime }">
         <div v-for="account in quotaRows" :key="account.key" class="quota-account">
           <v-tooltip location="top" max-width="520" :open-on-click="!quotaCompact" :open-delay="350">
             <template v-slot:activator="{ props }">
@@ -5448,7 +5448,11 @@ button.quota-reset:focus-visible {
 
 @container (min-width: 980px) {
   .compact .quota-window {
-    grid-template-columns: 2em minmax(0, 1fr) 4em auto;
+    grid-template-columns: 2em minmax(0, 1fr) 4em var(--quota-reset-width, 6.5em);
+  }
+
+  .compact.show-reset-time .quota-window {
+    --quota-reset-width: 13em;
   }
 
   button.quota-reset {
