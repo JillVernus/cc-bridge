@@ -1,6 +1,6 @@
 # BACKEND-GO
 
-Go 1.27.4+ service with Gin. Embeds frontend at build time. Hot-reload config via fsnotify.
+Go 1.27.5+ service with Gin. Embeds frontend at build time. Hot-reload config via fsnotify.
 
 ## STRUCTURE
 

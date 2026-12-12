@@ -1,10 +1,10 @@
 # PROJECT KNOWLEDGE BASE
 
-**Updated:** 2026-07-05 | **Go:** 1.27.4+ | **Node:** Bun | **Branch:** main
+**Updated:** 2026-07-05 | **Go:** 1.27.5+ | **Node:** Bun | **Branch:** main
 
 ## OVERVIEW
 
-CC-Bridge: Multi-provider AI proxy with OpenAI/Claude protocol conversion. Go 1.27.4+ backend (Gin) + Vue 3 frontend (Vuetify). Single-binary deployment with embedded frontend.
+CC-Bridge: Multi-provider AI proxy with OpenAI/Claude protocol conversion. Go 1.27.5+ backend (Gin) + Vue 3 frontend (Vuetify). Single-binary deployment with embedded frontend.
 
 ## STRUCTURE
 
