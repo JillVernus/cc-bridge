@@ -4,20 +4,20 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Docker Image](https://img.shields.io/badge/ghcr.io-jillvernus%2Fcc--bridge-blue?logo=docker)](https://github.com/JillVernus/cc-bridge/pkgs/container/cc-bridge)
 
-**One self-hosted gateway for your AI clients, providers, and usage.**
+**One self-hosted AI proxy and audit gateway for your clients, providers, and usage.**
 
-CC-Bridge brings Claude Messages, OpenAI Responses, Gemini, and Chat Completions behind one service. Route requests across upstream providers, manage access keys, and inspect usage, latency, and cost from an embedded web UI.
+CC-Bridge brings Claude Messages, OpenAI Responses, Gemini, and Chat Completions behind one service—combining multi-provider proxying with full request, payload, cost, and native-client traffic auditing in an embedded web UI.
 
 Built with Go and Vue 3. Run it as a Docker container or a single binary with the frontend included.
 
 ## Why CC-Bridge?
 
-- **Keep your client's API format.** Provider adapters and protocol converters bridge supported Claude, OpenAI, and Gemini request/response formats, including streaming and tool calls.
-- **Use more than one upstream.** Configure priority, failover, round-robin or random scheduling, model mappings, quotas, and concurrency limits. Composite channels support model-based routing.
-- **Understand each request.** Live logs and reports show token usage, latency, provider/channel attribution, and costs based on configurable model pricing.
-- **Manage access in one place.** Portal users, owned API keys, endpoint/model/channel permissions, and credit balances support shared deployments.
-- **Observe native clients too.** A separate forward proxy can capture supported Claude Code and Codex traffic, including SSE/WebSocket exchanges and subscription quota readings.
-- **Keep control of storage.** PostgreSQL-backed runtime state, configurable debug-log retention, and backup/restore tools are part of the service.
+- **Multi-protocol AI proxy.** Provider adapters and protocol converters bridge supported Claude, OpenAI, and Gemini request/response formats, including streaming, WebSockets, and tool calls.
+- **Resilient upstream routing.** Configure priority, failover, round-robin or random scheduling, composite channels, model mappings, quotas, circuit breakers, trace affinity, and concurrency limits.
+- **Request & payload audit.** Live SSE request logs record latency, TPS, provider/channel and user/key attribution, and token/cache breakdowns, with optional parsed request/response debug body inspection and configurable retention.
+- **Native client audit (Forward proxy).** A separate TLS-intercepting forward proxy captures supported Claude Code and Codex traffic without protocol conversion—recording SSE/WebSocket exchanges, discovered endpoints, and subscription quota readings into the same audit logs.
+- **Access control, cost & credit audit.** Portal users, scoped API keys, endpoint/model/channel permissions, configurable model pricing, usage/cost reports, credit grant/debit ledgers, and invoice settings support shared deployments.
+- **Self-hosted storage & control.** PostgreSQL-backed runtime state, configurable debug-log retention and archiving, and backup/restore tools are part of the service.
 
 Protocol conversion depends on the selected upstream and its supported features. Use a matching upstream protocol when you need provider-specific behavior preserved.
 
@@ -128,9 +128,18 @@ curl http://localhost:3000/v1/chat/completions \
 
 Add `"stream": true` to these request bodies for SSE streaming and use `curl -N` to display it as it arrives. Responses continuation behavior depends on the upstream protocol and channel; do not assume response IDs work across different providers.
 
-## Forward proxy: observe native client traffic
+## Audit, observability, and billing
 
-The forward proxy is a **separate ingress**, not another protocol-conversion endpoint. A client configured with `HTTPS_PROXY` continues speaking its native protocol to the upstream. For configured interception domains, CC-Bridge decrypts traffic using its generated CA and records supported exchanges in the same request logs as gateway traffic.
+Beyond proxying, CC-Bridge provides an integrated audit trail across gateway requests and intercepted native-client traffic:
+
+- **Live request & debug payload audit:** View real-time request logs (via SSE) with status, latency, TPS, channel/provider attribution, user/API-key attribution, reasoning effort, and input/output/cache token breakdowns. When debug logging is enabled, inspect parsed request and response bodies in the UI with configurable retention, archiving, and cleanup.
+- **Usage & cost reporting:** Aggregate request volume, token usage, and estimated cost by user, API key, channel, and model using configurable model pricing (including context-window and priority/service-tier pricing).
+- **Credit ledger & invoicing:** Track per-user credit grants and per-request debits with token/cost breakdowns in **Credit History**, and configure invoice branding and customer billing metadata in the web UI.
+- **Routing feedback loop:** Recorded request outcomes feed the channel scheduler's suspension and circuit-breaker checks so failing upstreams are automatically deprioritized.
+
+## Forward proxy: audit native client traffic
+
+The forward proxy is a **separate ingress**, not another protocol-conversion endpoint. A client configured with `HTTPS_PROXY` continues speaking its native protocol to the upstream. For configured interception domains, CC-Bridge decrypts traffic using its generated CA and records supported exchanges—including SSE streams, WebSocket frames, endpoint discovery entries, and subscription quota readings—into the same request logs as gateway traffic.
 
 - Clients must trust the generated CA for HTTPS interception. Protect the CA private key and install the CA only on clients you control.
 - The default proxy port is `3001`. **It has no client authentication.** Keep it on a trusted interface/network or behind a firewall; do not publish it as an open internet proxy.
