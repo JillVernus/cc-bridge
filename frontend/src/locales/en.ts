@@ -1656,6 +1656,8 @@ export default {
     codexUsageAccountWithPlan: '{account} ({plan})',
     quotaRemaining: 'Remaining quota',
     quotaResetsIn: 'Resets in {countdown}',
+    showResetTime: 'Show local reset times',
+    showCountdown: 'Show reset countdowns',
     quotaActions: 'Account actions: {account}',
     hideAccount: 'Hide account',
     codexUsageChipTooltip: 'Codex subscription available, from forward-proxied traffic',

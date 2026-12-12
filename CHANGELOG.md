@@ -10,6 +10,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.154
+
+- feat: Show reset countdowns in compact subscription rows. Click a countdown to switch all rows to local reset times and back.
+
 ## v1.5.153
 
 - fix(security): Upgrade Go and the Docker builder to 1.27.5 and golang.org/x/net to v0.64.0 (requiring x/crypto v0.60.0) to address GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052. Rebuild binaries and images to pick up the fixes.

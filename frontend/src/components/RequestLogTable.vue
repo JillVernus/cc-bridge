@@ -858,12 +858,17 @@
         <div v-for="account in quotaRows" :key="account.key" class="quota-account">
           <v-tooltip location="top" max-width="520" :open-on-click="!quotaCompact" :open-delay="350">
             <template v-slot:activator="{ props }">
-              <button type="button" v-bind="props" class="quota-body" @click="quotaCompact && toggleQuotaLayout()">
-                <span class="quota-identity">
+              <div class="quota-body">
+                <button
+                  type="button"
+                  v-bind="props"
+                  class="quota-identity"
+                  @click="quotaCompact && toggleQuotaLayout()"
+                >
                   <v-icon :icon="`custom:${account.provider}`" size="18" />
                   <span class="text-truncate font-weight-medium">{{ account.name }}</span>
                   <span v-if="account.plan" class="quota-plan">{{ account.plan }}</span>
-                </span>
+                </button>
                 <span v-for="window in account.windows" :key="window.key" class="quota-window">
                   <span>{{ window.duration }}</span>
                   <v-progress-linear
@@ -876,7 +881,19 @@
                     rounded
                   />
                   <strong>{{ window.percent }}%</strong>
-                  <span v-if="!quotaCompact && window.untilReset" class="quota-reset quota-secondary">
+                  <button
+                    v-if="quotaCompact && window.untilReset"
+                    type="button"
+                    class="quota-reset quota-secondary"
+                    :aria-label="`${account.name} · ${window.duration} · ${showResetTime ? window.reset : window.untilReset}`"
+                    :aria-pressed="showResetTime"
+                    :title="t(showResetTime ? 'forwardProxy.showCountdown' : 'forwardProxy.showResetTime')"
+                    @click="showResetTime = !showResetTime"
+                  >
+                    <v-icon size="13">mdi-clock-outline</v-icon>
+                    {{ showResetTime ? window.resetTarget : window.timeLeft }}
+                  </button>
+                  <span v-else-if="window.untilReset" class="quota-reset quota-secondary">
                     {{ window.untilReset }}
                   </span>
                 </span>
@@ -887,7 +904,7 @@
                   </span>
                   <span class="ml-auto">{{ account.observedAge }}</span>
                 </span>
-              </button>
+              </div>
             </template>
             <div class="forward-proxy-override-tooltip codex-usage-tooltip">
               <div>
@@ -4068,6 +4085,7 @@ const refreshForwardProxyCodexUsage = async () => {
 // contribute to the numbers.
 const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))
 
+const showResetTime = ref(false)
 const quotaLayoutKey = 'requestlog-subscription-compact'
 const quotaCompact = ref(localStorage.getItem(quotaLayoutKey) === 'true')
 const toggleQuotaLayout = () => {
@@ -4116,6 +4134,8 @@ const quotaRows = computed(() => {
           remaining: window.availablePercent,
           percent,
           available: t('forwardProxy.codexUsageAvailablePercent', { percent }),
+          resetTarget,
+          timeLeft: countdown,
           untilReset: countdown ? t('forwardProxy.quotaResetsIn', { countdown }) : '',
           severity: codexUsageColor(window.usedPercent),
           reset: resetTarget ? t('forwardProxy.codexUsageResetsAt', { time: resetTarget }) : '',
@@ -5323,6 +5343,13 @@ const silentRefresh = async () => {
   border-radius: inherit;
 }
 
+/* Keep the whole card clickable, with the reset buttons above its hit area. */
+.quota-identity::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
 .quota-menu {
   position: absolute;
   top: 4px;
@@ -5357,6 +5384,10 @@ const silentRefresh = async () => {
   column-gap: 5px;
 }
 
+.quota-window :deep(.v-progress-linear) {
+  pointer-events: none;
+}
+
 .quota-window strong {
   text-align: right;
   font-weight: 600;
@@ -5384,19 +5415,46 @@ const silentRefresh = async () => {
 }
 
 .compact .quota-account {
+  container-type: inline-size;
   border-width: 0 0 1px;
   border-radius: 0;
   background: transparent;
 }
 
 .compact .quota-body {
-  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(155px, 270px));
-  padding: 10px 48px 10px 8px;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 32%));
+  padding: 8px 48px 8px 8px;
+  gap: 16px;
 }
 
 .compact .quota-identity {
   padding-right: 0;
+}
+
+button.quota-reset {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  text-align: left;
+}
+
+button.quota-reset:hover,
+button.quota-reset:focus-visible {
+  color: rgb(var(--v-theme-primary));
+  text-decoration: underline;
+}
+
+@container (min-width: 980px) {
+  .compact .quota-window {
+    grid-template-columns: 2em minmax(0, 1fr) 4em auto;
+  }
+
+  button.quota-reset {
+    grid-column: 4;
+    margin-left: 6px;
+  }
 }
 
 @container (max-width: 650px) {
@@ -5409,6 +5467,10 @@ const silentRefresh = async () => {
   .compact .quota-identity {
     grid-column: 1 / -1;
     padding-right: 32px;
+  }
+
+  button.quota-reset {
+    grid-column: 1 / -1;
   }
 
   .compact .quota-window {

@@ -409,12 +409,16 @@ describe('RequestLogTable subscription usage', () => {
     expect(source).toContain('.codex-usage-tooltip .codex-usage-tooltip-expiring {')
   })
 
-  test('shows remaining quota in both layouts and keeps countdowns on expanded cards', async () => {
+  test('shows remaining quota and switches strip countdowns to local reset times', async () => {
     const source = await readRequestLogTableSource()
     expect(source).toContain('remaining: window.availablePercent')
     expect(source).toContain(':model-value="window.remaining"')
     expect(source).toContain(':color="window.severity"')
-    expect(source).toContain('v-if="!quotaCompact && window.untilReset"')
+    expect(source).toContain('v-if="quotaCompact && window.untilReset"')
+    expect(source).toContain('const showResetTime = ref(false)')
+    expect(source).toContain('@click="showResetTime = !showResetTime"')
+    expect(source).toContain('showResetTime ? window.resetTarget : window.timeLeft')
+    expect(source).toContain('v-else-if="window.untilReset"')
     expect(source).toContain("localStorage.getItem(quotaLayoutKey) === 'true'")
     expect(source).toContain('localStorage.setItem(quotaLayoutKey, String(quotaCompact.value))')
   })
