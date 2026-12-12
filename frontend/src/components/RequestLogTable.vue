@@ -831,7 +831,17 @@
       :aria-label="t('forwardProxy.subscriptionUsageSection')"
     >
       <div class="d-flex align-center flex-wrap ga-2 mb-2">
-        <span class="text-caption text-medium-emphasis">{{ t('forwardProxy.subscriptionUsageSection') }}</span>
+        <button
+          type="button"
+          class="d-flex align-center ga-1 text-body-2 font-weight-medium"
+          :aria-expanded="!quotaCompact"
+          @click="toggleQuotaLayout"
+        >
+          {{ t('forwardProxy.subscriptionUsageSection') }}
+          <v-icon size="18">{{ quotaCompact ? 'mdi-chevron-down' : 'mdi-chevron-up' }}</v-icon>
+        </button>
+        <span class="text-caption quota-secondary">{{ t('forwardProxy.quotaRemaining') }}</span>
+        <v-spacer />
         <v-btn
           size="x-small"
           variant="text"
@@ -844,154 +854,131 @@
           t('forwardProxy.identifyNeedsLive')
         }}</span>
       </div>
-      <div class="d-flex flex-wrap ga-2">
-        <!-- One chip per observed ChatGPT account, so switching accounts is visible at a glance -->
-        <!-- Wider than the X-Initiator tooltip below: these rows carry a label, a full percentage
-           and a date, and at 360px the label was the part that lost the fight -->
-        <v-tooltip v-for="account in codexUsageAccountRows" :key="account.accountId" location="top" max-width="520">
-          <template v-slot:activator="{ props }">
-            <v-chip v-bind="props" size="small" variant="tonal" :color="account.color">
-              <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
-              <span class="subscription-chip-reading">{{ account.chipLabel }}</span>
-              <span v-if="account.plan" class="text-caption text-medium-emphasis ml-1">[{{ account.plan }}]</span>
-              <v-btn
-                class="ml-1"
-                icon="mdi-pencil-outline"
-                size="x-small"
-                variant="text"
-                :aria-label="t('forwardProxy.renameQuotaAccount', { account: account.title })"
-                @click.stop="subscriptionAccountDialog?.rename(`codex:${account.accountId}`)"
-              />
-              <v-btn
-                class="ml-1"
-                icon="mdi-eye-off-outline"
-                size="x-small"
-                variant="text"
-                :aria-label="t('forwardProxy.hideQuotaAccount', { account: account.title })"
-                :title="t('forwardProxy.hideQuotaAccountHint')"
-                :loading="hidingQuotaAccounts.has(`codex:${account.accountId}`)"
-                @click.stop="hideQuotaAccount('codex', account.accountId)"
-              />
-            </v-chip>
-          </template>
-          <div class="forward-proxy-override-tooltip codex-usage-tooltip">
-            <div>{{ t('forwardProxy.codexUsageChipTooltip') }}</div>
-            <div class="forward-proxy-override-tooltip-list">
-              <div class="forward-proxy-override-tooltip-row">
-                <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{
-                  account.title
-                }}</span>
-                <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
+      <div class="quota-grid" :class="{ compact: quotaCompact }">
+        <div v-for="account in quotaRows" :key="account.key" class="quota-account">
+          <v-tooltip location="top" max-width="520" :open-on-click="!quotaCompact" :open-delay="350">
+            <template v-slot:activator="{ props }">
+              <button type="button" v-bind="props" class="quota-body" @click="quotaCompact && toggleQuotaLayout()">
+                <span class="quota-identity">
+                  <v-icon :icon="`custom:${account.provider}`" size="18" />
+                  <span class="text-truncate font-weight-medium">{{ account.name }}</span>
+                  <span v-if="account.plan" class="quota-plan">{{ account.plan }}</span>
+                </span>
+                <span v-for="window in account.windows" :key="window.key" class="quota-window">
+                  <span>{{ window.duration }}</span>
+                  <v-progress-linear
+                    :model-value="window.remaining"
+                    :aria-label="`${window.duration} ${window.available}`"
+                    :color="window.severity"
+                    bg-color="on-surface"
+                    :bg-opacity="0.09"
+                    height="5"
+                    rounded
+                  />
+                  <strong>{{ window.percent }}%</strong>
+                  <span v-if="!quotaCompact && window.untilReset" class="quota-reset quota-secondary">
+                    {{ window.untilReset }}
+                  </span>
+                </span>
+                <span v-if="!quotaCompact" class="quota-footer quota-secondary">
+                  <span v-if="account.bankedResets" :class="{ 'text-warning': account.bankedResets.expiringSoon }">
+                    {{ t('forwardProxy.codexUsageBankedResets') }} · {{ account.bankedResets.value }}
+                    <template v-if="account.bankedResets.expiringSoon">{{ account.bankedResets.countdown }}</template>
+                  </span>
+                  <span class="ml-auto">{{ account.observedAge }}</span>
+                </span>
+              </button>
+            </template>
+            <div class="forward-proxy-override-tooltip codex-usage-tooltip">
+              <div>
+                {{ t(account.provider === 'codex' ? 'forwardProxy.codexUsageChipTooltip' : 'forwardProxy.claudeUsageChipTooltip') }}
               </div>
-              <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
-                <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
-                <span class="forward-proxy-override-tooltip-value">
-                  <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
-                    window.available
+              <div class="forward-proxy-override-tooltip-list">
+                <div class="forward-proxy-override-tooltip-row">
+                  <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{
+                    account.title
                   }}</span>
-                  <template v-if="window.reset">
-                    <span class="codex-usage-tooltip-sep">·</span>
-                    <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
-                    <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
-                  </template>
-                </span>
-              </div>
-              <div v-if="account.bankedResets" class="forward-proxy-override-tooltip-row">
-                <span class="forward-proxy-override-tooltip-domain">
-                  {{ t('forwardProxy.codexUsageBankedResets') }}
-                </span>
-                <span class="forward-proxy-override-tooltip-value">
-                  <span>{{ account.bankedResets.value }}</span>
-                  <template v-if="account.bankedResets.expiry">
-                    <span class="codex-usage-tooltip-sep">·</span>
+                  <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
+                </div>
+                <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
+                  <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
+                  <span class="forward-proxy-override-tooltip-value">
+                    <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
+                      window.available
+                    }}</span>
+                    <template v-if="window.reset">
+                      <span class="codex-usage-tooltip-sep">·</span>
+                      <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
+                      <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
+                    </template>
+                  </span>
+                </div>
+                <div v-if="account.bankedResets" class="forward-proxy-override-tooltip-row">
+                  <span class="forward-proxy-override-tooltip-domain">
+                    {{ t('forwardProxy.codexUsageBankedResets') }}
+                  </span>
+                  <span class="forward-proxy-override-tooltip-value">
+                    <span>{{ account.bankedResets.value }}</span>
+                    <template v-if="account.bankedResets.expiry">
+                      <span class="codex-usage-tooltip-sep">·</span>
+                      <span
+                        class="codex-usage-tooltip-reset"
+                        :class="{ 'codex-usage-tooltip-expiring': account.bankedResets.expiringSoon }"
+                        >{{ account.bankedResets.expiry }}</span
+                      >
+                      <span v-if="account.bankedResets.countdown" class="codex-usage-tooltip-countdown">{{
+                        account.bankedResets.countdown
+                      }}</span>
+                    </template>
+                  </span>
+                </div>
+                <div
+                  v-for="expiry in account.creditsExpiryRows"
+                  :key="expiry.key"
+                  class="forward-proxy-override-tooltip-row"
+                >
+                  <span class="forward-proxy-override-tooltip-domain">
+                    {{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}
+                  </span>
+                  <span class="forward-proxy-override-tooltip-value">
                     <span
                       class="codex-usage-tooltip-reset"
-                      :class="{ 'codex-usage-tooltip-expiring': account.bankedResets.expiringSoon }"
-                      >{{ account.bankedResets.expiry }}</span
+                      :class="{ 'codex-usage-tooltip-expiring': expiry.expiringSoon }"
+                      >{{ expiry.value }}</span
                     >
-                    <span v-if="account.bankedResets.countdown" class="codex-usage-tooltip-countdown">{{
-                      account.bankedResets.countdown
-                    }}</span>
-                  </template>
-                </span>
-              </div>
-              <div
-                v-for="expiry in account.creditsExpiryRows"
-                :key="expiry.key"
-                class="forward-proxy-override-tooltip-row"
-              >
-                <span class="forward-proxy-override-tooltip-domain">
-                  {{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}
-                </span>
-                <span class="forward-proxy-override-tooltip-value">
-                  <span
-                    class="codex-usage-tooltip-reset"
-                    :class="{ 'codex-usage-tooltip-expiring': expiry.expiringSoon }"
-                    >{{ expiry.value }}</span
-                  >
-                  <span v-if="expiry.countdown" class="codex-usage-tooltip-countdown">{{ expiry.countdown }}</span>
-                </span>
+                    <span v-if="expiry.countdown" class="codex-usage-tooltip-countdown">{{ expiry.countdown }}</span>
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-        </v-tooltip>
-        <!-- Same markup as the Codex chips above: Anthropic reports the same two windows, and a
-           reader scanning the toolbar should not have to learn two layouts for one reading -->
-        <v-tooltip
-          v-for="account in claudeUsageAccountRows"
-          :key="account.organizationId"
-          location="top"
-          max-width="520"
-        >
-          <template v-slot:activator="{ props }">
-            <v-chip v-bind="props" size="small" variant="tonal" :color="account.color">
-              <v-icon size="14" class="mr-1">mdi-gauge</v-icon>
-              <span class="subscription-chip-reading">{{ account.chipLabel }}</span>
+          </v-tooltip>
+          <v-menu location="bottom end">
+            <template #activator="{ props }">
               <v-btn
-                class="ml-1"
-                icon="mdi-pencil-outline"
-                size="x-small"
+                v-bind="props"
+                class="quota-menu"
                 variant="text"
-                :aria-label="t('forwardProxy.renameQuotaAccount', { account: account.title })"
-                @click.stop="subscriptionAccountDialog?.rename(`claude:${account.organizationId}`)"
+                size="small"
+                icon="mdi-dots-horizontal"
+                :aria-label="t('forwardProxy.quotaActions', { account: account.title })"
+                :loading="hidingQuotaAccounts.has(account.key)"
               />
-              <v-btn
-                class="ml-1"
-                icon="mdi-eye-off-outline"
-                size="x-small"
-                variant="text"
-                :aria-label="t('forwardProxy.hideQuotaAccount', { account: account.title })"
-                :title="t('forwardProxy.hideQuotaAccountHint')"
-                :loading="hidingQuotaAccounts.has(`claude:${account.organizationId}`)"
-                @click.stop="hideQuotaAccount('claude', account.organizationId)"
+            </template>
+            <v-list density="compact">
+              <v-list-item
+                prepend-icon="mdi-pencil-outline"
+                :title="t('forwardProxy.renameAccount')"
+                @click="subscriptionAccountDialog?.rename(account.key)"
               />
-            </v-chip>
-          </template>
-          <div class="forward-proxy-override-tooltip codex-usage-tooltip">
-            <div>{{ t('forwardProxy.claudeUsageChipTooltip') }}</div>
-            <div class="forward-proxy-override-tooltip-list">
-              <div class="forward-proxy-override-tooltip-row">
-                <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{
-                  account.title
-                }}</span>
-                <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
-              </div>
-              <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
-                <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
-                <span class="forward-proxy-override-tooltip-value">
-                  <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
-                    window.available
-                  }}</span>
-                  <template v-if="window.reset">
-                    <span class="codex-usage-tooltip-sep">·</span>
-                    <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
-                    <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
-                  </template>
-                </span>
-              </div>
-            </div>
-          </div>
-        </v-tooltip>
+              <v-list-item
+                prepend-icon="mdi-eye-off-outline"
+                :title="t('forwardProxy.hideAccount')"
+                :subtitle="t('forwardProxy.hideQuotaAccountHint')"
+                @click="hideQuotaAccount(account.provider, account.accountId)"
+              />
+            </v-list>
+          </v-menu>
+        </div>
       </div>
     </section>
 
@@ -4062,7 +4049,6 @@ const refreshForwardProxyCodexUsage = async () => {
   }
   const revision = captureSubscriptionMetadata()
   try {
-    // One request carries both vendors' snapshots, since both are drawn as one row of chips.
     const usage = await api.getForwardProxyCodexUsage()
     if (!canLoadForwardProxyConfig(props.currentUserRole)) return
     applySubscriptionAliases(usage.aliases, revision.aliases)
@@ -4082,47 +4068,61 @@ const refreshForwardProxyCodexUsage = async () => {
 // contribute to the numbers.
 const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))
 
-// Keep chip positions stable as fresh observations arrive.
-const codexUsageAccountRows = computed(() =>
-  (canViewCodexUsage.value ? codexUsageAccounts.value : [])
+const quotaLayoutKey = 'requestlog-subscription-compact'
+const quotaCompact = ref(localStorage.getItem(quotaLayoutKey) === 'true')
+const toggleQuotaLayout = () => {
+  quotaCompact.value = !quotaCompact.value
+  localStorage.setItem(quotaLayoutKey, String(quotaCompact.value))
+}
+
+const quotaRows = computed(() => {
+  if (!canViewCodexUsage.value) return []
+  const accounts = [
+    ...codexUsageAccounts.value.map(account => ({
+      ...account,
+      provider: 'codex' as const,
+      plan: account.planType || account.quota?.plan_type
+    })),
+    ...claudeUsageAccounts.value.map(account => ({
+      ...account,
+      provider: 'claude' as const,
+      accountId: account.organizationId,
+      maskedAccountId: account.maskedOrganizationId,
+      plan: undefined
+    }))
+  ]
+  return accounts
     .filter(
       account =>
         account.quota &&
-        !isQuotaAccountHidden(account.updatedAt, hiddenQuotaAccounts.value[`codex:${account.accountId}`])
+        !isQuotaAccountHidden(account.updatedAt, hiddenQuotaAccounts.value[`${account.provider}:${account.accountId}`])
     )
-    .sort((a, b) => a.accountId.localeCompare(b.accountId))
-    .map(rawAccount => {
-      const account = rawAccount
+    .sort((a, b) => b.provider.localeCompare(a.provider) || a.accountId.localeCompare(b.accountId))
+    .map(account => {
+      const key = `${account.provider}:${account.accountId}`
+      const name = displaySubscriptionAccount(key, account.provider === 'claude')
       const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
       const windowRow = (key: 'primary' | 'secondary', labelKey: string) => {
         const window = summary[key]
         const label = t(labelKey)
         const duration = formatCodexWindowDuration(window.windowMinutes)
-        const available = t('forwardProxy.codexUsageAvailablePercent', {
-          percent: formatCodexPercent(window.availablePercent)
-        })
-        // The reset instant, not just the countdown: the tooltip states the snapshot's age right
-        // below this, which made a bare "4h 12m" look like it was measured then.
-        //
-        // Kept as three separate fields rather than one joined string so the template can weight
-        // them differently — the row carries three facts of unequal importance, and as one string
-        // they all arrived in the same grey.
+        const percent = formatCodexPercent(window.availablePercent)
         const countdown = formatCodexResetCountdown(window.resetAt, overrideClockNow.value)
         const resetTarget = formatCodexResetTarget(window.resetAt, overrideClockNow.value)
         return {
           key: `${account.accountId}-${key}`,
           label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
-          available,
-          // Per window, where the chip can only colour the worse of the two: inside the tooltip
-          // the point is seeing *which* window is the tight one. Same thresholds as the chip, so
-          // one reading cannot be amber in one place and green in the other.
+          duration: duration || (key === 'primary' ? '5h' : '7d'),
+          remaining: window.availablePercent,
+          percent,
+          available: t('forwardProxy.codexUsageAvailablePercent', { percent }),
+          untilReset: countdown ? t('forwardProxy.quotaResetsIn', { countdown }) : '',
           severity: codexUsageColor(window.usedPercent),
           reset: resetTarget ? t('forwardProxy.codexUsageResetsAt', { time: resetTarget }) : '',
           countdown: resetTarget && countdown ? t('forwardProxy.codexUsageResetCountdown', { countdown }) : ''
         }
       }
 
-      const chipAccount = displaySubscriptionAccount(`codex:${account.accountId}`, false)
       const maskedID = account.maskedAccountId || account.accountId
       // Banked resets only exist once a usage endpoint has been observed, so the row is omitted
       // rather than shown as zero when nothing has reported them.
@@ -4160,16 +4160,13 @@ const codexUsageAccountRows = computed(() =>
 
       return {
         accountId: account.accountId,
-        plan: account.planType || account.quota?.plan_type,
-        color: codexUsageColor(summary.worstUsedPercent),
+        key,
+        provider: account.provider,
+        name,
+        plan: account.plan,
         bankedResets,
         creditsExpiryRows,
-        chipLabel: t('forwardProxy.codexUsageChipLabel', {
-          account: chipAccount,
-          primary: formatCodexPercent(summary.primary.availablePercent),
-          secondary: formatCodexPercent(summary.secondary.availablePercent)
-        }),
-        title: `${chipAccount}${account.planType ? ` [${account.planType}]` : ''} · ${maskedID}`,
+        title: `${name}${account.plan ? ` [${account.plan}]` : ''} · ${maskedID}`,
         observedAge: t('forwardProxy.codexUsageObservedAge', {
           age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
         }),
@@ -4179,72 +4176,10 @@ const codexUsageAccountRows = computed(() =>
         ]
       }
     })
-)
-
-// One chip per observed Anthropic organization, built from the same helpers as the Codex rows
-// above: Anthropic reports the same two windows, so the summary, the colour thresholds and the
-// reset formatting are shared rather than re-derived per vendor.
-//
-// Only what the headers actually carry and the chip is for: percentage left in each window and
-// when each resets. Anthropic's fallback, overage and representative-claim headers are not shown,
-// and it reports no Opus-specific window at all.
-const claudeUsageAccountRows = computed(() =>
-  (canViewCodexUsage.value ? claudeUsageAccounts.value : [])
-    .filter(
-      account =>
-        account.quota &&
-        !isQuotaAccountHidden(account.updatedAt, hiddenQuotaAccounts.value[`claude:${account.organizationId}`])
-    )
-    .sort((a, b) => a.organizationId.localeCompare(b.organizationId))
-    .map(account => {
-      const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
-      const windowRow = (key: 'primary' | 'secondary', labelKey: string) => {
-        const window = summary[key]
-        const label = t(labelKey)
-        const duration = formatCodexWindowDuration(window.windowMinutes)
-        const available = t('forwardProxy.codexUsageAvailablePercent', {
-          percent: formatCodexPercent(window.availablePercent)
-        })
-        // Reset instants render in the viewer's own timezone, as the Codex chips beside these do.
-        const countdown = formatCodexResetCountdown(window.resetAt, overrideClockNow.value)
-        const resetTarget = formatCodexResetTarget(window.resetAt, overrideClockNow.value)
-        return {
-          key: `${account.organizationId}-${key}`,
-          label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
-          available,
-          severity: codexUsageColor(window.usedPercent),
-          reset: resetTarget ? t('forwardProxy.codexUsageResetsAt', { time: resetTarget }) : '',
-          countdown: resetTarget && countdown ? t('forwardProxy.codexUsageResetCountdown', { countdown }) : ''
-        }
-      }
-
-      return {
-        organizationId: account.organizationId,
-        color: codexUsageColor(summary.worstUsedPercent),
-        chipLabel: t('forwardProxy.codexUsageChipLabel', {
-          account: displaySubscriptionAccount(`claude:${account.organizationId}`),
-          primary: formatCodexPercent(summary.primary.availablePercent),
-          secondary: formatCodexPercent(summary.secondary.availablePercent)
-        }),
-        // The organization is the only identity an opaque Claude Code bearer leaves us.
-        title: `${displaySubscriptionAccount(`claude:${account.organizationId}`)} · ${account.maskedOrganizationId || account.organizationId}`,
-        observedAge: t('forwardProxy.codexUsageObservedAge', {
-          age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
-        }),
-        windows: [
-          windowRow('primary', 'forwardProxy.codexUsagePrimaryWindow'),
-          windowRow('secondary', 'forwardProxy.codexUsageSecondaryWindow')
-        ]
-      }
-    })
-)
+})
 
 const showSubscriptionUsage = computed(() =>
-  canShowSubscriptionUsage(
-    forwardProxyConfig.value,
-    canViewCodexUsage.value,
-    codexUsageAccountRows.value.length + claudeUsageAccountRows.value.length
-  )
+  canShowSubscriptionUsage(forwardProxyConfig.value, canViewCodexUsage.value, quotaRows.value.length)
 )
 
 const refreshLogs = async () => {
@@ -5361,13 +5296,127 @@ const silentRefresh = async () => {
 }
 
 /* Provider chip with custom icon */
-.subscription-usage :deep(.v-chip) {
-  max-width: 100%;
-  height: auto;
-  min-height: 28px;
+.quota-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 10px;
+  container-type: inline-size;
+  font-size: 13px;
+  font-family: var(--v-font-family, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
 }
 
-.subscription-chip-reading,
+.quota-account {
+  position: relative;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 10px;
+  background: rgb(var(--v-theme-surface));
+  min-width: 0;
+}
+
+.quota-body {
+  display: grid;
+  width: 100%;
+  padding: 12px 14px 9px;
+  gap: 9px;
+  text-align: left;
+  border-radius: inherit;
+}
+
+.quota-menu {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+}
+
+.quota-identity,
+.quota-footer {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+}
+
+.quota-identity {
+  padding-right: 30px;
+  font-size: 14px;
+}
+
+.quota-plan {
+  background: rgba(var(--v-theme-on-surface), 0.06);
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.quota-window {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 2em minmax(0, 1fr) 4.5em;
+  column-gap: 5px;
+}
+
+.quota-window strong {
+  text-align: right;
+  font-weight: 600;
+}
+
+.quota-secondary {
+  color: rgba(var(--v-theme-on-surface), 0.73);
+}
+
+.quota-reset {
+  grid-column: 2 / -1;
+  font-size: 12px;
+}
+
+.quota-footer {
+  flex-wrap: wrap;
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  padding-top: 7px;
+  font-size: 12px;
+}
+
+.quota-grid.compact {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 650px), 1fr));
+  row-gap: 0;
+}
+
+.compact .quota-account {
+  border-width: 0 0 1px;
+  border-radius: 0;
+  background: transparent;
+}
+
+.compact .quota-body {
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(155px, 270px));
+  padding: 10px 48px 10px 8px;
+  gap: 20px;
+}
+
+.compact .quota-identity {
+  padding-right: 0;
+}
+
+@container (max-width: 650px) {
+  .compact .quota-body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 14px;
+    padding-right: 8px;
+  }
+
+  .compact .quota-identity {
+    grid-column: 1 / -1;
+    padding-right: 32px;
+  }
+
+  .compact .quota-window {
+    font-size: 12px;
+    grid-template-columns: 1.6em minmax(0, 1fr) auto;
+  }
+}
+
 .subscription-channel .subscription-channel-label {
   min-width: 0;
   white-space: normal;
@@ -5441,16 +5490,23 @@ const silentRefresh = async () => {
   white-space: nowrap;
 }
 
-/* The Codex usage rows are label + reading, and the reading is the part worth keeping whole. Give
-   the tooltip a floor so short rows still line up, and let a long label wrap onto a second line
-   rather than being cut off — an ellipsised "Banked resets" says less than two lines do. */
 .codex-usage-tooltip {
-  min-width: 280px;
+  max-width: calc(100vw - 56px);
+  overflow-wrap: anywhere;
 }
 
-/* The label column is structure: it repeats on every row and names what is already obvious from
-   the reading beside it. It was the brightest text in the tooltip, which put the emphasis on the
-   part carrying the least, so it is pushed back behind the readings it labels. */
+@media (max-width: 560px) {
+  .codex-usage-tooltip .forward-proxy-override-tooltip-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  .codex-usage-tooltip .forward-proxy-override-tooltip-row .forward-proxy-override-tooltip-value {
+    text-align: left;
+  }
+}
+
 .codex-usage-tooltip .forward-proxy-override-tooltip-domain {
   overflow: visible;
   white-space: normal;
@@ -5467,26 +5523,16 @@ const silentRefresh = async () => {
 /* The reading is now long enough that "when it resets" can wrap rather than push the row wide,
    and the wrapped remainder still belongs to the right-hand column. */
 .codex-usage-tooltip .forward-proxy-override-tooltip-value {
+  flex-shrink: 1;
   white-space: normal;
   text-align: right;
 }
 
-/* Three facts of unequal weight, so they are weighted: the reset instant is the one thing a
-   reader came for, the percentage is already on the chip itself, and the countdown is a
-   convenience restating the instant.
-   Brightness and weight rather than a hue, deliberately: hue already means something in this
-   feature — the chip takes success/warning/error from how close the window is to its limit — so
-   tinting text here would be a second, unrelated meaning on the same channel. */
 .codex-usage-tooltip .codex-usage-tooltip-reset {
   color: rgba(255, 255, 255, 0.98);
   font-weight: 500;
 }
 
-/* The percentage carries the hue the chip already assigns, at the same thresholds — but per
-   window, since the chip can only show the worse of the two and the tooltip is where you find out
-   which one that was. Reusing the chip's meaning rather than adding a signal: amber here says the
-   same thing amber says out there. The shades are the ones the reasoning-effort tooltip already
-   uses on this surface, so the dark tooltips share one palette. */
 .codex-usage-tooltip .codex-usage-tooltip-available.is-success {
   color: #4caf50;
 }
@@ -5509,12 +5555,6 @@ const silentRefresh = async () => {
   margin: 0 4px;
 }
 
-/* The one place a hue is earned in this tooltip. Everything above is weighted by brightness
-   because hue already means severity here — and this *is* that meaning: a banked reset lapsing
-   within days is the same "act on this" the chip's amber says about a window near its limit. The
-   shade is the amber already used for the high reasoning-effort badge, so one colour does not
-   arrive in two tones. The countdown beside it says the same thing in words, so the colour is
-   emphasis rather than the only carrier. */
 .codex-usage-tooltip .codex-usage-tooltip-expiring {
   color: #ffb74d;
 }

@@ -305,14 +305,13 @@ describe('RequestLogTable action bar', () => {
   })
 })
 
-describe('RequestLogTable Codex subscription usage chip', () => {
+describe('RequestLogTable subscription usage', () => {
   test('sits in a separate section ahead of the action bar', async () => {
     const source = await readRequestLogTableSource()
 
     expectSourceOrder(source, [
       'v-if="showSubscriptionUsage"',
-      'v-for="account in codexUsageAccountRows"',
-      'v-for="account in claudeUsageAccountRows"',
+      'v-for="account in quotaRows"',
       '<div class="action-bar mb-4">',
       "t('requestLog.totalRecords'"
     ])
@@ -321,15 +320,13 @@ describe('RequestLogTable Codex subscription usage chip', () => {
   test('is hidden for non-admin roles', async () => {
     const source = await readRequestLogTableSource()
 
-    // Both the chip and its tooltip rows go through the admin gate, and the fetch drops any
-    // snapshot already held when the role loses access.
-    expect(source).toContain(
-      'const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))'
-    )
-    // Every chip and tooltip row comes from this one gated list, so there is no second path
-    // that could render usage for a non-admin.
-    expect(source).toContain('(canViewCodexUsage.value ? codexUsageAccounts.value : [])')
-    expect(source).toContain('v-for="account in codexUsageAccountRows"')
+    expectSourceOrder(source, [
+      'const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))',
+      'const quotaRows = computed(() => {',
+      'if (!canViewCodexUsage.value) return []',
+      '...codexUsageAccounts.value.map(',
+      '...claudeUsageAccounts.value.map('
+    ])
 
     const usageFetch = source.slice(
       source.indexOf('const refreshForwardProxyCodexUsage = async () => {'),
@@ -342,13 +339,7 @@ describe('RequestLogTable Codex subscription usage chip', () => {
   test('shows Claude subscription windows through the same gate and helpers', async () => {
     const source = await readRequestLogTableSource()
 
-    // Claude usage is a whole subscription's limits, like Codex's, so it goes through the same
-    // admin gate rather than a second, laxer path.
-    expect(source).toContain('(canViewCodexUsage.value ? claudeUsageAccounts.value : [])')
-    expect(source).toContain('v-for="account in claudeUsageAccountRows"')
-
-    // The same summary and reset formatting as the Codex chips: Anthropic reports the same two
-    // windows, and two renderings of one reading could disagree.
+    expect(source).toContain('accountId: account.organizationId')
     expect(source).toContain('const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)')
     expect(source).toContain("windowRow('primary', 'forwardProxy.codexUsagePrimaryWindow')")
     expect(source).toContain("windowRow('secondary', 'forwardProxy.codexUsageSecondaryWindow')")
@@ -366,9 +357,10 @@ describe('RequestLogTable Codex subscription usage chip', () => {
 
   test('leads with account identity and keeps the plan secondary', async () => {
     const source = await readRequestLogTableSource()
-    expect(source).toContain('const chipAccount = displaySubscriptionAccount(`codex:${account.accountId}`, false)')
+    expect(source).toContain("const name = displaySubscriptionAccount(key, account.provider === 'claude')")
     expect(source).toContain('v-if="account.plan"')
-    expect(source).not.toContain('const chipAccount = plan || displayName')
+    expect(source).toContain('subscriptionAccountDialog?.rename(account.key)')
+    expect(source).toContain('hideQuotaAccount(account.provider, account.accountId)')
     expect(source).toContain('canShowSubscriptionUsage(')
     expect(source).toContain('subscriptionAccountKey: payload.subscriptionAccountKey')
   })
@@ -392,8 +384,6 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     // The first row is the tooltip's header, not a label: which subscription this is.
     expect(source).toContain('.codex-usage-tooltip .codex-usage-tooltip-account {')
 
-    // Each window's percentage takes the chip's own severity, per window — the chip can only
-    // colour the worse of the two, and which one that was is the reason to open the tooltip.
     expect(source).toContain('severity: codexUsageColor(window.usedPercent)')
     expect(source).toContain('class="codex-usage-tooltip-available" :class="`is-${window.severity}`"')
     expect(source).toContain('.codex-usage-tooltip .codex-usage-tooltip-available.is-error {')
@@ -419,15 +409,14 @@ describe('RequestLogTable Codex subscription usage chip', () => {
     expect(source).toContain('.codex-usage-tooltip .codex-usage-tooltip-expiring {')
   })
 
-  test('gives the tooltip room for a label, a percentage and a date on one row', async () => {
+  test('shows remaining quota in both layouts and keeps countdowns on expanded cards', async () => {
     const source = await readRequestLogTableSource()
-
-    // At 360px the row's label was the part that got ellipsised away.
-    expect(source).toContain(
-      'v-for="account in codexUsageAccountRows" :key="account.accountId" location="top" max-width="520"'
-    )
-    expect(source).toContain('class="forward-proxy-override-tooltip codex-usage-tooltip"')
-    expect(source).toContain('.codex-usage-tooltip .forward-proxy-override-tooltip-domain {')
+    expect(source).toContain('remaining: window.availablePercent')
+    expect(source).toContain(':model-value="window.remaining"')
+    expect(source).toContain(':color="window.severity"')
+    expect(source).toContain('v-if="!quotaCompact && window.untilReset"')
+    expect(source).toContain("localStorage.getItem(quotaLayoutKey) === 'true'")
+    expect(source).toContain('localStorage.setItem(quotaLayoutKey, String(quotaCompact.value))')
   })
 
   test('weights the reset instant above the rest of a window row', async () => {

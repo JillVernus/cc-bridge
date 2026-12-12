@@ -10,6 +10,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.152
+
+- feat: Show remaining Codex and Claude subscription quotas in Request Logs as cards or compact rows, with reset countdowns and a remembered layout.
+
 ## v1.5.151
 
 - fix(deps): Update Vue, Vue I18n, Vite, PostCSS and affected transitive dependencies. Include the frontend Bun lockfile and use it for frozen installs in Docker builds.

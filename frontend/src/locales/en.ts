@@ -1633,7 +1633,6 @@ export default {
     codexUsageBankedResetsUnknown: 'Not reported yet — seen only when Codex fetches usage',
     subscriptionUsageSection: 'Subscription usage',
     renameAccount: 'Rename account',
-    renameQuotaAccount: 'Rename account: {account}',
     identifyAccount: 'Identify next request',
     identifyAccountHint:
       'Pause other accounts, then send one request from the Codex or Claude account you want to name. New requests seen here will show their account below; choose it to save a label.',
@@ -1655,14 +1654,14 @@ export default {
     codexUsageAliasDescription:
       'Give each account a recognizable label. Save labels separately from proxy settings; they appear in subscription usage, request logs, filters and statistics.',
     codexUsageAccountWithPlan: '{account} ({plan})',
-    codexUsageChipLabel: '{account} 5h {primary}% · wk {secondary}%',
+    quotaRemaining: 'Remaining quota',
+    quotaResetsIn: 'Resets in {countdown}',
+    quotaActions: 'Account actions: {account}',
+    hideAccount: 'Hide account',
     codexUsageChipTooltip: 'Codex subscription available, from forward-proxied traffic',
     codexUsageChipAccounts: '{count} accounts observed',
-    // Claude's chips reuse the window, percentage and reset strings above — the wording is about
-    // the reading, not the vendor — and add only what names the subscription itself.
     claudeUsageAccountLabel: 'Claude',
     claudeUsageChipTooltip: 'Claude subscription available, from forward-proxied traffic',
-    hideQuotaAccount: 'Hide account: {account}',
     hideQuotaAccountHint: 'Hide for all admins until fresh quota data arrives',
     hideQuotaAccountFailed: 'Could not save the hidden account. Please try again.',
     caCertSection: 'CA Certificate',
