@@ -35,6 +35,10 @@
           </v-btn>
         </div>
         <div v-else-if="loaded">
+          <v-alert v-if="hasUnsavedChanges" type="info" variant="tonal" density="compact" class="mb-4">
+            {{ t('invoiceSettings.unsavedChangesHint') }}
+          </v-alert>
+
           <div class="section-title mb-2">{{ t('invoiceSettings.providerSection') }}</div>
           <v-card variant="outlined" class="mb-4 pa-3">
             <v-text-field
@@ -43,57 +47,154 @@
               maxlength="200"
               density="compact"
               variant="outlined"
-              hide-details
-            />
-          </v-card>
-
-          <div class="section-title mb-2">{{ t('invoiceSettings.bankSection') }}</div>
-          <v-card variant="outlined" class="mb-4 pa-3">
-            <v-text-field
-              v-model="form.bankName"
-              :label="t('invoiceSettings.bankName')"
-              maxlength="200"
-              density="compact"
-              variant="outlined"
               class="mb-3"
               hide-details
             />
-            <div class="d-flex ga-3 mb-3">
-              <v-text-field
-                v-model="form.bankCode"
-                :label="t('invoiceSettings.bankCode')"
-                maxlength="200"
-                density="compact"
-                variant="outlined"
-                hide-details
-              />
-              <v-text-field
-                v-model="form.branchCode"
-                :label="t('invoiceSettings.branchCode')"
-                maxlength="200"
-                density="compact"
-                variant="outlined"
-                hide-details
-              />
-            </div>
-            <v-text-field
-              v-model="form.accountNumber"
-              :label="t('invoiceSettings.accountNumber')"
-              maxlength="200"
-              density="compact"
-              variant="outlined"
-              class="mb-3"
-              hide-details
-            />
-            <v-text-field
-              v-model="form.accountHolder"
-              :label="t('invoiceSettings.accountHolder')"
-              :hint="t('invoiceSettings.accountHolderHint')"
-              maxlength="200"
+            <v-combobox
+              v-model="form.currency"
+              :items="currencyOptions"
+              :label="t('invoiceSettings.currency')"
+              :hint="t('invoiceSettings.currencyHint')"
+              :error-messages="currencyError"
+              maxlength="10"
               persistent-hint
               density="compact"
               variant="outlined"
+              @update:focused="handleCurrencyFocusChange"
             />
+          </v-card>
+
+          <div class="section-title mb-2">{{ t('invoiceSettings.paymentSection') }}</div>
+          <v-card variant="outlined" class="mb-4 pa-3">
+            <v-btn-toggle
+              v-model="form.paymentMethod"
+              mandatory
+              density="compact"
+              variant="outlined"
+              divided
+              color="primary"
+              class="mb-4"
+            >
+              <v-btn value="bank" size="small">
+                <v-icon start size="16">mdi-bank-outline</v-icon>
+                {{ t('invoiceSettings.paymentMethodBank') }}
+              </v-btn>
+              <v-btn value="online" size="small">
+                <v-icon start size="16">mdi-qrcode</v-icon>
+                {{ t('invoiceSettings.paymentMethodOnline') }}
+              </v-btn>
+            </v-btn-toggle>
+
+            <div v-if="form.paymentMethod === 'bank'">
+              <v-text-field
+                v-model="form.bankName"
+                :label="t('invoiceSettings.bankName')"
+                maxlength="200"
+                density="compact"
+                variant="outlined"
+                class="mb-3"
+                hide-details
+              />
+              <div class="d-flex ga-3 mb-3">
+                <v-text-field
+                  v-model="form.bankCode"
+                  :label="t('invoiceSettings.bankCode')"
+                  maxlength="200"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                />
+                <v-text-field
+                  v-model="form.branchCode"
+                  :label="t('invoiceSettings.branchCode')"
+                  maxlength="200"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                />
+              </div>
+              <v-text-field
+                v-model="form.accountNumber"
+                :label="t('invoiceSettings.accountNumber')"
+                maxlength="200"
+                density="compact"
+                variant="outlined"
+                class="mb-3"
+                hide-details
+              />
+              <v-text-field
+                v-model="form.accountHolder"
+                :label="t('invoiceSettings.accountHolder')"
+                :hint="t('invoiceSettings.accountHolderHint')"
+                maxlength="200"
+                persistent-hint
+                density="compact"
+                variant="outlined"
+              />
+            </div>
+
+            <div v-else>
+              <v-text-field
+                v-model="form.onlinePaymentUrl"
+                :label="t('invoiceSettings.onlinePaymentUrl')"
+                :hint="t('invoiceSettings.onlinePaymentUrlHint')"
+                :error-messages="onlinePaymentUrlError"
+                placeholder="https://..."
+                type="url"
+                maxlength="1000"
+                persistent-hint
+                density="compact"
+                variant="outlined"
+                class="mb-4"
+              />
+
+              <div class="asset-box">
+                <div class="text-subtitle-2 mb-1">{{ t('invoiceSettings.qrTitle') }}</div>
+                <div class="text-caption text-medium-emphasis mb-2">{{ t('invoiceSettings.imageHint') }}</div>
+                <div class="asset-preview qr-preview mb-2">
+                  <img
+                    v-if="hasQr"
+                    :src="api.invoiceAssetURL('qr', qrVersion)"
+                    alt="Payment QR code preview"
+                    class="asset-preview-img"
+                  />
+                  <span v-else class="text-caption text-medium-emphasis text-center px-2">
+                    {{ t('invoiceSettings.noQr') }}
+                  </span>
+                </div>
+                <input
+                  ref="qrInputRef"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  class="d-none"
+                  @change="handleAssetSelected('qr', $event)"
+                />
+                <div class="d-flex ga-2">
+                  <v-btn
+                    size="small"
+                    variant="tonal"
+                    color="primary"
+                    prepend-icon="mdi-upload"
+                    :loading="uploadingQr"
+                    :disabled="isMutating"
+                    @click="triggerFilePicker('qr')"
+                  >
+                    {{ hasQr ? t('invoiceSettings.replace') : t('invoiceSettings.upload') }}
+                  </v-btn>
+                  <v-btn
+                    v-if="hasQr"
+                    size="small"
+                    variant="text"
+                    color="error"
+                    :loading="deletingQr"
+                    :disabled="isMutating"
+                    @click="removeAsset('qr')"
+                  >
+                    {{ t('invoiceSettings.remove') }}
+                  </v-btn>
+                </div>
+              </div>
+            </div>
           </v-card>
 
           <div class="section-title mb-2">{{ t('invoiceSettings.imagesSection') }}</div>
@@ -207,9 +308,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ApiError, api, type InvoiceAssetKind, type InvoiceProviderSettings } from '../services/api'
+import {
+  ApiError,
+  api,
+  type InvoiceAssetKind,
+  type InvoicePaymentMethod,
+  type InvoiceProviderSettings
+} from '../services/api'
+import { DEFAULT_INVOICE_CURRENCY, INVOICE_CURRENCY_PRESETS } from '../utils/invoiceCurrency'
 
 const MAX_ASSET_BYTES = 2 * 1024 * 1024
+const currencyOptions = [...INVOICE_CURRENCY_PRESETS]
 
 const props = defineProps<{
   modelValue: boolean
@@ -228,28 +337,114 @@ const loadErrorMessage = ref('')
 const saving = ref(false)
 const uploadingLogo = ref(false)
 const uploadingStamp = ref(false)
+const uploadingQr = ref(false)
 const deletingLogo = ref(false)
 const deletingStamp = ref(false)
+const deletingQr = ref(false)
 const hasLogo = ref(false)
 const hasStamp = ref(false)
+const hasQr = ref(false)
 const logoVersion = ref(1)
 const stampVersion = ref(1)
+const qrVersion = ref(1)
 let loadRequestId = 0
 const logoInputRef = ref<HTMLInputElement | null>(null)
 const stampInputRef = ref<HTMLInputElement | null>(null)
+const qrInputRef = ref<HTMLInputElement | null>(null)
 const snackbar = ref({ show: false, text: '', color: 'success' })
 
-const form = ref({
+const form = ref<{
+  companyName: string
+  currency: string | null
+  paymentMethod: InvoicePaymentMethod
+  bankName: string
+  bankCode: string
+  branchCode: string
+  accountNumber: string
+  accountHolder: string
+  onlinePaymentUrl: string
+}>({
   companyName: '',
+  currency: DEFAULT_INVOICE_CURRENCY,
+  paymentMethod: 'bank',
   bankName: '',
   bankCode: '',
   branchCode: '',
   accountNumber: '',
-  accountHolder: ''
+  accountHolder: '',
+  onlinePaymentUrl: ''
 })
 
+const savedOnlinePaymentUrl = ref('')
+const savedFormSnapshot = ref('')
+
+const isValidCurrencyCode = (value: string | null): boolean => {
+  const cleaned = String(value ?? '')
+    .trim()
+    .toUpperCase()
+  return cleaned === '' || /^[A-Z]{2,10}$/.test(cleaned)
+}
+
+const isValidOnlinePaymentUrl = (value: string): boolean => {
+  const cleaned = value.trim()
+  if (cleaned === '') return true
+  if (cleaned.length > 1000) return false
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const code = cleaned.charCodeAt(i)
+    if (code <= 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f) || /\s/.test(cleaned[i])) {
+      return false
+    }
+  }
+  try {
+    const parsed = new URL(cleaned)
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.hostname !== '' &&
+      parsed.username === '' &&
+      parsed.password === ''
+    )
+  } catch {
+    return false
+  }
+}
+
+const currencyError = computed(() =>
+  isValidCurrencyCode(form.value.currency) ? '' : t('invoiceSettings.invalidCurrency')
+)
+
+const onlinePaymentUrlError = computed(() =>
+  form.value.paymentMethod === 'online' && !isValidOnlinePaymentUrl(form.value.onlinePaymentUrl)
+    ? t('invoiceSettings.invalidPaymentUrl')
+    : ''
+)
+
+const serializeFormSnapshot = () =>
+  JSON.stringify({
+    companyName: form.value.companyName.trim(),
+    currency:
+      String(form.value.currency ?? '')
+        .trim()
+        .toUpperCase() || DEFAULT_INVOICE_CURRENCY,
+    paymentMethod: form.value.paymentMethod,
+    bankName: form.value.bankName.trim(),
+    bankCode: form.value.bankCode.trim(),
+    branchCode: form.value.branchCode.trim(),
+    accountNumber: form.value.accountNumber.trim(),
+    accountHolder: form.value.accountHolder.trim(),
+    onlinePaymentUrl: form.value.onlinePaymentUrl.trim()
+  })
+
+const hasUnsavedChanges = computed(() => loaded.value && serializeFormSnapshot() !== savedFormSnapshot.value)
+
 const isMutating = computed(
-  () => saving.value || uploadingLogo.value || uploadingStamp.value || deletingLogo.value || deletingStamp.value
+  () =>
+    saving.value ||
+    uploadingLogo.value ||
+    uploadingStamp.value ||
+    uploadingQr.value ||
+    deletingLogo.value ||
+    deletingStamp.value ||
+    deletingQr.value
 )
 
 const extractErrorMessage = (error: unknown, fallback: string): string => {
@@ -269,22 +464,42 @@ const showSnackbar = (text: string, color: string) => {
   snackbar.value = { show: true, text, color }
 }
 
+const normalizeCurrencyField = () => {
+  const cleaned = String(form.value.currency ?? '')
+    .trim()
+    .toUpperCase()
+  form.value.currency = cleaned || DEFAULT_INVOICE_CURRENCY
+}
+
+const handleCurrencyFocusChange = (focused: boolean) => {
+  if (!focused) {
+    normalizeCurrencyField()
+  }
+}
+
 const applySettings = (settings: InvoiceProviderSettings) => {
   form.value = {
     companyName: settings.companyName || '',
+    currency: settings.currency || DEFAULT_INVOICE_CURRENCY,
+    paymentMethod: settings.paymentMethod === 'online' ? 'online' : 'bank',
     bankName: settings.bankName || '',
     bankCode: settings.bankCode || '',
     branchCode: settings.branchCode || '',
     accountNumber: settings.accountNumber || '',
-    accountHolder: settings.accountHolder || ''
+    accountHolder: settings.accountHolder || '',
+    onlinePaymentUrl: settings.onlinePaymentUrl || ''
   }
+  savedOnlinePaymentUrl.value = form.value.onlinePaymentUrl
+  savedFormSnapshot.value = serializeFormSnapshot()
   hasLogo.value = !!settings.hasLogo
   hasStamp.value = !!settings.hasStamp
+  hasQr.value = !!settings.hasQr
 }
 
 const applyAssetFlags = (settings: InvoiceProviderSettings) => {
   hasLogo.value = !!settings.hasLogo
   hasStamp.value = !!settings.hasStamp
+  hasQr.value = !!settings.hasQr
 }
 
 const loadSettings = async () => {
@@ -300,6 +515,7 @@ const loadSettings = async () => {
     loaded.value = true
     logoVersion.value += 1
     stampVersion.value += 1
+    qrVersion.value += 1
   } catch (error: unknown) {
     if (requestId !== loadRequestId) return
     loadFailed.value = true
@@ -313,9 +529,26 @@ const loadSettings = async () => {
 
 const saveSettings = async () => {
   if (!loaded.value || isMutating.value) return
+  normalizeCurrencyField()
+  if (currencyError.value) {
+    showSnackbar(currencyError.value, 'error')
+    return
+  }
+  if (onlinePaymentUrlError.value) {
+    showSnackbar(onlinePaymentUrlError.value, 'error')
+    return
+  }
+  const effectiveOnlineUrl =
+    form.value.paymentMethod === 'bank' && !isValidOnlinePaymentUrl(form.value.onlinePaymentUrl)
+      ? savedOnlinePaymentUrl.value
+      : form.value.onlinePaymentUrl
   saving.value = true
   try {
-    const updated = await api.updateInvoiceSettings(form.value)
+    const updated = await api.updateInvoiceSettings({
+      ...form.value,
+      currency: String(form.value.currency ?? DEFAULT_INVOICE_CURRENCY),
+      onlinePaymentUrl: effectiveOnlineUrl
+    })
     applySettings(updated)
     showSnackbar(t('invoiceSettings.saveSuccess'), 'success')
   } catch (error: unknown) {
@@ -329,8 +562,10 @@ const triggerFilePicker = (kind: InvoiceAssetKind) => {
   if (isMutating.value) return
   if (kind === 'logo') {
     logoInputRef.value?.click()
-  } else {
+  } else if (kind === 'stamp') {
     stampInputRef.value?.click()
+  } else {
+    qrInputRef.value?.click()
   }
 }
 
@@ -354,15 +589,17 @@ const handleAssetSelected = async (kind: InvoiceAssetKind, event: Event) => {
     return
   }
 
-  const uploadingRef = kind === 'logo' ? uploadingLogo : uploadingStamp
+  const uploadingRef = kind === 'logo' ? uploadingLogo : kind === 'stamp' ? uploadingStamp : uploadingQr
   uploadingRef.value = true
   try {
     const updated = await api.uploadInvoiceAsset(kind, file)
     applyAssetFlags(updated)
     if (kind === 'logo') {
       logoVersion.value += 1
-    } else {
+    } else if (kind === 'stamp') {
       stampVersion.value += 1
+    } else {
+      qrVersion.value += 1
     }
     showSnackbar(t('invoiceSettings.uploadSuccess'), 'success')
   } catch (error: unknown) {
@@ -377,7 +614,7 @@ const handleAssetSelected = async (kind: InvoiceAssetKind, event: Event) => {
 
 const removeAsset = async (kind: InvoiceAssetKind) => {
   if (!loaded.value || isMutating.value) return
-  const deletingRef = kind === 'logo' ? deletingLogo : deletingStamp
+  const deletingRef = kind === 'logo' ? deletingLogo : kind === 'stamp' ? deletingStamp : deletingQr
   deletingRef.value = true
   try {
     const updated = await api.deleteInvoiceAsset(kind)
@@ -459,5 +696,10 @@ watch(
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+}
+
+.qr-preview {
+  width: 140px;
+  height: 140px;
 }
 </style>

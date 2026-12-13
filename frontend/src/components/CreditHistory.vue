@@ -36,17 +36,18 @@
         <v-divider />
         <v-card-text class="pa-4">
           <div class="text-body-2 text-medium-emphasis mb-4">
-            Enter the credit amount required. The invoice total will use the same amount in HKD.
+            Enter the credit amount required. The invoice total will use the same amount in {{ activeInvoiceCurrency }}.
           </div>
           <v-text-field
             v-model="invoiceAmount"
             label="Credit amount"
-            prefix="HK$"
+            :prefix="activeInvoiceCurrencyPrefix"
             type="number"
             min="1"
             step="1"
             variant="outlined"
             autofocus
+            :loading="refreshingInvoiceCurrency"
             :disabled="issuingInvoice"
             @keyup.enter="issueInvoice"
           />
@@ -87,7 +88,7 @@
         <template #item.issuedAt="{ item }">
           {{ formatDate(item.issuedAt) }}
         </template>
-        <template #item.creditAmount="{ item }"> HK${{ item.creditAmount }} </template>
+        <template #item.creditAmount="{ item }"> {{ formatInvoiceAmount(item.creditAmount, item.currency) }} </template>
         <template #item.actions="{ item }">
           <v-btn
             :href="api.invoicePrintURL(item.invoiceNumber)"
@@ -371,6 +372,12 @@ import {
   type InvoiceRecord,
   type PortalUser
 } from '../services/api'
+import {
+  DEFAULT_INVOICE_CURRENCY,
+  formatInvoiceAmount,
+  invoiceCurrencyPrefix,
+  normalizeInvoiceCurrency
+} from '../utils/invoiceCurrency'
 
 const props = defineProps<{ currentUser: CurrentUser | null }>()
 
@@ -382,6 +389,7 @@ const summary = ref<CreditSummary | null>(null)
 const transactions = ref<CreditTransaction[]>([])
 const users = ref<PortalUser[]>([])
 const invoices = ref<InvoiceRecord[]>([])
+const invoiceCurrency = ref(DEFAULT_INVOICE_CURRENCY)
 const selectedType = ref<TransactionTypeFilter>('all')
 const selectedUserId = ref('all')
 const invoiceAmount = ref('')
@@ -389,10 +397,15 @@ const invoiceError = ref('')
 const issuedInvoiceNumber = ref('')
 const issuingInvoice = ref(false)
 const loadingInvoices = ref(false)
+const refreshingInvoiceCurrency = ref(false)
 const showInvoiceDialog = ref(false)
 let transactionLoadGeneration = 0
+let invoiceLoadGeneration = 0
+let dialogRefreshId = 0
 
 const isAdminUser = computed(() => props.currentUser?.role === 'admin')
+const activeInvoiceCurrency = computed(() => normalizeInvoiceCurrency(invoiceCurrency.value))
+const activeInvoiceCurrencyPrefix = computed(() => invoiceCurrencyPrefix(activeInvoiceCurrency.value).trim())
 
 const creditFormatter = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 2,
@@ -420,7 +433,13 @@ const invoiceHeaders = computed(() => [
 
 const canIssueInvoice = computed(() => {
   const amount = Number(invoiceAmount.value)
-  return !issuingInvoice.value && invoiceAmount.value.trim() !== '' && Number.isInteger(amount) && amount > 0
+  return (
+    !issuingInvoice.value &&
+    !refreshingInvoiceCurrency.value &&
+    invoiceAmount.value.trim() !== '' &&
+    Number.isInteger(amount) &&
+    amount > 0
+  )
 })
 
 const userOptions = computed(() => [
@@ -489,12 +508,17 @@ const loadTransactions = async () => {
 }
 
 const loadInvoices = async () => {
+  const generation = ++invoiceLoadGeneration
   loadingInvoices.value = true
   try {
     const response = await api.listInvoices()
+    if (generation !== invoiceLoadGeneration) return
     invoices.value = response.invoices || []
+    invoiceCurrency.value = normalizeInvoiceCurrency(response.currency)
   } finally {
-    loadingInvoices.value = false
+    if (generation === invoiceLoadGeneration) {
+      loadingInvoices.value = false
+    }
   }
 }
 
@@ -503,10 +527,25 @@ const openInvoiceDialog = () => {
   invoiceError.value = ''
   issuedInvoiceNumber.value = ''
   showInvoiceDialog.value = true
+  const refreshId = ++dialogRefreshId
+  refreshingInvoiceCurrency.value = true
+  void loadInvoices()
+    .catch(err => {
+      if (refreshId === dialogRefreshId && showInvoiceDialog.value) {
+        invoiceError.value = err instanceof Error ? err.message : 'Unable to refresh invoice currency'
+      }
+    })
+    .finally(() => {
+      if (refreshId === dialogRefreshId) {
+        refreshingInvoiceCurrency.value = false
+      }
+    })
 }
 
 const closeInvoiceDialog = () => {
   if (issuingInvoice.value) return
+  dialogRefreshId += 1
+  refreshingInvoiceCurrency.value = false
   showInvoiceDialog.value = false
 }
 
@@ -517,10 +556,15 @@ const issueInvoice = async () => {
   issuedInvoiceNumber.value = ''
   try {
     const response = await api.issueInvoice(invoiceAmount.value.trim())
+    invoiceLoadGeneration += 1
+    loadingInvoices.value = false
     invoices.value = [
       response.invoice,
       ...invoices.value.filter(item => item.invoiceNumber !== response.invoice.invoiceNumber)
     ]
+    if (response.invoice.currency) {
+      invoiceCurrency.value = normalizeInvoiceCurrency(response.invoice.currency)
+    }
     issuedInvoiceNumber.value = response.invoice.invoiceNumber
     invoiceAmount.value = ''
     showInvoiceDialog.value = false

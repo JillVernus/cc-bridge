@@ -65,6 +65,9 @@ func TestPackagedDemoInvoiceTemplateAndAssets(t *testing.T) {
 			t.Errorf("demo invoice missing %q", expected)
 		}
 	}
+	if strings.Contains(rendered, "One credit is equivalent to") {
+		t.Errorf("demo invoice should not contain legacy credit-to-HKD equivalence line")
+	}
 }
 
 func TestServiceLoadsPrivateTemplateAndAssetsFromIgnoredDirectory(t *testing.T) {
@@ -372,10 +375,13 @@ func TestPartialDBConfigOmitsUnsetBankRowsAndPreservesCustomTemplateUntilProvide
 		t.Fatalf("NewServiceWithTemplateDir: %v", err)
 	}
 
-	// Setting only a user billing profile does NOT override a custom INVOICE_TEMPLATE_DIR.
+	// Setting only a user billing profile or uploading a QR while still in bank mode does NOT override a custom INVOICE_TEMPLATE_DIR.
 	authSvc := webauth.NewService(webauth.NewStore(baseService.db))
 	if err := authSvc.SetBillingProfile(ctx, userID, "Only Customer Co", "", ""); err != nil {
 		t.Fatalf("SetBillingProfile: %v", err)
+	}
+	if _, err := service.UploadAsset(ctx, AssetKindQR, makeTestPNG(t, color.Black)); err != nil {
+		t.Fatalf("UploadAsset(qr): %v", err)
 	}
 	first, err := service.Issue(ctx, userID, "100")
 	if err != nil {
@@ -427,6 +433,255 @@ func TestPartialDBConfigOmitsUnsetBankRowsAndPreservesCustomTemplateUntilProvide
 	}
 	if got := buildImageSrcAttr(&storedAsset{MimeType: "image/png", Data: `abc"onerror=alert(1)`}); got != "" {
 		t.Fatalf("expected empty attr for invalid base64 chars, got %q", got)
+	}
+}
+
+func TestOnlinePaymentModeAndCurrencySettings(t *testing.T) {
+	service, userID := newInvoiceServiceForTest(t)
+	ctx := context.Background()
+
+	// Default settings return HKD and bank transfer mode.
+	initial, err := service.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings initial: %v", err)
+	}
+	if initial.Currency != DefaultCurrency || initial.PaymentMethod != PaymentMethodBank || initial.HasQR {
+		t.Fatalf("unexpected initial settings: %+v", initial)
+	}
+	if activeCurrency, err := service.GetActiveCurrency(ctx); err != nil || activeCurrency != DefaultCurrency {
+		t.Fatalf("GetActiveCurrency initial = %q, err=%v, want %q", activeCurrency, err, DefaultCurrency)
+	}
+
+	// Legacy JSON row without currency/paymentMethod fields defaults cleanly to HKD.
+	if err := service.upsertSetting(ctx, providerSettingsKey, `{"companyName":"Legacy Co"}`); err != nil {
+		t.Fatalf("seed legacy settings JSON: %v", err)
+	}
+	if activeCurrency, err := service.GetActiveCurrency(ctx); err != nil || activeCurrency != DefaultCurrency {
+		t.Fatalf("GetActiveCurrency legacy = %q, err=%v, want %q", activeCurrency, err, DefaultCurrency)
+	}
+
+	// Issue a first invoice in default HKD before switching currency.
+	hkdInvoice, err := service.Issue(ctx, userID, "100")
+	if err != nil {
+		t.Fatalf("Issue HKD invoice: %v", err)
+	}
+	if hkdInvoice.Currency != "HKD" {
+		t.Fatalf("hkdInvoice.Currency = %q, want HKD", hkdInvoice.Currency)
+	}
+
+	// Upload QR code and configure USD + online payment while retaining bank fields.
+	qrPNG := makeTestPNG(t, color.RGBA{R: 30, G: 40, B: 50, A: 255})
+	afterUpload, err := service.UploadAsset(ctx, AssetKindQR, qrPNG)
+	if err != nil || !afterUpload.HasQR {
+		t.Fatalf("UploadAsset(qr): settings=%+v err=%v", afterUpload, err)
+	}
+	updated, err := service.UpdateSettings(ctx, ProviderSettings{
+		CompanyName:      "Global Cloud Ltd",
+		Currency:         "usd",
+		PaymentMethod:    PaymentMethodOnline,
+		BankName:         "Hidden Bank HK",
+		AccountNumber:    "000-111-222",
+		OnlinePaymentURL: "https://pay.example.com/checkout?plan=topup",
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettings(online+USD): %v", err)
+	}
+	if updated.Currency != "USD" || updated.PaymentMethod != PaymentMethodOnline || !updated.HasQR {
+		t.Fatalf("unexpected updated settings: %+v", updated)
+	}
+	if activeCurrency, err := service.GetActiveCurrency(ctx); err != nil || activeCurrency != "USD" {
+		t.Fatalf("GetActiveCurrency = %q, err=%v, want USD", activeCurrency, err)
+	}
+
+	usdInvoice, err := service.Issue(ctx, userID, "500")
+	if err != nil {
+		t.Fatalf("Issue USD online invoice: %v", err)
+	}
+	if usdInvoice.Currency != "USD" {
+		t.Fatalf("usdInvoice.Currency = %q, want USD", usdInvoice.Currency)
+	}
+	usdHTML, err := service.GetHTML(ctx, usdInvoice.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatalf("GetHTML(usd): %v", err)
+	}
+
+	wantQRDataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG)
+	for _, required := range []string{
+		"Currency: USD",
+		"Subtotal (USD)",
+		"US$0.00",
+		"US$500.00",
+		wantQRDataURL,
+		`href="https://pay.example.com/checkout?plan=topup"`,
+		"Scan to pay",
+	} {
+		if !strings.Contains(usdHTML, required) {
+			t.Errorf("USD online invoice missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"Hidden Bank HK", "000-111-222", "HK$", "One credit is equivalent to"} {
+		if strings.Contains(usdHTML, forbidden) {
+			t.Errorf("USD online invoice should not contain %q", forbidden)
+		}
+	}
+
+	// Switch back to bank transfer + custom currency (MYR): saved bank info is restored and online info is hidden.
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{
+		CompanyName:      "Global Cloud Ltd",
+		Currency:         "myr",
+		PaymentMethod:    PaymentMethodBank,
+		BankName:         "Hidden Bank HK",
+		AccountNumber:    "000-111-222",
+		OnlinePaymentURL: "https://pay.example.com/checkout?plan=topup",
+	}); err != nil {
+		t.Fatalf("UpdateSettings(bank+MYR): %v", err)
+	}
+	myrInvoice, err := service.Issue(ctx, userID, "250")
+	if err != nil {
+		t.Fatalf("Issue MYR bank invoice: %v", err)
+	}
+	myrHTML, err := service.GetHTML(ctx, myrInvoice.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatalf("GetHTML(myr): %v", err)
+	}
+	for _, required := range []string{
+		"Currency: MYR",
+		"Subtotal (MYR)",
+		"MYR 0.00",
+		"MYR 250.00",
+		"Hidden Bank HK",
+		"000-111-222",
+	} {
+		if !strings.Contains(myrHTML, required) {
+			t.Errorf("MYR bank invoice missing %q", required)
+		}
+	}
+	if strings.Contains(myrHTML, "pay.example.com") || strings.Contains(myrHTML, wantQRDataURL) {
+		t.Errorf("MYR bank invoice unexpectedly rendered online payment details")
+	}
+
+	// List retains each invoice's historical currency.
+	listed, err := service.List(ctx, userID, false)
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("List = %+v, err=%v", listed, err)
+	}
+	gotCurrencies := map[string]string{}
+	for _, item := range listed {
+		gotCurrencies[item.InvoiceNumber] = item.Currency
+	}
+	if gotCurrencies[hkdInvoice.InvoiceNumber] != "HKD" ||
+		gotCurrencies[usdInvoice.InvoiceNumber] != "USD" ||
+		gotCurrencies[myrInvoice.InvoiceNumber] != "MYR" {
+		t.Fatalf("historical currencies mismatch: %+v", gotCurrencies)
+	}
+
+	// QR-only online mode (no URL) in CNY renders CN¥ and QR without Payment URL label.
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{
+		CompanyName:   "Global Cloud Ltd",
+		Currency:      "CNY",
+		PaymentMethod: PaymentMethodOnline,
+	}); err != nil {
+		t.Fatalf("UpdateSettings(qr-only CNY): %v", err)
+	}
+	qrOnlyInvoice, err := service.Issue(ctx, userID, "88")
+	if err != nil {
+		t.Fatalf("Issue qr-only invoice: %v", err)
+	}
+	qrOnlyHTML, err := service.GetHTML(ctx, qrOnlyInvoice.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatalf("GetHTML(qr-only): %v", err)
+	}
+	for _, required := range []string{"CN¥88.00", "Currency: CNY", wantQRDataURL, "Scan to pay"} {
+		if !strings.Contains(qrOnlyHTML, required) {
+			t.Errorf("QR-only CNY invoice missing %q", required)
+		}
+	}
+	if strings.Contains(qrOnlyHTML, "Payment URL") {
+		t.Errorf("QR-only invoice should not render Payment URL section")
+	}
+
+	// Delete QR code and verify URL-only online mode (with http:// and query ampersands) in JPY.
+	afterDelete, err := service.DeleteAsset(ctx, AssetKindQR)
+	if err != nil || afterDelete.HasQR {
+		t.Fatalf("DeleteAsset(qr): settings=%+v err=%v", afterDelete, err)
+	}
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{
+		CompanyName:      "Global Cloud Ltd",
+		Currency:         "JPY",
+		PaymentMethod:    PaymentMethodOnline,
+		OnlinePaymentURL: `http://pay.example.com/checkout?a=1&b=2&tag="topup"`,
+	}); err != nil {
+		t.Fatalf("UpdateSettings(url-only JPY): %v", err)
+	}
+	urlOnlyInvoice, err := service.Issue(ctx, userID, "1000")
+	if err != nil {
+		t.Fatalf("Issue url-only invoice: %v", err)
+	}
+	urlOnlyHTML, err := service.GetHTML(ctx, urlOnlyInvoice.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatalf("GetHTML(url-only): %v", err)
+	}
+	for _, required := range []string{
+		"JP¥1,000.00",
+		"Currency: JPY",
+		"Payment URL",
+		`href="http://pay.example.com/checkout?a=1&amp;b=2&amp;tag=%22topup%22"`,
+	} {
+		if !strings.Contains(urlOnlyHTML, required) {
+			t.Errorf("URL-only JPY invoice missing %q", required)
+		}
+	}
+	if strings.Contains(urlOnlyHTML, "Scan to pay") || strings.Contains(urlOnlyHTML, wantQRDataURL) {
+		t.Errorf("URL-only invoice should not render QR section")
+	}
+
+	// Verify online mode with empty URL & QR omits Payment instructions.
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{
+		CompanyName:   "Global Cloud Ltd",
+		Currency:      "EUR",
+		PaymentMethod: PaymentMethodOnline,
+	}); err != nil {
+		t.Fatalf("UpdateSettings(empty online): %v", err)
+	}
+	emptyOnline, err := service.Issue(ctx, userID, "50")
+	if err != nil {
+		t.Fatalf("Issue empty online invoice: %v", err)
+	}
+	emptyOnlineHTML, err := service.GetHTML(ctx, emptyOnline.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatalf("GetHTML(empty online): %v", err)
+	}
+	if strings.Contains(emptyOnlineHTML, "Payment instructions") {
+		t.Errorf("empty online payment mode should omit payment instructions panel")
+	}
+	if !strings.Contains(emptyOnlineHTML, "€50.00") {
+		t.Errorf("EUR invoice missing €50.00")
+	}
+
+	// Validation checks: invalid currency, invalid payment method, invalid/unsafe URL.
+	for _, badCurrency := range []string{"A", "US$", "123", "ABCDEFGHIJK"} {
+		if _, err := service.UpdateSettings(ctx, ProviderSettings{Currency: badCurrency}); !errors.Is(err, ErrInvalidCurrency) {
+			t.Errorf("Currency %q error = %v, want ErrInvalidCurrency", badCurrency, err)
+		}
+	}
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{PaymentMethod: "crypto"}); !errors.Is(err, ErrInvalidPaymentMethod) {
+		t.Errorf("PaymentMethod crypto error = %v, want ErrInvalidPaymentMethod", err)
+	}
+	for _, badURL := range []string{
+		"javascript:alert(1)",
+		"data:text/html,<script>alert(1)</script>",
+		"ftp://pay.example.com",
+		"not-a-url",
+		"https://",
+		"https://pay.example.com/with space",
+		"https://pay.example.com/\u00a0nbsp",
+		"https://stripe.com@evil.example.com/pay",
+		"https://user:pass@pay.example.com/pay",
+		"https://pay.example.com/" + strings.Repeat("a", maxOnlinePaymentURLLen),
+	} {
+		if _, err := service.UpdateSettings(ctx, ProviderSettings{OnlinePaymentURL: badURL}); !errors.Is(err, ErrInvalidPaymentURL) {
+			t.Errorf("OnlinePaymentURL %q error = %v, want ErrInvalidPaymentURL", badURL, err)
+		}
 	}
 }
 

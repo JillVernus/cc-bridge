@@ -14,7 +14,9 @@ import (
 	"image/jpeg"
 	"image/png"
 	"log"
+	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/JillVernus/cc-bridge/internal/database"
 )
@@ -24,41 +26,67 @@ const (
 	providerSettingsKey     = "invoice_provider_settings"
 	logoAssetKey            = "invoice_asset_logo"
 	stampAssetKey           = "invoice_asset_stamp"
+	qrAssetKey              = "invoice_asset_qr"
 
 	AssetKindLogo  = "logo"
 	AssetKindStamp = "stamp"
+	AssetKindQR    = "qr"
 
-	MaxAssetSizeBytes   = 2 * 1024 * 1024 // 2 MiB
-	maxImageDimensionPx = 4096
-	maxImagePixels      = 16 * 1024 * 1024 // 16 MP
-	maxSettingsFieldLen = 200
+	PaymentMethodBank   = "bank"
+	PaymentMethodOnline = "online"
+	DefaultCurrency     = "HKD"
+
+	MaxAssetSizeBytes      = 2 * 1024 * 1024 // 2 MiB
+	maxImageDimensionPx    = 4096
+	maxImagePixels         = 16 * 1024 * 1024 // 16 MP
+	maxSettingsFieldLen    = 200
+	maxOnlinePaymentURLLen = 1000
+	minCurrencyLen         = 2
+	maxCurrencyLen         = 10
 )
 
 var (
-	ErrInvalidAssetKind   = errors.New("asset kind must be logo or stamp")
-	ErrAssetTooLarge      = errors.New("invoice asset exceeds maximum size of 2MB")
-	ErrInvalidAssetFormat = errors.New("invoice asset must be a valid PNG, JPEG, or WebP image")
-	ErrInvalidSettings    = errors.New("invoice settings contain invalid characters or exceed length limits")
+	ErrInvalidAssetKind     = errors.New("asset kind must be logo, stamp, or qr")
+	ErrAssetTooLarge        = errors.New("invoice asset exceeds maximum size of 2MB")
+	ErrInvalidAssetFormat   = errors.New("invoice asset must be a valid PNG, JPEG, or WebP image")
+	ErrInvalidSettings      = errors.New("invoice settings contain invalid characters or exceed length limits")
+	ErrInvalidCurrency      = errors.New("currency must be 2 to 10 uppercase letters (e.g. HKD, USD)")
+	ErrInvalidPaymentMethod = errors.New("payment method must be bank or online")
+	ErrInvalidPaymentURL    = errors.New("online payment URL must be a valid http or https URL")
 )
 
 type ProviderSettings struct {
-	CompanyName   string `json:"companyName"`
-	BankName      string `json:"bankName"`
-	BankCode      string `json:"bankCode"`
-	BranchCode    string `json:"branchCode"`
-	AccountNumber string `json:"accountNumber"`
-	AccountHolder string `json:"accountHolder"`
-	HasLogo       bool   `json:"hasLogo"`
-	HasStamp      bool   `json:"hasStamp"`
+	CompanyName      string `json:"companyName"`
+	Currency         string `json:"currency"`
+	PaymentMethod    string `json:"paymentMethod"`
+	BankName         string `json:"bankName"`
+	BankCode         string `json:"bankCode"`
+	BranchCode       string `json:"branchCode"`
+	AccountNumber    string `json:"accountNumber"`
+	AccountHolder    string `json:"accountHolder"`
+	OnlinePaymentURL string `json:"onlinePaymentUrl"`
+	HasLogo          bool   `json:"hasLogo"`
+	HasStamp         bool   `json:"hasStamp"`
+	HasQR            bool   `json:"hasQr"`
 }
 
 type storedProviderSettings struct {
-	CompanyName   string `json:"companyName"`
-	BankName      string `json:"bankName"`
-	BankCode      string `json:"bankCode"`
-	BranchCode    string `json:"branchCode"`
-	AccountNumber string `json:"accountNumber"`
-	AccountHolder string `json:"accountHolder"`
+	CompanyName      string `json:"companyName"`
+	Currency         string `json:"currency,omitempty"`
+	PaymentMethod    string `json:"paymentMethod,omitempty"`
+	BankName         string `json:"bankName"`
+	BankCode         string `json:"bankCode"`
+	BranchCode       string `json:"branchCode"`
+	AccountNumber    string `json:"accountNumber"`
+	AccountHolder    string `json:"accountHolder"`
+	OnlinePaymentURL string `json:"onlinePaymentUrl,omitempty"`
+}
+
+type invoiceSnapshot struct {
+	provider storedProviderSettings
+	logo     *storedAsset
+	stamp    *storedAsset
+	qr       *storedAsset
 }
 
 type storedAsset struct {
@@ -73,13 +101,114 @@ type userBillingProfile struct {
 	Attn        string
 }
 
+func (p storedProviderSettings) effectiveCurrency() string {
+	if normalized, err := normalizeCurrency(p.Currency); err == nil {
+		return normalized
+	}
+	return DefaultCurrency
+}
+
+func (p storedProviderSettings) effectivePaymentMethod() string {
+	if normalized, err := normalizePaymentMethod(p.PaymentMethod); err == nil {
+		return normalized
+	}
+	return PaymentMethodBank
+}
+
 func (p storedProviderSettings) isEmpty() bool {
+	if p.effectivePaymentMethod() == PaymentMethodOnline {
+		return false
+	}
 	return p.CompanyName == "" &&
 		p.BankName == "" &&
 		p.BankCode == "" &&
 		p.BranchCode == "" &&
 		p.AccountNumber == "" &&
-		p.AccountHolder == ""
+		p.AccountHolder == "" &&
+		p.effectiveCurrency() == DefaultCurrency
+}
+
+func normalizeCurrency(raw string) (string, error) {
+	cleaned := strings.ToUpper(strings.TrimSpace(raw))
+	if cleaned == "" {
+		return DefaultCurrency, nil
+	}
+	if len(cleaned) < minCurrencyLen || len(cleaned) > maxCurrencyLen {
+		return "", ErrInvalidCurrency
+	}
+	for i := 0; i < len(cleaned); i++ {
+		if cleaned[i] < 'A' || cleaned[i] > 'Z' {
+			return "", ErrInvalidCurrency
+		}
+	}
+	return cleaned, nil
+}
+
+func CurrencyPrefix(code string) string {
+	normalized, err := normalizeCurrency(code)
+	if err != nil {
+		normalized = DefaultCurrency
+	}
+	switch normalized {
+	case "HKD":
+		return "HK$"
+	case "USD":
+		return "US$"
+	case "CNY":
+		return "CN¥"
+	case "JPY":
+		return "JP¥"
+	case "SGD":
+		return "S$"
+	case "EUR":
+		return "€"
+	case "GBP":
+		return "£"
+	case "TWD":
+		return "NT$"
+	case "AUD":
+		return "A$"
+	case "CAD":
+		return "CA$"
+	default:
+		return normalized + " "
+	}
+}
+
+func normalizePaymentMethod(raw string) (string, error) {
+	cleaned := strings.ToLower(strings.TrimSpace(raw))
+	switch cleaned {
+	case "", PaymentMethodBank:
+		return PaymentMethodBank, nil
+	case PaymentMethodOnline:
+		return PaymentMethodOnline, nil
+	default:
+		return "", ErrInvalidPaymentMethod
+	}
+}
+
+func validateOnlinePaymentURL(raw string) (string, error) {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return "", nil
+	}
+	if len([]rune(cleaned)) > maxOnlinePaymentURLLen {
+		return "", ErrInvalidPaymentURL
+	}
+	for _, r := range cleaned {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return "", ErrInvalidPaymentURL
+		}
+	}
+	parsed, err := url.Parse(cleaned)
+	if err != nil {
+		return "", ErrInvalidPaymentURL
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || parsed.User != nil || parsed.Host == "" || parsed.Hostname() == "" {
+		return "", ErrInvalidPaymentURL
+	}
+	return cleaned, nil
 }
 
 func (u userBillingProfile) hasBillingFields() bool {
@@ -92,21 +221,50 @@ func ValidateAssetKind(kind string) (string, error) {
 		return AssetKindLogo, nil
 	case AssetKindStamp:
 		return AssetKindStamp, nil
+	case AssetKindQR:
+		return AssetKindQR, nil
 	default:
 		return "", ErrInvalidAssetKind
 	}
+}
+
+func (s *Service) GetActiveCurrency(ctx context.Context) (string, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT value
+		FROM settings
+		WHERE category = ? AND key = ?`,
+		invoiceSettingsCategory,
+		providerSettingsKey,
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DefaultCurrency, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load invoice currency: %w", err)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return DefaultCurrency, nil
+	}
+
+	var stored storedProviderSettings
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return "", fmt.Errorf("parse invoice provider settings: %w", err)
+	}
+	return stored.effectiveCurrency(), nil
 }
 
 func (s *Service) GetSettings(ctx context.Context) (*ProviderSettings, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT key, CASE WHEN key = ? THEN value ELSE '' END
 		FROM settings
-		WHERE category = ? AND key IN (?, ?, ?) AND LENGTH(value) > 0`,
+		WHERE category = ? AND key IN (?, ?, ?, ?) AND LENGTH(value) > 0`,
 		providerSettingsKey,
 		invoiceSettingsCategory,
 		providerSettingsKey,
 		logoAssetKey,
 		stampAssetKey,
+		qrAssetKey,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("load invoice settings: %w", err)
@@ -114,7 +272,7 @@ func (s *Service) GetSettings(ctx context.Context) (*ProviderSettings, error) {
 	defer rows.Close()
 
 	var stored storedProviderSettings
-	var hasLogo, hasStamp bool
+	var hasLogo, hasStamp, hasQR bool
 	for rows.Next() {
 		var key, value string
 		if err := rows.Scan(&key, &value); err != nil {
@@ -131,6 +289,8 @@ func (s *Service) GetSettings(ctx context.Context) (*ProviderSettings, error) {
 			hasLogo = true
 		case stampAssetKey:
 			hasStamp = true
+		case qrAssetKey:
+			hasQR = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -138,25 +298,45 @@ func (s *Service) GetSettings(ctx context.Context) (*ProviderSettings, error) {
 	}
 
 	return &ProviderSettings{
-		CompanyName:   stored.CompanyName,
-		BankName:      stored.BankName,
-		BankCode:      stored.BankCode,
-		BranchCode:    stored.BranchCode,
-		AccountNumber: stored.AccountNumber,
-		AccountHolder: stored.AccountHolder,
-		HasLogo:       hasLogo,
-		HasStamp:      hasStamp,
+		CompanyName:      stored.CompanyName,
+		Currency:         stored.effectiveCurrency(),
+		PaymentMethod:    stored.effectivePaymentMethod(),
+		BankName:         stored.BankName,
+		BankCode:         stored.BankCode,
+		BranchCode:       stored.BranchCode,
+		AccountNumber:    stored.AccountNumber,
+		AccountHolder:    stored.AccountHolder,
+		OnlinePaymentURL: stored.OnlinePaymentURL,
+		HasLogo:          hasLogo,
+		HasStamp:         hasStamp,
+		HasQR:            hasQR,
 	}, nil
 }
 
 func (s *Service) UpdateSettings(ctx context.Context, input ProviderSettings) (*ProviderSettings, error) {
+	currency, err := normalizeCurrency(input.Currency)
+	if err != nil {
+		return nil, err
+	}
+	paymentMethod, err := normalizePaymentMethod(input.PaymentMethod)
+	if err != nil {
+		return nil, err
+	}
+	onlinePaymentURL, err := validateOnlinePaymentURL(input.OnlinePaymentURL)
+	if err != nil {
+		return nil, err
+	}
+
 	cleaned := storedProviderSettings{
-		CompanyName:   strings.TrimSpace(input.CompanyName),
-		BankName:      strings.TrimSpace(input.BankName),
-		BankCode:      strings.TrimSpace(input.BankCode),
-		BranchCode:    strings.TrimSpace(input.BranchCode),
-		AccountNumber: strings.TrimSpace(input.AccountNumber),
-		AccountHolder: strings.TrimSpace(input.AccountHolder),
+		CompanyName:      strings.TrimSpace(input.CompanyName),
+		Currency:         currency,
+		PaymentMethod:    paymentMethod,
+		BankName:         strings.TrimSpace(input.BankName),
+		BankCode:         strings.TrimSpace(input.BankCode),
+		BranchCode:       strings.TrimSpace(input.BranchCode),
+		AccountNumber:    strings.TrimSpace(input.AccountNumber),
+		AccountHolder:    strings.TrimSpace(input.AccountHolder),
+		OnlinePaymentURL: onlinePaymentURL,
 	}
 
 	for _, field := range []string{
@@ -283,55 +463,61 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row
 }
 
-// loadInvoiceSnapshot loads provider settings and both branding assets in a single SQL statement
+// loadInvoiceSnapshot loads provider settings and branding/payment assets in a single SQL statement
 // so PostgreSQL READ COMMITTED sees a consistent snapshot across settings + images.
-func loadInvoiceSnapshot(ctx context.Context, q queryer) (storedProviderSettings, *storedAsset, *storedAsset, error) {
+func loadInvoiceSnapshot(ctx context.Context, q queryer) (invoiceSnapshot, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT key, value
 		FROM settings
-		WHERE category = ? AND key IN (?, ?, ?)`,
+		WHERE category = ? AND key IN (?, ?, ?, ?)`,
 		invoiceSettingsCategory,
 		providerSettingsKey,
 		logoAssetKey,
 		stampAssetKey,
+		qrAssetKey,
 	)
 	if err != nil {
-		return storedProviderSettings{}, nil, nil, fmt.Errorf("load invoice settings snapshot: %w", err)
+		return invoiceSnapshot{}, fmt.Errorf("load invoice settings snapshot: %w", err)
 	}
 	defer rows.Close()
 
-	var provider storedProviderSettings
-	var logoAsset, stampAsset *storedAsset
+	var snapshot invoiceSnapshot
 	for rows.Next() {
 		var key, raw string
 		if err := rows.Scan(&key, &raw); err != nil {
-			return storedProviderSettings{}, nil, nil, fmt.Errorf("scan invoice settings snapshot: %w", err)
+			return invoiceSnapshot{}, fmt.Errorf("scan invoice settings snapshot: %w", err)
 		}
 		switch key {
 		case providerSettingsKey:
 			if strings.TrimSpace(raw) != "" {
-				if err := json.Unmarshal([]byte(raw), &provider); err != nil {
-					return storedProviderSettings{}, nil, nil, fmt.Errorf("parse invoice provider settings: %w", err)
+				if err := json.Unmarshal([]byte(raw), &snapshot.provider); err != nil {
+					return invoiceSnapshot{}, fmt.Errorf("parse invoice provider settings: %w", err)
 				}
 			}
 		case logoAssetKey:
 			asset, err := parseStoredAsset(key, raw)
 			if err != nil {
-				return storedProviderSettings{}, nil, nil, err
+				return invoiceSnapshot{}, err
 			}
-			logoAsset = asset
+			snapshot.logo = asset
 		case stampAssetKey:
 			asset, err := parseStoredAsset(key, raw)
 			if err != nil {
-				return storedProviderSettings{}, nil, nil, err
+				return invoiceSnapshot{}, err
 			}
-			stampAsset = asset
+			snapshot.stamp = asset
+		case qrAssetKey:
+			asset, err := parseStoredAsset(key, raw)
+			if err != nil {
+				return invoiceSnapshot{}, err
+			}
+			snapshot.qr = asset
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return storedProviderSettings{}, nil, nil, fmt.Errorf("iterate invoice settings snapshot: %w", err)
+		return invoiceSnapshot{}, fmt.Errorf("iterate invoice settings snapshot: %w", err)
 	}
-	return provider, logoAsset, stampAsset, nil
+	return snapshot, nil
 }
 
 func parseStoredAsset(key, raw string) (*storedAsset, error) {
@@ -373,10 +559,16 @@ func assetKeyForKind(kind string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if validated == AssetKindLogo {
+	switch validated {
+	case AssetKindLogo:
 		return logoAssetKey, nil
+	case AssetKindStamp:
+		return stampAssetKey, nil
+	case AssetKindQR:
+		return qrAssetKey, nil
+	default:
+		return "", ErrInvalidAssetKind
 	}
-	return stampAssetKey, nil
 }
 
 func isAllowedImageMime(mimeType string) bool {
@@ -504,12 +696,15 @@ func buildRenderData(
 	invoiceDate string,
 	creditQuantity string,
 	creditAmount string,
-	provider storedProviderSettings,
-	logoAsset *storedAsset,
-	stampAsset *storedAsset,
+	snapshot invoiceSnapshot,
 	billing userBillingProfile,
 	dbConfigured bool,
 ) renderData {
+	provider := snapshot.provider
+	currency := provider.effectiveCurrency()
+	currencyPrefix := CurrencyPrefix(currency)
+	paymentMethod := provider.effectivePaymentMethod()
+
 	providerName := provider.CompanyName
 	providerTermName := providerName
 	if providerName == "" {
@@ -519,34 +714,48 @@ func buildRenderData(
 		providerTermName = "the service provider"
 	}
 
-	bankName := provider.BankName
-	bankCode := provider.BankCode
-	branchCode := provider.BranchCode
-	accountNumber := provider.AccountNumber
-	accountHolder := provider.AccountHolder
-	if accountHolder == "" && provider.CompanyName != "" && (bankName != "" || bankCode != "" || branchCode != "" || accountNumber != "") {
-		accountHolder = provider.CompanyName
-	}
+	var bankName, bankCode, branchCode, accountNumber, accountHolder string
+	var hasBankDetails bool
+	var onlinePaymentURL string
+	var qrSrcAttr template.HTMLAttr
+	var hasOnlinePayment bool
 
-	if !dbConfigured {
-		if bankName == "" {
-			bankName = "[Bank name]"
+	if paymentMethod == PaymentMethodOnline {
+		if validURL, err := validateOnlinePaymentURL(provider.OnlinePaymentURL); err == nil {
+			onlinePaymentURL = validURL
 		}
-		if bankCode == "" {
-			bankCode = "[Bank code]"
+		qrSrcAttr = buildImageSrcAttr(snapshot.qr)
+		hasOnlinePayment = onlinePaymentURL != "" || qrSrcAttr != ""
+	} else {
+		bankName = provider.BankName
+		bankCode = provider.BankCode
+		branchCode = provider.BranchCode
+		accountNumber = provider.AccountNumber
+		accountHolder = provider.AccountHolder
+		if accountHolder == "" && provider.CompanyName != "" && (bankName != "" || bankCode != "" || branchCode != "" || accountNumber != "") {
+			accountHolder = provider.CompanyName
 		}
-		if branchCode == "" {
-			branchCode = "[Branch code]"
-		}
-		if accountNumber == "" {
-			accountNumber = "[Account number]"
-		}
-		if accountHolder == "" {
-			accountHolder = "[Account holder name]"
-		}
-	}
 
-	hasBankDetails := bankName != "" || bankCode != "" || branchCode != "" || accountNumber != "" || accountHolder != ""
+		if !dbConfigured {
+			if bankName == "" {
+				bankName = "[Bank name]"
+			}
+			if bankCode == "" {
+				bankCode = "[Bank code]"
+			}
+			if branchCode == "" {
+				branchCode = "[Branch code]"
+			}
+			if accountNumber == "" {
+				accountNumber = "[Account number]"
+			}
+			if accountHolder == "" {
+				accountHolder = "[Account holder name]"
+			}
+		}
+
+		hasBankDetails = bankName != "" || bankCode != "" || branchCode != "" || accountNumber != "" || accountHolder != ""
+	}
 
 	customerName := billing.CompanyName
 	customerTermName := customerName
@@ -581,20 +790,26 @@ func buildRenderData(
 		InvoiceDate:          invoiceDate,
 		CreditQuantity:       creditQuantity,
 		CreditAmount:         creditAmount,
+		Currency:             currency,
+		CurrencyPrefix:       currencyPrefix,
 		ProviderName:         providerName,
+		PaymentMethod:        paymentMethod,
 		BankName:             bankName,
 		BankCode:             bankCode,
 		BranchCode:           branchCode,
 		AccountNumber:        accountNumber,
 		AccountHolder:        accountHolder,
 		HasBankDetails:       hasBankDetails,
+		OnlinePaymentURL:     onlinePaymentURL,
+		QRSrcAttr:            qrSrcAttr,
+		HasOnlinePayment:     hasOnlinePayment,
 		CustomerName:         customerName,
 		CustomerAddressLines: addressLines,
 		CustomerAttn:         customerAttn,
 		ProviderTermName:     providerTermName,
 		CustomerTermName:     customerTermName,
-		LogoSrcAttr:          buildImageSrcAttr(logoAsset),
-		StampSrcAttr:         buildImageSrcAttr(stampAsset),
+		LogoSrcAttr:          buildImageSrcAttr(snapshot.logo),
+		StampSrcAttr:         buildImageSrcAttr(snapshot.stamp),
 	}
 }
 

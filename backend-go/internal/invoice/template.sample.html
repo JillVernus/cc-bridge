@@ -189,7 +189,7 @@
 
       .line-items th:last-child,
       .line-items td:last-child {
-        width: 43mm;
+        width: 46mm;
         text-align: right;
       }
 
@@ -213,18 +213,22 @@
       }
 
       .bank-panel {
-        margin-top: 7mm;
-        padding: 5mm 6mm;
+        margin-top: 5mm;
+        padding: 4mm 5mm;
         border-left: 1.2mm solid var(--gold);
         background: #f7f7f5;
         break-inside: avoid;
+      }
+
+      .bank-panel p {
+        margin: 0 0 2mm;
       }
 
       .bank-details {
         display: grid;
         grid-template-columns: 38mm 1fr;
         gap: 1.2mm 4mm;
-        margin: 3mm 0 0;
+        margin: 2mm 0 0;
       }
 
       .bank-details dt {
@@ -234,6 +238,57 @@
       .bank-details dd {
         margin: 0;
         font-weight: 600;
+      }
+
+      .online-payment {
+        display: flex;
+        align-items: flex-start;
+        gap: 5mm;
+        margin-top: 2mm;
+      }
+
+      .online-payment-qr {
+        flex: 0 0 auto;
+        text-align: center;
+      }
+
+      .payment-qr {
+        display: block;
+        width: 28mm;
+        height: 28mm;
+        padding: 1mm;
+        border: 1px solid var(--line);
+        border-radius: 1.5mm;
+        background: #fff;
+        object-fit: contain;
+      }
+
+      .qr-caption {
+        margin-top: 1mm;
+        color: var(--muted);
+        font-size: 7.8pt;
+      }
+
+      .online-payment-link {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      .online-payment-label {
+        margin-bottom: 1mm;
+        color: var(--muted);
+        font-size: 8.5pt;
+        font-weight: 700;
+      }
+
+      .payment-url {
+        color: var(--navy);
+        font-size: 8.5pt;
+        font-weight: 600;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        text-decoration: underline;
       }
 
       .terms {
@@ -338,14 +393,20 @@
       .InvoiceNumber        I + YYYYMMDD + two-digit daily sequence, e.g. I2026081001
       .InvoiceDate          display-ready date, e.g. 10 Aug 2026
       .CreditQuantity       whole-number credit quantity, e.g. 1,000
-      .CreditAmount         display-ready HKD amount without the currency prefix, e.g. 1,000.00
+      .CreditAmount         display-ready amount without the currency prefix, e.g. 1,000.00
+      .Currency             currency code, e.g. HKD, USD
+      .CurrencyPrefix       currency display prefix, e.g. HK$, US$, ¥
       .ProviderName         service provider legal name
+      .PaymentMethod        "bank" or "online"
       .BankName             payment bank name
       .BankCode             payment bank code
       .BranchCode           payment branch code
       .AccountNumber        payment bank account number
       .AccountHolder        payment bank account holder
-      .HasBankDetails       true when at least one bank detail field is present
+      .HasBankDetails       true when bank mode is active and at least one bank detail field is present
+      .OnlinePaymentURL     validated http(s) URL for online payment
+      .QRSrcAttr            pre-validated data: URI src attribute for online payment QR code
+      .HasOnlinePayment     true when online mode is active and QR code or URL is present
       .CustomerName         customer legal name (or fallback username)
       .CustomerAddressLines multiline customer address split into lines
       .CustomerAttn         customer contact name
@@ -398,38 +459,58 @@
             <li>Exclusive management portal and access control</li>
             <li>Seven-day log retention policy</li>
             <li>Model pricing will be displayed by email or through the management portal at a later stage</li>
-            <li>One credit is equivalent to HKD 1 at the time of top-up</li>
           </ul>
         </section>
 
-        <div class="table-currency">Currency: HKD</div>
+        <div class="table-currency">Currency: {{.Currency}}</div>
         <table class="line-items">
           <thead>
             <tr>
               <th>Description</th>
               <th>Qty</th>
-              <th>Subtotal (HKD)</th>
+              <th>Subtotal ({{.Currency}})</th>
             </tr>
           </thead>
           <tbody>
             <tr class="waived">
               <td>Server setup, configuration, hosting and traffic fees (waived)</td>
               <td>1</td>
-              <td>HK$0.00</td>
+              <td>{{.CurrencyPrefix}}0.00</td>
             </tr>
             <tr>
               <td><strong>Credit top-up</strong></td>
               <td>{{.CreditQuantity}}</td>
-              <td>HK${{.CreditAmount}}</td>
+              <td>{{.CurrencyPrefix}}{{.CreditAmount}}</td>
             </tr>
             <tr>
               <td class="total-label" colspan="2">Total</td>
-              <td class="total-value">HK${{.CreditAmount}}</td>
+              <td class="total-value">{{.CurrencyPrefix}}{{.CreditAmount}}</td>
             </tr>
           </tbody>
         </table>
 
-        {{- if .HasBankDetails}}
+        {{- if eq .PaymentMethod "online"}}
+        {{- if .HasOnlinePayment}}
+        <section class="bank-panel">
+          <h2 class="section-title">Payment instructions</h2>
+          <p>Please complete payment online using the details below:</p>
+          <div class="online-payment">
+            {{- if .QRSrcAttr}}
+            <div class="online-payment-qr">
+              <img class="payment-qr" {{.QRSrcAttr}} alt="Online payment QR code" />
+              <div class="qr-caption">Scan to pay</div>
+            </div>
+            {{- end}}
+            {{- if .OnlinePaymentURL}}
+            <div class="online-payment-link">
+              <div class="online-payment-label">Payment URL</div>
+              <a class="payment-url" href="{{.OnlinePaymentURL}}" target="_blank" rel="noopener noreferrer">{{.OnlinePaymentURL}}</a>
+            </div>
+            {{- end}}
+          </div>
+        </section>
+        {{- end}}
+        {{- else if .HasBankDetails}}
         <section class="bank-panel">
           <h2 class="section-title">Payment instructions</h2>
           <p>Please make payment to the following bank account:</p>

@@ -37,6 +37,7 @@ type Invoice struct {
 	UserID        string    `json:"userId"`
 	Username      string    `json:"username,omitempty"`
 	CreditAmount  string    `json:"creditAmount"`
+	Currency      string    `json:"currency"`
 	IssuedAt      time.Time `json:"issuedAt"`
 	renderedHTML  string
 }
@@ -54,13 +55,19 @@ type renderData struct {
 	InvoiceDate          string
 	CreditQuantity       string
 	CreditAmount         string
+	Currency             string
+	CurrencyPrefix       string
 	ProviderName         string
+	PaymentMethod        string
 	BankName             string
 	BankCode             string
 	BranchCode           string
 	AccountNumber        string
 	AccountHolder        string
 	HasBankDetails       bool
+	OnlinePaymentURL     string
+	QRSrcAttr            template.HTMLAttr
+	HasOnlinePayment     bool
 	CustomerName         string
 	CustomerAddressLines []string
 	CustomerAttn         string
@@ -165,7 +172,7 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 			IssuedAt:      issuedAt,
 		}
 
-		providerSettings, logoAsset, stampAsset, err := loadInvoiceSnapshot(ctx, tx)
+		snapshot, err := loadInvoiceSnapshot(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -174,7 +181,8 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 			return err
 		}
 
-		providerConfigured := !providerSettings.isEmpty() || logoAsset != nil || stampAsset != nil
+		hasActivePaymentAsset := snapshot.provider.effectivePaymentMethod() == PaymentMethodOnline && snapshot.qr != nil
+		providerConfigured := !snapshot.provider.isEmpty() || snapshot.logo != nil || snapshot.stamp != nil || hasActivePaymentAsset
 		tmpl := s.template
 		if providerConfigured && s.builtinTemplate != nil {
 			tmpl = s.builtinTemplate
@@ -186,12 +194,11 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 			invoiceDate.Format("02 Jan 2006"),
 			formatCreditQuantity(amountCents),
 			amount,
-			providerSettings,
-			logoAsset,
-			stampAsset,
+			snapshot,
 			userBilling,
 			dbConfigured,
 		)
+		issued.Currency = data.Currency
 
 		var rendered bytes.Buffer
 		if err := tmpl.Execute(&rendered, data); err != nil {
@@ -200,9 +207,9 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 		issued.renderedHTML = rendered.String()
 
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO invoices (invoice_number, user_id, credit_amount_cents, issued_at, rendered_html)
-			VALUES (?, ?, ?, ?, ?)`,
-			issued.InvoiceNumber, issued.UserID, amountCents, issued.IssuedAt, issued.renderedHTML,
+			INSERT INTO invoices (invoice_number, user_id, credit_amount_cents, currency, issued_at, rendered_html)
+			VALUES (?, ?, ?, ?, ?, ?)`,
+			issued.InvoiceNumber, issued.UserID, amountCents, issued.Currency, issued.IssuedAt, issued.renderedHTML,
 		); err != nil {
 			return fmt.Errorf("store invoice: %w", err)
 		}
@@ -216,7 +223,7 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 
 func (s *Service) List(ctx context.Context, userID string, includeAll bool) ([]Invoice, error) {
 	query := `
-		SELECT i.invoice_number, i.user_id, COALESCE(u.username, ''), i.credit_amount_cents, i.issued_at
+		SELECT i.invoice_number, i.user_id, COALESCE(u.username, ''), i.credit_amount_cents, COALESCE(NULLIF(i.currency, ''), 'HKD'), i.issued_at
 		FROM invoices i
 		LEFT JOIN users u ON u.id = i.user_id`
 	args := []any{}
@@ -236,7 +243,7 @@ func (s *Service) List(ctx context.Context, userID string, includeAll bool) ([]I
 	for rows.Next() {
 		var item Invoice
 		var amountCents int64
-		if err := rows.Scan(&item.InvoiceNumber, &item.UserID, &item.Username, &amountCents, &item.IssuedAt); err != nil {
+		if err := rows.Scan(&item.InvoiceNumber, &item.UserID, &item.Username, &amountCents, &item.Currency, &item.IssuedAt); err != nil {
 			return nil, fmt.Errorf("scan invoice: %w", err)
 		}
 		item.CreditAmount = formatCreditAmount(amountCents)

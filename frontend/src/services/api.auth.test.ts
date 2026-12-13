@@ -338,13 +338,17 @@ describe('portal auth API service', () => {
       }
       return jsonResponse({
         companyName: 'Provider Co',
+        currency: 'USD',
+        paymentMethod: 'online',
         bankName: 'Test Bank',
         bankCode: '016',
         branchCode: '478',
         accountNumber: '123',
         accountHolder: 'Provider Co',
+        onlinePaymentUrl: 'https://pay.example.com',
         hasLogo: true,
-        hasStamp: false
+        hasStamp: false,
+        hasQr: true
       })
     }) as typeof fetch
 
@@ -353,15 +357,19 @@ describe('portal auth API service', () => {
     await api.getInvoiceSettings()
     await api.updateInvoiceSettings({
       companyName: 'Provider Co',
+      currency: 'USD',
+      paymentMethod: 'online',
       bankName: 'Test Bank',
       bankCode: '016',
       branchCode: '478',
       accountNumber: '123',
-      accountHolder: 'Provider Co'
+      accountHolder: 'Provider Co',
+      onlinePaymentUrl: 'https://pay.example.com'
     })
     const file = new File([new Uint8Array([137, 80, 78, 71])], 'logo.png', { type: 'image/png' })
     await api.uploadInvoiceAsset('logo', file)
     await api.deleteInvoiceAsset('logo')
+    await api.uploadInvoiceAsset('qr', file)
 
     expect(calls.map(call => call.url)).toEqual([
       '/api/auth/login',
@@ -369,7 +377,8 @@ describe('portal auth API service', () => {
       '/api/invoice/settings',
       '/api/invoice/settings',
       '/api/invoice/settings/assets/logo',
-      '/api/invoice/settings/assets/logo'
+      '/api/invoice/settings/assets/logo',
+      '/api/invoice/settings/assets/qr'
     ])
     expect(calls[1].init?.method).toBe('PUT')
     expect((calls[1].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-invoice')

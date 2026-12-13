@@ -159,31 +159,38 @@ export interface InvoiceRecord {
   userId: string
   username?: string
   creditAmount: string
+  currency?: string
   issuedAt: string
 }
 
 export interface InvoiceListResponse {
   invoices: InvoiceRecord[]
+  currency?: string
 }
 
 export interface IssueInvoiceResponse {
   invoice: InvoiceRecord
 }
 
-export type InvoiceAssetKind = 'logo' | 'stamp'
+export type InvoiceAssetKind = 'logo' | 'stamp' | 'qr'
+export type InvoicePaymentMethod = 'bank' | 'online'
 
 export interface InvoiceProviderSettings {
   companyName: string
+  currency: string
+  paymentMethod: InvoicePaymentMethod
   bankName: string
   bankCode: string
   branchCode: string
   accountNumber: string
   accountHolder: string
+  onlinePaymentUrl: string
   hasLogo: boolean
   hasStamp: boolean
+  hasQr: boolean
 }
 
-export type UpdateInvoiceProviderSettingsRequest = Omit<InvoiceProviderSettings, 'hasLogo' | 'hasStamp'>
+export type UpdateInvoiceProviderSettingsRequest = Omit<InvoiceProviderSettings, 'hasLogo' | 'hasStamp' | 'hasQr'>
 
 interface AuthResponse {
   user: CurrentUser

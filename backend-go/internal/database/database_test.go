@@ -886,6 +886,8 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
 			);
 			INSERT INTO schema_migrations (version, name) VALUES (33, 'api_key_model_assignments');
             CREATE TABLE channels (id INTEGER PRIMARY KEY);
+			CREATE TABLE invoices (invoice_number TEXT PRIMARY KEY);
+			INSERT INTO invoices (invoice_number) VALUES ('I2026081001');
 			CREATE TABLE request_logs (
 				id TEXT PRIMARY KEY
 			);
@@ -905,7 +907,15 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
 		assertColumnExists(t, db.Raw(), "request_logs", "debug_capture_seq")
 		assertColumnExists(t, db.Raw(), "request_debug_logs", "capture_seq")
 		assertColumnExists(t, db.Raw(), "request_debug_logs", "local_purge_seq")
-		for _, v := range []int{34, 35, 36, 37} {
+		assertColumnExists(t, db.Raw(), "invoices", "currency")
+		var backfilledCurrency string
+		if err := db.QueryRow(`SELECT currency FROM invoices WHERE invoice_number = ?`, "I2026081001").Scan(&backfilledCurrency); err != nil {
+			t.Fatalf("query backfilled invoice currency: %v", err)
+		}
+		if backfilledCurrency != "HKD" {
+			t.Fatalf("expected backfilled invoice currency HKD, got %q", backfilledCurrency)
+		}
+		for _, v := range []int{34, 35, 36, 37, 40} {
 			assertMigrationRecorded(t, db.Raw(), v)
 		}
 	})
@@ -922,6 +932,10 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
 			);
 			INSERT INTO schema_migrations (version, name) VALUES (33, 'api_key_model_assignments');
             CREATE TABLE channels (id INTEGER PRIMARY KEY);
+			CREATE TABLE invoices (
+				invoice_number TEXT PRIMARY KEY,
+				currency TEXT NOT NULL DEFAULT 'HKD'
+			);
 			CREATE TABLE request_logs (
 				id TEXT PRIMARY KEY,
 				has_archived_debug BOOLEAN NOT NULL DEFAULT 0
@@ -943,7 +957,8 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
 		assertColumnExists(t, db.Raw(), "request_logs", "debug_capture_seq")
 		assertColumnExists(t, db.Raw(), "request_debug_logs", "capture_seq")
 		assertColumnExists(t, db.Raw(), "request_debug_logs", "local_purge_seq")
-		for _, v := range []int{34, 35, 36, 37} {
+		assertColumnExists(t, db.Raw(), "invoices", "currency")
+		for _, v := range []int{34, 35, 36, 37, 40} {
 			assertMigrationRecorded(t, db.Raw(), v)
 		}
 	})
@@ -969,6 +984,12 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
 		}
 		if !strings.Contains(pg39, "ON DELETE CASCADE") {
 			t.Fatalf("expected ON DELETE CASCADE in 039, got:\n%s", pg39)
+		}
+
+		m40 := findMigration(t, 40)
+		pg40 := convertMigrationSQL(m40.Up, DialectPostgreSQL)
+		if !strings.Contains(pg40, "ALTER TABLE invoices ADD COLUMN currency TEXT NOT NULL DEFAULT 'HKD'") {
+			t.Fatalf("expected currency column migration in 040, got:\n%s", pg40)
 		}
 	})
 }

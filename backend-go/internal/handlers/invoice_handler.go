@@ -78,7 +78,12 @@ func (h *InvoiceHandler) List(c *gin.Context) {
 		writeInvoiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"invoices": invoices})
+	currency, err := h.service.GetActiveCurrency(c.Request.Context())
+	if err != nil {
+		writeInvoiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"invoices": invoices, "currency": currency})
 }
 
 func (h *InvoiceHandler) View(c *gin.Context) {
@@ -255,7 +260,10 @@ func writeInvoiceError(c *gin.Context, err error) {
 	case errors.Is(err, invoice.ErrInvalidAmount),
 		errors.Is(err, invoice.ErrInvalidAssetKind),
 		errors.Is(err, invoice.ErrInvalidAssetFormat),
-		errors.Is(err, invoice.ErrInvalidSettings):
+		errors.Is(err, invoice.ErrInvalidSettings),
+		errors.Is(err, invoice.ErrInvalidCurrency),
+		errors.Is(err, invoice.ErrInvalidPaymentMethod),
+		errors.Is(err, invoice.ErrInvalidPaymentURL):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Bad Request", "message": err.Error()})
 	case errors.Is(err, invoice.ErrAssetTooLarge):
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Payload Too Large", "message": err.Error()})

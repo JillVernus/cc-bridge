@@ -98,6 +98,9 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		{http.MethodGet, "/api/invoice/settings/assets/logo", nil},
 		{http.MethodPost, "/api/invoice/settings/assets/logo", nil},
 		{http.MethodDelete, "/api/invoice/settings/assets/logo", nil},
+		{http.MethodGet, "/api/invoice/settings/assets/qr", nil},
+		{http.MethodPost, "/api/invoice/settings/assets/qr", nil},
+		{http.MethodDelete, "/api/invoice/settings/assets/qr", nil},
 		{http.MethodPut, "/api/users/" + fixture.userID + "/billing", gin.H{"companyName": "Self Edit Co"}},
 	} {
 		w := performWebAuthJSONRequest(t, fixture.router, tc.method, tc.path, tc.body, userCookie, userCSRF)
@@ -234,6 +237,120 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 	}
 	if !settings.HasLogo || settings.HasStamp {
 		t.Fatalf("unexpected asset flags after stamp delete: %+v", settings)
+	}
+
+	// Admin validation rejects invalid currency, payment method, and unsafe payment URL.
+	for _, payload := range []gin.H{
+		{"currency": "123"},
+		{"paymentMethod": "wire"},
+		{"onlinePaymentUrl": "javascript:alert(1)"},
+		{"onlinePaymentUrl": "https://stripe.com@evil.example.com/pay"},
+	} {
+		w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", payload, adminCookie, adminCSRF)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid settings %+v status = %d, want 400", payload, w.Code)
+		}
+	}
+
+	// Admin switches currency to USD and enables online payment with QR image + URL.
+	w = performMultipartUpload(t, fixture.router, "/api/invoice/settings/assets/qr", "file", "qr.png", pngBytes, adminCookie, adminCSRF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("upload qr status = %d, body=%s", w.Code, w.Body.String())
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoice/settings/assets/qr", nil, adminCookie, "")
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" || w.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("admin qr preview status = %d, content-type = %q, cache = %q", w.Code, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"))
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", gin.H{
+		"companyName":      "Provider Co Limited",
+		"currency":         "USD",
+		"paymentMethod":    "online",
+		"bankName":         "Bank of Hong Kong",
+		"accountNumber":    "999-888-777",
+		"onlinePaymentUrl": "https://pay.example.com/invoice",
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("update online payment settings status = %d, body=%s", w.Code, w.Body.String())
+	}
+
+	// Portal user list endpoint exposes active currency alongside historical records.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoices", nil, userCookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list invoices status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var listResp struct {
+		Invoices []invoice.Invoice `json:"invoices"`
+		Currency string            `json:"currency"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode invoice list: %v", err)
+	}
+	if listResp.Currency != "USD" || len(listResp.Invoices) != 1 || listResp.Invoices[0].Currency != "HKD" {
+		t.Fatalf("unexpected invoice list currency snapshot: %+v", listResp)
+	}
+
+	// Portal user issues a USD online-payment invoice; bank details are hidden while QR + URL render.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"creditAmount": "300",
+	}, userCookie, userCSRF)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("issue USD invoice status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var usdIssued struct {
+		Invoice invoice.Invoice `json:"invoice"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &usdIssued); err != nil {
+		t.Fatalf("decode USD invoice: %v", err)
+	}
+	if usdIssued.Invoice.Currency != "USD" {
+		t.Fatalf("usdIssued.Currency = %q, want USD", usdIssued.Invoice.Currency)
+	}
+
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoices/"+usdIssued.Invoice.InvoiceNumber, nil, userCookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("view USD invoice status = %d, body=%s", w.Code, w.Body.String())
+	}
+	usdBody := w.Body.String()
+	for _, expected := range []string{
+		"Currency: USD",
+		"US$300.00",
+		"https://pay.example.com/invoice",
+		"Online payment QR code",
+	} {
+		if !strings.Contains(usdBody, expected) {
+			t.Errorf("USD invoice HTML missing %q", expected)
+		}
+	}
+	if strings.Contains(usdBody, "Bank of Hong Kong") || strings.Contains(usdBody, "999-888-777") {
+		t.Errorf("USD online invoice unexpectedly showed bank account details")
+	}
+
+	// Admin invoice list sees all users' invoices alongside active currency.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoices", nil, adminCookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin list invoices status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var adminListResp struct {
+		Invoices []invoice.Invoice `json:"invoices"`
+		Currency string            `json:"currency"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &adminListResp); err != nil {
+		t.Fatalf("decode admin invoice list: %v", err)
+	}
+	if adminListResp.Currency != "USD" || len(adminListResp.Invoices) != 2 {
+		t.Fatalf("unexpected admin invoice list: %+v", adminListResp)
+	}
+
+	// Admin deletes QR asset.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodDelete, "/api/invoice/settings/assets/qr", nil, adminCookie, adminCSRF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete qr status = %d, body=%s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &settings); err != nil {
+		t.Fatalf("decode settings after qr delete: %v", err)
+	}
+	if settings.HasQR {
+		t.Fatalf("expected HasQR=false after delete: %+v", settings)
 	}
 }
 
