@@ -262,12 +262,13 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		t.Fatalf("admin qr preview status = %d, content-type = %q, cache = %q", w.Code, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"))
 	}
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", gin.H{
-		"companyName":      "Provider Co Limited",
-		"currency":         "USD",
-		"paymentMethod":    "online",
-		"bankName":         "Bank of Hong Kong",
-		"accountNumber":    "999-888-777",
-		"onlinePaymentUrl": "https://pay.example.com/invoice",
+		"companyName":          "Provider Co Limited",
+		"currency":             "USD",
+		"paymentMethod":        "online",
+		"bankName":             "Bank of Hong Kong",
+		"accountNumber":        "999-888-777",
+		"onlinePaymentUrl":     "https://pay.example.com/invoice",
+		"onlinePaymentMessage": "Accept Alipay & WeChat Pay",
 	}, adminCookie, adminCSRF)
 	if w.Code != http.StatusOK {
 		t.Fatalf("update online payment settings status = %d, body=%s", w.Code, w.Body.String())
@@ -315,6 +316,7 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		"Currency: USD",
 		"US$300.00",
 		"https://pay.example.com/invoice",
+		"Accept Alipay &amp; WeChat Pay",
 		"Online payment QR code",
 	} {
 		if !strings.Contains(usdBody, expected) {

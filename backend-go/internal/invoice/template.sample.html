@@ -220,7 +220,7 @@
         break-inside: avoid;
       }
 
-      .bank-panel p {
+      .bank-panel > p {
         margin: 0 0 2mm;
       }
 
@@ -272,6 +272,19 @@
       .online-payment-link {
         flex: 1 1 auto;
         min-width: 0;
+      }
+
+      .online-payment-message {
+        margin: 0 0 2.5mm;
+        color: var(--ink);
+        font-size: 9.2pt;
+        font-weight: 600;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+      }
+
+      .online-payment-message:last-child {
+        margin-bottom: 0;
       }
 
       .online-payment-label {
@@ -404,9 +417,10 @@
       .AccountNumber        payment bank account number
       .AccountHolder        payment bank account holder
       .HasBankDetails       true when bank mode is active and at least one bank detail field is present
-      .OnlinePaymentURL     validated http(s) URL for online payment
-      .QRSrcAttr            pre-validated data: URI src attribute for online payment QR code
-      .HasOnlinePayment     true when online mode is active and QR code or URL is present
+      .OnlinePaymentURL          validated http(s) URL for online payment
+      .OnlinePaymentMessageLines optional multiline note for online payment (e.g. accepted methods)
+      .QRSrcAttr                 pre-validated data: URI src attribute for online payment QR code
+      .HasOnlinePayment          true when online mode is active and QR code, URL, or message is present
       .CustomerName         customer legal name (or fallback username)
       .CustomerAddressLines multiline customer address split into lines
       .CustomerAttn         customer contact name
@@ -501,10 +515,17 @@
               <div class="qr-caption">Scan to pay</div>
             </div>
             {{- end}}
-            {{- if .OnlinePaymentURL}}
+            {{- if or .OnlinePaymentMessageLines .OnlinePaymentURL}}
             <div class="online-payment-link">
+              {{- if .OnlinePaymentMessageLines}}
+              <p class="online-payment-message">
+                {{- range $i, $line := .OnlinePaymentMessageLines}}{{if $i}}<br />{{end}}{{$line}}{{end}}
+              </p>
+              {{- end}}
+              {{- if .OnlinePaymentURL}}
               <div class="online-payment-label">Payment URL</div>
               <a class="payment-url" href="{{.OnlinePaymentURL}}" target="_blank" rel="noopener noreferrer">{{.OnlinePaymentURL}}</a>
+              {{- end}}
             </div>
             {{- end}}
           </div>

@@ -23,6 +23,7 @@ describe('InvoiceSettings component', () => {
     expect(source).toContain('v-model="form.paymentMethod"')
     expect(source).toContain('v-if="form.paymentMethod === \'bank\'"')
     expect(source).toContain('v-model="form.onlinePaymentUrl"')
+    expect(source).toContain('v-model="form.onlinePaymentMessage"')
     expect(source).toContain('hasUnsavedChanges')
     expect(source).toContain('savedOnlinePaymentUrl')
     expect(source).toContain('onlinePaymentUrlError')

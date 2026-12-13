@@ -185,6 +185,7 @@ export interface InvoiceProviderSettings {
   accountNumber: string
   accountHolder: string
   onlinePaymentUrl: string
+  onlinePaymentMessage: string
   hasLogo: boolean
   hasStamp: boolean
   hasQr: boolean

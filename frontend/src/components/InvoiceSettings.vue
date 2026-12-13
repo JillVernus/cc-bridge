@@ -148,6 +148,20 @@
                 class="mb-4"
               />
 
+              <v-textarea
+                v-model="form.onlinePaymentMessage"
+                :label="t('invoiceSettings.onlinePaymentMessage')"
+                :placeholder="t('invoiceSettings.onlinePaymentMessagePlaceholder')"
+                :hint="t('invoiceSettings.onlinePaymentMessageHint')"
+                maxlength="500"
+                rows="2"
+                auto-grow
+                persistent-hint
+                density="compact"
+                variant="outlined"
+                class="mb-4"
+              />
+
               <div class="asset-box">
                 <div class="text-subtitle-2 mb-1">{{ t('invoiceSettings.qrTitle') }}</div>
                 <div class="text-caption text-medium-emphasis mb-2">{{ t('invoiceSettings.imageHint') }}</div>
@@ -363,6 +377,7 @@ const form = ref<{
   accountNumber: string
   accountHolder: string
   onlinePaymentUrl: string
+  onlinePaymentMessage: string
 }>({
   companyName: '',
   currency: DEFAULT_INVOICE_CURRENCY,
@@ -372,7 +387,8 @@ const form = ref<{
   branchCode: '',
   accountNumber: '',
   accountHolder: '',
-  onlinePaymentUrl: ''
+  onlinePaymentUrl: '',
+  onlinePaymentMessage: ''
 })
 
 const savedOnlinePaymentUrl = ref('')
@@ -431,7 +447,8 @@ const serializeFormSnapshot = () =>
     branchCode: form.value.branchCode.trim(),
     accountNumber: form.value.accountNumber.trim(),
     accountHolder: form.value.accountHolder.trim(),
-    onlinePaymentUrl: form.value.onlinePaymentUrl.trim()
+    onlinePaymentUrl: form.value.onlinePaymentUrl.trim(),
+    onlinePaymentMessage: form.value.onlinePaymentMessage.trim()
   })
 
 const hasUnsavedChanges = computed(() => loaded.value && serializeFormSnapshot() !== savedFormSnapshot.value)
@@ -487,7 +504,8 @@ const applySettings = (settings: InvoiceProviderSettings) => {
     branchCode: settings.branchCode || '',
     accountNumber: settings.accountNumber || '',
     accountHolder: settings.accountHolder || '',
-    onlinePaymentUrl: settings.onlinePaymentUrl || ''
+    onlinePaymentUrl: settings.onlinePaymentUrl || '',
+    onlinePaymentMessage: settings.onlinePaymentMessage || ''
   }
   savedOnlinePaymentUrl.value = form.value.onlinePaymentUrl
   savedFormSnapshot.value = serializeFormSnapshot()

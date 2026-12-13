@@ -346,6 +346,7 @@ describe('portal auth API service', () => {
         accountNumber: '123',
         accountHolder: 'Provider Co',
         onlinePaymentUrl: 'https://pay.example.com',
+        onlinePaymentMessage: 'Accept Alipay & WeChat Pay',
         hasLogo: true,
         hasStamp: false,
         hasQr: true
@@ -364,7 +365,8 @@ describe('portal auth API service', () => {
       branchCode: '478',
       accountNumber: '123',
       accountHolder: 'Provider Co',
-      onlinePaymentUrl: 'https://pay.example.com'
+      onlinePaymentUrl: 'https://pay.example.com',
+      onlinePaymentMessage: 'Accept Alipay & WeChat Pay'
     })
     const file = new File([new Uint8Array([137, 80, 78, 71])], 'logo.png', { type: 'image/png' })
     await api.uploadInvoiceAsset('logo', file)

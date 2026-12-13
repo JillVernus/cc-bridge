@@ -14,6 +14,10 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.157
+
+- feat: Add an optional multiline Payment message field under Invoice Settings Online Payment instructions (e.g. accepted payment methods or remarks) rendered on issued invoices.
+
 ## v1.5.156
 
 - feat: Add admin-configurable invoice currency (preset ISO codes plus custom codes, snapshotted per issued invoice in migration 040) and single-select Payment Instructions mode supporting Online Payment (uploaded QR code image + validated http/https payment URL) alongside Bank Transfer. Remove the hardcoded credit-to-HKD equivalence bullet from invoice templates.

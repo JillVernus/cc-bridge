@@ -36,13 +36,14 @@ const (
 	PaymentMethodOnline = "online"
 	DefaultCurrency     = "HKD"
 
-	MaxAssetSizeBytes      = 2 * 1024 * 1024 // 2 MiB
-	maxImageDimensionPx    = 4096
-	maxImagePixels         = 16 * 1024 * 1024 // 16 MP
-	maxSettingsFieldLen    = 200
-	maxOnlinePaymentURLLen = 1000
-	minCurrencyLen         = 2
-	maxCurrencyLen         = 10
+	MaxAssetSizeBytes          = 2 * 1024 * 1024 // 2 MiB
+	maxImageDimensionPx        = 4096
+	maxImagePixels             = 16 * 1024 * 1024 // 16 MP
+	maxSettingsFieldLen        = 200
+	maxOnlinePaymentURLLen     = 1000
+	maxOnlinePaymentMessageLen = 500
+	minCurrencyLen             = 2
+	maxCurrencyLen             = 10
 )
 
 var (
@@ -56,30 +57,32 @@ var (
 )
 
 type ProviderSettings struct {
-	CompanyName      string `json:"companyName"`
-	Currency         string `json:"currency"`
-	PaymentMethod    string `json:"paymentMethod"`
-	BankName         string `json:"bankName"`
-	BankCode         string `json:"bankCode"`
-	BranchCode       string `json:"branchCode"`
-	AccountNumber    string `json:"accountNumber"`
-	AccountHolder    string `json:"accountHolder"`
-	OnlinePaymentURL string `json:"onlinePaymentUrl"`
-	HasLogo          bool   `json:"hasLogo"`
-	HasStamp         bool   `json:"hasStamp"`
-	HasQR            bool   `json:"hasQr"`
+	CompanyName          string `json:"companyName"`
+	Currency             string `json:"currency"`
+	PaymentMethod        string `json:"paymentMethod"`
+	BankName             string `json:"bankName"`
+	BankCode             string `json:"bankCode"`
+	BranchCode           string `json:"branchCode"`
+	AccountNumber        string `json:"accountNumber"`
+	AccountHolder        string `json:"accountHolder"`
+	OnlinePaymentURL     string `json:"onlinePaymentUrl"`
+	OnlinePaymentMessage string `json:"onlinePaymentMessage"`
+	HasLogo              bool   `json:"hasLogo"`
+	HasStamp             bool   `json:"hasStamp"`
+	HasQR                bool   `json:"hasQr"`
 }
 
 type storedProviderSettings struct {
-	CompanyName      string `json:"companyName"`
-	Currency         string `json:"currency,omitempty"`
-	PaymentMethod    string `json:"paymentMethod,omitempty"`
-	BankName         string `json:"bankName"`
-	BankCode         string `json:"bankCode"`
-	BranchCode       string `json:"branchCode"`
-	AccountNumber    string `json:"accountNumber"`
-	AccountHolder    string `json:"accountHolder"`
-	OnlinePaymentURL string `json:"onlinePaymentUrl,omitempty"`
+	CompanyName          string `json:"companyName"`
+	Currency             string `json:"currency,omitempty"`
+	PaymentMethod        string `json:"paymentMethod,omitempty"`
+	BankName             string `json:"bankName"`
+	BankCode             string `json:"bankCode"`
+	BranchCode           string `json:"branchCode"`
+	AccountNumber        string `json:"accountNumber"`
+	AccountHolder        string `json:"accountHolder"`
+	OnlinePaymentURL     string `json:"onlinePaymentUrl,omitempty"`
+	OnlinePaymentMessage string `json:"onlinePaymentMessage,omitempty"`
 }
 
 type invoiceSnapshot struct {
@@ -298,18 +301,19 @@ func (s *Service) GetSettings(ctx context.Context) (*ProviderSettings, error) {
 	}
 
 	return &ProviderSettings{
-		CompanyName:      stored.CompanyName,
-		Currency:         stored.effectiveCurrency(),
-		PaymentMethod:    stored.effectivePaymentMethod(),
-		BankName:         stored.BankName,
-		BankCode:         stored.BankCode,
-		BranchCode:       stored.BranchCode,
-		AccountNumber:    stored.AccountNumber,
-		AccountHolder:    stored.AccountHolder,
-		OnlinePaymentURL: stored.OnlinePaymentURL,
-		HasLogo:          hasLogo,
-		HasStamp:         hasStamp,
-		HasQR:            hasQR,
+		CompanyName:          stored.CompanyName,
+		Currency:             stored.effectiveCurrency(),
+		PaymentMethod:        stored.effectivePaymentMethod(),
+		BankName:             stored.BankName,
+		BankCode:             stored.BankCode,
+		BranchCode:           stored.BranchCode,
+		AccountNumber:        stored.AccountNumber,
+		AccountHolder:        stored.AccountHolder,
+		OnlinePaymentURL:     stored.OnlinePaymentURL,
+		OnlinePaymentMessage: stored.OnlinePaymentMessage,
+		HasLogo:              hasLogo,
+		HasStamp:             hasStamp,
+		HasQR:                hasQR,
 	}, nil
 }
 
@@ -328,15 +332,16 @@ func (s *Service) UpdateSettings(ctx context.Context, input ProviderSettings) (*
 	}
 
 	cleaned := storedProviderSettings{
-		CompanyName:      strings.TrimSpace(input.CompanyName),
-		Currency:         currency,
-		PaymentMethod:    paymentMethod,
-		BankName:         strings.TrimSpace(input.BankName),
-		BankCode:         strings.TrimSpace(input.BankCode),
-		BranchCode:       strings.TrimSpace(input.BranchCode),
-		AccountNumber:    strings.TrimSpace(input.AccountNumber),
-		AccountHolder:    strings.TrimSpace(input.AccountHolder),
-		OnlinePaymentURL: onlinePaymentURL,
+		CompanyName:          strings.TrimSpace(input.CompanyName),
+		Currency:             currency,
+		PaymentMethod:        paymentMethod,
+		BankName:             strings.TrimSpace(input.BankName),
+		BankCode:             strings.TrimSpace(input.BankCode),
+		BranchCode:           strings.TrimSpace(input.BranchCode),
+		AccountNumber:        strings.TrimSpace(input.AccountNumber),
+		AccountHolder:        strings.TrimSpace(input.AccountHolder),
+		OnlinePaymentURL:     onlinePaymentURL,
+		OnlinePaymentMessage: strings.TrimSpace(input.OnlinePaymentMessage),
 	}
 
 	for _, field := range []string{
@@ -350,6 +355,9 @@ func (s *Service) UpdateSettings(ctx context.Context, input ProviderSettings) (*
 		if strings.ContainsRune(field, '\x00') || len([]rune(field)) > maxSettingsFieldLen {
 			return nil, ErrInvalidSettings
 		}
+	}
+	if strings.ContainsRune(cleaned.OnlinePaymentMessage, '\x00') || len([]rune(cleaned.OnlinePaymentMessage)) > maxOnlinePaymentMessageLen {
+		return nil, ErrInvalidSettings
 	}
 
 	payload, err := json.Marshal(cleaned)
@@ -717,6 +725,7 @@ func buildRenderData(
 	var bankName, bankCode, branchCode, accountNumber, accountHolder string
 	var hasBankDetails bool
 	var onlinePaymentURL string
+	var onlinePaymentMessageLines []string
 	var qrSrcAttr template.HTMLAttr
 	var hasOnlinePayment bool
 
@@ -724,8 +733,9 @@ func buildRenderData(
 		if validURL, err := validateOnlinePaymentURL(provider.OnlinePaymentURL); err == nil {
 			onlinePaymentURL = validURL
 		}
+		onlinePaymentMessageLines = splitNonEmptyLines(provider.OnlinePaymentMessage)
 		qrSrcAttr = buildImageSrcAttr(snapshot.qr)
-		hasOnlinePayment = onlinePaymentURL != "" || qrSrcAttr != ""
+		hasOnlinePayment = onlinePaymentURL != "" || qrSrcAttr != "" || len(onlinePaymentMessageLines) > 0
 	} else {
 		bankName = provider.BankName
 		bankCode = provider.BankCode
@@ -769,14 +779,8 @@ func buildRenderData(
 		}
 	}
 
-	var addressLines []string
-	if billing.Address != "" {
-		for _, line := range strings.Split(strings.ReplaceAll(billing.Address, "\r\n", "\n"), "\n") {
-			if trimmed := strings.TrimSpace(line); trimmed != "" {
-				addressLines = append(addressLines, trimmed)
-			}
-		}
-	} else if !dbConfigured {
+	addressLines := splitNonEmptyLines(billing.Address)
+	if len(addressLines) == 0 && !dbConfigured {
 		addressLines = []string{"[Client billing address]"}
 	}
 
@@ -786,31 +790,45 @@ func buildRenderData(
 	}
 
 	return renderData{
-		InvoiceNumber:        invoiceNumber,
-		InvoiceDate:          invoiceDate,
-		CreditQuantity:       creditQuantity,
-		CreditAmount:         creditAmount,
-		Currency:             currency,
-		CurrencyPrefix:       currencyPrefix,
-		ProviderName:         providerName,
-		PaymentMethod:        paymentMethod,
-		BankName:             bankName,
-		BankCode:             bankCode,
-		BranchCode:           branchCode,
-		AccountNumber:        accountNumber,
-		AccountHolder:        accountHolder,
-		HasBankDetails:       hasBankDetails,
-		OnlinePaymentURL:     onlinePaymentURL,
-		QRSrcAttr:            qrSrcAttr,
-		HasOnlinePayment:     hasOnlinePayment,
-		CustomerName:         customerName,
-		CustomerAddressLines: addressLines,
-		CustomerAttn:         customerAttn,
-		ProviderTermName:     providerTermName,
-		CustomerTermName:     customerTermName,
-		LogoSrcAttr:          buildImageSrcAttr(snapshot.logo),
-		StampSrcAttr:         buildImageSrcAttr(snapshot.stamp),
+		InvoiceNumber:             invoiceNumber,
+		InvoiceDate:               invoiceDate,
+		CreditQuantity:            creditQuantity,
+		CreditAmount:              creditAmount,
+		Currency:                  currency,
+		CurrencyPrefix:            currencyPrefix,
+		ProviderName:              providerName,
+		PaymentMethod:             paymentMethod,
+		BankName:                  bankName,
+		BankCode:                  bankCode,
+		BranchCode:                branchCode,
+		AccountNumber:             accountNumber,
+		AccountHolder:             accountHolder,
+		HasBankDetails:            hasBankDetails,
+		OnlinePaymentURL:          onlinePaymentURL,
+		OnlinePaymentMessageLines: onlinePaymentMessageLines,
+		QRSrcAttr:                 qrSrcAttr,
+		HasOnlinePayment:          hasOnlinePayment,
+		CustomerName:              customerName,
+		CustomerAddressLines:      addressLines,
+		CustomerAttn:              customerAttn,
+		ProviderTermName:          providerTermName,
+		CustomerTermName:          customerTermName,
+		LogoSrcAttr:               buildImageSrcAttr(snapshot.logo),
+		StampSrcAttr:              buildImageSrcAttr(snapshot.stamp),
 	}
+}
+
+func splitNonEmptyLines(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	return lines
 }
 
 func buildImageSrcAttr(asset *storedAsset) template.HTMLAttr {

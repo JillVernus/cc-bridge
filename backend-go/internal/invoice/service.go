@@ -51,30 +51,31 @@ type Service struct {
 }
 
 type renderData struct {
-	InvoiceNumber        string
-	InvoiceDate          string
-	CreditQuantity       string
-	CreditAmount         string
-	Currency             string
-	CurrencyPrefix       string
-	ProviderName         string
-	PaymentMethod        string
-	BankName             string
-	BankCode             string
-	BranchCode           string
-	AccountNumber        string
-	AccountHolder        string
-	HasBankDetails       bool
-	OnlinePaymentURL     string
-	QRSrcAttr            template.HTMLAttr
-	HasOnlinePayment     bool
-	CustomerName         string
-	CustomerAddressLines []string
-	CustomerAttn         string
-	ProviderTermName     string
-	CustomerTermName     string
-	LogoSrcAttr          template.HTMLAttr
-	StampSrcAttr         template.HTMLAttr
+	InvoiceNumber             string
+	InvoiceDate               string
+	CreditQuantity            string
+	CreditAmount              string
+	Currency                  string
+	CurrencyPrefix            string
+	ProviderName              string
+	PaymentMethod             string
+	BankName                  string
+	BankCode                  string
+	BranchCode                string
+	AccountNumber             string
+	AccountHolder             string
+	HasBankDetails            bool
+	OnlinePaymentURL          string
+	OnlinePaymentMessageLines []string
+	QRSrcAttr                 template.HTMLAttr
+	HasOnlinePayment          bool
+	CustomerName              string
+	CustomerAddressLines      []string
+	CustomerAttn              string
+	ProviderTermName          string
+	CustomerTermName          string
+	LogoSrcAttr               template.HTMLAttr
+	StampSrcAttr              template.HTMLAttr
 }
 
 func NewService(db database.DB) (*Service, error) {

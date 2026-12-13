@@ -476,17 +476,18 @@ func TestOnlinePaymentModeAndCurrencySettings(t *testing.T) {
 		t.Fatalf("UploadAsset(qr): settings=%+v err=%v", afterUpload, err)
 	}
 	updated, err := service.UpdateSettings(ctx, ProviderSettings{
-		CompanyName:      "Global Cloud Ltd",
-		Currency:         "usd",
-		PaymentMethod:    PaymentMethodOnline,
-		BankName:         "Hidden Bank HK",
-		AccountNumber:    "000-111-222",
-		OnlinePaymentURL: "https://pay.example.com/checkout?plan=topup",
+		CompanyName:          "Global Cloud Ltd",
+		Currency:             "usd",
+		PaymentMethod:        PaymentMethodOnline,
+		BankName:             "Hidden Bank HK",
+		AccountNumber:        "000-111-222",
+		OnlinePaymentURL:     "https://pay.example.com/checkout?plan=topup",
+		OnlinePaymentMessage: "Accept Alipay & WeChat Pay\nInclude <Invoice #> in remark",
 	})
 	if err != nil {
 		t.Fatalf("UpdateSettings(online+USD): %v", err)
 	}
-	if updated.Currency != "USD" || updated.PaymentMethod != PaymentMethodOnline || !updated.HasQR {
+	if updated.Currency != "USD" || updated.PaymentMethod != PaymentMethodOnline || !updated.HasQR || updated.OnlinePaymentMessage != "Accept Alipay & WeChat Pay\nInclude <Invoice #> in remark" {
 		t.Fatalf("unexpected updated settings: %+v", updated)
 	}
 	if activeCurrency, err := service.GetActiveCurrency(ctx); err != nil || activeCurrency != "USD" {
@@ -514,6 +515,7 @@ func TestOnlinePaymentModeAndCurrencySettings(t *testing.T) {
 		wantQRDataURL,
 		`href="https://pay.example.com/checkout?plan=topup"`,
 		"Scan to pay",
+		"Accept Alipay &amp; WeChat Pay<br />Include &lt;Invoice #&gt; in remark",
 	} {
 		if !strings.Contains(usdHTML, required) {
 			t.Errorf("USD online invoice missing %q", required)
@@ -527,12 +529,13 @@ func TestOnlinePaymentModeAndCurrencySettings(t *testing.T) {
 
 	// Switch back to bank transfer + custom currency (MYR): saved bank info is restored and online info is hidden.
 	if _, err := service.UpdateSettings(ctx, ProviderSettings{
-		CompanyName:      "Global Cloud Ltd",
-		Currency:         "myr",
-		PaymentMethod:    PaymentMethodBank,
-		BankName:         "Hidden Bank HK",
-		AccountNumber:    "000-111-222",
-		OnlinePaymentURL: "https://pay.example.com/checkout?plan=topup",
+		CompanyName:          "Global Cloud Ltd",
+		Currency:             "myr",
+		PaymentMethod:        PaymentMethodBank,
+		BankName:             "Hidden Bank HK",
+		AccountNumber:        "000-111-222",
+		OnlinePaymentURL:     "https://pay.example.com/checkout?plan=topup",
+		OnlinePaymentMessage: "Accept Alipay & WeChat Pay",
 	}); err != nil {
 		t.Fatalf("UpdateSettings(bank+MYR): %v", err)
 	}
@@ -556,7 +559,7 @@ func TestOnlinePaymentModeAndCurrencySettings(t *testing.T) {
 			t.Errorf("MYR bank invoice missing %q", required)
 		}
 	}
-	if strings.Contains(myrHTML, "pay.example.com") || strings.Contains(myrHTML, wantQRDataURL) {
+	if strings.Contains(myrHTML, "pay.example.com") || strings.Contains(myrHTML, wantQRDataURL) || strings.Contains(myrHTML, "Alipay") {
 		t.Errorf("MYR bank invoice unexpectedly rendered online payment details")
 	}
 
@@ -635,7 +638,33 @@ func TestOnlinePaymentModeAndCurrencySettings(t *testing.T) {
 		t.Errorf("URL-only invoice should not render QR section")
 	}
 
-	// Verify online mode with empty URL & QR omits Payment instructions.
+	// Message-only online mode (no URL, no QR) still renders Payment instructions with the message.
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{
+		CompanyName:          "Global Cloud Ltd",
+		Currency:             "SGD",
+		PaymentMethod:        PaymentMethodOnline,
+		OnlinePaymentMessage: "Accept PayNow & Alipay",
+	}); err != nil {
+		t.Fatalf("UpdateSettings(message-only SGD): %v", err)
+	}
+	msgOnly, err := service.Issue(ctx, userID, "75")
+	if err != nil {
+		t.Fatalf("Issue message-only invoice: %v", err)
+	}
+	msgOnlyHTML, err := service.GetHTML(ctx, msgOnly.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatalf("GetHTML(message-only): %v", err)
+	}
+	for _, required := range []string{"Payment instructions", "Accept PayNow &amp; Alipay", "S$75.00"} {
+		if !strings.Contains(msgOnlyHTML, required) {
+			t.Errorf("message-only SGD invoice missing %q", required)
+		}
+	}
+	if strings.Contains(msgOnlyHTML, "Payment URL") || strings.Contains(msgOnlyHTML, "Scan to pay") {
+		t.Errorf("message-only invoice should not render URL or QR section")
+	}
+
+	// Verify online mode with empty URL, QR, and message omits Payment instructions.
 	if _, err := service.UpdateSettings(ctx, ProviderSettings{
 		CompanyName:   "Global Cloud Ltd",
 		Currency:      "EUR",
@@ -658,7 +687,13 @@ func TestOnlinePaymentModeAndCurrencySettings(t *testing.T) {
 		t.Errorf("EUR invoice missing €50.00")
 	}
 
-	// Validation checks: invalid currency, invalid payment method, invalid/unsafe URL.
+	// Validation checks: invalid currency, invalid payment method, invalid/unsafe URL, invalid message.
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{OnlinePaymentMessage: "Bad\x00Message"}); !errors.Is(err, ErrInvalidSettings) {
+		t.Errorf("nul byte message error = %v, want ErrInvalidSettings", err)
+	}
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{OnlinePaymentMessage: strings.Repeat("M", maxOnlinePaymentMessageLen+1)}); !errors.Is(err, ErrInvalidSettings) {
+		t.Errorf("oversized message error = %v, want ErrInvalidSettings", err)
+	}
 	for _, badCurrency := range []string{"A", "US$", "123", "ABCDEFGHIJK"} {
 		if _, err := service.UpdateSettings(ctx, ProviderSettings{Currency: badCurrency}); !errors.Is(err, ErrInvalidCurrency) {
 			t.Errorf("Currency %q error = %v, want ErrInvalidCurrency", badCurrency, err)
