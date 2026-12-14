@@ -893,7 +893,11 @@
                     <v-icon size="13">mdi-clock-outline</v-icon>
                     {{ showResetTime ? window.resetTarget : window.timeLeft }}
                   </button>
-                  <span v-else-if="window.untilReset" class="quota-reset quota-secondary">
+                  <span
+                    v-else-if="!quotaCompact"
+                    class="quota-reset quota-secondary"
+                    :aria-hidden="!window.untilReset || undefined"
+                  >
                     {{ window.untilReset }}
                   </span>
                 </span>
@@ -5400,6 +5404,8 @@ const silentRefresh = async () => {
 .quota-reset {
   grid-column: 2 / -1;
   font-size: 12px;
+  line-height: 1.5;
+  min-height: 1.5em;
 }
 
 .quota-footer {
@@ -5431,6 +5437,10 @@ const silentRefresh = async () => {
   padding-right: 0;
 }
 
+.compact .quota-window {
+  align-content: start;
+}
+
 button.quota-reset {
   position: relative;
   display: flex;
@@ -5448,6 +5458,7 @@ button.quota-reset:focus-visible {
 
 @container (min-width: 980px) {
   .compact .quota-window {
+    align-content: center;
     grid-template-columns: 2em minmax(0, 1fr) 4em var(--quota-reset-width, 6.5em);
   }
 

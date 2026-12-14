@@ -16,7 +16,16 @@ const (
 	FirstTokenProtocolGeminiRaw     FirstTokenProtocol = "gemini_raw"
 )
 
-var geminiTextRegex = regexp.MustCompile(`"text"\s*:\s*"([^"]+)"`)
+var (
+	geminiTextRegex                = regexp.MustCompile(`"text"\s*:\s*"((?:[^"\\]|\\.)+)(?:"|$)`)
+	geminiFunctionCallNameRegex    = regexp.MustCompile(`"(?:functionCall|function_call)"\s*:\s*\{[^{}]*"name"\s*:\s*"((?:[^"\\]|\\.)+)(?:"|$)`)
+	geminiFunctionCallArgsRegex    = regexp.MustCompile(`"(?:functionCall|function_call)"\s*:\s*\{[^{}]*"args"\s*:\s*\{\s*"`)
+	geminiFunctionCallPartialRegex = regexp.MustCompile(`"(?:functionCall|function_call)"\s*:\s*\{[^{}]*"(?:partialArgs|partial_args)"\s*:\s*\[\s*\{`)
+	geminiExecutableCodeRegex      = regexp.MustCompile(`"(?:executableCode|executable_code)"\s*:\s*\{[^{}]*"code"\s*:\s*"((?:[^"\\]|\\.)+)(?:"|$)`)
+	geminiCodeExecResultRegex      = regexp.MustCompile(`"(?:codeExecutionResult|code_execution_result)"\s*:\s*\{[^{}]*"(?:output|outcome)"\s*:\s*"((?:[^"\\]|\\.)+)(?:"|$)`)
+	geminiInlineDataRegex          = regexp.MustCompile(`"(?:inlineData|inline_data)"\s*:\s*\{[^{}]*"data"\s*:\s*"((?:[^"\\]|\\.)+)(?:"|$)`)
+	geminiFileDataRegex            = regexp.MustCompile(`"(?:fileData|file_data)"\s*:\s*\{[^{}]*"(?:fileUri|file_uri)"\s*:\s*"((?:[^"\\]|\\.)+)(?:"|$)`)
+)
 
 // FirstTokenDetector detects whether a stream has produced its first token.
 //
@@ -28,6 +37,7 @@ type FirstTokenDetector struct {
 	lastEvent    string
 	detected     bool
 	pending      string
+	rawPending   string
 	maxBufferLen int
 }
 
@@ -67,7 +77,11 @@ func (d *FirstTokenDetector) ObserveLine(line string) bool {
 	}
 
 	if d.protocol == FirstTokenProtocolGeminiRaw {
-		return d.detectGeminiText(trimmed)
+		if d.detectGeminiOutput(trimmed) {
+			d.detected = true
+			return true
+		}
+		return false
 	}
 
 	return false
@@ -82,14 +96,22 @@ func (d *FirstTokenDetector) ObserveChunk(chunk string) bool {
 		return false
 	}
 
+	hasSSELine := false
 	for _, line := range strings.Split(chunk, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "data:") || strings.HasPrefix(trimmed, "event:") {
+			hasSSELine = true
+		}
 		if d.ObserveLine(line) {
 			return true
 		}
 	}
 
-	if d.protocol == FirstTokenProtocolGeminiRaw {
-		return d.detectGeminiText(chunk)
+	if d.protocol == FirstTokenProtocolGeminiRaw && !hasSSELine {
+		if d.detectGeminiOutput(chunk) {
+			d.detected = true
+			return true
+		}
 	}
 
 	return false
@@ -105,9 +127,6 @@ func (d *FirstTokenDetector) ObserveBytes(data []byte) bool {
 	}
 
 	d.pending += string(data)
-	if len(d.pending) > d.maxBufferLen*2 {
-		d.pending = d.pending[len(d.pending)-d.maxBufferLen:]
-	}
 
 	for {
 		idx := strings.IndexByte(d.pending, '\n')
@@ -117,13 +136,49 @@ func (d *FirstTokenDetector) ObserveBytes(data []byte) bool {
 		line := strings.TrimRight(d.pending[:idx], "\r")
 		d.pending = d.pending[idx+1:]
 		if d.ObserveLine(line) {
+			d.pending = ""
+			d.rawPending = ""
 			return true
+		}
+		if d.protocol == FirstTokenProtocolGeminiRaw {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && !strings.HasPrefix(trimmed, "data:") && !strings.HasPrefix(trimmed, "event:") {
+				d.rawPending += line + "\n"
+				if d.detectGeminiOutput(d.rawPending) {
+					d.detected = true
+					d.pending = ""
+					d.rawPending = ""
+					return true
+				}
+				if len(d.rawPending) > d.maxBufferLen {
+					d.rawPending = d.rawPending[len(d.rawPending)-d.maxBufferLen:]
+				}
+			}
 		}
 	}
 
-	if d.protocol == FirstTokenProtocolGeminiRaw && d.detectGeminiText(d.pending) {
-		d.detected = true
-		return true
+	if d.protocol == FirstTokenProtocolGeminiRaw && d.pending != "" {
+		trimmed := strings.TrimSpace(d.pending)
+		if strings.HasPrefix(trimmed, "data:") {
+			// Inspect an oversized incomplete SSE data line before truncating its head so
+			// large inlineData/functionCall chunks split across reads are not lost.
+			if len(d.pending) > d.maxBufferLen {
+				payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+				if payload != "" && payload != "[DONE]" && d.detectGeminiOutput(payload) {
+					d.detected = true
+					d.pending = ""
+					d.rawPending = ""
+					return true
+				}
+			}
+		} else if !strings.HasPrefix(trimmed, "event:") {
+			if d.detectGeminiOutput(d.rawPending + d.pending) {
+				d.detected = true
+				d.pending = ""
+				d.rawPending = ""
+				return true
+			}
+		}
 	}
 
 	if len(d.pending) > d.maxBufferLen {
@@ -153,7 +208,7 @@ func (d *FirstTokenDetector) observePayload(payload string) bool {
 		}
 		return false
 	case FirstTokenProtocolGeminiRaw:
-		if d.detectGeminiText(payload) {
+		if d.detectGeminiOutput(payload) {
 			d.detected = true
 			return true
 		}
@@ -278,24 +333,29 @@ func hasResponseItemOutputText(item map[string]interface{}) bool {
 	return false
 }
 
-func (d *FirstTokenDetector) detectGeminiText(payload string) bool {
+func (d *FirstTokenDetector) detectGeminiOutput(payload string) bool {
 	if payload == "" {
 		return false
 	}
 
 	var msg interface{}
 	if err := json.Unmarshal([]byte(payload), &msg); err == nil {
-		if hasNonEmptyTextField(msg) {
-			return true
-		}
+		return hasGeminiOutputField(msg)
 	}
 
-	matches := geminiTextRegex.FindAllStringSubmatch(payload, -1)
-	for _, m := range matches {
-		if len(m) < 2 {
-			continue
-		}
-		if strings.TrimSpace(m[1]) != "" {
+	if geminiFunctionCallArgsRegex.MatchString(payload) || geminiFunctionCallPartialRegex.MatchString(payload) {
+		return true
+	}
+
+	for _, re := range []*regexp.Regexp{
+		geminiTextRegex,
+		geminiFunctionCallNameRegex,
+		geminiExecutableCodeRegex,
+		geminiCodeExecResultRegex,
+		geminiInlineDataRegex,
+		geminiFileDataRegex,
+	} {
+		if hasNonEmptyRegexStringMatch(re, payload) {
 			return true
 		}
 	}
@@ -303,24 +363,103 @@ func (d *FirstTokenDetector) detectGeminiText(payload string) bool {
 	return false
 }
 
-func hasNonEmptyTextField(v interface{}) bool {
+func hasNonEmptyRegexStringMatch(re *regexp.Regexp, payload string) bool {
+	matches := re.FindAllStringSubmatch(payload, -1)
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		var decoded string
+		if err := json.Unmarshal([]byte(`"`+m[1]+`"`), &decoded); err == nil {
+			if strings.TrimSpace(decoded) != "" {
+				return true
+			}
+			continue
+		}
+		if strings.TrimSpace(m[1]) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasGeminiOutputField(v interface{}) bool {
 	switch val := v.(type) {
 	case map[string]interface{}:
 		for k, child := range val {
-			if k == "text" {
+			switch k {
+			case "text":
 				if s, ok := child.(string); ok && strings.TrimSpace(s) != "" {
 					return true
 				}
+				continue
+			case "functionCall", "function_call":
+				if hasNonEmptyGeminiFunctionCall(child) {
+					return true
+				}
+				continue
+			case "executableCode", "executable_code":
+				if hasNonEmptyStringField(child, "code") {
+					return true
+				}
+				continue
+			case "codeExecutionResult", "code_execution_result":
+				if hasNonEmptyStringField(child, "output", "outcome") {
+					return true
+				}
+				continue
+			case "inlineData", "inline_data":
+				if hasNonEmptyStringField(child, "data") {
+					return true
+				}
+				continue
+			case "fileData", "file_data":
+				if hasNonEmptyStringField(child, "fileUri", "file_uri") {
+					return true
+				}
+				continue
 			}
-			if hasNonEmptyTextField(child) {
+			if hasGeminiOutputField(child) {
 				return true
 			}
 		}
 	case []interface{}:
 		for _, child := range val {
-			if hasNonEmptyTextField(child) {
+			if hasGeminiOutputField(child) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func hasNonEmptyGeminiFunctionCall(v interface{}) bool {
+	fc, ok := v.(map[string]interface{})
+	if !ok || len(fc) == 0 {
+		return false
+	}
+	if hasNonEmptyStringField(fc, "name") {
+		return true
+	}
+	if args, ok := fc["args"].(map[string]interface{}); ok && len(args) > 0 {
+		return true
+	}
+	for _, key := range []string{"partialArgs", "partial_args"} {
+		if partial, ok := fc[key].([]interface{}); ok && len(partial) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNonEmptyStringField(v interface{}, keys ...string) bool {
+	m, ok := v.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	for _, key := range keys {
+		if s, ok := m[key].(string); ok && strings.TrimSpace(s) != "" {
+			return true
 		}
 	}
 	return false

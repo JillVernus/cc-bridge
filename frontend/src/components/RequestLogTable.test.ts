@@ -418,9 +418,26 @@ describe('RequestLogTable subscription usage', () => {
     expect(source).toContain('const showResetTime = ref(false)')
     expect(source).toContain('@click="showResetTime = !showResetTime"')
     expect(source).toContain('showResetTime ? window.resetTarget : window.timeLeft')
-    expect(source).toContain('v-else-if="window.untilReset"')
+    expect(source).toContain('v-else-if="!quotaCompact"')
+    expect(source).toContain(':aria-hidden="!window.untilReset || undefined"')
+    expect(source).toContain('min-height: 1.5em;')
     expect(source).toContain("localStorage.getItem(quotaLayoutKey) === 'true'")
     expect(source).toContain('localStorage.setItem(quotaLayoutKey, String(quotaCompact.value))')
+  })
+
+  test('reserves the reset line on expanded cards so idle windows stay aligned across cards', async () => {
+    const source = await readRequestLogTableSource()
+    const quotaGrid = source.slice(
+      source.indexOf('<div class="quota-grid"'),
+      source.indexOf('<span v-if="!quotaCompact" class="quota-footer')
+    )
+    expect(quotaGrid).toContain('v-else-if="!quotaCompact"')
+    expect(quotaGrid).not.toContain('v-else-if="window.untilReset"')
+    expect(source).toContain(
+      '.quota-reset {\n  grid-column: 2 / -1;\n  font-size: 12px;\n  line-height: 1.5;\n  min-height: 1.5em;\n}'
+    )
+    expect(source).toContain('.compact .quota-window {\n  align-content: start;\n}')
+    expect(source).toContain('@container (min-width: 980px) {\n  .compact .quota-window {\n    align-content: center;')
   })
 
   test('weights the reset instant above the rest of a window row', async () => {

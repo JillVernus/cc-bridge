@@ -195,3 +195,192 @@ func TestFirstTokenDetector_GeminiRaw_BoundedBufferAndDetection(t *testing.T) {
 		t.Fatalf("expected detection for gemini text field")
 	}
 }
+
+func TestFirstTokenDetector_GeminiRaw_DetectsFunctionCallAndOtherOutputParts(t *testing.T) {
+	detectCases := []struct {
+		name string
+		line string
+	}{
+		{
+			name: "antigravity functionCall without text",
+			line: `data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"thoughtSignature":"sig","functionCall":{"id":"call_1","name":"run_command","args":{"CommandLine":"ls"}}}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":30,"thoughtsTokenCount":20,"totalTokenCount":150},"modelVersion":"gemini-4-neon"}}`,
+		},
+		{
+			name: "native gemini functionCall with empty args",
+			line: `data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"get_time","args":{}}}]}}]}`,
+		},
+		{
+			name: "gemini streaming partialArgs functionCall",
+			line: `data: {"candidates":[{"content":{"parts":[{"functionCall":{"partialArgs":[{"jsonPath":"$.path","stringValue":"main.go"}]}}]}}]}`,
+		},
+		{
+			name: "gemini executableCode part",
+			line: `data: {"candidates":[{"content":{"parts":[{"executableCode":{"language":"PYTHON","code":"print(1)"}}]}}]}`,
+		},
+		{
+			name: "gemini codeExecutionResult part",
+			line: `data: {"candidates":[{"content":{"parts":[{"codeExecutionResult":{"outcome":"OUTCOME_OK","output":"1\n"}}]}}]}`,
+		},
+		{
+			name: "gemini inlineData part",
+			line: `data: {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}]}}]}`,
+		},
+		{
+			name: "gemini fileData part",
+			line: `data: {"candidates":[{"content":{"parts":[{"fileData":{"mimeType":"image/png","fileUri":"https://example.com/a.png"}}]}}]}`,
+		},
+		{
+			name: "partial unclosed functionCall JSON chunk",
+			line: `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"read_file"`,
+		},
+		{
+			name: "snake_case function_call with partial_args",
+			line: `data: {"candidates":[{"content":{"parts":[{"function_call":{"partial_args":[{"json_path":"$.x"}]}}]}}]}`,
+		},
+		{
+			name: "snake_case executable_code",
+			line: `data: {"candidates":[{"content":{"parts":[{"executable_code":{"language":"PYTHON","code":"x=1"}}]}}]}`,
+		},
+		{
+			name: "snake_case code_execution_result",
+			line: `data: {"candidates":[{"content":{"parts":[{"code_execution_result":{"outcome":"OUTCOME_OK"}}]}}]}`,
+		},
+		{
+			name: "snake_case inline_data",
+			line: `data: {"candidates":[{"content":{"parts":[{"inline_data":{"mime_type":"image/png","data":"YWJj"}}]}}]}`,
+		},
+		{
+			name: "snake_case file_data",
+			line: `data: {"candidates":[{"content":{"parts":[{"file_data":{"mime_type":"image/png","file_uri":"https://example.com/b.png"}}]}}]}`,
+		},
+	}
+
+	for _, tc := range detectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := NewFirstTokenDetector(FirstTokenProtocolGeminiRaw)
+			if !d.ObserveLine(tc.line) {
+				t.Fatalf("expected first-token detection for %s", tc.name)
+			}
+			if !d.Done() {
+				t.Fatalf("expected detector Done()=true after detecting %s", tc.name)
+			}
+		})
+	}
+
+	ignoreCases := []struct {
+		name string
+		line string
+	}{
+		{
+			name: "empty text stop trailer",
+			line: `data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":30,"totalTokenCount":130}}}`,
+		},
+		{
+			name: "whitespace-only text part",
+			line: `data: {"candidates":[{"content":{"parts":[{"text":"\n  "}]}}]}`,
+		},
+		{
+			name: "metadata-only antigravity event",
+			line: `data: {"response":{},"traceId":"abc","metadata":{"safetySignals":{}}}`,
+		},
+		{
+			name: "usage-only event",
+			line: `data: {"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":0,"totalTokenCount":100}}`,
+		},
+		{
+			name: "empty functionCall object",
+			line: `data: {"candidates":[{"content":{"parts":[{"functionCall":{}}]}}]}`,
+		},
+		{
+			name: "functionCall with empty name and args",
+			line: `data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"","args":{}}}]}}]}`,
+		},
+		{
+			name: "functionCall with willContinue false only",
+			line: `data: {"candidates":[{"content":{"parts":[{"functionCall":{"willContinue":false}}]}}]}`,
+		},
+		{
+			name: "executableCode with empty code",
+			line: `data: {"candidates":[{"content":{"parts":[{"executableCode":{"language":"PYTHON","code":""}}]}}]}`,
+		},
+		{
+			name: "inlineData with empty data",
+			line: `data: {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":""}}]}}]}`,
+		},
+		{
+			name: "thoughtSignature only without text or functionCall",
+			line: `data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"thoughtSignature":"sig-only"}]}}]}}`,
+		},
+	}
+
+	for _, tc := range ignoreCases {
+		t.Run("ignores "+tc.name, func(t *testing.T) {
+			d := NewFirstTokenDetector(FirstTokenProtocolGeminiRaw)
+			if d.ObserveLine(tc.line) {
+				t.Fatalf("must not detect first token for %s", tc.name)
+			}
+			if d.Done() {
+				t.Fatalf("detector must remain not-done for %s", tc.name)
+			}
+			// ObserveChunk on the same SSE chunk must also respect JSON validation and not false-positive.
+			dc := NewFirstTokenDetector(FirstTokenProtocolGeminiRaw)
+			if dc.ObserveChunk(tc.line + "\n\n") {
+				t.Fatalf("ObserveChunk must not detect first token for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestFirstTokenDetector_GeminiRaw_ObserveBytesMultilineAndLargeChunks(t *testing.T) {
+	t.Run("pretty-printed multiline functionCall JSON stream", func(t *testing.T) {
+		d := NewFirstTokenDetector(FirstTokenProtocolGeminiRaw)
+		chunks := []string{
+			"[\n{\n  \"candidates\": [\n    {\n      \"content\": {\n        \"parts\": [\n          {\n            \"functionCall\": {\n",
+			"              \"name\": \"get_weather\",\n              \"args\": { \"city\": \"Tokyo\" }\n            }\n          }\n        ]\n      }\n    }\n  ]\n}\n]\n",
+		}
+		if d.ObserveBytes([]byte(chunks[0])) {
+			t.Fatalf("must not detect before functionCall name/args arrive")
+		}
+		if !d.ObserveBytes([]byte(chunks[1])) {
+			t.Fatalf("expected detection on multiline functionCall JSON")
+		}
+		if !d.Done() {
+			t.Fatalf("expected Done()=true")
+		}
+	})
+
+	t.Run("pretty-printed multiline inlineData JSON stream", func(t *testing.T) {
+		d := NewFirstTokenDetector(FirstTokenProtocolGeminiRaw)
+		multiline := "[\n{\n  \"candidates\": [{\n    \"content\": {\n      \"parts\": [{\n        \"inlineData\": {\n          \"mimeType\": \"image/png\",\n          \"data\": \"iVBORw0KGgo=\"\n        }\n      }]\n    }\n  }]\n}\n]\n"
+		if !d.ObserveBytes([]byte(multiline)) {
+			t.Fatalf("expected detection on multiline inlineData JSON")
+		}
+	})
+
+	t.Run("single-chunk oversized SSE inlineData event (> maxBufferLen*2)", func(t *testing.T) {
+		d := NewFirstTokenDetector(FirstTokenProtocolGeminiRaw)
+		largeB64 := strings.Repeat("A", d.maxBufferLen*3)
+		event := `data: {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"` + largeB64 + `"}}]}}]}` + "\n\n"
+		if !d.ObserveBytes([]byte(event)) {
+			t.Fatalf("expected detection on oversized single-chunk SSE inlineData event")
+		}
+	})
+
+	t.Run("single-chunk oversized SSE functionCall event (> maxBufferLen*2)", func(t *testing.T) {
+		d := NewFirstTokenDetector(FirstTokenProtocolGeminiRaw)
+		largeContent := strings.Repeat("x", d.maxBufferLen*3)
+		event := `data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"thoughtSignature":"sig","functionCall":{"name":"write_file","args":{"Content":"` + largeContent + `"}}}]}}]}}` + "\n\n"
+		if !d.ObserveBytes([]byte(event)) {
+			t.Fatalf("expected detection on oversized single-chunk SSE functionCall event")
+		}
+	})
+
+	t.Run("multi-chunk oversized SSE inlineData event split before newline", func(t *testing.T) {
+		d := NewFirstTokenDetector(FirstTokenProtocolGeminiRaw)
+		part1 := `data: {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"` + strings.Repeat("B", d.maxBufferLen*2)
+		part2 := strings.Repeat("B", d.maxBufferLen) + `"}}]}}]}` + "\n\n"
+		if !d.ObserveBytes([]byte(part1)) && !d.ObserveBytes([]byte(part2)) {
+			t.Fatalf("expected detection on multi-chunk oversized SSE inlineData event")
+		}
+	})
+}

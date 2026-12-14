@@ -14,6 +14,11 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.158
+
+- fix: Reserve the reset-countdown line height on expanded subscription usage cards (and align compact quota windows below 980px) so idle 5h/7d windows stay aligned across cards.
+- fix: Detect non-text Gemini streaming outputs (`functionCall`, `executableCode`, `codeExecutionResult`, `inlineData`, `fileData`) and multi-line/oversized chunks in `FirstTokenDetector`, fixing missing first-token timing on tool-call-only Gemini/Antigravity forward-proxy turns.
+
 ## v1.5.157
 
 - feat: Add an optional multiline Payment message field under Invoice Settings Online Payment instructions (e.g. accepted payment methods or remarks) rendered on issued invoices.
