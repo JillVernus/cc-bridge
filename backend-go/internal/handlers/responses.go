@@ -633,7 +633,7 @@ func handleMultiChannelResponses(
 				failoverRecord := &requestlog.RequestLog{
 					Status:          requestlog.StatusFailover,
 					CompleteTime:    completeTime,
-					DurationMs:      completeTime.Sub(startTime).Milliseconds(),
+					DurationMs:      durationMsFromStart(startTime, completeTime),
 					Type:            upstream.ServiceType,
 					ProviderName:    upstream.Name,
 					Model:           responsesReq.Model,
@@ -798,10 +798,11 @@ func handleMultiChannelResponses(
 		if lastError != nil && errors.Is(lastError, scheduler.ErrCompositeTargetUnavailable) {
 			httpStatus = http.StatusServiceUnavailable
 		}
+		completeTime := time.Now()
 		record := &requestlog.RequestLog{
 			Status:          requestlog.StatusError,
-			CompleteTime:    time.Now(),
-			DurationMs:      time.Since(startTime).Milliseconds(),
+			CompleteTime:    completeTime,
+			DurationMs:      durationMsFromStart(startTime, completeTime),
 			Model:           responsesReq.Model,
 			ReasoningEffort: reasoningEffort,
 			HTTPStatus:      httpStatus,
@@ -901,7 +902,7 @@ func tryResponsesChannelWithAllKeys(
 	}
 
 	if upstream.ServiceType == "openai-oauth" {
-		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, *startTime, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName, isFastMode, modelCheck)
+		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, startTime, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName, isFastMode, modelCheck)
 		return success, failoverErr, requestLogID
 	}
 
@@ -981,7 +982,12 @@ func tryResponsesChannelWithAllKeys(
 		applyResponsesUserAgentPolicy(c, cfgManager, upstream, providerReq)
 		ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
+		sentAt := time.Now()
+		currentStartTime = sentAt
 		resp, err := sendResponsesRequest(providerReq, upstream, envCfg, responsesReq.Stream)
+		if resp != nil {
+			currentStartTime = upstreamRequestSentAtFromResponse(resp, sentAt)
+		}
 		if err != nil {
 			if c.Request.Context().Err() != nil {
 				if reqLogManager != nil && currentRequestLogID != "" {
@@ -989,7 +995,7 @@ func tryResponsesChannelWithAllKeys(
 					record := &requestlog.RequestLog{
 						Status:       requestlog.StatusError,
 						CompleteTime: completeTime,
-						DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
+						DurationMs:   durationMsFromStart(currentStartTime, completeTime),
 						Type:         upstream.ServiceType,
 						ProviderName: upstream.Name,
 						HTTPStatus:   499,
@@ -1027,7 +1033,12 @@ func tryResponsesChannelWithAllKeys(
 					} else {
 						applyResponsesUserAgentPolicy(c, cfgManager, upstream, compatProviderReq)
 						ApplyOutboundHeaderPolicy(c, cfgManager, compatProviderReq)
+						compatSentAt := time.Now()
+						currentStartTime = compatSentAt
 						compatResp, compatErr := sendResponsesRequest(compatProviderReq, upstream, envCfg, responsesReq.Stream)
+						if compatResp != nil {
+							currentStartTime = upstreamRequestSentAtFromResponse(compatResp, compatSentAt)
+						}
 						if compatErr != nil {
 							log.Printf("⚠️ [Responses] compatibility retry failed: %v", compatErr)
 						} else if compatResp.StatusCode >= 200 && compatResp.StatusCode < 300 {
@@ -1071,7 +1082,7 @@ func tryResponsesChannelWithAllKeys(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:        requestlog.StatusRetryWait,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -1136,7 +1147,7 @@ func tryResponsesChannelWithAllKeys(
 							record := &requestlog.RequestLog{
 								Status:       requestlog.StatusError,
 								CompleteTime: completeTime,
-								DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
+								DurationMs:   durationMsFromStart(currentStartTime, completeTime),
 								Type:         upstream.ServiceType,
 								ProviderName: upstream.Name,
 								HTTPStatus:   499,
@@ -1209,7 +1220,7 @@ func tryResponsesChannelWithAllKeys(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -1254,7 +1265,7 @@ func tryResponsesChannelWithAllKeys(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:        requestlog.StatusRetryWait,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -1319,7 +1330,7 @@ func tryResponsesChannelWithAllKeys(
 							record := &requestlog.RequestLog{
 								Status:       requestlog.StatusError,
 								CompleteTime: completeTime,
-								DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
+								DurationMs:   durationMsFromStart(currentStartTime, completeTime),
 								Type:         upstream.ServiceType,
 								ProviderName: upstream.Name,
 								HTTPStatus:   499,
@@ -1399,7 +1410,7 @@ func tryResponsesChannelWithAllKeys(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -1431,7 +1442,7 @@ func tryResponsesChannelWithAllKeys(
 					record := &requestlog.RequestLog{
 						Status:        requestlog.StatusError,
 						CompleteTime:  completeTime,
-						DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+						DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 						Type:          upstream.ServiceType,
 						ProviderName:  upstream.Name,
 						HTTPStatus:    resp.StatusCode,
@@ -1505,7 +1516,7 @@ func tryResponsesChannelWithOAuth(
 	upstream *config.UpstreamConfig,
 	bodyBytes []byte,
 	responsesReq types.ResponsesRequest,
-	startTime time.Time,
+	startTime *time.Time,
 	reqLogManager *requestlog.Manager,
 	requestLogID string,
 	usageManager *quota.UsageManager,
@@ -1538,13 +1549,18 @@ func tryResponsesChannelWithOAuth(
 		log.Printf("⚠️ [OAuth] failed to resolve effective service tier: %v", err)
 	}
 
+	durationBase := time.Time{}
+	if startTime != nil {
+		durationBase = *startTime
+	}
+
 	updateErrorLog := func(httpStatus int, errMsg string) {
 		if reqLogManager != nil && requestLogID != "" {
 			completeTime := time.Now()
 			record := &requestlog.RequestLog{
 				Status:        requestlog.StatusError,
 				CompleteTime:  completeTime,
-				DurationMs:    completeTime.Sub(startTime).Milliseconds(),
+				DurationMs:    durationMsFromStart(durationBase, completeTime),
 				Type:          "openai-oauth",
 				ProviderName:  upstream.Name,
 				HTTPStatus:    httpStatus,
@@ -1626,7 +1642,18 @@ func tryResponsesChannelWithOAuth(
 	serviceTierOverridden = serviceTierOverridden || requestServiceTierOverridden
 	ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
+	sentAt := time.Now()
+	durationBase = sentAt
+	if startTime != nil {
+		*startTime = sentAt
+	}
 	resp, err := sendResponsesRequest(providerReq, upstream, envCfg, responsesReq.Stream)
+	if resp != nil {
+		durationBase = upstreamRequestSentAtFromResponse(resp, sentAt)
+		if startTime != nil {
+			*startTime = durationBase
+		}
+	}
 	if err != nil {
 		errMsg := fmt.Sprintf("Request failed: %s", err.Error())
 		log.Printf("⚠️ [OAuth] request failed: %v", err)
@@ -1695,7 +1722,7 @@ func tryResponsesChannelWithOAuth(
 	ctOpener := maybeContinueThinkingOpener(upstream, &ctRequestContext{
 		c: c, cfgManager: cfgManager, upstream: upstream, envCfg: envCfg, responsesReq: responsesReq,
 	})
-	handleResponsesSuccess(c, resp, provider, upstream, envCfg, cfgManager, sessionManager, startTime, &responsesReq, effectiveBodyBytes, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, ctOpener)
+	handleResponsesSuccess(c, resp, provider, upstream, envCfg, cfgManager, sessionManager, durationBase, &responsesReq, effectiveBodyBytes, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, ctOpener)
 	if quotaRefreshCtx != nil {
 		go refreshCodexOAuthQuotaAfterCompletion(quotaRefreshCtx)
 	}
@@ -2141,7 +2168,7 @@ func handleSingleChannelResponses(
 	if upstream.ServiceType == "openai-oauth" {
 		// nil check: the single-channel path has no chain to fall over to, so rejecting a
 		// substituted model here would only turn a weaker answer into no answer.
-		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, currentStartTime, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, isFastMode, nil)
+		success, failoverErr := tryResponsesChannelWithOAuth(c, envCfg, cfgManager, sessionManager, upstream, bodyBytes, responsesReq, &currentStartTime, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, isFastMode, nil)
 		if success {
 			handledStatus := c.Writer.Status()
 			if handledStatus <= 0 {
@@ -2264,7 +2291,12 @@ func handleSingleChannelResponses(
 			}
 		}
 
+		sentAt := time.Now()
+		currentStartTime = sentAt
 		resp, err := sendResponsesRequest(providerReq, upstream, envCfg, responsesReq.Stream)
+		if resp != nil {
+			currentStartTime = upstreamRequestSentAtFromResponse(resp, sentAt)
+		}
 		if err != nil {
 			if c.Request.Context().Err() != nil {
 				if reqLogManager != nil && currentRequestLogID != "" {
@@ -2272,7 +2304,7 @@ func handleSingleChannelResponses(
 					record := &requestlog.RequestLog{
 						Status:       requestlog.StatusError,
 						CompleteTime: completeTime,
-						DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
+						DurationMs:   durationMsFromStart(currentStartTime, completeTime),
 						Type:         upstream.ServiceType,
 						ProviderName: upstream.Name,
 						HTTPStatus:   499,
@@ -2311,7 +2343,12 @@ func handleSingleChannelResponses(
 					} else {
 						applyResponsesUserAgentPolicy(c, cfgManager, upstream, compatProviderReq)
 						ApplyOutboundHeaderPolicy(c, cfgManager, compatProviderReq)
+						compatSentAt := time.Now()
+						currentStartTime = compatSentAt
 						compatResp, compatErr := sendResponsesRequest(compatProviderReq, upstream, envCfg, responsesReq.Stream)
+						if compatResp != nil {
+							currentStartTime = upstreamRequestSentAtFromResponse(compatResp, compatSentAt)
+						}
 						if compatErr != nil {
 							log.Printf("⚠️ [Responses] compatibility retry failed: %v", compatErr)
 						} else if compatResp.StatusCode >= 200 && compatResp.StatusCode < 300 {
@@ -2350,7 +2387,7 @@ func handleSingleChannelResponses(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:        requestlog.StatusRetryWait,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -2415,7 +2452,7 @@ func handleSingleChannelResponses(
 							record := &requestlog.RequestLog{
 								Status:       requestlog.StatusError,
 								CompleteTime: completeTime,
-								DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
+								DurationMs:   durationMsFromStart(currentStartTime, completeTime),
 								Type:         upstream.ServiceType,
 								ProviderName: upstream.Name,
 								HTTPStatus:   499,
@@ -2477,7 +2514,7 @@ func handleSingleChannelResponses(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -2504,7 +2541,7 @@ func handleSingleChannelResponses(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -2542,7 +2579,7 @@ func handleSingleChannelResponses(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:        requestlog.StatusRetryWait,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -2607,7 +2644,7 @@ func handleSingleChannelResponses(
 							record := &requestlog.RequestLog{
 								Status:       requestlog.StatusError,
 								CompleteTime: completeTime,
-								DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
+								DurationMs:   durationMsFromStart(currentStartTime, completeTime),
 								Type:         upstream.ServiceType,
 								ProviderName: upstream.Name,
 								HTTPStatus:   499,
@@ -2677,7 +2714,7 @@ func handleSingleChannelResponses(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -2701,7 +2738,7 @@ func handleSingleChannelResponses(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -2743,7 +2780,7 @@ func handleSingleChannelResponses(
 					record := &requestlog.RequestLog{
 						Status:        requestlog.StatusError,
 						CompleteTime:  completeTime,
-						DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+						DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 						Type:          upstream.ServiceType,
 						ProviderName:  upstream.Name,
 						HTTPStatus:    resp.StatusCode,
@@ -2807,10 +2844,11 @@ func handleSingleChannelResponses(
 		if lastError != nil {
 			errMsg = lastError.Error()
 		}
+		completeTime := time.Now()
 		record := &requestlog.RequestLog{
 			Status:        requestlog.StatusError,
-			CompleteTime:  time.Now(),
-			DurationMs:    time.Since(currentStartTime).Milliseconds(),
+			CompleteTime:  completeTime,
+			DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 			Model:         responsesReq.Model,
 			Type:          upstream.ServiceType,
 			ProviderName:  upstream.Name,
@@ -2929,11 +2967,12 @@ func handleResponsesSuccess(
 		effectiveServiceTier = resolvedTier
 	}
 
+	durationBase := upstreamRequestSentAtFromResponse(resp, startTime)
 	isStream := originalReq != nil && originalReq.Stream
 
 	if isStream {
 		if envCfg.EnableResponseLogs {
-			responseTime := time.Since(startTime).Milliseconds()
+			responseTime := durationMsFromStart(durationBase, time.Now())
 			log.Printf("⏱️ Responses stream started: %dms, status: %d", responseTime, resp.StatusCode)
 		}
 
@@ -2948,7 +2987,7 @@ func handleResponsesSuccess(
 		// upstream rounds into one downstream SSE response. The fold consumes
 		// resp.Body and finalizes per-round request logs itself.
 		if ctOpener != nil && continueThinkingApplies(upstream) {
-			runContinueThinkingFold(c, resp, envCfg, cfgManager, originalReq, originalRequestJSON, reqLogManager, requestLogID, usageManager, upstream, logChannelIndex, logChannelName, isFastMode, effectiveServiceTier, serviceTierOverridden, startTime, upstreamRequestSentAtFromResponse(resp, startTime), ctOpener)
+			runContinueThinkingFold(c, resp, envCfg, cfgManager, originalReq, originalRequestJSON, reqLogManager, requestLogID, usageManager, upstream, logChannelIndex, logChannelName, isFastMode, effectiveServiceTier, serviceTierOverridden, startTime, durationBase, ctOpener)
 			return
 		}
 
@@ -3082,7 +3121,7 @@ func handleResponsesSuccess(
 		}
 
 		completeTime := time.Now()
-		durationMs := completeTime.Sub(startTime).Milliseconds()
+		durationMs := durationMsFromStart(durationBase, completeTime)
 
 		if envCfg.EnableResponseLogs {
 			log.Printf("✅ Responses stream completed: %dms", durationMs)
@@ -3125,7 +3164,7 @@ func handleResponsesSuccess(
 				CompleteTime:         completeTime,
 				DurationMs:           durationMs,
 				FirstTokenTime:       firstTokenTime,
-				FirstTokenDurationMs: firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
+				FirstTokenDurationMs: firstTokenDurationFromStart(durationBase, firstTokenTime),
 				Type:                 upstreamType,
 				ProviderName:         upstream.Name,
 				ResponseModel:        responseModel,
@@ -3192,7 +3231,7 @@ func handleResponsesSuccess(
 	}
 
 	completeTime := time.Now()
-	durationMs := completeTime.Sub(startTime).Milliseconds()
+	durationMs := durationMsFromStart(durationBase, completeTime)
 
 	if envCfg.EnableResponseLogs {
 		log.Printf("⏱️ Responses response completed: %dms, status: %d", durationMs, resp.StatusCode)

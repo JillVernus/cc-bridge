@@ -377,7 +377,7 @@ func handleMultiChannelGemini(
 				failoverRecord := &requestlog.RequestLog{
 					Status:        requestlog.StatusFailover,
 					CompleteTime:  completeTime,
-					DurationMs:    completeTime.Sub(startTime).Milliseconds(),
+					DurationMs:    durationMsFromStart(startTime, completeTime),
 					Type:          upstream.ServiceType,
 					ProviderName:  upstream.Name,
 					Model:         model,
@@ -443,10 +443,11 @@ func handleMultiChannelGemini(
 		if lastError != nil && errors.Is(lastError, scheduler.ErrNoAllowedChannels) {
 			httpStatus = 403
 		}
+		completeTime := time.Now()
 		record := &requestlog.RequestLog{
 			Status:        requestlog.StatusError,
-			CompleteTime:  time.Now(),
-			DurationMs:    time.Since(startTime).Milliseconds(),
+			CompleteTime:  completeTime,
+			DurationMs:    durationMsFromStart(startTime, completeTime),
 			Model:         model,
 			HTTPStatus:    httpStatus,
 			Error:         errMsg,
@@ -723,7 +724,7 @@ func handleSingleChannelGemini(
 				record := &requestlog.RequestLog{
 					Status:        requestlog.StatusError,
 					CompleteTime:  completeTime,
-					DurationMs:    completeTime.Sub(startTime).Milliseconds(),
+					DurationMs:    durationMsFromStart(startTime, completeTime),
 					Type:          upstream.ServiceType,
 					ProviderName:  upstream.Name,
 					Model:         model,
@@ -741,10 +742,11 @@ func handleSingleChannelGemini(
 		} else {
 			// No failover error but still failed (e.g., no API keys available)
 			if reqLogManager != nil && requestLogID != "" {
+				completeTime := time.Now()
 				record := &requestlog.RequestLog{
 					Status:       requestlog.StatusError,
-					CompleteTime: time.Now(),
-					DurationMs:   time.Since(startTime).Milliseconds(),
+					CompleteTime: completeTime,
+					DurationMs:   durationMsFromStart(startTime, completeTime),
 					Model:        model,
 					Type:         upstream.ServiceType,
 					ProviderName: upstream.Name,
@@ -813,6 +815,9 @@ func tryGeminiChannel(
 	var pinnedKey string      // For retry-same-key scenarios
 	var retryWaitPending bool // Allows loop to continue for one retry after wait
 	currentStartTime := *startTime
+	defer func() {
+		*startTime = currentStartTime
+	}()
 	currentRequestLogID := *requestLogID
 
 	for attempt := 0; attempt < maxRetries || retryWaitPending; {
@@ -847,7 +852,12 @@ func tryGeminiChannel(
 		}
 		ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
+		sentAt := time.Now()
+		currentStartTime = sentAt
 		resp, err := sendGeminiRequest(providerReq, upstream, envCfg, isStreaming)
+		if resp != nil {
+			currentStartTime = upstreamRequestSentAtFromResponse(resp, sentAt)
+		}
 		if err != nil {
 			if c.Request.Context().Err() != nil {
 				if reqLogManager != nil && currentRequestLogID != "" {
@@ -855,7 +865,7 @@ func tryGeminiChannel(
 					record := &requestlog.RequestLog{
 						Status:       requestlog.StatusError,
 						CompleteTime: completeTime,
-						DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
+						DurationMs:   durationMsFromStart(currentStartTime, completeTime),
 						Type:         upstream.ServiceType,
 						ProviderName: upstream.Name,
 						HTTPStatus:   499,
@@ -897,7 +907,7 @@ func tryGeminiChannel(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:        requestlog.StatusRetryWait,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -959,7 +969,7 @@ func tryGeminiChannel(
 							record := &requestlog.RequestLog{
 								Status:       requestlog.StatusError,
 								CompleteTime: completeTime,
-								DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
+								DurationMs:   durationMsFromStart(currentStartTime, completeTime),
 								Type:         upstream.ServiceType,
 								ProviderName: upstream.Name,
 								HTTPStatus:   499,
@@ -1031,7 +1041,7 @@ func tryGeminiChannel(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -1075,7 +1085,7 @@ func tryGeminiChannel(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:        requestlog.StatusRetryWait,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -1138,7 +1148,7 @@ func tryGeminiChannel(
 							record := &requestlog.RequestLog{
 								Status:       requestlog.StatusError,
 								CompleteTime: completeTime,
-								DurationMs:   completeTime.Sub(currentStartTime).Milliseconds(),
+								DurationMs:   durationMsFromStart(currentStartTime, completeTime),
 								Type:         upstream.ServiceType,
 								ProviderName: upstream.Name,
 								HTTPStatus:   499,
@@ -1218,7 +1228,7 @@ func tryGeminiChannel(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -1249,7 +1259,7 @@ func tryGeminiChannel(
 					record := &requestlog.RequestLog{
 						Status:        requestlog.StatusError,
 						CompleteTime:  completeTime,
-						DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+						DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 						Type:          upstream.ServiceType,
 						ProviderName:  upstream.Name,
 						HTTPStatus:    resp.StatusCode,
@@ -1348,11 +1358,12 @@ func handleGeminiSuccess(
 	}
 
 	defer resp.Body.Close()
+	durationBase := upstreamRequestSentAtFromResponse(resp, startTime)
 
 	if isStreaming {
 		// Streaming response - passthrough upstream bytes directly
 		if envCfg.EnableResponseLogs {
-			responseTime := time.Since(startTime).Milliseconds()
+			responseTime := durationMsFromStart(durationBase, time.Now())
 			log.Printf("⏱️ Gemini text: %dms, status: %d", responseTime, resp.StatusCode)
 		}
 
@@ -1424,7 +1435,7 @@ func handleGeminiSuccess(
 		usage := extractGeminiUsageFromStreamBytes(tail.Bytes())
 
 		completeTime := time.Now()
-		durationMs := completeTime.Sub(startTime).Milliseconds()
+		durationMs := durationMsFromStart(durationBase, completeTime)
 
 		if envCfg.EnableResponseLogs {
 			log.Printf("✅ Gemini response completed: %dms", durationMs)
@@ -1447,7 +1458,7 @@ func handleGeminiSuccess(
 				CompleteTime:         completeTime,
 				DurationMs:           durationMs,
 				FirstTokenTime:       firstTokenTime,
-				FirstTokenDurationMs: firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
+				FirstTokenDurationMs: firstTokenDurationFromStart(durationBase, firstTokenTime),
 				Type:                 upstream.ServiceType,
 				ProviderName:         upstream.Name,
 				HTTPStatus:           recordHTTPStatus,
@@ -1535,10 +1546,11 @@ func handleGeminiSuccess(
 		errMsg := fmt.Sprintf("failed to read response body: %v", err)
 		// Update request log with error status
 		if reqLogManager != nil && requestLogID != "" {
+			completeTime := time.Now()
 			record := &requestlog.RequestLog{
 				Status:       requestlog.StatusError,
-				CompleteTime: time.Now(),
-				DurationMs:   time.Since(startTime).Milliseconds(),
+				CompleteTime: completeTime,
+				DurationMs:   durationMsFromStart(durationBase, completeTime),
 				Type:         upstream.ServiceType,
 				ProviderName: upstream.Name,
 				HTTPStatus:   500,
@@ -1561,7 +1573,7 @@ func handleGeminiSuccess(
 	}
 
 	completeTime := time.Now()
-	durationMs := completeTime.Sub(startTime).Milliseconds()
+	durationMs := durationMsFromStart(durationBase, completeTime)
 
 	if envCfg.EnableResponseLogs {
 		log.Printf("⏱️ Gemini response completed: %dms, status: %d", durationMs, resp.StatusCode)

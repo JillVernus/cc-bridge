@@ -458,12 +458,12 @@ func serveCompositeResponsesWebSocket(
 		}
 		logTracker.observeClientMessage(payload, strings.TrimSpace(gjson.GetBytes(frame, "model").String()), overridden)
 		sentAt := time.Now()
+		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
+			logTracker.markUpstreamRequestSent(sentAt)
+		}
 		if err := upstreamConn.WriteMessage(websocket.TextMessage, payload); err != nil {
 			logTracker.finish(err)
 			return
-		}
-		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
-			logTracker.markUpstreamRequestSent(sentAt)
 		}
 	}
 
@@ -970,7 +970,7 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 	record := &requestlog.RequestLog{
 		Status:               requestlog.StatusCompleted,
 		CompleteTime:         completeTime,
-		DurationMs:           completeTime.Sub(t.startTime).Milliseconds(),
+		DurationMs:           durationMsFromStart(firstTokenBase, completeTime),
 		Type:                 upstreamServiceType(t.upstream),
 		ProviderName:         upstreamName(t.upstream),
 		Model:                t.model,
@@ -1113,7 +1113,7 @@ func (t *responsesWebSocketLogTracker) completeErrorLocked(status int, message s
 	record := &requestlog.RequestLog{
 		Status:               requestlog.StatusError,
 		CompleteTime:         completeTime,
-		DurationMs:           completeTime.Sub(t.startTime).Milliseconds(),
+		DurationMs:           durationMsFromStart(firstTokenBase, completeTime),
 		Type:                 upstreamServiceType(t.upstream),
 		ProviderName:         upstreamName(t.upstream),
 		Model:                t.model,
@@ -1372,6 +1372,9 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 				}
 			}
 			sentAt := time.Now()
+			if logTracker != nil && src == clientConn && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
+				logTracker.markUpstreamRequestSent(sentAt)
+			}
 			if err := writeToConn(dst, msgType, payload); err != nil {
 				side := "upstream"
 				if dst == clientConn {
@@ -1379,9 +1382,6 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 				}
 				errCh <- &responsesWebSocketRelayError{side: side, operation: "write", err: err}
 				return
-			}
-			if logTracker != nil && src == clientConn && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
-				logTracker.markUpstreamRequestSent(sentAt)
 			}
 		}
 	}

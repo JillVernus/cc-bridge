@@ -94,13 +94,20 @@ func markFirstNonEmptyChunkIfPresent(chunk []byte, firstPayloadTime **time.Time)
 	*firstPayloadTime = &ts
 }
 
-func firstTokenDurationFromStart(startTime time.Time, firstTokenTime *time.Time) int64 {
-	if firstTokenTime == nil {
+func durationMsFromStart(startTime, endTime time.Time) int64 {
+	if startTime.IsZero() || endTime.IsZero() {
 		return 0
 	}
-	durationMs := firstTokenTime.Sub(startTime).Milliseconds()
+	durationMs := endTime.Sub(startTime).Milliseconds()
 	if durationMs < 0 {
 		return 0
 	}
 	return durationMs
+}
+
+func firstTokenDurationFromStart(startTime time.Time, firstTokenTime *time.Time) int64 {
+	if firstTokenTime == nil {
+		return 0
+	}
+	return durationMsFromStart(startTime, *firstTokenTime)
 }

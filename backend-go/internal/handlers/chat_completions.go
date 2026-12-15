@@ -3,6 +3,7 @@ package handlers
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -347,17 +348,31 @@ func handleChatMultiChannel(
 			channelScheduler.RecordChatFailureWithStatusDetail(channelIndex, extractChatStatus(err), req.Model, upstream.Name)
 			failedChannels[channelIndex] = true
 			lastErr = err
-			if reqLogManager != nil && requestLogID != "" {
-				if ce, ok := err.(*chatExecuteError); ok && ce != nil && ce.FirstTokenTime == nil {
+			var ce *chatExecuteError
+			if errors.As(err, &ce) && ce != nil {
+				if ce.FirstTokenTime == nil {
 					ce.FirstTokenTime = firstTokenTime
+				}
+				if ce.FirstTokenBase.IsZero() {
 					ce.FirstTokenBase = firstTokenBase
 				}
 			}
-			if ce, ok := err.(*chatExecuteError); ok && ce.StopFailover {
-				break
-			}
 			if c.Request.Context().Err() != nil {
+				errFirstTokenTime := firstTokenTime
+				errFirstTokenBase := firstTokenBase
+				if ce != nil {
+					if errFirstTokenTime == nil {
+						errFirstTokenTime = ce.FirstTokenTime
+					}
+					if errFirstTokenBase.IsZero() {
+						errFirstTokenBase = ce.FirstTokenBase
+					}
+				}
+				finalizeChatErrorLog(reqLogManager, requestLogID, startTime, errFirstTokenBase, req.Model, upstream, 499, err.Error(), errFirstTokenTime)
 				return
+			}
+			if ce != nil && ce.StopFailover {
+				break
 			}
 			continue
 		}
@@ -405,6 +420,7 @@ func executeChatRequest(
 	failedKeys := make(map[string]bool)
 	maxKeyAttempts := len(upstream.APIKeys)
 	retryKey := ""
+	var lastSentAt time.Time
 
 	for keyAttempt := 0; keyAttempt < maxKeyAttempts; keyAttempt++ {
 		apiKey, err := cfgManager.GetNextChatAPIKey(upstream, failedKeys)
@@ -413,7 +429,7 @@ func executeChatRequest(
 			retryKey = ""
 		}
 		if err != nil {
-			return 0, nil, time.Time{}, nil, &chatExecuteError{StatusCode: http.StatusServiceUnavailable, Err: err}
+			return 0, nil, lastSentAt, nil, &chatExecuteError{StatusCode: http.StatusServiceUnavailable, FirstTokenBase: lastSentAt, Err: err}
 		}
 
 		var providerReq *http.Request
@@ -435,10 +451,12 @@ func executeChatRequest(
 		}
 		ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
+		sentAt := time.Now()
+		lastSentAt = sentAt
 		resp, err := sendRequest(providerReq, upstream, envCfg, req.Stream)
 		if err != nil {
 			if c.Request.Context().Err() != nil {
-				return 0, nil, time.Time{}, nil, &chatExecuteError{StatusCode: 499, Err: c.Request.Context().Err()}
+				return 0, nil, sentAt, nil, &chatExecuteError{StatusCode: 499, FirstTokenBase: sentAt, Err: c.Request.Context().Err()}
 			}
 			failedKeys[apiKey] = true
 			cfgManager.MarkKeyAsFailed(apiKey)
@@ -446,6 +464,9 @@ func executeChatRequest(
 		}
 
 		statusCode, firstTokenTime, firstTokenBase, usage, execErr := handleChatUpstreamResponse(c, cfgManager, upstream, req, resp, requestLogID, reqLogManager)
+		if !firstTokenBase.IsZero() {
+			lastSentAt = firstTokenBase
+		}
 		if execErr != nil {
 			if upstream.ID != "" && upstream.ID == scheduler.AssignedChannel(c.Request.Context(), "chat") && !c.Writer.Written() {
 				if value, exists := c.Get("modelAssignmentFailoverTracker"); exists {
@@ -507,7 +528,7 @@ func executeChatRequest(
 		return statusCode, firstTokenTime, firstTokenBase, usage, nil
 	}
 
-	return 0, nil, time.Time{}, nil, &chatExecuteError{StatusCode: http.StatusServiceUnavailable, Err: fmt.Errorf("all chat keys exhausted")}
+	return 0, nil, lastSentAt, nil, &chatExecuteError{StatusCode: http.StatusServiceUnavailable, FirstTokenBase: lastSentAt, Err: fmt.Errorf("all chat keys exhausted")}
 }
 
 func handleChatUpstreamResponse(
@@ -612,6 +633,13 @@ func handleChatUpstreamResponse(
 	return resp.StatusCode, nil, firstTokenBase, extractChatUsageFromJSON(outBytes, req.Model), nil
 }
 
+func chatRequestContext(c *gin.Context) context.Context {
+	if c != nil && c.Request != nil {
+		return c.Request.Context()
+	}
+	return context.Background()
+}
+
 func buildClaudeRequestForChat(c *gin.Context, upstream *config.UpstreamConfig, apiKey string, req *types.ChatCompletionsRequest) (*http.Request, error) {
 	redirected := *req
 	redirected.Model = config.RedirectModel(req.Model, upstream)
@@ -626,7 +654,7 @@ func buildClaudeRequestForChat(c *gin.Context, upstream *config.UpstreamConfig, 
 	}
 
 	targetURL := joinClaudeMessagesURL(upstream.BaseURL)
-	httpReq, err := http.NewRequest(http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(chatRequestContext(c), http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -656,7 +684,7 @@ func buildGeminiRequestForChat(c *gin.Context, upstream *config.UpstreamConfig, 
 	}
 	targetURL := fmt.Sprintf("%s/models/%s:%s", strings.TrimSuffix(upstream.BaseURL, "/"), redirected.Model, action)
 
-	httpReq, err := http.NewRequest(http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(chatRequestContext(c), http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -676,14 +704,13 @@ func buildOpenAIRequestForChat(c *gin.Context, upstream *config.UpstreamConfig, 
 	}
 
 	targetURL := joinOpenAIChatCompletionsURL(upstream.BaseURL)
-	httpReq, err := http.NewRequest(http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(chatRequestContext(c), http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, err
 	}
 
 	httpReq.Header = utils.PrepareMinimalHeaders(httpReq.URL.Host)
 	utils.SetAuthenticationHeader(httpReq.Header, apiKey)
-	_ = c
 	return httpReq, nil
 }
 
@@ -796,15 +823,17 @@ func finalizeChatSuccessLog(reqLogManager *requestlog.Manager, requestLogID stri
 	if reqLogManager == nil || requestLogID == "" {
 		return
 	}
-	if firstTokenBase.IsZero() {
-		firstTokenBase = startTime
+	completeTime := time.Now()
+	durationBase := firstTokenBase
+	if durationBase.IsZero() {
+		durationBase = startTime
 	}
 	record := &requestlog.RequestLog{
 		Status:               requestlog.StatusCompleted,
-		CompleteTime:         time.Now(),
-		DurationMs:           time.Since(startTime).Milliseconds(),
+		CompleteTime:         completeTime,
+		DurationMs:           durationMsFromStart(durationBase, completeTime),
 		FirstTokenTime:       firstTokenTime,
-		FirstTokenDurationMs: firstTokenDurationFromStart(firstTokenBase, firstTokenTime),
+		FirstTokenDurationMs: firstTokenDurationFromStart(durationBase, firstTokenTime),
 		Model:                requestModel,
 		Endpoint:             "/v1/chat/completions",
 		HTTPStatus:           statusCode,
@@ -949,15 +978,17 @@ func finalizeChatErrorLog(reqLogManager *requestlog.Manager, requestLogID string
 	if reqLogManager == nil || requestLogID == "" {
 		return
 	}
-	if firstTokenBase.IsZero() {
-		firstTokenBase = startTime
+	completeTime := time.Now()
+	durationBase := firstTokenBase
+	if durationBase.IsZero() {
+		durationBase = startTime
 	}
 	record := &requestlog.RequestLog{
 		Status:               requestlog.StatusError,
-		CompleteTime:         time.Now(),
-		DurationMs:           time.Since(startTime).Milliseconds(),
+		CompleteTime:         completeTime,
+		DurationMs:           durationMsFromStart(durationBase, completeTime),
 		FirstTokenTime:       firstTokenTime,
-		FirstTokenDurationMs: firstTokenDurationFromStart(firstTokenBase, firstTokenTime),
+		FirstTokenDurationMs: firstTokenDurationFromStart(durationBase, firstTokenTime),
 		Model:                requestModel,
 		Endpoint:             "/v1/chat/completions",
 		HTTPStatus:           statusCode,

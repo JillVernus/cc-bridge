@@ -715,6 +715,28 @@ func TestResponsesWebSocketLogTracker_FirstTokenDurationUsesUpstreamDispatchTime
 	if recent.Requests[0].FirstTokenDurationMs > 500 {
 		t.Fatalf("firstTokenDurationMs should use upstream dispatch time, got %dms", recent.Requests[0].FirstTokenDurationMs)
 	}
+	if recent.Requests[0].DurationMs > 500 {
+		t.Fatalf("durationMs should use upstream dispatch time, got %dms", recent.Requests[0].DurationMs)
+	}
+	if recent.Requests[0].DurationMs < recent.Requests[0].FirstTokenDurationMs {
+		t.Fatalf("durationMs (%dms) < firstTokenDurationMs (%dms)", recent.Requests[0].DurationMs, recent.Requests[0].FirstTokenDurationMs)
+	}
+
+	// Error completion should also use requestSentAt instead of pre-dispatch startTime.
+	tracker.observeClientMessage([]byte(`{"type":"response.create","model":"gpt-5","input":[]}`), "gpt-5", false)
+	tracker.mu.Lock()
+	tracker.startTime = time.Now().Add(-20 * time.Second)
+	tracker.mu.Unlock()
+	tracker.markUpstreamRequestSent(time.Now().Add(-15 * time.Millisecond))
+	tracker.completeError(http.StatusBadGateway, "upstream failed")
+
+	recentErr, err := reqLogManager.GetRecent(&requestlog.RequestLogFilter{Limit: 1})
+	if err != nil {
+		t.Fatalf("GetRecent failed: %v", err)
+	}
+	if recentErr.Requests[0].DurationMs <= 0 || recentErr.Requests[0].DurationMs > 500 {
+		t.Fatalf("error durationMs should use upstream dispatch time, got %dms", recentErr.Requests[0].DurationMs)
+	}
 }
 
 func TestResponsesWebSocketLogTracker_UsesFirstPayloadBeforeContent(t *testing.T) {

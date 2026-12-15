@@ -14,6 +14,11 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.159
+
+- fix: Measure logged `durationMs` from actual upstream dispatch (`upstreamRequestSentAt` / `requestSentAt`) across Messages, Responses, Gemini, Chat Completions, and Responses WebSocket so concurrency and rate-limit queue wait time no longer skews request duration, streaming duration, or TPS metrics while pre-dispatch queue timeouts and disconnects still record wait time.
+- fix: Propagate request context into upstream Chat Completions HTTP calls and finalize multi-channel 499 disconnect request logs so client disconnects cancel in-flight upstream calls instead of leaving logs pending.
+
 ## v1.5.158
 
 - fix: Reserve the reset-countdown line height on expanded subscription usage cards (and align compact quota windows below 980px) so idle 5h/7d windows stay aligned across cards.

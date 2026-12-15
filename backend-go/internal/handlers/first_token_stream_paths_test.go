@@ -18,6 +18,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/providers"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
+	"github.com/JillVernus/cc-bridge/internal/session"
 	"github.com/JillVernus/cc-bridge/internal/types"
 	"github.com/JillVernus/cc-bridge/internal/utils"
 	"github.com/gin-gonic/gin"
@@ -1202,6 +1203,12 @@ func TestHandleResponsesSuccess_FirstTokenDurationUsesUpstreamDispatchTime(t *te
 	if got.FirstTokenDurationMs > 500 {
 		t.Fatalf("firstTokenDurationMs should use upstream dispatch time, got %dms", got.FirstTokenDurationMs)
 	}
+	if got.DurationMs > 500 {
+		t.Fatalf("durationMs should use upstream dispatch time, got %dms", got.DurationMs)
+	}
+	if got.DurationMs < got.FirstTokenDurationMs {
+		t.Fatalf("durationMs (%dms) < firstTokenDurationMs (%dms)", got.DurationMs, got.FirstTokenDurationMs)
+	}
 }
 
 func TestHandleResponsesSuccess_StoresPriorityServiceTierForFastMode(t *testing.T) {
@@ -1572,6 +1579,193 @@ func TestChatStreamAndFinalize_FirstTokenDurationUsesUpstreamDispatchTime(t *tes
 	if got.FirstTokenDurationMs > 500 {
 		t.Fatalf("firstTokenDurationMs should use upstream dispatch time, got %dms", got.FirstTokenDurationMs)
 	}
+	if got.DurationMs > 500 {
+		t.Fatalf("durationMs should use upstream dispatch time, got %dms", got.DurationMs)
+	}
+	if got.DurationMs < got.FirstTokenDurationMs {
+		t.Fatalf("durationMs (%dms) < firstTokenDurationMs (%dms)", got.DurationMs, got.FirstTokenDurationMs)
+	}
+}
+
+func TestDurationMsFromStart_ZeroAndNegativeClamped(t *testing.T) {
+	now := time.Now()
+	if got := durationMsFromStart(time.Time{}, now); got != 0 {
+		t.Fatalf("zero start = %d, want 0", got)
+	}
+	if got := durationMsFromStart(now, time.Time{}); got != 0 {
+		t.Fatalf("zero end = %d, want 0", got)
+	}
+	if got := durationMsFromStart(now.Add(10*time.Millisecond), now); got != 0 {
+		t.Fatalf("negative diff = %d, want 0", got)
+	}
+	if got := firstTokenDurationFromStart(time.Time{}, &now); got != 0 {
+		t.Fatalf("firstTokenDurationFromStart zero start = %d, want 0", got)
+	}
+}
+
+func TestDurationUsesUpstreamDispatchTimeAcrossHandlers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("messages stream", func(t *testing.T) {
+		cfgManager := newTestConfigManager(t)
+		reqLogManager := newTestRequestLogManager(t)
+
+		startTime := time.Now().Add(-20 * time.Second)
+		requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/messages", "claude", "claude-sonnet-4", true, 1, "messages-1")
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"stream":true}`))
+
+		upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/messages", nil)
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body: io.NopCloser(strings.NewReader(strings.Join([]string{
+				`event: content_block_delta`,
+				`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`,
+				``,
+				`event: message_stop`,
+				`data: {"type":"message_stop"}`,
+				``,
+			}, "\n"))),
+			Request: requestWithUpstreamRequestSentAt(upstreamReq, time.Now().Add(-15*time.Millisecond)),
+		}
+		upstream := &config.UpstreamConfig{Index: 1, Name: "messages-1", ServiceType: "claude"}
+		provider := providers.GetProvider("claude")
+
+		handleStreamResponse(c, resp, provider, &config.EnvConfig{LogLevel: "error"}, cfgManager, startTime, upstream, reqLogManager, requestLogID, "claude-sonnet-4", nil, 1, "messages-1", "", false)
+
+		got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
+		if got.FirstTokenDurationMs <= 0 || got.FirstTokenDurationMs > 500 {
+			t.Fatalf("firstTokenDurationMs = %dms, want (0, 500]", got.FirstTokenDurationMs)
+		}
+		if got.DurationMs < got.FirstTokenDurationMs || got.DurationMs > 500 {
+			t.Fatalf("durationMs = %dms (firstToken=%dms), want [firstToken, 500]", got.DurationMs, got.FirstTokenDurationMs)
+		}
+	})
+
+	t.Run("messages non-stream", func(t *testing.T) {
+		cfgManager := newTestConfigManager(t)
+		reqLogManager := newTestRequestLogManager(t)
+
+		startTime := time.Now().Add(-20 * time.Second)
+		requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/messages", "claude", "claude-sonnet-4", false, 1, "messages-1")
+
+		rec := newCloseNotifyRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"stream":false}`))
+
+		upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/messages", nil)
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":5,"output_tokens":2}}`)),
+			Request:    requestWithUpstreamRequestSentAt(upstreamReq, time.Now().Add(-15*time.Millisecond)),
+		}
+		upstream := &config.UpstreamConfig{Index: 1, Name: "messages-1", ServiceType: "claude"}
+		provider := providers.GetProvider("claude")
+
+		handleNormalResponse(c, resp, provider, &config.EnvConfig{LogLevel: "error"}, cfgManager, startTime, upstream, reqLogManager, requestLogID, "claude-sonnet-4", nil, 1, "messages-1", "", false)
+
+		got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
+		if got.DurationMs <= 0 || got.DurationMs > 500 {
+			t.Fatalf("durationMs = %dms, want (0, 500]", got.DurationMs)
+		}
+	})
+
+	t.Run("responses non-stream", func(t *testing.T) {
+		cfgManager := newTestConfigManager(t)
+		reqLogManager := newTestRequestLogManager(t)
+
+		startTime := time.Now().Add(-20 * time.Second)
+		requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/responses", "responses", "gpt-5", false, 2, "responses-2")
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"stream":false}`))
+
+		upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses", nil)
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"resp_1","object":"response","model":"gpt-5","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}`)),
+			Request:    requestWithUpstreamRequestSentAt(upstreamReq, time.Now().Add(-15*time.Millisecond)),
+		}
+		upstream := &config.UpstreamConfig{Index: 2, Name: "responses-2", ServiceType: "responses"}
+		sessionMgr := session.NewSessionManager(time.Hour, 100, 100000)
+		provider := &providers.ResponsesProvider{SessionManager: sessionMgr}
+
+		handleResponsesSuccess(c, resp, provider, upstream, &config.EnvConfig{LogLevel: "error"}, cfgManager, sessionMgr, startTime, &types.ResponsesRequest{Model: "gpt-5", Stream: false}, []byte(`{"model":"gpt-5","stream":false}`), reqLogManager, requestLogID, nil, 2, "responses-2", false, false, nil)
+
+		got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
+		if got.DurationMs <= 0 || got.DurationMs > 500 {
+			t.Fatalf("durationMs = %dms, want (0, 500]", got.DurationMs)
+		}
+	})
+
+	t.Run("gemini stream", func(t *testing.T) {
+		cfgManager := newTestConfigManager(t)
+		reqLogManager := newTestRequestLogManager(t)
+
+		startTime := time.Now().Add(-20 * time.Second)
+		requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/gemini", "gemini", "gemini-2.5-pro", true, 3, "gemini-3")
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/gemini", strings.NewReader(`{}`))
+
+		upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1beta/models/gemini-2.5-pro:streamGenerateContent", nil)
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2,\"totalTokenCount\":7}}\n\n")),
+			Request:    requestWithUpstreamRequestSentAt(upstreamReq, time.Now().Add(-15*time.Millisecond)),
+		}
+		upstream := &config.UpstreamConfig{Index: 3, Name: "gemini-3", ServiceType: "gemini"}
+
+		if failoverErr := handleGeminiSuccess(c, resp, upstream, &config.EnvConfig{LogLevel: "error"}, cfgManager, true, startTime, "gemini-2.5-pro", reqLogManager, requestLogID, nil, 3, "gemini-3"); failoverErr != nil {
+			t.Fatalf("handleGeminiSuccess unexpected error: %+v", failoverErr)
+		}
+
+		got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
+		if got.FirstTokenDurationMs <= 0 || got.FirstTokenDurationMs > 500 {
+			t.Fatalf("firstTokenDurationMs = %dms, want (0, 500]", got.FirstTokenDurationMs)
+		}
+		if got.DurationMs < got.FirstTokenDurationMs || got.DurationMs > 500 {
+			t.Fatalf("durationMs = %dms (firstToken=%dms), want [firstToken, 500]", got.DurationMs, got.FirstTokenDurationMs)
+		}
+	})
+
+	t.Run("gemini non-stream", func(t *testing.T) {
+		cfgManager := newTestConfigManager(t)
+		reqLogManager := newTestRequestLogManager(t)
+
+		startTime := time.Now().Add(-20 * time.Second)
+		requestLogID := addPendingLogForTest(t, reqLogManager, startTime, "/v1/gemini", "gemini", "gemini-2.5-pro", false, 3, "gemini-3")
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/gemini", strings.NewReader(`{}`))
+
+		upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1beta/models/gemini-2.5-pro:generateContent", nil)
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"ok"}]}}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":2,"totalTokenCount":7}}`)),
+			Request:    requestWithUpstreamRequestSentAt(upstreamReq, time.Now().Add(-15*time.Millisecond)),
+		}
+		upstream := &config.UpstreamConfig{Index: 3, Name: "gemini-3", ServiceType: "gemini"}
+
+		if failoverErr := handleGeminiSuccess(c, resp, upstream, &config.EnvConfig{LogLevel: "error"}, cfgManager, false, startTime, "gemini-2.5-pro", reqLogManager, requestLogID, nil, 3, "gemini-3"); failoverErr != nil {
+			t.Fatalf("handleGeminiSuccess unexpected error: %+v", failoverErr)
+		}
+
+		got := mustGetRecentLogByID(t, reqLogManager, requestLogID)
+		if got.DurationMs <= 0 || got.DurationMs > 500 {
+			t.Fatalf("durationMs = %dms, want (0, 500]", got.DurationMs)
+		}
+	})
 }
 
 func TestChatStreamAndFinalize_FallsBackToFirstPayloadToRequestLog(t *testing.T) {

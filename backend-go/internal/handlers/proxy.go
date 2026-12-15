@@ -628,7 +628,7 @@ func handleMultiChannelProxy(
 				failoverRecord := &requestlog.RequestLog{
 					Status:        requestlog.StatusFailover,
 					CompleteTime:  completeTime,
-					DurationMs:    completeTime.Sub(startTime).Milliseconds(),
+					DurationMs:    durationMsFromStart(startTime, completeTime),
 					Type:          upstream.ServiceType,
 					ProviderName:  upstream.Name,
 					ServiceTier:   serviceTierForFastMode(isFastModeForMessagesBridge(claudeReq.Speed, upstream.ServiceType)),
@@ -775,10 +775,11 @@ func handleMultiChannelProxy(
 		} else if lastError != nil && errors.Is(lastError, scheduler.ErrNoAllowedChannels) {
 			httpStatus = 403
 		}
+		completeTime := time.Now()
 		record := &requestlog.RequestLog{
 			Status:        requestlog.StatusError,
-			CompleteTime:  time.Now(),
-			DurationMs:    time.Since(startTime).Milliseconds(),
+			CompleteTime:  completeTime,
+			DurationMs:    durationMsFromStart(startTime, completeTime),
 			Model:         claudeReq.Model,
 			HTTPStatus:    httpStatus,
 			Error:         errMsg,
@@ -867,7 +868,7 @@ func tryChannelWithAllKeys(
 	FailoverInfo string
 }, string) {
 	if upstream.ServiceType == "openai-oauth" {
-		success, failoverErr := tryMessagesChannelWithOAuth(c, envCfg, cfgManager, upstream, bodyBytes, claudeReq, *startTime, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName)
+		success, failoverErr := tryMessagesChannelWithOAuth(c, envCfg, cfgManager, upstream, bodyBytes, claudeReq, startTime, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName)
 		return success, failoverErr, requestLogID
 	}
 
@@ -945,7 +946,12 @@ func tryChannelWithAllKeys(
 		applyMessagesUserAgentPolicy(c, cfgManager, upstream, providerReq)
 		ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
+		sentAt := time.Now()
+		currentStartTime = sentAt
 		resp, err := sendRequest(providerReq, upstream, envCfg, claudeReq.Stream)
+		if resp != nil {
+			currentStartTime = upstreamRequestSentAtFromResponse(resp, sentAt)
+		}
 		if err != nil {
 			if c.Request.Context().Err() != nil {
 				if reqLogManager != nil && currentRequestLogID != "" {
@@ -953,7 +959,7 @@ func tryChannelWithAllKeys(
 					record := &requestlog.RequestLog{
 						Status:                requestlog.StatusError,
 						CompleteTime:          completeTime,
-						DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+						DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 						Type:                  upstream.ServiceType,
 						ProviderName:          upstream.Name,
 						ServiceTier:           currentServiceTier,
@@ -1045,7 +1051,7 @@ func tryChannelWithAllKeys(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:                requestlog.StatusRetryWait,
 							CompleteTime:          completeTime,
-							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 							Type:                  upstream.ServiceType,
 							ProviderName:          upstream.Name,
 							ServiceTier:           currentServiceTier,
@@ -1111,7 +1117,7 @@ func tryChannelWithAllKeys(
 							record := &requestlog.RequestLog{
 								Status:                requestlog.StatusError,
 								CompleteTime:          completeTime,
-								DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+								DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 								Type:                  upstream.ServiceType,
 								ProviderName:          upstream.Name,
 								ServiceTier:           currentServiceTier,
@@ -1187,7 +1193,7 @@ func tryChannelWithAllKeys(
 						record := &requestlog.RequestLog{
 							Status:                requestlog.StatusError,
 							CompleteTime:          completeTime,
-							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 							Type:                  upstream.ServiceType,
 							ProviderName:          upstream.Name,
 							ServiceTier:           currentServiceTier,
@@ -1233,7 +1239,7 @@ func tryChannelWithAllKeys(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:                requestlog.StatusRetryWait,
 							CompleteTime:          completeTime,
-							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 							Type:                  upstream.ServiceType,
 							ProviderName:          upstream.Name,
 							ServiceTier:           currentServiceTier,
@@ -1299,7 +1305,7 @@ func tryChannelWithAllKeys(
 							record := &requestlog.RequestLog{
 								Status:                requestlog.StatusError,
 								CompleteTime:          completeTime,
-								DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+								DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 								Type:                  upstream.ServiceType,
 								ProviderName:          upstream.Name,
 								ServiceTier:           currentServiceTier,
@@ -1379,7 +1385,7 @@ func tryChannelWithAllKeys(
 						record := &requestlog.RequestLog{
 							Status:                requestlog.StatusError,
 							CompleteTime:          completeTime,
-							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 							Type:                  upstream.ServiceType,
 							ProviderName:          upstream.Name,
 							ServiceTier:           currentServiceTier,
@@ -1412,7 +1418,7 @@ func tryChannelWithAllKeys(
 					record := &requestlog.RequestLog{
 						Status:                requestlog.StatusError,
 						CompleteTime:          completeTime,
-						DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+						DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 						Type:                  upstream.ServiceType,
 						ProviderName:          upstream.Name,
 						ServiceTier:           currentServiceTier,
@@ -1496,7 +1502,7 @@ func tryMessagesChannelWithOAuth(
 	upstream *config.UpstreamConfig,
 	bodyBytes []byte,
 	claudeReq types.ClaudeRequest,
-	startTime time.Time,
+	startTime *time.Time,
 	reqLogManager *requestlog.Manager,
 	requestLogID string,
 	usageManager *quota.UsageManager,
@@ -1557,7 +1563,14 @@ func tryMessagesChannelWithOAuth(
 	}
 	ApplyOutboundHeaderPolicy(c, cfgManager, providerReq)
 
+	sentAt := time.Now()
+	if startTime != nil {
+		*startTime = sentAt
+	}
 	resp, err := sendResponsesRequest(providerReq, upstream, envCfg, responsesReq.Stream)
+	if resp != nil && startTime != nil {
+		*startTime = upstreamRequestSentAtFromResponse(resp, sentAt)
+	}
 	if err != nil {
 		return false, makeError(502, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
@@ -1594,10 +1607,14 @@ func tryMessagesChannelWithOAuth(
 
 	provider := &providers.ResponsesUpstreamProvider{}
 	currentServiceTier, _, _ := resolveResponsesServiceTierLogMetadata(responsesBody, upstream, false)
+	attemptStart := sentAt
+	if startTime != nil && !startTime.IsZero() {
+		attemptStart = *startTime
+	}
 	if claudeReq.Stream {
-		handleStreamResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
+		handleStreamResponse(c, resp, provider, envCfg, cfgManager, attemptStart, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
 	} else {
-		handleNormalResponse(c, resp, provider, envCfg, cfgManager, startTime, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
+		handleNormalResponse(c, resp, provider, envCfg, cfgManager, attemptStart, upstream, reqLogManager, requestLogID, claudeReq.Model, usageManager, logChannelIndex, logChannelName, currentServiceTier, serviceTierOverridden)
 	}
 	if quotaRefreshCtx != nil {
 		go refreshCodexOAuthQuotaAfterCompletion(quotaRefreshCtx)
@@ -1625,7 +1642,7 @@ func handleSingleChannelProxy(
 	apiKeyID *int64,
 	channelRateLimiter *middleware.ChannelRateLimiter,
 ) {
-	finalizePendingWithError := func(status int, errMsg string, channel *config.UpstreamConfig, channelIndex *int, channelName string) {
+	finalizePendingWithErrorAt := func(errStartTime time.Time, status int, errMsg string, channel *config.UpstreamConfig, channelIndex *int, channelName string) {
 		if reqLogManager == nil || requestLogID == "" {
 			return
 		}
@@ -1633,7 +1650,7 @@ func handleSingleChannelProxy(
 		record := &requestlog.RequestLog{
 			Status:       requestlog.StatusError,
 			CompleteTime: completeTime,
-			DurationMs:   completeTime.Sub(startTime).Milliseconds(),
+			DurationMs:   durationMsFromStart(errStartTime, completeTime),
 			Model:        claudeReq.Model,
 			Endpoint:     "/v1/messages",
 			HTTPStatus:   status,
@@ -1653,6 +1670,9 @@ func handleSingleChannelProxy(
 			record.ChannelName = channel.Name
 		}
 		_ = reqLogManager.Update(requestLogID, record)
+	}
+	finalizePendingWithError := func(status int, errMsg string, channel *config.UpstreamConfig, channelIndex *int, channelName string) {
+		finalizePendingWithErrorAt(startTime, status, errMsg, channel, channelIndex, channelName)
 	}
 
 	upstream, err := cfgManager.GetCurrentUpstream()
@@ -1851,7 +1871,8 @@ func handleSingleChannelProxy(
 
 	// Handle Responses OAuth channel through the messages->responses bridge.
 	if upstream.ServiceType == "openai-oauth" {
-		success, failoverErr := tryMessagesChannelWithOAuth(c, envCfg, cfgManager, upstream, bodyBytes, claudeReq, startTime, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName)
+		oauthStartTime := startTime
+		success, failoverErr := tryMessagesChannelWithOAuth(c, envCfg, cfgManager, upstream, bodyBytes, claudeReq, &oauthStartTime, reqLogManager, requestLogID, usageManager, logChannelIndex, logChannelName)
 		if !success && failoverErr != nil {
 			status := failoverErr.Status
 			if status == 0 {
@@ -1862,7 +1883,7 @@ func handleSingleChannelProxy(
 			if errMsg == "" {
 				errMsg = fmt.Sprintf("upstream returned status %d", status)
 			}
-			finalizePendingWithError(status, errMsg, upstream, &channelIndex, logChannelName)
+			finalizePendingWithErrorAt(oauthStartTime, status, errMsg, upstream, &channelIndex, logChannelName)
 			recordSingleFailure(status)
 			WriteUpstreamErrorWithOptionalDebugLog(c, cfgManager, reqLogManager, requestLogID, status, failoverErr.Body)
 		} else if success {
@@ -1877,7 +1898,7 @@ func handleSingleChannelProxy(
 			}
 		} else {
 			channelIndex := logChannelIndex
-			finalizePendingWithError(500, "oauth bridge request failed", upstream, &channelIndex, logChannelName)
+			finalizePendingWithErrorAt(oauthStartTime, 500, "oauth bridge request failed", upstream, &channelIndex, logChannelName)
 			recordSingleFailure(500)
 		}
 		return
@@ -1980,11 +2001,33 @@ func handleSingleChannelProxy(
 			}
 		}
 
+		sentAt := time.Now()
+		currentStartTime = sentAt
 		resp, err := sendRequest(providerReq, upstream, envCfg, claudeReq.Stream)
+		if resp != nil {
+			currentStartTime = upstreamRequestSentAtFromResponse(resp, sentAt)
+		}
 		if err != nil {
 			if c.Request.Context().Err() != nil {
-				channelIndex := logChannelIndex
-				finalizePendingWithError(499, "client disconnected during upstream request", upstream, &channelIndex, logChannelName)
+				if reqLogManager != nil && currentRequestLogID != "" {
+					completeTime := time.Now()
+					record := &requestlog.RequestLog{
+						Status:                requestlog.StatusError,
+						CompleteTime:          completeTime,
+						DurationMs:            durationMsFromStart(currentStartTime, completeTime),
+						Model:                 claudeReq.Model,
+						Type:                  upstream.ServiceType,
+						ProviderName:          upstream.Name,
+						ServiceTier:           currentServiceTier,
+						ServiceTierOverridden: serviceTierOverridden,
+						HTTPStatus:            499,
+						ChannelID:             logChannelIndex,
+						ChannelName:           logChannelName,
+						Endpoint:              "/v1/messages",
+						Error:                 "client disconnected during upstream request",
+					}
+					_ = reqLogManager.Update(currentRequestLogID, record)
+				}
 				return
 			}
 			lastError = err
@@ -2065,7 +2108,7 @@ func handleSingleChannelProxy(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:                requestlog.StatusRetryWait,
 							CompleteTime:          completeTime,
-							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 							Type:                  upstream.ServiceType,
 							ProviderName:          upstream.Name,
 							ServiceTier:           currentServiceTier,
@@ -2168,7 +2211,7 @@ func handleSingleChannelProxy(
 						record := &requestlog.RequestLog{
 							Status:                requestlog.StatusError,
 							CompleteTime:          completeTime,
-							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 							Type:                  upstream.ServiceType,
 							ProviderName:          upstream.Name,
 							ServiceTier:           currentServiceTier,
@@ -2197,7 +2240,7 @@ func handleSingleChannelProxy(
 						record := &requestlog.RequestLog{
 							Status:                requestlog.StatusError,
 							CompleteTime:          completeTime,
-							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 							Type:                  upstream.ServiceType,
 							ProviderName:          upstream.Name,
 							ServiceTier:           currentServiceTier,
@@ -2236,7 +2279,7 @@ func handleSingleChannelProxy(
 						retryWaitRecord := &requestlog.RequestLog{
 							Status:                requestlog.StatusRetryWait,
 							CompleteTime:          completeTime,
-							DurationMs:            completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:            durationMsFromStart(currentStartTime, completeTime),
 							Type:                  upstream.ServiceType,
 							ProviderName:          upstream.Name,
 							ServiceTier:           currentServiceTier,
@@ -2359,7 +2402,7 @@ func handleSingleChannelProxy(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -2399,7 +2442,7 @@ func handleSingleChannelProxy(
 						record := &requestlog.RequestLog{
 							Status:        requestlog.StatusError,
 							CompleteTime:  completeTime,
-							DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+							DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 							Type:          upstream.ServiceType,
 							ProviderName:  upstream.Name,
 							HTTPStatus:    resp.StatusCode,
@@ -2430,7 +2473,7 @@ func handleSingleChannelProxy(
 					record := &requestlog.RequestLog{
 						Status:        requestlog.StatusError,
 						CompleteTime:  completeTime,
-						DurationMs:    completeTime.Sub(currentStartTime).Milliseconds(),
+						DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 						Type:          upstream.ServiceType,
 						ProviderName:  upstream.Name,
 						HTTPStatus:    resp.StatusCode,
@@ -2486,10 +2529,11 @@ func handleSingleChannelProxy(
 		if lastError != nil {
 			errMsg = lastError.Error()
 		}
+		completeTime := time.Now()
 		record := &requestlog.RequestLog{
 			Status:        requestlog.StatusError,
-			CompleteTime:  time.Now(),
-			DurationMs:    time.Since(currentStartTime).Milliseconds(),
+			CompleteTime:  completeTime,
+			DurationMs:    durationMsFromStart(currentStartTime, completeTime),
 			Model:         claudeReq.Model,
 			Type:          upstream.ServiceType,
 			ProviderName:  upstream.Name,
@@ -2627,7 +2671,8 @@ func handleNormalResponse(
 	}
 
 	completeTime := time.Now()
-	durationMs := completeTime.Sub(startTime).Milliseconds()
+	durationBase := upstreamRequestSentAtFromResponse(resp, startTime)
+	durationMs := durationMsFromStart(durationBase, completeTime)
 
 	if envCfg.EnableResponseLogs {
 		log.Printf("⏱️ response completed: %dms, status: %d", durationMs, resp.StatusCode)
@@ -2665,7 +2710,7 @@ func handleNormalResponse(
 		case <-closeNotify:
 			if !c.Writer.Written() {
 				if envCfg.EnableResponseLogs {
-					responseTime := time.Since(startTime).Milliseconds()
+					responseTime := durationMsFromStart(durationBase, time.Now())
 					log.Printf("⏱️ response interrupted: %dms, status: %d", responseTime, resp.StatusCode)
 				}
 			}
@@ -2679,7 +2724,7 @@ func handleNormalResponse(
 	c.JSON(200, claudeResp)
 
 	if envCfg.EnableResponseLogs {
-		responseTime := time.Since(startTime).Milliseconds()
+		responseTime := durationMsFromStart(durationBase, time.Now())
 		log.Printf("⏱️ response send completed: %dms, status: %d", responseTime, resp.StatusCode)
 	}
 
@@ -2793,7 +2838,8 @@ func handleStreamResponse(
 		}
 
 		completeTime := time.Now()
-		durationMs := completeTime.Sub(startTime).Milliseconds()
+		durationBase := upstreamRequestSentAtFromResponse(resp, startTime)
+		durationMs := durationMsFromStart(durationBase, completeTime)
 
 		// Check if this is an error response
 		var errResp map[string]interface{}
@@ -2926,7 +2972,8 @@ func handleStreamResponse(
 		pendingInitialEvents = pendingInitialEvents[:0]
 
 		completeTime := time.Now()
-		durationMs := completeTime.Sub(startTime).Milliseconds()
+		durationBase := upstreamRequestSentAtFromResponse(resp, startTime)
+		durationMs := durationMsFromStart(durationBase, completeTime)
 
 		if envCfg.EnableResponseLogs {
 			log.Printf("⏱️ Response completed: %dms", durationMs)
@@ -2965,7 +3012,7 @@ func handleStreamResponse(
 				CompleteTime:          completeTime,
 				DurationMs:            durationMs,
 				FirstTokenTime:        firstTokenTime,
-				FirstTokenDurationMs:  firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
+				FirstTokenDurationMs:  firstTokenDurationFromStart(durationBase, firstTokenTime),
 				Type:                  upstream.ServiceType,
 				ProviderName:          upstream.Name,
 				ServiceTier:           serviceTier,
@@ -3036,15 +3083,16 @@ func handleStreamResponse(
 		}
 		if reqLogManager != nil && requestLogID != "" {
 			completeTime := time.Now()
+			durationBase := upstreamRequestSentAtFromResponse(resp, startTime)
 			if firstTokenTime == nil && firstStreamPayloadTime != nil {
 				firstTokenTime = firstStreamPayloadTime
 			}
 			record := &requestlog.RequestLog{
 				Status:                requestlog.StatusError,
 				CompleteTime:          completeTime,
-				DurationMs:            completeTime.Sub(startTime).Milliseconds(),
+				DurationMs:            durationMsFromStart(durationBase, completeTime),
 				FirstTokenTime:        firstTokenTime,
-				FirstTokenDurationMs:  firstTokenDurationFromStart(upstreamRequestSentAtFromResponse(resp, startTime), firstTokenTime),
+				FirstTokenDurationMs:  firstTokenDurationFromStart(durationBase, firstTokenTime),
 				Type:                  upstream.ServiceType,
 				ProviderName:          upstream.Name,
 				ServiceTier:           serviceTier,

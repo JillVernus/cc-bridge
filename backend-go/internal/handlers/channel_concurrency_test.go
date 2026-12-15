@@ -1,16 +1,21 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/session"
+	"github.com/JillVernus/cc-bridge/internal/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -210,6 +215,7 @@ func TestMultiChannelResponsesLogsDisconnectWhileQueued(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	time.Sleep(60 * time.Millisecond)
 	cancel()
 	select {
 	case <-done:
@@ -224,10 +230,334 @@ func TestMultiChannelResponsesLogsDisconnectWhileQueued(t *testing.T) {
 	if entry.HTTPStatus != 499 || entry.Error != slotWaitDisconnectedError {
 		t.Fatalf("log = status %q http %d error %q, want 499 %q", entry.Status, entry.HTTPStatus, entry.Error, slotWaitDisconnectedError)
 	}
+	if entry.DurationMs < 50 {
+		t.Fatalf("queued disconnect durationMs = %dms, want >= 50ms (includes queue wait)", entry.DurationMs)
+	}
 	if channelA.hitCount() != 0 {
 		t.Fatalf("upstream called %d times for a disconnected client", channelA.hitCount())
 	}
 	if status := limiter.GetConcurrencyStatus(&full, "responses"); status.InFlight != 1 || status.Queued != 0 {
 		t.Fatalf("status = %+v, want only the holder in flight", status)
 	}
+}
+
+func waitForConcurrencyQueued(t *testing.T, limiter *middleware.ChannelRateLimiter, upstream *config.UpstreamConfig, pool string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for limiter.GetConcurrencyStatus(upstream, pool).Queued != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("request never queued for %s slot", pool)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Waiting in the concurrency queue must not inflate DurationMs or FirstTokenDurationMs
+// once the request actually dispatches upstream, while CompleteTime - InitialTime still
+// reflects the wall-clock time spent in the proxy.
+func TestConcurrencyQueueWaitExcludedFromDispatchedDuration(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	const (
+		queueWait       = 150 * time.Millisecond
+		upstreamDelay   = 15 * time.Millisecond
+		maxDispatchedMs = 100
+	)
+
+	t.Run("responses stream success", func(t *testing.T) {
+		upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(upstreamDelay)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprint(w, strings.Join([]string{
+				`event: response.output_text.delta`,
+				`data: {"type":"response.output_text.delta","delta":"hello"}`,
+				``,
+				`event: response.completed`,
+				`data: {"type":"response.completed","response":{"id":"resp_q","model":"gpt-5.1","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}}`,
+				``,
+			}, "\n"))
+		}))
+		defer upstreamServer.Close()
+
+		cfgManager := newTestConfigManagerWithConfig(t, config.Config{
+			ResponsesUpstream: []config.UpstreamConfig{
+				{
+					ID: "resp-q", Name: "Resp Queue", BaseURL: upstreamServer.URL,
+					ServiceType: "responses", Status: "active", APIKeys: []string{"sk-test"},
+					MaxConcurrent: 1, ConcurrencyQueueEnabled: true,
+				},
+			},
+			ResponsesLoadBalance: "failover",
+		})
+		limiter := middleware.NewChannelRateLimiter()
+		t.Cleanup(limiter.Stop)
+
+		target := cfgManager.GetConfig().ResponsesUpstream[0]
+		holder := limiter.AcquireConcurrency(context.Background(), &target, "responses")
+		defer holder.Release()
+
+		body := []byte(`{"model":"gpt-5.1","input":"hi","stream":true}`)
+		var req types.ResponsesRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+
+		reqLogManager := newTestRequestLogManager(t)
+		start := time.Now()
+		logID := addPendingLogForTest(t, reqLogManager, start, "/v1/responses", "responses", req.Model, true, 0, target.Name)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handleMultiChannelResponses(c, &config.EnvConfig{LogLevel: "error", RequestTimeout: 5000}, cfgManager, newTestScheduler(t, cfgManager),
+				session.NewSessionManager(24*time.Hour, 100, 100000), body, req, "user-test", "", nil, "", "", false,
+				start, reqLogManager, logID, nil, nil, nil, nil, limiter)
+		}()
+
+		waitForConcurrencyQueued(t, limiter, &target, "responses")
+		time.Sleep(queueWait)
+		holder.Release()
+
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("handler did not complete after slot release")
+		}
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		entry := mustGetRecentLogByID(t, reqLogManager, logID)
+		if entry.Status != requestlog.StatusCompleted {
+			t.Fatalf("status = %q, want completed", entry.Status)
+		}
+		if entry.FirstTokenDurationMs <= 0 || entry.FirstTokenDurationMs >= maxDispatchedMs {
+			t.Fatalf("firstTokenDurationMs = %dms, want (0, %d)", entry.FirstTokenDurationMs, maxDispatchedMs)
+		}
+		if entry.DurationMs < entry.FirstTokenDurationMs || entry.DurationMs >= maxDispatchedMs {
+			t.Fatalf("durationMs = %dms (firstToken=%dms), want [firstToken, %d)", entry.DurationMs, entry.FirstTokenDurationMs, maxDispatchedMs)
+		}
+		if wall := entry.CompleteTime.Sub(entry.InitialTime); wall < queueWait {
+			t.Fatalf("wall time CompleteTime-InitialTime = %v, want >= %v", wall, queueWait)
+		}
+	})
+
+	t.Run("messages upstream 500 error", func(t *testing.T) {
+		upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(upstreamDelay)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"type":"api_error","message":"boom"}}`))
+		}))
+		defer upstreamServer.Close()
+
+		cfgManager := newTestConfigManagerWithConfig(t, config.Config{
+			Upstream: []config.UpstreamConfig{
+				{
+					ID: "msg-q", Name: "Msg Queue", BaseURL: upstreamServer.URL,
+					ServiceType: "claude", Status: "active", APIKeys: []string{"sk-test"},
+					MaxConcurrent: 1, ConcurrencyQueueEnabled: true,
+				},
+			},
+			LoadBalance: "failover",
+		})
+		limiter := middleware.NewChannelRateLimiter()
+		t.Cleanup(limiter.Stop)
+
+		target := cfgManager.GetConfig().Upstream[0]
+		holder := limiter.AcquireConcurrency(context.Background(), &target, "messages")
+		defer holder.Release()
+
+		body := []byte(`{"model":"claude-sonnet-4","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
+		claudeReq := types.ClaudeRequest{Model: "claude-sonnet-4", MaxTokens: 16}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+
+		reqLogManager := newTestRequestLogManager(t)
+		start := time.Now()
+		logID := addPendingLogForTest(t, reqLogManager, start, "/v1/messages", "claude", claudeReq.Model, false, 0, target.Name)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handleMultiChannelProxy(c, &config.EnvConfig{LogLevel: "error", RequestTimeout: 5000}, cfgManager, newTestScheduler(t, cfgManager),
+				body, claudeReq, "user-test", "", nil, start, reqLogManager, logID, nil, nil, nil, nil, limiter)
+		}()
+
+		waitForConcurrencyQueued(t, limiter, &target, "messages")
+		time.Sleep(queueWait)
+		holder.Release()
+
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("handler did not complete after slot release")
+		}
+
+		entry := mustGetRecentLogByID(t, reqLogManager, logID)
+		if entry.Status != requestlog.StatusError || entry.HTTPStatus != http.StatusInternalServerError {
+			t.Fatalf("log = status %q http %d, want error 500", entry.Status, entry.HTTPStatus)
+		}
+		if entry.DurationMs <= 0 || entry.DurationMs >= maxDispatchedMs {
+			t.Fatalf("durationMs = %dms, want (0, %d)", entry.DurationMs, maxDispatchedMs)
+		}
+		if wall := entry.CompleteTime.Sub(entry.InitialTime); wall < queueWait {
+			t.Fatalf("wall time CompleteTime-InitialTime = %v, want >= %v", wall, queueWait)
+		}
+	})
+
+	t.Run("gemini upstream 500 error", func(t *testing.T) {
+		upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(upstreamDelay)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"code":500,"message":"boom"}}`))
+		}))
+		defer upstreamServer.Close()
+
+		cfgManager := newTestConfigManagerWithConfig(t, config.Config{
+			GeminiUpstream: []config.UpstreamConfig{
+				{
+					ID: "gem-q", Name: "Gemini Queue", BaseURL: upstreamServer.URL,
+					ServiceType: "gemini", Status: "active", APIKeys: []string{"sk-test"},
+					MaxConcurrent: 1, ConcurrencyQueueEnabled: true,
+				},
+			},
+			GeminiLoadBalance: "failover",
+		})
+		limiter := middleware.NewChannelRateLimiter()
+		t.Cleanup(limiter.Stop)
+
+		target := cfgManager.GetConfig().GeminiUpstream[0]
+		holder := limiter.AcquireConcurrency(context.Background(), &target, "gemini")
+		defer holder.Release()
+
+		body := []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Params = gin.Params{{Key: "action", Value: "gemini-2.5-pro:generateContent"}}
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+
+		reqLogManager := newTestRequestLogManager(t)
+		start := time.Now()
+		logID := addPendingLogForTest(t, reqLogManager, start, "/v1/gemini", "gemini", "gemini-2.5-pro", false, 0, target.Name)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handleMultiChannelGemini(c, &config.EnvConfig{LogLevel: "error", RequestTimeout: 5000}, cfgManager, newTestScheduler(t, cfgManager),
+				body, "gemini-2.5-pro", false, start, reqLogManager, logID, nil, nil, nil, limiter, nil)
+		}()
+
+		waitForConcurrencyQueued(t, limiter, &target, "gemini")
+		time.Sleep(queueWait)
+		holder.Release()
+
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("handler did not complete after slot release")
+		}
+
+		entry := mustGetRecentLogByID(t, reqLogManager, logID)
+		if entry.Status != requestlog.StatusError || entry.HTTPStatus != http.StatusInternalServerError {
+			t.Fatalf("log = status %q http %d, want error 500", entry.Status, entry.HTTPStatus)
+		}
+		if entry.DurationMs <= 0 || entry.DurationMs >= maxDispatchedMs {
+			t.Fatalf("durationMs = %dms, want (0, %d)", entry.DurationMs, maxDispatchedMs)
+		}
+		if wall := entry.CompleteTime.Sub(entry.InitialTime); wall < queueWait {
+			t.Fatalf("wall time CompleteTime-InitialTime = %v, want >= %v", wall, queueWait)
+		}
+	})
+
+	t.Run("chat multi-channel 499 disconnect during upstream call", func(t *testing.T) {
+		inUpstream := make(chan struct{})
+		releaseUpstream := make(chan struct{})
+		upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			close(inUpstream)
+			select {
+			case <-r.Context().Done():
+			case <-releaseUpstream:
+			}
+		}))
+		defer upstreamServer.Close()
+		defer close(releaseUpstream)
+
+		cfgManager := newTestConfigManagerWithConfig(t, config.Config{
+			ChatUpstream: []config.UpstreamConfig{
+				{
+					ID: "chat-q", Name: "Chat Queue", BaseURL: upstreamServer.URL,
+					ServiceType: "openai_chat", Status: "active", APIKeys: []string{"sk-test"},
+					MaxConcurrent: 1, ConcurrencyQueueEnabled: true,
+				},
+			},
+			ChatLoadBalance: "failover",
+		})
+		limiter := middleware.NewChannelRateLimiter()
+		t.Cleanup(limiter.Stop)
+
+		target := cfgManager.GetConfig().ChatUpstream[0]
+		holder := limiter.AcquireConcurrency(context.Background(), &target, "chat")
+		defer holder.Release()
+
+		body := []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`)
+		var req types.ChatCompletionsRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		ctx, cancel := context.WithCancel(context.Background())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(ctx)
+		c.Request.Header.Set("Content-Type", "application/json")
+
+		reqLogManager := newTestRequestLogManager(t)
+		start := time.Now()
+		logID := addPendingLogForTest(t, reqLogManager, start, "/v1/chat/completions", "openai_chat", req.Model, false, 0, target.Name)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handleChatMultiChannel(c, &config.EnvConfig{LogLevel: "error", RequestTimeout: 5000}, cfgManager, newTestScheduler(t, cfgManager),
+				reqLogManager, nil, limiter, &req, start, logID, nil)
+		}()
+
+		waitForConcurrencyQueued(t, limiter, &target, "chat")
+		time.Sleep(queueWait)
+		holder.Release()
+
+		select {
+		case <-inUpstream:
+		case <-time.After(3 * time.Second):
+			t.Fatal("chat request never reached upstream after slot release")
+		}
+		time.Sleep(upstreamDelay)
+		cancel()
+
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("chat handler did not return after client disconnect")
+		}
+
+		entry := mustGetRecentLogByID(t, reqLogManager, logID)
+		if entry.Status != requestlog.StatusError || entry.HTTPStatus != 499 {
+			t.Fatalf("log = status %q http %d, want error 499", entry.Status, entry.HTTPStatus)
+		}
+		if entry.DurationMs <= 0 || entry.DurationMs >= maxDispatchedMs {
+			t.Fatalf("durationMs = %dms, want (0, %d)", entry.DurationMs, maxDispatchedMs)
+		}
+		if wall := entry.CompleteTime.Sub(entry.InitialTime); wall < queueWait {
+			t.Fatalf("wall time CompleteTime-InitialTime = %v, want >= %v", wall, queueWait)
+		}
+	})
 }

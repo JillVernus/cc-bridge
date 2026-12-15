@@ -258,6 +258,7 @@ func TestTryResponsesChannelWithOAuthRefreshesQuotaAfterSuccessfulHTTPResponse(t
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
 
+	startTime := time.Now()
 	success, failoverErr := tryResponsesChannelWithOAuth(
 		c,
 		&config.EnvConfig{RequestTimeout: 30000, MaxRequestBodyMB: 20},
@@ -266,7 +267,7 @@ func TestTryResponsesChannelWithOAuthRefreshesQuotaAfterSuccessfulHTTPResponse(t
 		upstream,
 		body,
 		responsesReq,
-		time.Now(),
+		&startTime,
 		nil,
 		"",
 		nil,
@@ -385,6 +386,7 @@ func TestTryMessagesChannelWithOAuthRefreshesQuotaAfterSuccessfulHTTPResponse(t 
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
 
+	startTime := time.Now()
 	success, failoverErr := tryMessagesChannelWithOAuth(
 		c,
 		&config.EnvConfig{RequestTimeout: 30000, MaxRequestBodyMB: 20},
@@ -392,7 +394,7 @@ func TestTryMessagesChannelWithOAuthRefreshesQuotaAfterSuccessfulHTTPResponse(t 
 		upstream,
 		body,
 		claudeReq,
-		time.Now(),
+		&startTime,
 		nil,
 		"",
 		nil,

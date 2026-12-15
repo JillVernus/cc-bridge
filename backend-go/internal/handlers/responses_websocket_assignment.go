@@ -210,12 +210,12 @@ func serveAssignedResponsesWebSocket(
 		}
 		logTracker.observeClientMessage(payload, strings.TrimSpace(gjson.GetBytes(frame, "model").String()), overridden)
 		sentAt := time.Now()
+		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
+			logTracker.markUpstreamRequestSent(sentAt)
+		}
 		if err := upstreamConn.WriteMessage(websocket.TextMessage, payload); err != nil {
 			logTracker.finish(err)
 			return
-		}
-		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
-			logTracker.markUpstreamRequestSent(sentAt)
 		}
 	}
 

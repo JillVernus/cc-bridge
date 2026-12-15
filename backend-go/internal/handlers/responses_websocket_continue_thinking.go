@@ -372,6 +372,7 @@ func runResponsesWebSocketFoldTurn(
 
 	// Dispatch round 1 upstream before folding (the fold's first ReadRound reads
 	// the response).
+	driver.reqSentAt = time.Now()
 	if err := upstreamConn.WriteMessage(websocket.TextMessage, round1Frame); err != nil {
 		return err
 	}
@@ -416,9 +417,11 @@ func runResponsesWebSocketFoldTurn(
 	// as errored so it doesn't sit in "pending" forever.
 	if requestLogID != "" && fc.reqLog != nil {
 		if existing, err := fc.reqLog.GetByID(requestLogID); err == nil && existing != nil && existing.Status == requestlog.StatusPending {
+			completeTime := time.Now()
 			_ = fc.reqLog.Update(requestLogID, &requestlog.RequestLog{
 				Status:       requestlog.StatusError,
-				CompleteTime: time.Now(),
+				CompleteTime: completeTime,
+				DurationMs:   durationMsFromStart(driver.reqSentAt, completeTime),
 			})
 		}
 	}
