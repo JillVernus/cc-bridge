@@ -246,13 +246,13 @@ describe('RequestLogTable reasoning effort badges', () => {
   test('supports all known efforts and a neutral fallback with stable badge sizing', async () => {
     const source = await readRequestLogTableSource()
 
-    expect(source).toContain("new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])")
+    expect(source).toContain("new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'])")
     expect(source).toContain("return reasoningEffortLevels.has(normalized) ? `effort-${normalized}` : 'effort-neutral'")
     expect(source).toContain('min-width: 38px')
-    expect(source).toContain('max-width: 64px')
+    expect(source).toContain('max-width: 84px')
     expect(source).toContain('height: 20px')
     expect(source).toContain('letter-spacing: 0')
-    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'neutral']) {
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'neutral']) {
       expect(source).toContain(`.effort-${effort}`)
     }
   })

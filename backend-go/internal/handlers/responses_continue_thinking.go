@@ -243,6 +243,9 @@ func runContinueThinkingFold(
 			round1ReqBody = b
 		}
 	}
+	if client.reasoningEffort == "" {
+		client.reasoningEffort = utils.ExtractResponsesReasoningEffort(round1ReqBody, c.GetHeader("X-Codex-Turn-Metadata"))
+	}
 
 	deps := continuethinking.Deps{
 		Round1Body:          resp.Body,
@@ -366,9 +369,10 @@ func writeFoldedSSEChunk(c *gin.Context, chunk []byte, capture *bytes.Buffer) er
 // original request. The main log is the source of truth for per-client request
 // counts and cost, so attribution must never be dropped on the fold path.
 type clientAttribution struct {
-	clientID  string
-	sessionID string
-	apiKeyID  *int64
+	clientID        string
+	sessionID       string
+	apiKeyID        *int64
+	reasoningEffort string
 }
 
 // clientAttributionFromLog reads the client identity off an already-created
@@ -385,9 +389,10 @@ func clientAttributionFromLog(reqLogManager *requestlog.Manager, requestLogID st
 		return clientAttribution{}
 	}
 	return clientAttribution{
-		clientID:  row.ClientID,
-		sessionID: row.SessionID,
-		apiKeyID:  row.APIKeyID,
+		clientID:        row.ClientID,
+		sessionID:       row.SessionID,
+		apiKeyID:        row.APIKeyID,
+		reasoningEffort: row.ReasoningEffort,
 	}
 }
 
@@ -408,6 +413,7 @@ func clientAttributionFromFrame(c *gin.Context, createFrame []byte) clientAttrib
 			}
 		}
 	}
+	attr.reasoningEffort = utils.ExtractResponsesReasoningEffort(createFrame, "")
 
 	promptCacheKey := strings.TrimSpace(gjson.GetBytes(createFrame, "prompt_cache_key").String())
 	if promptCacheKey != "" {
@@ -450,13 +456,18 @@ func createContinueThinkingPendingRoundLog(
 		providerName = upstream.Name
 	}
 
+	reasoningEffort := client.reasoningEffort
+	if reasoningEffort == "" {
+		reasoningEffort = utils.ExtractResponsesReasoningEffort(requestBody, "")
+	}
+
 	record := &requestlog.RequestLog{
 		Status:          requestlog.StatusPending,
 		InitialTime:     sentAt,
 		Type:            providerType,
 		ProviderName:    providerName,
 		Model:           model,
-		ReasoningEffort: strings.TrimSpace(gjson.GetBytes(requestBody, "reasoning.effort").String()),
+		ReasoningEffort: reasoningEffort,
 		Stream:          true,
 		Transport:       transport,
 		ChannelID:       logChannelIndex,
@@ -592,6 +603,11 @@ func finalizeContinueThinkingRoundLog(
 		failoverInfo = "continue_thinking round " + itoaInt(round)
 	}
 
+	reasoningEffort := client.reasoningEffort
+	if reasoningEffort == "" {
+		reasoningEffort = u.Trace.ReasoningEffort
+	}
+
 	record := &requestlog.RequestLog{
 		Status:                   orLogStatus(u.Status, requestlog.StatusCompleted),
 		CompleteTime:             completeTime,
@@ -603,7 +619,7 @@ func finalizeContinueThinkingRoundLog(
 		Model:                    modelOf(originalReq),
 		ResponseModel:            u.ResponseModel,
 		HTTPStatus:               u.HTTPStatus,
-		ReasoningEffort:          u.Trace.ReasoningEffort,
+		ReasoningEffort:          reasoningEffort,
 		Transport:                transport,
 		Stream:                   true,
 		ChannelID:                logChannelIndex,

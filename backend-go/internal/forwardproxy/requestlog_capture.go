@@ -235,7 +235,7 @@ func createInterceptedPendingLog(
 	} else {
 		clientID, sessionID = extractInterceptedClientSession(kind.logType, reqBody)
 		model, stream = extractInterceptedRequestMeta(kind.logType, req.URL.Path, reqBody)
-		effort = extractInterceptedReasoningEffort(kind.logType, reqBody)
+		effort = extractInterceptedReasoningEffortWithHeader(kind.logType, reqBody, req.Header.Get("X-Codex-Turn-Metadata"))
 	}
 
 	return &requestlog.RequestLog{
@@ -414,7 +414,11 @@ const maxInterceptedReasoningEffort = 32
 // effort-2025-11-24 beta — and dropping an unrecognised value would silently blank the badge for
 // the newest one; the frontend already styles anything it does not know as neutral.
 func extractInterceptedReasoningEffort(logType string, body []byte) string {
-	if len(body) == 0 {
+	return extractInterceptedReasoningEffortWithHeader(logType, body, "")
+}
+
+func extractInterceptedReasoningEffortWithHeader(logType string, body []byte, turnMetadataHeader string) string {
+	if len(body) == 0 && strings.TrimSpace(turnMetadataHeader) == "" {
 		return ""
 	}
 
@@ -422,7 +426,7 @@ func extractInterceptedReasoningEffort(logType string, body []byte) string {
 	case "claude":
 		return claudeInterceptedReasoningEffort(body)
 	case "responses":
-		return normalizeInterceptedReasoningEffort(gjson.GetBytes(body, "reasoning.effort").String())
+		return utils.ExtractResponsesReasoningEffort(body, turnMetadataHeader)
 	case "openai":
 		return normalizeInterceptedReasoningEffort(firstNonEmptyString(
 			gjson.GetBytes(body, "reasoning_effort").String(),
@@ -488,11 +492,7 @@ func geminiInterceptedReasoningEffort(body []byte) string {
 }
 
 func normalizeInterceptedReasoningEffort(effort string) string {
-	effort = strings.ToLower(strings.TrimSpace(effort))
-	if len(effort) > maxInterceptedReasoningEffort {
-		return effort[:maxInterceptedReasoningEffort]
-	}
-	return effort
+	return utils.NormalizeReasoningEffort(effort)
 }
 
 // Claude's speed and OpenAI's service_tier share the log table's priority indicator.

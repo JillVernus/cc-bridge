@@ -1171,6 +1171,18 @@ func TestExtractInterceptedReasoningEffort(t *testing.T) {
 			want:    "medium",
 		},
 		{
+			name:    "responses reads codex persistent effort when wire sends disabled",
+			logType: "responses",
+			body:    `{"model":"gpt-6.3-astra","reasoning":{"effort":"disabled","context":"all_turns"},"client_metadata":{"x-codex-turn-metadata":"{\"reasoning_effort\":\"persistent\"}"}}`,
+			want:    "persistent",
+		},
+		{
+			name:    "responses reads codex mid-conversation configuration_update effort",
+			logType: "responses",
+			body:    `{"model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`,
+			want:    "medium",
+		},
+		{
 			name:    "openai reads reasoning_effort",
 			logType: "openai",
 			body:    `{"model":"gpt-6","reasoning_effort":"xhigh"}`,
@@ -1328,5 +1340,16 @@ func TestCreateInterceptedPendingLogRecordsResponsesReasoningEffort(t *testing.T
 	pending, _ := createInterceptedPendingLog(req, time.Now(), "chatgpt.com", body, "", "", "chatgpt.com")
 	if pending.ReasoningEffort != "medium" {
 		t.Errorf("ReasoningEffort = %q, want medium", pending.ReasoningEffort)
+	}
+}
+
+func TestCreateInterceptedPendingLogRecordsCodexPersistentReasoningEffort(t *testing.T) {
+	body := []byte(`{"model":"gpt-6.3-astra","reasoning":{"effort":"disabled","context":"all_turns"},"stream":true}`)
+	req := httptest.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", bytes.NewReader(body))
+	req.Header.Set("X-Codex-Turn-Metadata", `{"model":"gpt-6.3-astra","reasoning_effort":"persistent","thread_source":"user"}`)
+
+	pending, _ := createInterceptedPendingLog(req, time.Now(), "chatgpt.com", body, "", "", "chatgpt.com")
+	if pending.ReasoningEffort != "persistent" {
+		t.Errorf("ReasoningEffort = %q, want persistent", pending.ReasoningEffort)
 	}
 }

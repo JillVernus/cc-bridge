@@ -444,7 +444,7 @@ func TestConvertToResponsesRequest_ModelSuffixToReasoning(t *testing.T) {
 }
 
 func TestConvertToResponsesRequest_ModelSuffixToReasoning_PreservesGPT56Efforts(t *testing.T) {
-	for _, effort := range []string{"max", "ultra"} {
+	for _, effort := range []string{"max", "ultra", "persistent"} {
 		t.Run(effort, func(t *testing.T) {
 			upstream := &config.UpstreamConfig{
 				ModelMapping: map[string]string{"claude-test": "gpt-5.6(" + effort + ")"},

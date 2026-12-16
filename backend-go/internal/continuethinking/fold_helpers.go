@@ -3,6 +3,8 @@ package continuethinking
 import (
 	"maps"
 	"strconv"
+
+	"github.com/JillVernus/cc-bridge/internal/utils"
 )
 
 // bufferEntry holds the tentative events + final item for a buffered
@@ -404,13 +406,5 @@ func itoa(i int) string { return strconv.Itoa(i) }
 // request body. Continuation rounds inherit the round-1 effort (the fold never
 // changes it), so reading from BaseBody once per round suffices.
 func roundReasoningEffort(baseBody map[string]any) string {
-	if baseBody == nil {
-		return ""
-	}
-	if r, ok := baseBody["reasoning"].(map[string]any); ok {
-		if eff, ok := r["effort"].(string); ok {
-			return eff
-		}
-	}
-	return ""
+	return utils.ExtractResponsesReasoningEffortFromMap(baseBody)
 }

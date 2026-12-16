@@ -185,7 +185,7 @@ func ResponsesHandlerWithAPIKey(
 			userID, sessionID = parseClaudeCodeUserID(compoundUserID)
 		}
 
-		reasoningEffort := gjson.GetBytes(bodyBytes, "reasoning.effort").String()
+		reasoningEffort := utils.ExtractResponsesReasoningEffort(bodyBytes, c.GetHeader("X-Codex-Turn-Metadata"))
 
 		serviceTier := normalizeResponsesServiceTier(gjson.GetBytes(bodyBytes, "service_tier").String())
 		if serviceTier == "" {

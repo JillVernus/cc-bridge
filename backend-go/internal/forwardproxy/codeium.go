@@ -186,7 +186,7 @@ func (i *codeiumRequestInfo) clientID() string {
 // styles. Unlike the JSON providers, the value is parsed out of a name, so an
 // unlisted suffix must not count — "session-titler" is not effort "titler".
 var codeiumEffortLevels = map[string]bool{
-	"low": true, "medium": true, "high": true, "xhigh": true, "max": true, "ultra": true,
+	"low": true, "medium": true, "high": true, "xhigh": true, "max": true, "ultra": true, "persistent": true,
 }
 
 // codeiumModelEffort returns the reasoning effort encoded in a Codeium model uid,

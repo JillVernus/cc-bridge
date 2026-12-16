@@ -609,3 +609,50 @@ func TestWSCaptureTrackerNamesTheAccountOnBothRows(t *testing.T) {
 		t.Errorf("completed ChannelName = %q, want %q", completed.ChannelName, want)
 	}
 }
+
+func TestWSCaptureTrackerCodexPersistentAndConfigUpdateEfforts(t *testing.T) {
+	tests := []struct {
+		name  string
+		frame string
+		want  string
+	}{
+		{
+			name:  "persistent mode via per-frame client_metadata",
+			frame: `{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"disabled","context":"all_turns"},"client_metadata":{"x-codex-turn-metadata":"{\"reasoning_effort\":\"persistent\",\"request_kind\":\"turn\"}"}}`,
+			want:  "persistent",
+		},
+		{
+			name:  "mid-conversation configuration_update switch",
+			frame: `{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`,
+			want:  "medium",
+		},
+		{
+			name:  "stale prewarm handshake header does not leak into frame without client_metadata",
+			frame: `{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"disabled"}}`,
+			want:  "disabled",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := newForwardProxyTestRequestLogManager(t)
+			server := &Server{requestLogManager: manager}
+
+			handshake := httptest.NewRequest(http.MethodGet, "https://chatgpt.com/backend-api/codex/responses", nil)
+			handshake.Header.Set("X-Codex-Turn-Metadata", `{"reasoning_effort":"persistent","request_kind":"prewarm"}`)
+
+			tracker := newWSCaptureTracker(server, handshake, "chatgpt.com", xInitiatorCostWindowRef{})
+			tracker.observeClientMessage([]byte(tc.frame))
+
+			pending := waitForLog(t, manager, func(r *requestlog.RequestLog) bool {
+				return r.Status == requestlog.StatusPending
+			})
+			if pending == nil {
+				t.Fatal("no pending row was written for the WebSocket turn")
+			}
+			if pending.ReasoningEffort != tc.want {
+				t.Fatalf("pending ReasoningEffort = %q, want %q", pending.ReasoningEffort, tc.want)
+			}
+		})
+	}
+}

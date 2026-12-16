@@ -293,6 +293,11 @@ func TestConvertReasoningEffortToThinking(t *testing.T) {
 			expected: &types.ClaudeThinking{Type: "enabled", BudgetTokens: 20000, Effort: "ultra"},
 		},
 		{
+			name:     "persistent",
+			effort:   "persistent",
+			expected: &types.ClaudeThinking{Type: "enabled", BudgetTokens: 20000, Effort: "persistent"},
+		},
+		{
 			name:     "unknown",
 			effort:   "unknown",
 			expected: nil,

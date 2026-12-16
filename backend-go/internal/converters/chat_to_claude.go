@@ -73,7 +73,7 @@ func convertReasoningEffortToThinking(effort string) *types.ClaudeThinking {
 		return &types.ClaudeThinking{Type: "enabled", BudgetTokens: 10000}
 	case "high":
 		return &types.ClaudeThinking{Type: "enabled", BudgetTokens: 20000}
-	case "xhigh", "max", "ultra":
+	case "xhigh", "max", "ultra", "persistent":
 		return &types.ClaudeThinking{
 			Type:         "enabled",
 			BudgetTokens: 20000,

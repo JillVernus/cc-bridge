@@ -2156,7 +2156,7 @@ const newMapping = reactive({
 
 // Optional "thinking suffix" support for model IDs, e.g. "gpt-5.2(high)".
 // UI validates known levels but allows pass-through for unknown suffixes (server may clamp/reject).
-const thinkingSuffixLevels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
+const thinkingSuffixLevels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const
 
 const splitModelSuffix = (model: string): { base: string; suffix: string; ok: boolean } => {
   const trimmed = (model || '').trim()

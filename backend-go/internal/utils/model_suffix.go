@@ -49,11 +49,11 @@ func NormalizeThinkingSuffix(suffix string) string {
 	return strings.ToLower(strings.TrimSpace(suffix))
 }
 
-// IsSupportedThinkingSuffix returns true if suffix is one of: low, medium, high, xhigh, max, ultra.
+// IsSupportedThinkingSuffix returns true if suffix is one of: low, medium, high, xhigh, max, ultra, persistent.
 // Empty string is considered supported (meaning "no suffix").
 func IsSupportedThinkingSuffix(suffix string) bool {
 	switch NormalizeThinkingSuffix(suffix) {
-	case "", "low", "medium", "high", "xhigh", "max", "ultra":
+	case "", "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
 		return true
 	default:
 		return false

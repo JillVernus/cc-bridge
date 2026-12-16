@@ -729,6 +729,7 @@ func TestCodeiumModelEffort(t *testing.T) {
 		{"gpt-6-2-astra-low", "low"},
 		{"gpt-6-luna-medium", "medium"},
 		{"some-model-xhigh", "xhigh"},
+		{"some-model-persistent", "persistent"},
 		{"SWE-2-HIGH", "high"},
 		{"session-titler", ""}, // a non-effort suffix is part of the name
 		{"swe-2", ""},

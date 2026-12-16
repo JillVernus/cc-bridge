@@ -855,7 +855,7 @@ func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte, requ
 		Type:                  upstreamServiceType(t.upstream),
 		ProviderName:          upstreamName(t.upstream),
 		Model:                 t.model,
-		ReasoningEffort:       gjson.GetBytes(payload, "reasoning.effort").String(),
+		ReasoningEffort:       utils.ExtractResponsesReasoningEffort(payload, ""),
 		ServiceTier:           serviceTier,
 		ServiceTierOverridden: overridden,
 		Stream:                true,

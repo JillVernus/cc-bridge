@@ -82,7 +82,7 @@ type RequestLog struct {
 	ProviderName             string     `json:"providerName"` // actual provider/channel name
 	Model                    string     `json:"model"`
 	ResponseModel            string     `json:"responseModel"`
-	ReasoningEffort          string     `json:"reasoningEffort,omitempty"` // Codex reasoning effort (low/medium/high/xhigh/max/ultra)
+	ReasoningEffort          string     `json:"reasoningEffort,omitempty"` // Codex reasoning effort (low/medium/high/xhigh/max/ultra/persistent)
 	ServiceTier              string     `json:"serviceTier,omitempty"`     // OpenAI service tier; "priority" also represents Claude fast mode
 	ServiceTierOverridden    bool       `json:"serviceTierOverridden,omitempty"`
 	OriginalXInitiator       string     `json:"originalXInitiator,omitempty"`

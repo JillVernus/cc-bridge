@@ -20,7 +20,7 @@ type ChatCompletionsRequest struct {
 	Tools               []ChatCompletionsTool    `json:"tools,omitempty"`
 	ToolChoice          interface{}              `json:"tool_choice,omitempty"` // string | object
 	ParallelToolCalls   *bool                    `json:"parallel_tool_calls,omitempty"`
-	ReasoningEffort     string                   `json:"reasoning_effort,omitempty"` // none, low, medium, high, xhigh, max, ultra
+	ReasoningEffort     string                   `json:"reasoning_effort,omitempty"` // none, low, medium, high, xhigh, max, ultra, persistent
 	User                string                   `json:"user,omitempty"`
 	Stop                interface{}              `json:"stop,omitempty"` // string | []string
 }

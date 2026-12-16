@@ -2926,7 +2926,7 @@ const getDisplayUserId = (userId: string): string => {
   return formatUserId(userId)
 }
 
-const reasoningEffortLevels = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+const reasoningEffortLevels = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'])
 
 const getReasoningEffortLabel = (effort: string): string => effort.trim().toLowerCase()
 
@@ -6562,7 +6562,7 @@ button.quota-reset:focus-visible {
   align-items: center;
   justify-content: center;
   min-width: 38px;
-  max-width: 64px;
+  max-width: 84px;
   height: 20px;
   padding: 0 6px;
   margin-left: 6px;
@@ -6607,6 +6607,11 @@ button.quota-reset:focus-visible {
 .reasoning-effort-badge.effort-ultra {
   color: #6a1b9a;
   background: rgba(106, 27, 154, 0.1);
+}
+
+.reasoning-effort-badge.effort-persistent {
+  color: #00695c;
+  background: rgba(0, 105, 92, 0.1);
 }
 
 .reasoning-effort-badge.effort-neutral {
@@ -6656,6 +6661,10 @@ button.quota-reset:focus-visible {
 
 .reasoning-effort-tooltip .effort-value.effort-ultra {
   color: #ce93d8;
+}
+
+.reasoning-effort-tooltip .effort-value.effort-persistent {
+  color: #4db6ac;
 }
 
 .reasoning-effort-tooltip .effort-value.effort-neutral {

@@ -14,6 +14,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/JillVernus/cc-bridge/internal/types"
+	"github.com/JillVernus/cc-bridge/internal/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/tidwall/gjson"
@@ -324,7 +325,7 @@ func runResponsesWebSocketFoldTurn(
 			ServiceTierOverridden: overridden,
 			InitialTime:           startTime,
 			Model:                 requestModel,
-			ReasoningEffort:       strings.TrimSpace(gjson.GetBytes(createFrame, "reasoning.effort").String()),
+			ReasoningEffort:       utils.ExtractResponsesReasoningEffort(createFrame, ""),
 			Stream:                true,
 			Transport:             "ws",
 			Endpoint:              "/v1/responses",

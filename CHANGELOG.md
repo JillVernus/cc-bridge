@@ -14,6 +14,11 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.162
+
+- feat: Add support for Codex `persistent` reasoning effort (resolving wire `"disabled"` paired with `x-codex-turn-metadata` `"persistent"` without mutating upstream payloads, plus mid-conversation `input[].configuration_update` effort switches) across Responses HTTP/WebSocket, continue-thinking, forward proxy, converters, thinking suffixes, and RequestLogTable badges (with `persistent` styling and widened badge max-width).
+- fix: Truncate reasoning effort values on valid UTF-8 rune boundaries so multi-byte inputs never fail PostgreSQL UTF-8 validation.
+
 ## v1.5.161
 
 - feat: Allow admins to issue invoices for portal users from Credit History and add an Invoice Settings toggle (`allowUserSelfIssue`, disabled by default) controlling whether regular users may self-issue invoices while retaining view/print access to their own invoices.

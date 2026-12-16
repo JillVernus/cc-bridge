@@ -3,6 +3,8 @@ package converters
 import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	"github.com/JillVernus/cc-bridge/internal/utils"
 )
 
 // 2. instructions → system message
@@ -59,8 +61,12 @@ func ConvertResponsesToOpenAIChatRequest(modelName string, inputRawJSON []byte, 
 		out = convertToolsToOpenAIFormat(tools, out)
 	}
 
-	if reasoningEffort := root.Get("reasoning.effort"); reasoningEffort.Exists() {
-		effort := reasoningEffort.String()
+	effectiveEffort := utils.ExtractResponsesReasoningEffort(inputRawJSON, "")
+	if reasoningEffort := root.Get("reasoning.effort"); reasoningEffort.Exists() || effectiveEffort != "" {
+		effort := effectiveEffort
+		if effort == "" {
+			effort = reasoningEffort.String()
+		}
 		switch effort {
 		case "none":
 			out, _ = sjson.Set(out, "reasoning_effort", "none")
@@ -74,7 +80,7 @@ func ConvertResponsesToOpenAIChatRequest(modelName string, inputRawJSON []byte, 
 			out, _ = sjson.Set(out, "reasoning_effort", "medium")
 		case "high":
 			out, _ = sjson.Set(out, "reasoning_effort", "high")
-		case "xhigh", "max", "ultra":
+		case "xhigh", "max", "ultra", "persistent":
 			out, _ = sjson.Set(out, "reasoning_effort", effort)
 		default:
 			out, _ = sjson.Set(out, "reasoning_effort", "auto")
