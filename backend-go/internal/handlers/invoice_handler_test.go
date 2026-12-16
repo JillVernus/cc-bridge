@@ -18,15 +18,41 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestPortalUserCanIssueListAndViewOwnInvoice(t *testing.T) {
+func TestAdminIssuesAndPortalUserViewsOwnInvoiceByDefault(t *testing.T) {
 	fixture := setupWebAuthHandlerFixture(t, "development")
-	userCookie, csrfToken, _ := loginViaHandler(t, fixture, "user", "user-password")
+	adminCookie, adminCSRF, _ := loginViaHandler(t, fixture, "admin", "admin-password")
+	userCookie, userCSRF, _ := loginViaHandler(t, fixture, "user", "user-password")
 
-	w := performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+	// By default, portal users cannot self-issue invoices and GET /api/invoices reports allowUserSelfIssue=false.
+	w := performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoices", nil, userCookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("initial list status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var initialList struct {
+		Invoices           []invoice.Invoice `json:"invoices"`
+		AllowUserSelfIssue bool              `json:"allowUserSelfIssue"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &initialList); err != nil {
+		t.Fatalf("decode initial list: %v", err)
+	}
+	if initialList.AllowUserSelfIssue {
+		t.Fatalf("expected allowUserSelfIssue=false by default")
+	}
+
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
 		"creditAmount": "1000",
-	}, userCookie, csrfToken)
+	}, userCookie, userCSRF)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("default user self-issue status = %d, want 403; body=%s", w.Code, w.Body.String())
+	}
+
+	// Admin issues an invoice for the portal user.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"userId":       fixture.userID,
+		"creditAmount": "1000",
+	}, adminCookie, adminCSRF)
 	if w.Code != http.StatusCreated {
-		t.Fatalf("issue status = %d, body=%s", w.Code, w.Body.String())
+		t.Fatalf("admin issue status = %d, body=%s", w.Code, w.Body.String())
 	}
 	var issued struct {
 		Invoice invoice.Invoice `json:"invoice"`
@@ -34,10 +60,14 @@ func TestPortalUserCanIssueListAndViewOwnInvoice(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &issued); err != nil {
 		t.Fatalf("decode issued invoice: %v", err)
 	}
-	if !strings.HasPrefix(issued.Invoice.InvoiceNumber, "I") || issued.Invoice.CreditAmount != "1,000.00" {
+	if !strings.HasPrefix(issued.Invoice.InvoiceNumber, "I") ||
+		issued.Invoice.UserID != fixture.userID ||
+		issued.Invoice.Username != "user" ||
+		issued.Invoice.CreditAmount != "1,000.00" {
 		t.Fatalf("issued invoice = %+v", issued.Invoice)
 	}
 
+	// Target portal user can list and view/print their invoice.
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoices", nil, userCookie, "")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), issued.Invoice.InvoiceNumber) {
 		t.Fatalf("list status = %d, body=%s", w.Code, w.Body.String())
@@ -60,25 +90,69 @@ func TestPortalUserCanIssueListAndViewOwnInvoice(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("other user view status = %d, want %d", w.Code, http.StatusNotFound)
 	}
+
+	// Admin enables self-issue: portal user can self-issue for themselves, but still cannot issue for another user.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", gin.H{
+		"allowUserSelfIssue": true,
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable self-issue status = %d, body=%s", w.Code, w.Body.String())
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"userId":       other.ID,
+		"creditAmount": "500",
+	}, userCookie, userCSRF)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("user issuing for another user status = %d, want 403; body=%s", w.Code, w.Body.String())
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"creditAmount": "500",
+	}, userCookie, userCSRF)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("user self-issue when enabled status = %d, body=%s", w.Code, w.Body.String())
+	}
 }
 
-func TestPortalInvoiceIssueRequiresCSRFAndNormalUser(t *testing.T) {
+func TestPortalInvoiceIssueRequiresCSRFAndValidTargetUser(t *testing.T) {
 	fixture := setupWebAuthHandlerFixture(t, "development")
 	userCookie, _, _ := loginViaHandler(t, fixture, "user", "user-password")
+	adminCookie, adminCSRF, _ := loginViaHandler(t, fixture, "admin", "admin-password")
 
+	// Missing CSRF rejected for both user and admin.
 	w := performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
 		"creditAmount": "1000",
 	}, userCookie, "")
 	if w.Code != http.StatusForbidden {
-		t.Fatalf("missing CSRF status = %d, want %d", w.Code, http.StatusForbidden)
+		t.Fatalf("user missing CSRF status = %d, want %d", w.Code, http.StatusForbidden)
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"userId":       fixture.userID,
+		"creditAmount": "1000",
+	}, adminCookie, "")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("admin missing CSRF status = %d, want %d", w.Code, http.StatusForbidden)
 	}
 
-	adminCookie, adminCSRF, _ := loginViaHandler(t, fixture, "admin", "admin-password")
+	// Admin target validation: missing userId (400), admin target (400), nonexistent user (404).
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
 		"creditAmount": "1000",
 	}, adminCookie, adminCSRF)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("admin issue status = %d, want %d", w.Code, http.StatusForbidden)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("admin missing userId status = %d, want 400", w.Code)
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"userId":       fixture.adminID,
+		"creditAmount": "1000",
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("admin targeting admin status = %d, want 400", w.Code)
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"userId":       "nonexistent-id",
+		"creditAmount": "1000",
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("admin targeting nonexistent user status = %d, want 404", w.Code)
 	}
 }
 
@@ -115,14 +189,15 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		t.Fatalf("missing DB asset preview status = %d, want 404", w.Code)
 	}
 
-	// Admin updates service provider settings.
+	// Admin updates service provider settings (enabling self-issue to exercise both admin & user flows).
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", gin.H{
-		"companyName":   "Provider Co Limited",
-		"bankName":      "Bank of Hong Kong",
-		"bankCode":      "012",
-		"branchCode":    "345",
-		"accountNumber": "999-888-777",
-		"accountHolder": "Provider Co Limited",
+		"companyName":        "Provider Co Limited",
+		"allowUserSelfIssue": true,
+		"bankName":           "Bank of Hong Kong",
+		"bankCode":           "012",
+		"branchCode":         "345",
+		"accountNumber":      "999-888-777",
+		"accountHolder":      "Provider Co Limited",
 	}, adminCookie, adminCSRF)
 	if w.Code != http.StatusOK {
 		t.Fatalf("update invoice settings status = %d, body=%s", w.Code, w.Body.String())
@@ -269,6 +344,7 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		"companyName":          "Provider Co Limited",
 		"currency":             "USD",
 		"currencyPerCredit":    "0.13",
+		"allowUserSelfIssue":   true,
 		"paymentMethod":        "online",
 		"bankName":             "Bank of Hong Kong",
 		"accountNumber":        "999-888-777",
@@ -366,8 +442,9 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 
 	// Calculated invoice totals below 0.01 or above the maximum return 400 Bad Request instead of 500.
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", gin.H{
-		"currency":          "USD",
-		"currencyPerCredit": "0.001",
+		"currency":           "USD",
+		"currencyPerCredit":  "0.001",
+		"allowUserSelfIssue": true,
 	}, adminCookie, adminCSRF)
 	if w.Code != http.StatusOK {
 		t.Fatalf("update tiny rate status = %d, body=%s", w.Code, w.Body.String())
@@ -387,8 +464,9 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		t.Fatalf("update large rate status = %d, body=%s", w.Code, w.Body.String())
 	}
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"userId":       fixture.userID,
 		"creditAmount": "999999999",
-	}, userCookie, userCSRF)
+	}, adminCookie, adminCSRF)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("huge total issue status = %d, want 400; body=%s", w.Code, w.Body.String())
 	}

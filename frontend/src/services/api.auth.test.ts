@@ -340,6 +340,7 @@ describe('portal auth API service', () => {
         companyName: 'Provider Co',
         currency: 'USD',
         currencyPerCredit: '0.13',
+        allowUserSelfIssue: true,
         paymentMethod: 'online',
         bankName: 'Test Bank',
         bankCode: '016',
@@ -361,6 +362,7 @@ describe('portal auth API service', () => {
       companyName: 'Provider Co',
       currency: 'USD',
       currencyPerCredit: '0.13',
+      allowUserSelfIssue: true,
       paymentMethod: 'online',
       bankName: 'Test Bank',
       bankCode: '016',
@@ -374,6 +376,8 @@ describe('portal auth API service', () => {
     await api.uploadInvoiceAsset('logo', file)
     await api.deleteInvoiceAsset('logo')
     await api.uploadInvoiceAsset('qr', file)
+    await api.issueInvoice('500')
+    await api.issueInvoice('1000', 'user-1')
 
     expect(calls.map(call => call.url)).toEqual([
       '/api/auth/login',
@@ -382,8 +386,12 @@ describe('portal auth API service', () => {
       '/api/invoice/settings',
       '/api/invoice/settings/assets/logo',
       '/api/invoice/settings/assets/logo',
-      '/api/invoice/settings/assets/qr'
+      '/api/invoice/settings/assets/qr',
+      '/api/invoices',
+      '/api/invoices'
     ])
+    expect(JSON.parse(String(calls[7].init?.body))).toEqual({ creditAmount: '500' })
+    expect(JSON.parse(String(calls[8].init?.body))).toEqual({ creditAmount: '1000', userId: 'user-1' })
     expect(calls[1].init?.method).toBe('PUT')
     expect((calls[1].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-invoice')
 

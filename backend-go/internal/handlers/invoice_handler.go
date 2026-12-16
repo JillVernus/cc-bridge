@@ -50,12 +50,13 @@ func RegisterAdminInvoiceRoutes(group *gin.RouterGroup, handler *InvoiceHandler)
 
 func (h *InvoiceHandler) Issue(c *gin.Context) {
 	current := currentWebUser(c)
-	if current.Role != webauth.RoleUser {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden", "message": "Only portal users can issue invoices"})
+	if current.Role != webauth.RoleAdmin && current.Role != webauth.RoleUser {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden", "message": "Forbidden"})
 		return
 	}
 
 	var req struct {
+		UserID       string `json:"userId"`
 		CreditAmount string `json:"creditAmount"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -63,7 +64,20 @@ func (h *InvoiceHandler) Issue(c *gin.Context) {
 		return
 	}
 
-	issued, err := h.service.Issue(c.Request.Context(), current.ID, req.CreditAmount)
+	var (
+		issued *invoice.Invoice
+		err    error
+	)
+	if current.Role == webauth.RoleAdmin {
+		issued, err = h.service.Issue(c.Request.Context(), req.UserID, req.CreditAmount)
+	} else {
+		targetUserID := strings.TrimSpace(req.UserID)
+		if targetUserID != "" && targetUserID != current.ID {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden", "message": "Portal users can only issue invoices for themselves"})
+			return
+		}
+		issued, err = h.service.IssueForSelf(c.Request.Context(), current.ID, req.CreditAmount)
+	}
 	if err != nil {
 		writeInvoiceError(c, err)
 		return
@@ -84,9 +98,10 @@ func (h *InvoiceHandler) List(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"invoices":          invoices,
-		"currency":          pricing.Currency,
-		"currencyPerCredit": pricing.CurrencyPerCredit,
+		"invoices":           invoices,
+		"currency":           pricing.Currency,
+		"currencyPerCredit":  pricing.CurrencyPerCredit,
+		"allowUserSelfIssue": pricing.AllowUserSelfIssue,
 	})
 }
 
@@ -270,13 +285,18 @@ func writeInvoiceError(c *gin.Context, err error) {
 		errors.Is(err, invoice.ErrInvoiceTotalTooSmall),
 		errors.Is(err, invoice.ErrInvoiceTotalTooLarge),
 		errors.Is(err, invoice.ErrInvalidPaymentMethod),
-		errors.Is(err, invoice.ErrInvalidPaymentURL):
+		errors.Is(err, invoice.ErrInvalidPaymentURL),
+		errors.Is(err, invoice.ErrTargetUserRequired),
+		errors.Is(err, invoice.ErrInvalidTargetUser):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Bad Request", "message": err.Error()})
+	case errors.Is(err, invoice.ErrUserSelfIssueDisabled):
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden", "message": err.Error()})
 	case errors.Is(err, invoice.ErrAssetTooLarge):
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Payload Too Large", "message": err.Error()})
 	case errors.Is(err, invoice.ErrSequenceExhausted):
 		c.JSON(http.StatusConflict, gin.H{"error": "Conflict", "message": err.Error()})
-	case errors.Is(err, invoice.ErrInvoiceNotFound):
+	case errors.Is(err, invoice.ErrInvoiceNotFound),
+		errors.Is(err, invoice.ErrTargetUserNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Not Found", "message": err.Error()})
 	default:
 		log.Printf("⚠️ invoice operation failed: %v", err)

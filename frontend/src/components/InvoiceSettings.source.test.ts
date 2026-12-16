@@ -24,6 +24,8 @@ describe('InvoiceSettings component', () => {
     expect(source).toContain('@blur="normalizeCurrencyPerCreditField"')
     expect(source).toContain('currencyPerCreditError')
     expect(source).toContain('currencyPerCreditHint')
+    expect(source).toContain('<v-switch')
+    expect(source).toContain('v-model="form.allowUserSelfIssue"')
     expect(source).toContain('v-model="form.paymentMethod"')
     expect(source).toContain('v-if="form.paymentMethod === \'bank\'"')
     expect(source).toContain('v-model="form.onlinePaymentUrl"')
@@ -44,7 +46,8 @@ describe('InvoiceSettings component', () => {
     expect(source).toContain("t('invoiceSettings.retry')")
     expect(source).toContain('if (requestId !== loadRequestId) return')
 
-    // Backend message extraction and snackbar outside v-dialog
+    // Closes modal after save while keeping snackbar outside v-dialog so save toast stays visible
+    expect(source).toContain("emit('update:modelValue', false)")
     expect(source).toContain('error instanceof ApiError')
     expect(source.indexOf('<v-snackbar')).toBeGreaterThan(source.indexOf('</v-dialog>'))
   })

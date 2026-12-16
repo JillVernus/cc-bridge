@@ -1089,6 +1089,10 @@ export default {
     currencyPerCredit: 'Currency per credit',
     currencyPerCreditHint: 'Price of 1 credit in the selected currency (default: 1). Applies to newly issued invoices.',
     currencyPerCreditPreview: '1 credit = {rate} (100 credits = {sampleTotal}). Applies to newly issued invoices.',
+    issuanceSection: 'Invoice Issuance',
+    allowUserSelfIssue: 'Allow users to self-issue invoices',
+    allowUserSelfIssueHint:
+      'When disabled, only admins can issue invoices for users; users can still view and print their invoices.',
     paymentSection: 'Payment Instructions',
     paymentMethodBank: 'Bank Transfer',
     paymentMethodOnline: 'Online Payment',

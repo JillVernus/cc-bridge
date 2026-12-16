@@ -64,12 +64,17 @@ var (
 	ErrInvoiceTotalTooLarge     = errors.New("calculated invoice total exceeds maximum allowed amount")
 	ErrInvalidPaymentMethod     = errors.New("payment method must be bank or online")
 	ErrInvalidPaymentURL        = errors.New("online payment URL must be a valid http or https URL")
+	ErrTargetUserRequired       = errors.New("target user is required")
+	ErrTargetUserNotFound       = errors.New("target user not found")
+	ErrInvalidTargetUser        = errors.New("invoice target must be a normal user")
+	ErrUserSelfIssueDisabled    = errors.New("self-issuing invoices is disabled; please contact an administrator")
 )
 
 type ProviderSettings struct {
 	CompanyName          string `json:"companyName"`
 	Currency             string `json:"currency"`
 	CurrencyPerCredit    string `json:"currencyPerCredit"`
+	AllowUserSelfIssue   bool   `json:"allowUserSelfIssue"`
 	PaymentMethod        string `json:"paymentMethod"`
 	BankName             string `json:"bankName"`
 	BankCode             string `json:"bankCode"`
@@ -84,14 +89,16 @@ type ProviderSettings struct {
 }
 
 type ActivePricing struct {
-	Currency          string
-	CurrencyPerCredit string
+	Currency           string
+	CurrencyPerCredit  string
+	AllowUserSelfIssue bool
 }
 
 type storedProviderSettings struct {
 	CompanyName          string `json:"companyName"`
 	Currency             string `json:"currency,omitempty"`
 	CurrencyPerCredit    string `json:"currencyPerCredit,omitempty"`
+	AllowUserSelfIssue   bool   `json:"allowUserSelfIssue,omitempty"`
 	PaymentMethod        string `json:"paymentMethod,omitempty"`
 	BankName             string `json:"bankName"`
 	BankCode             string `json:"bankCode"`
@@ -116,6 +123,7 @@ type storedAsset struct {
 
 type userBillingProfile struct {
 	Username    string
+	Role        string
 	CompanyName string
 	Address     string
 	Attn        string
@@ -349,8 +357,9 @@ func (s *Service) GetActivePricing(ctx context.Context) (ActivePricing, error) {
 	}
 	rate, _ := stored.effectiveCurrencyPerCredit()
 	return ActivePricing{
-		Currency:          stored.effectiveCurrency(),
-		CurrencyPerCredit: rate,
+		Currency:           stored.effectiveCurrency(),
+		CurrencyPerCredit:  rate,
+		AllowUserSelfIssue: stored.AllowUserSelfIssue,
 	}, nil
 }
 
@@ -410,6 +419,7 @@ func (s *Service) GetSettings(ctx context.Context) (*ProviderSettings, error) {
 		CompanyName:          stored.CompanyName,
 		Currency:             stored.effectiveCurrency(),
 		CurrencyPerCredit:    rate,
+		AllowUserSelfIssue:   stored.AllowUserSelfIssue,
 		PaymentMethod:        stored.effectivePaymentMethod(),
 		BankName:             stored.BankName,
 		BankCode:             stored.BankCode,
@@ -446,6 +456,7 @@ func (s *Service) UpdateSettings(ctx context.Context, input ProviderSettings) (*
 		CompanyName:          strings.TrimSpace(input.CompanyName),
 		Currency:             currency,
 		CurrencyPerCredit:    currencyPerCredit,
+		AllowUserSelfIssue:   input.AllowUserSelfIssue,
 		PaymentMethod:        paymentMethod,
 		BankName:             strings.TrimSpace(input.BankName),
 		BankCode:             strings.TrimSpace(input.BankCode),
@@ -658,15 +669,16 @@ func loadUserBillingFromQueryer(ctx context.Context, q queryer, userID string) (
 	var profile userBillingProfile
 	err := q.QueryRowContext(ctx, `
 		SELECT COALESCE(u.username, ''),
+			COALESCE(u.role, ''),
 			COALESCE(bp.company_name, ''),
 			COALESCE(bp.address, ''),
 			COALESCE(bp.attn, '')
 		FROM users u
 		LEFT JOIN user_billing_profiles bp ON bp.user_id = u.id
 		WHERE u.id = ?`, userID,
-	).Scan(&profile.Username, &profile.CompanyName, &profile.Address, &profile.Attn)
+	).Scan(&profile.Username, &profile.Role, &profile.CompanyName, &profile.Address, &profile.Attn)
 	if errors.Is(err, sql.ErrNoRows) {
-		return userBillingProfile{}, nil
+		return userBillingProfile{}, ErrTargetUserNotFound
 	}
 	if err != nil {
 		return userBillingProfile{}, fmt.Errorf("load user billing profile: %w", err)

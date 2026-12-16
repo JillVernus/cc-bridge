@@ -78,6 +78,18 @@
             />
           </v-card>
 
+          <div class="section-title mb-2">{{ t('invoiceSettings.issuanceSection') }}</div>
+          <v-card variant="outlined" class="mb-4 pa-3">
+            <v-switch
+              v-model="form.allowUserSelfIssue"
+              :label="t('invoiceSettings.allowUserSelfIssue')"
+              :hint="t('invoiceSettings.allowUserSelfIssueHint')"
+              persistent-hint
+              color="primary"
+              density="compact"
+            />
+          </v-card>
+
           <div class="section-title mb-2">{{ t('invoiceSettings.paymentSection') }}</div>
           <v-card variant="outlined" class="mb-4 pa-3">
             <v-btn-toggle
@@ -364,7 +376,7 @@ const props = defineProps<{
   modelValue: boolean
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
 }>()
 
@@ -397,6 +409,7 @@ const form = ref<{
   companyName: string
   currency: string | null
   currencyPerCredit: string
+  allowUserSelfIssue: boolean
   paymentMethod: InvoicePaymentMethod
   bankName: string
   bankCode: string
@@ -409,6 +422,7 @@ const form = ref<{
   companyName: '',
   currency: DEFAULT_INVOICE_CURRENCY,
   currencyPerCredit: DEFAULT_CURRENCY_PER_CREDIT,
+  allowUserSelfIssue: false,
   paymentMethod: 'bank',
   bankName: '',
   bankCode: '',
@@ -492,6 +506,7 @@ const serializeFormSnapshot = () => {
         .trim()
         .toUpperCase() || DEFAULT_INVOICE_CURRENCY,
     currencyPerCredit: parsedRate ? parsedRate.canonical : form.value.currencyPerCredit.trim(),
+    allowUserSelfIssue: !!form.value.allowUserSelfIssue,
     paymentMethod: form.value.paymentMethod,
     bankName: form.value.bankName.trim(),
     bankCode: form.value.bankCode.trim(),
@@ -558,6 +573,7 @@ const applySettings = (settings: InvoiceProviderSettings) => {
     companyName: settings.companyName || '',
     currency: settings.currency || DEFAULT_INVOICE_CURRENCY,
     currencyPerCredit: normalizeCurrencyPerCredit(settings.currencyPerCredit),
+    allowUserSelfIssue: !!settings.allowUserSelfIssue,
     paymentMethod: settings.paymentMethod === 'online' ? 'online' : 'bank',
     bankName: settings.bankName || '',
     bankCode: settings.bankCode || '',
@@ -635,6 +651,7 @@ const saveSettings = async () => {
     })
     applySettings(updated)
     showSnackbar(t('invoiceSettings.saveSuccess'), 'success')
+    emit('update:modelValue', false)
   } catch (error: unknown) {
     showSnackbar(extractErrorMessage(error, t('invoiceSettings.saveError')), 'error')
   } finally {

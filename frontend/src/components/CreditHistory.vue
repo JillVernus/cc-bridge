@@ -14,8 +14,13 @@
       </div>
     </v-card>
 
-    <div v-if="!isAdminUser">
-      <v-btn color="primary" prepend-icon="mdi-file-document-plus-outline" @click="openInvoiceDialog">
+    <div v-if="canOpenIssueInvoiceDialog || issuedInvoiceNumber">
+      <v-btn
+        v-if="canOpenIssueInvoiceDialog"
+        color="primary"
+        prepend-icon="mdi-file-document-plus-outline"
+        @click="openInvoiceDialog"
+      >
         Issue invoice
       </v-btn>
       <v-alert v-if="issuedInvoiceNumber" type="success" variant="tonal" density="compact" class="mt-3">
@@ -36,10 +41,35 @@
         <v-divider />
         <v-card-text class="pa-4">
           <div class="text-body-2 text-medium-emphasis mb-4">
-            Enter the credit quantity required. The invoice total is calculated in {{ activeInvoiceCurrency }} at
-            <strong>1 credit = {{ activeInvoiceRateLabel }}</strong
-            >.
+            <template v-if="isAdminUser">
+              Select a user and enter the credit quantity required. The invoice total is calculated in
+              {{ activeInvoiceCurrency }} at <strong>1 credit = {{ activeInvoiceRateLabel }}</strong
+              >.
+            </template>
+            <template v-else>
+              Enter the credit quantity required. The invoice total is calculated in {{ activeInvoiceCurrency }} at
+              <strong>1 credit = {{ activeInvoiceRateLabel }}</strong
+              >.
+            </template>
           </div>
+          <v-select
+            v-if="isAdminUser"
+            v-model="selectedInvoiceUserId"
+            :items="invoiceTargetUserOptions"
+            item-title="title"
+            item-value="value"
+            label="User"
+            variant="outlined"
+            class="mb-3"
+            :loading="refreshingInvoiceCurrency"
+            :disabled="issuingInvoice || invoiceTargetUserOptions.length === 0"
+            :hint="
+              !refreshingInvoiceCurrency && invoiceTargetUserOptions.length === 0
+                ? 'No portal users available'
+                : undefined
+            "
+            :persistent-hint="!refreshingInvoiceCurrency && invoiceTargetUserOptions.length === 0"
+          />
           <v-text-field
             v-model="invoiceAmount"
             label="Credits"
@@ -48,7 +78,7 @@
             min="1"
             step="1"
             variant="outlined"
-            autofocus
+            :autofocus="!isAdminUser"
             :loading="refreshingInvoiceCurrency"
             :disabled="issuingInvoice"
             @keyup.enter="issueInvoice"
@@ -66,7 +96,16 @@
               {{ invoicePreviewError }}
             </div>
           </div>
-          <v-alert v-if="invoiceError" type="error" variant="tonal" density="compact">
+          <v-alert
+            v-if="!isAdminUser && !allowUserSelfIssue && !refreshingInvoiceCurrency"
+            type="warning"
+            variant="tonal"
+            density="compact"
+            class="mb-3"
+          >
+            Self-issuing invoices is disabled. Please contact an administrator.
+          </v-alert>
+          <v-alert v-else-if="invoiceError" type="error" variant="tonal" density="compact">
             {{ invoiceError }}
           </v-alert>
         </v-card-text>
@@ -413,8 +452,10 @@ const users = ref<PortalUser[]>([])
 const invoices = ref<InvoiceRecord[]>([])
 const invoiceCurrency = ref(DEFAULT_INVOICE_CURRENCY)
 const invoiceCurrencyPerCredit = ref(DEFAULT_CURRENCY_PER_CREDIT)
+const allowUserSelfIssue = ref(false)
 const selectedType = ref<TransactionTypeFilter>('all')
 const selectedUserId = ref('all')
+const selectedInvoiceUserId = ref('')
 const invoiceAmount = ref('')
 const invoiceError = ref('')
 const issuedInvoiceNumber = ref('')
@@ -427,6 +468,7 @@ let invoiceLoadGeneration = 0
 let dialogRefreshId = 0
 
 const isAdminUser = computed(() => props.currentUser?.role === 'admin')
+const canOpenIssueInvoiceDialog = computed(() => isAdminUser.value || allowUserSelfIssue.value)
 const activeInvoiceCurrency = computed(() => normalizeInvoiceCurrency(invoiceCurrency.value))
 const activeInvoiceRate = computed(() => normalizeCurrencyPerCredit(invoiceCurrencyPerCredit.value))
 const activeInvoiceRateLabel = computed(() =>
@@ -491,6 +533,8 @@ const canIssueInvoice = computed(() => {
   return (
     !issuingInvoice.value &&
     !refreshingInvoiceCurrency.value &&
+    canOpenIssueInvoiceDialog.value &&
+    (!isAdminUser.value || selectedInvoiceUserId.value !== '') &&
     invoiceAmount.value.trim() !== '' &&
     Number.isInteger(amount) &&
     amount > 0 &&
@@ -502,6 +546,21 @@ const userOptions = computed(() => [
   { title: 'All users', value: 'all' },
   ...users.value.map(user => ({ title: user.username, value: user.id }))
 ])
+
+const invoiceTargetUserOptions = computed(() =>
+  users.value
+    .filter(user => user.role === 'user')
+    .map(user => {
+      const parts = [user.username]
+      if (user.billingCompanyName) {
+        parts.push(`(${user.billingCompanyName})`)
+      }
+      if (user.status !== 'active') {
+        parts.push('[disabled]')
+      }
+      return { title: parts.join(' '), value: user.id }
+    })
+)
 
 const balanceText = computed(() => {
   if (isAdminUser.value || summary.value?.account.unlimited || props.currentUser?.creditUnlimited) {
@@ -537,11 +596,12 @@ const formatDate = (value?: string) => {
   return date.toLocaleString()
 }
 
-const loadUsers = async () => {
+const loadUsers = async (rethrow = false) => {
   if (!isAdminUser.value) return
   try {
     users.value = await api.listUsers()
-  } catch {
+  } catch (err) {
+    if (rethrow) throw err
     users.value = []
   }
 }
@@ -572,6 +632,7 @@ const loadInvoices = async () => {
     invoices.value = response.invoices || []
     invoiceCurrency.value = normalizeInvoiceCurrency(response.currency)
     invoiceCurrencyPerCredit.value = normalizeCurrencyPerCredit(response.currencyPerCredit)
+    allowUserSelfIssue.value = !!response.allowUserSelfIssue
   } finally {
     if (generation === invoiceLoadGeneration) {
       loadingInvoices.value = false
@@ -592,17 +653,48 @@ const extractInvoiceErrorMessage = (err: unknown, fallback: string): string => {
   return fallback
 }
 
+const syncDefaultInvoiceTargetUser = () => {
+  if (!isAdminUser.value) {
+    selectedInvoiceUserId.value = ''
+    return
+  }
+  const available = invoiceTargetUserOptions.value
+  if (selectedInvoiceUserId.value && available.some(option => option.value === selectedInvoiceUserId.value)) {
+    return
+  }
+  if (selectedUserId.value !== 'all' && available.some(option => option.value === selectedUserId.value)) {
+    selectedInvoiceUserId.value = selectedUserId.value
+    return
+  }
+  if (available.length === 1) {
+    selectedInvoiceUserId.value = available[0].value
+    return
+  }
+  selectedInvoiceUserId.value = ''
+}
+
 const openInvoiceDialog = () => {
   invoiceAmount.value = ''
   invoiceError.value = ''
   issuedInvoiceNumber.value = ''
+  selectedInvoiceUserId.value = ''
+  syncDefaultInvoiceTargetUser()
   showInvoiceDialog.value = true
   const refreshId = ++dialogRefreshId
   refreshingInvoiceCurrency.value = true
-  void loadInvoices()
+  const tasks: Array<Promise<unknown>> = [loadInvoices()]
+  if (isAdminUser.value) {
+    tasks.push(loadUsers(true))
+  }
+  void Promise.all(tasks)
+    .then(() => {
+      if (refreshId === dialogRefreshId && showInvoiceDialog.value) {
+        syncDefaultInvoiceTargetUser()
+      }
+    })
     .catch(err => {
       if (refreshId === dialogRefreshId && showInvoiceDialog.value) {
-        invoiceError.value = extractInvoiceErrorMessage(err, 'Unable to refresh invoice currency')
+        invoiceError.value = extractInvoiceErrorMessage(err, 'Unable to refresh invoice settings')
       }
     })
     .finally(() => {
@@ -625,7 +717,10 @@ const issueInvoice = async () => {
   invoiceError.value = ''
   issuedInvoiceNumber.value = ''
   try {
-    const response = await api.issueInvoice(invoiceAmount.value.trim())
+    const response = await api.issueInvoice(
+      invoiceAmount.value.trim(),
+      isAdminUser.value ? selectedInvoiceUserId.value : undefined
+    )
     invoiceLoadGeneration += 1
     loadingInvoices.value = false
     invoices.value = [
@@ -643,8 +738,17 @@ const issueInvoice = async () => {
     showInvoiceDialog.value = false
   } catch (err) {
     invoiceError.value = extractInvoiceErrorMessage(err, 'Unable to issue invoice')
-    if (err instanceof ApiError && err.status === 400) {
+    if (err instanceof ApiError && (err.status === 400 || err.status === 403 || err.status === 404)) {
       void loadInvoices().catch(() => {})
+      if (isAdminUser.value && (err.status === 400 || err.status === 404)) {
+        void loadUsers()
+          .then(() => {
+            if (showInvoiceDialog.value) {
+              syncDefaultInvoiceTargetUser()
+            }
+          })
+          .catch(() => {})
+      }
     }
   } finally {
     issuingInvoice.value = false

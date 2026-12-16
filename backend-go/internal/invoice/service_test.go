@@ -943,6 +943,124 @@ func TestCurrencyPerCreditRateConversionAndValidation(t *testing.T) {
 	}
 }
 
+func TestUserSelfIssueToggleAndTargetValidation(t *testing.T) {
+	service, userID := newInvoiceServiceForTest(t)
+	ctx := context.Background()
+	service.now = func() time.Time {
+		return time.Date(2026, time.December, 16, 4, 0, 0, 0, time.UTC)
+	}
+
+	authSvc := webauth.NewService(webauth.NewStore(service.db))
+	admin, err := authSvc.CreateUser(ctx, "invoice-admin", "strong-password", webauth.RoleAdmin)
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+
+	// Default settings disallow user self-issuance and do not override custom directory templates when toggled.
+	initial, err := service.GetSettings(ctx)
+	if err != nil || initial.AllowUserSelfIssue {
+		t.Fatalf("initial settings = %+v, err=%v, want AllowUserSelfIssue=false", initial, err)
+	}
+	pricing, err := service.GetActivePricing(ctx)
+	if err != nil || pricing.AllowUserSelfIssue {
+		t.Fatalf("initial pricing = %+v, err=%v, want AllowUserSelfIssue=false", pricing, err)
+	}
+	if _, err := service.IssueForSelf(ctx, userID, "100"); !errors.Is(err, ErrUserSelfIssueDisabled) {
+		t.Fatalf("IssueForSelf default error = %v, want ErrUserSelfIssueDisabled", err)
+	}
+
+	// Target user validation: empty, missing, and admin targets are rejected without burning sequences.
+	if _, err := service.Issue(ctx, "", "100"); !errors.Is(err, ErrTargetUserRequired) {
+		t.Fatalf("empty target error = %v, want ErrTargetUserRequired", err)
+	}
+	if _, err := service.Issue(ctx, "missing-user-id", "100"); !errors.Is(err, ErrTargetUserNotFound) {
+		t.Fatalf("missing target error = %v, want ErrTargetUserNotFound", err)
+	}
+	if _, err := service.Issue(ctx, admin.ID, "100"); !errors.Is(err, ErrInvalidTargetUser) {
+		t.Fatalf("admin target error = %v, want ErrInvalidTargetUser", err)
+	}
+
+	// Admin-side Issue succeeds even when AllowUserSelfIssue is false, and gets sequence 01 + username populated.
+	adminIssued, err := service.Issue(ctx, userID, "250")
+	if err != nil {
+		t.Fatalf("admin Issue failed: %v", err)
+	}
+	if adminIssued.InvoiceNumber != "I2026121601" || adminIssued.Username != "invoice-user" || adminIssued.CreditQuantity != "250" {
+		t.Fatalf("unexpected adminIssued: %+v", adminIssued)
+	}
+
+	// Permission flag alone does not mark provider branding as configured.
+	onlySelfIssue := storedProviderSettings{AllowUserSelfIssue: true}
+	if !onlySelfIssue.isEmpty() {
+		t.Fatalf("expected AllowUserSelfIssue alone not to override custom template directory")
+	}
+
+	// Enabling AllowUserSelfIssue allows IssueForSelf; disabling blocks it again.
+	updated, err := service.UpdateSettings(ctx, ProviderSettings{AllowUserSelfIssue: true})
+	if err != nil || !updated.AllowUserSelfIssue {
+		t.Fatalf("UpdateSettings(AllowUserSelfIssue=true) = %+v, err=%v", updated, err)
+	}
+	pricing, err = service.GetActivePricing(ctx)
+	if err != nil || !pricing.AllowUserSelfIssue {
+		t.Fatalf("GetActivePricing after enable = %+v, err=%v", pricing, err)
+	}
+	selfIssued, err := service.IssueForSelf(ctx, userID, "300")
+	if err != nil {
+		t.Fatalf("IssueForSelf when enabled failed: %v", err)
+	}
+	if selfIssued.InvoiceNumber != "I2026121602" || selfIssued.Username != "invoice-user" {
+		t.Fatalf("unexpected selfIssued: %+v", selfIssued)
+	}
+
+	// Legacy JSON row without allowUserSelfIssue defaults cleanly to false.
+	if err := service.upsertSetting(ctx, providerSettingsKey, `{"companyName":"Legacy Co"}`); err != nil {
+		t.Fatalf("seed legacy settings JSON: %v", err)
+	}
+	if legacyPricing, err := service.GetActivePricing(ctx); err != nil || legacyPricing.AllowUserSelfIssue {
+		t.Fatalf("legacy pricing = %+v, err=%v, want AllowUserSelfIssue=false", legacyPricing, err)
+	}
+	if _, err := service.IssueForSelf(ctx, userID, "100"); !errors.Is(err, ErrUserSelfIssueDisabled) {
+		t.Fatalf("IssueForSelf with legacy settings error = %v, want ErrUserSelfIssueDisabled", err)
+	}
+
+	// Enabling AllowUserSelfIssue alone does not override a custom INVOICE_TEMPLATE_DIR.
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "invoice-template.html"), []byte("CUSTOM TEMPLATE {{.InvoiceNumber}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"image1.png", "image2.png"} {
+		if err := os.WriteFile(filepath.Join(dir, "assets", name), makeTestPNG(t, color.Black), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dirService, err := NewServiceWithTemplateDir(service.db, dir)
+	if err != nil {
+		t.Fatalf("NewServiceWithTemplateDir: %v", err)
+	}
+	dirService.now = service.now
+	if _, err := dirService.UpdateSettings(ctx, ProviderSettings{AllowUserSelfIssue: true}); err != nil {
+		t.Fatalf("UpdateSettings(only AllowUserSelfIssue=true): %v", err)
+	}
+	dirIssued, err := dirService.IssueForSelf(ctx, userID, "50")
+	if err != nil {
+		t.Fatalf("dirService.IssueForSelf: %v", err)
+	}
+	dirHTML, err := dirService.GetHTML(ctx, dirIssued.InvoiceNumber, userID, false)
+	if err != nil || !strings.Contains(dirHTML, "CUSTOM TEMPLATE "+dirIssued.InvoiceNumber) {
+		t.Fatalf("expected custom template to remain active when only AllowUserSelfIssue is toggled, got: %s", dirHTML)
+	}
+
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{AllowUserSelfIssue: false}); err != nil {
+		t.Fatalf("UpdateSettings(AllowUserSelfIssue=false): %v", err)
+	}
+	if _, err := service.IssueForSelf(ctx, userID, "100"); !errors.Is(err, ErrUserSelfIssueDisabled) {
+		t.Fatalf("IssueForSelf after disable error = %v, want ErrUserSelfIssueDisabled", err)
+	}
+}
+
 func makeTestJPEG(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))

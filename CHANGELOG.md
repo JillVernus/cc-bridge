@@ -14,6 +14,11 @@
 
 - fix(public-release): replace private invoice branding and payment details with fictional demo assets, sanitize account fixtures, and exclude internal review artifacts.
 
+## v1.5.161
+
+- feat: Allow admins to issue invoices for portal users from Credit History and add an Invoice Settings toggle (`allowUserSelfIssue`, disabled by default) controlling whether regular users may self-issue invoices while retaining view/print access to their own invoices.
+- fix: Automatically close the Invoice Settings modal dialog after saving succeeds while keeping the confirmation snackbar visible.
+
 ## v1.5.160
 
 - feat: Add an admin-configurable Currency per credit conversion rate (`1 Credit = N <Currency>`, default `1`) to Invoice Settings with exact fixed-point calculation, live invoice total preview in the user portal issue dialog, separate Credits and Amount columns in invoice records, per-invoice rate and total snapshots in migrations 041–042, and a conversion rate note rendered above the invoice line-item table whenever the rate is not 1:1.

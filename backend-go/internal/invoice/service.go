@@ -144,6 +144,18 @@ func NewServiceWithTemplateDir(db database.DB, dir string) (*Service, error) {
 }
 
 func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*Invoice, error) {
+	return s.issue(ctx, userID, rawCreditAmount, false)
+}
+
+func (s *Service) IssueForSelf(ctx context.Context, userID, rawCreditAmount string) (*Invoice, error) {
+	return s.issue(ctx, userID, rawCreditAmount, true)
+}
+
+func (s *Service) issue(ctx context.Context, rawUserID, rawCreditAmount string, isSelfIssue bool) (*Invoice, error) {
+	userID := strings.TrimSpace(rawUserID)
+	if userID == "" {
+		return nil, ErrTargetUserRequired
+	}
 	creditCents, err := parseCreditAmount(rawCreditAmount)
 	if err != nil {
 		return nil, err
@@ -160,6 +172,17 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 		if err != nil {
 			return err
 		}
+		if isSelfIssue && !snapshot.provider.AllowUserSelfIssue {
+			return ErrUserSelfIssueDisabled
+		}
+		userBilling, err := loadUserBillingFromQueryer(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if userBilling.Role != "user" {
+			return ErrInvalidTargetUser
+		}
+
 		rateCanonical, rateMicros := snapshot.provider.effectiveCurrencyPerCredit()
 		totalAmountCents, err := calculateInvoiceTotalCents(creditCents, rateMicros)
 		if err != nil {
@@ -185,15 +208,11 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 		issued = &Invoice{
 			InvoiceNumber:     fmt.Sprintf("I%s%02d", dateKey, sequence),
 			UserID:            userID,
+			Username:          userBilling.Username,
 			CreditQuantity:    creditQuantity,
 			CreditAmount:      amount,
 			CurrencyPerCredit: rateCanonical,
 			IssuedAt:          issuedAt,
-		}
-
-		userBilling, err := loadUserBillingFromQueryer(ctx, tx, userID)
-		if err != nil {
-			return err
 		}
 
 		hasActivePaymentAsset := snapshot.provider.effectivePaymentMethod() == PaymentMethodOnline && snapshot.qr != nil

@@ -169,6 +169,7 @@ export interface InvoiceListResponse {
   invoices: InvoiceRecord[]
   currency?: string
   currencyPerCredit?: string
+  allowUserSelfIssue?: boolean
 }
 
 export interface IssueInvoiceResponse {
@@ -182,6 +183,7 @@ export interface InvoiceProviderSettings {
   companyName: string
   currency: string
   currencyPerCredit: string
+  allowUserSelfIssue: boolean
   paymentMethod: InvoicePaymentMethod
   bankName: string
   bankCode: string
@@ -844,10 +846,14 @@ class ApiService {
     return this.request('/invoices')
   }
 
-  async issueInvoice(creditAmount: string): Promise<IssueInvoiceResponse> {
+  async issueInvoice(creditAmount: string, userId?: string): Promise<IssueInvoiceResponse> {
+    const payload: { creditAmount: string; userId?: string } = { creditAmount }
+    if (userId) {
+      payload.userId = userId
+    }
     return this.request('/invoices', {
       method: 'POST',
-      body: JSON.stringify({ creditAmount })
+      body: JSON.stringify(payload)
     })
   }
 
