@@ -239,9 +239,13 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		t.Fatalf("unexpected asset flags after stamp delete: %+v", settings)
 	}
 
-	// Admin validation rejects invalid currency, payment method, and unsafe payment URL.
+	// Admin validation rejects invalid currency, currency rate, payment method, and unsafe payment URL.
 	for _, payload := range []gin.H{
 		{"currency": "123"},
+		{"currencyPerCredit": "0"},
+		{"currencyPerCredit": "-2"},
+		{"currencyPerCredit": "0.1234567"},
+		{"currencyPerCredit": "abc"},
 		{"paymentMethod": "wire"},
 		{"onlinePaymentUrl": "javascript:alert(1)"},
 		{"onlinePaymentUrl": "https://stripe.com@evil.example.com/pay"},
@@ -252,7 +256,7 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		}
 	}
 
-	// Admin switches currency to USD and enables online payment with QR image + URL.
+	// Admin switches currency to USD with a custom currency-per-credit rate and enables online payment with QR image + URL.
 	w = performMultipartUpload(t, fixture.router, "/api/invoice/settings/assets/qr", "file", "qr.png", pngBytes, adminCookie, adminCSRF)
 	if w.Code != http.StatusOK {
 		t.Fatalf("upload qr status = %d, body=%s", w.Code, w.Body.String())
@@ -264,6 +268,7 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", gin.H{
 		"companyName":          "Provider Co Limited",
 		"currency":             "USD",
+		"currencyPerCredit":    "0.13",
 		"paymentMethod":        "online",
 		"bankName":             "Bank of Hong Kong",
 		"accountNumber":        "999-888-777",
@@ -274,23 +279,24 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		t.Fatalf("update online payment settings status = %d, body=%s", w.Code, w.Body.String())
 	}
 
-	// Portal user list endpoint exposes active currency alongside historical records.
+	// Portal user list endpoint exposes active currency and conversion rate alongside historical records.
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoices", nil, userCookie, "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("list invoices status = %d, body=%s", w.Code, w.Body.String())
 	}
 	var listResp struct {
-		Invoices []invoice.Invoice `json:"invoices"`
-		Currency string            `json:"currency"`
+		Invoices          []invoice.Invoice `json:"invoices"`
+		Currency          string            `json:"currency"`
+		CurrencyPerCredit string            `json:"currencyPerCredit"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("decode invoice list: %v", err)
 	}
-	if listResp.Currency != "USD" || len(listResp.Invoices) != 1 || listResp.Invoices[0].Currency != "HKD" {
+	if listResp.Currency != "USD" || listResp.CurrencyPerCredit != "0.13" || len(listResp.Invoices) != 1 || listResp.Invoices[0].Currency != "HKD" || listResp.Invoices[0].CurrencyPerCredit != "1" {
 		t.Fatalf("unexpected invoice list currency snapshot: %+v", listResp)
 	}
 
-	// Portal user issues a USD online-payment invoice; bank details are hidden while QR + URL render.
+	// Portal user issues a USD online-payment invoice; bank details are hidden while QR, URL, rate, and converted total render.
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
 		"creditAmount": "300",
 	}, userCookie, userCSRF)
@@ -303,8 +309,8 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 	if err := json.Unmarshal(w.Body.Bytes(), &usdIssued); err != nil {
 		t.Fatalf("decode USD invoice: %v", err)
 	}
-	if usdIssued.Invoice.Currency != "USD" {
-		t.Fatalf("usdIssued.Currency = %q, want USD", usdIssued.Invoice.Currency)
+	if usdIssued.Invoice.Currency != "USD" || usdIssued.Invoice.CreditQuantity != "300" || usdIssued.Invoice.CreditAmount != "39.00" || usdIssued.Invoice.CurrencyPerCredit != "0.13" {
+		t.Fatalf("unexpected usdIssued invoice: %+v", usdIssued.Invoice)
 	}
 
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoices/"+usdIssued.Invoice.InvoiceNumber, nil, userCookie, "")
@@ -313,8 +319,10 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 	}
 	usdBody := w.Body.String()
 	for _, expected := range []string{
+		"Rate: 1 credit = US$0.13",
 		"Currency: USD",
-		"US$300.00",
+		"<td>300</td>",
+		"US$39.00",
 		"https://pay.example.com/invoice",
 		"Accept Alipay &amp; WeChat Pay",
 		"Online payment QR code",
@@ -327,19 +335,20 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 		t.Errorf("USD online invoice unexpectedly showed bank account details")
 	}
 
-	// Admin invoice list sees all users' invoices alongside active currency.
+	// Admin invoice list sees all users' invoices alongside active currency and conversion rate.
 	w = performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/invoices", nil, adminCookie, "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("admin list invoices status = %d, body=%s", w.Code, w.Body.String())
 	}
 	var adminListResp struct {
-		Invoices []invoice.Invoice `json:"invoices"`
-		Currency string            `json:"currency"`
+		Invoices          []invoice.Invoice `json:"invoices"`
+		Currency          string            `json:"currency"`
+		CurrencyPerCredit string            `json:"currencyPerCredit"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &adminListResp); err != nil {
 		t.Fatalf("decode admin invoice list: %v", err)
 	}
-	if adminListResp.Currency != "USD" || len(adminListResp.Invoices) != 2 {
+	if adminListResp.Currency != "USD" || adminListResp.CurrencyPerCredit != "0.13" || len(adminListResp.Invoices) != 2 {
 		t.Fatalf("unexpected admin invoice list: %+v", adminListResp)
 	}
 
@@ -353,6 +362,35 @@ func TestAdminConfiguresInvoiceSettingsImagesAndUserBillingProfile(t *testing.T)
 	}
 	if settings.HasQR {
 		t.Fatalf("expected HasQR=false after delete: %+v", settings)
+	}
+
+	// Calculated invoice totals below 0.01 or above the maximum return 400 Bad Request instead of 500.
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", gin.H{
+		"currency":          "USD",
+		"currencyPerCredit": "0.001",
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("update tiny rate status = %d, body=%s", w.Code, w.Body.String())
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"creditAmount": "1",
+	}, userCookie, userCSRF)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("tiny total issue status = %d, want 400; body=%s", w.Code, w.Body.String())
+	}
+
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPut, "/api/invoice/settings", gin.H{
+		"currency":          "JPY",
+		"currencyPerCredit": "1000",
+	}, adminCookie, adminCSRF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("update large rate status = %d, body=%s", w.Code, w.Body.String())
+	}
+	w = performWebAuthJSONRequest(t, fixture.router, http.MethodPost, "/api/invoices", gin.H{
+		"creditAmount": "999999999",
+	}, userCookie, userCSRF)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("huge total issue status = %d, want 400; body=%s", w.Code, w.Body.String())
 	}
 }
 

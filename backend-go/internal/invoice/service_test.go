@@ -115,8 +115,14 @@ func TestServiceIssuesNumberedImmutableInvoices(t *testing.T) {
 	if first.InvoiceNumber != "I2026081001" || second.InvoiceNumber != "I2026081002" {
 		t.Fatalf("invoice numbers = %q, %q", first.InvoiceNumber, second.InvoiceNumber)
 	}
+	if first.CreditQuantity != "1,000" || second.CreditQuantity != "2,500" {
+		t.Fatalf("credit quantities = %q, %q", first.CreditQuantity, second.CreditQuantity)
+	}
 	if first.CreditAmount != "1,000.00" || second.CreditAmount != "2,500.00" {
 		t.Fatalf("credit amounts = %q, %q", first.CreditAmount, second.CreditAmount)
+	}
+	if first.CurrencyPerCredit != DefaultCurrencyPerCredit || second.CurrencyPerCredit != DefaultCurrencyPerCredit {
+		t.Fatalf("currency rates = %q, %q", first.CurrencyPerCredit, second.CurrencyPerCredit)
 	}
 
 	rendered, err := service.GetHTML(context.Background(), first.InvoiceNumber, userID, false)
@@ -141,6 +147,9 @@ func TestServiceIssuesNumberedImmutableInvoices(t *testing.T) {
 	}
 	if strings.Contains(rendered, "{{.InvoiceNumber}}") || strings.Contains(rendered, "{{.CreditQuantity}}") || strings.Contains(rendered, "{{.CreditAmount}}") {
 		t.Fatal("rendered invoice still contains template variables")
+	}
+	if strings.Contains(rendered, "Rate: 1 credit =") {
+		t.Fatal("1:1 invoice should not render conversion rate note")
 	}
 
 	items, err := service.List(context.Background(), userID, false)
@@ -717,6 +726,220 @@ func TestOnlinePaymentModeAndCurrencySettings(t *testing.T) {
 		if _, err := service.UpdateSettings(ctx, ProviderSettings{OnlinePaymentURL: badURL}); !errors.Is(err, ErrInvalidPaymentURL) {
 			t.Errorf("OnlinePaymentURL %q error = %v, want ErrInvalidPaymentURL", badURL, err)
 		}
+	}
+}
+
+func TestCurrencyPerCreditRateConversionAndValidation(t *testing.T) {
+	service, userID := newInvoiceServiceForTest(t)
+	ctx := context.Background()
+	service.now = func() time.Time {
+		return time.Date(2026, time.December, 16, 4, 0, 0, 0, time.UTC)
+	}
+
+	// Default pricing is HKD at 1:1.
+	initialPricing, err := service.GetActivePricing(ctx)
+	if err != nil {
+		t.Fatalf("GetActivePricing initial: %v", err)
+	}
+	if initialPricing.Currency != DefaultCurrency || initialPricing.CurrencyPerCredit != DefaultCurrencyPerCredit {
+		t.Fatalf("unexpected initial pricing: %+v", initialPricing)
+	}
+
+	// Canonicalization & display formatting cases.
+	for _, tc := range []struct {
+		raw       string
+		canonical string
+		display   string
+	}{
+		{"", "1", "1.00"},
+		{"1.00", "1", "1.00"},
+		{"7.8", "7.8", "7.80"},
+		{"07.80", "7.8", "7.80"},
+		{"0.128200", "0.1282", "0.1282"},
+		{"0.000001", "0.000001", "0.000001"},
+		{"150", "150", "150.00"},
+		{"1000.5", "1000.5", "1,000.50"},
+		{"1000000", "1000000", "1,000,000.00"},
+		{"1000000.000000", "1000000", "1,000,000.00"},
+	} {
+		canonical, micros, err := parseCurrencyPerCredit(tc.raw)
+		if err != nil {
+			t.Fatalf("parseCurrencyPerCredit(%q) unexpected error: %v", tc.raw, err)
+		}
+		if canonical != tc.canonical {
+			t.Errorf("parseCurrencyPerCredit(%q) canonical = %q, want %q", tc.raw, canonical, tc.canonical)
+		}
+		if gotDisplay := formatCurrencyPerCreditDisplay(micros); gotDisplay != tc.display {
+			t.Errorf("formatCurrencyPerCreditDisplay(%q) = %q, want %q", tc.raw, gotDisplay, tc.display)
+		}
+	}
+
+	// Invalid rates must be rejected.
+	for _, bad := range []string{"0", "0.00", "-1", "+1", ".5", "1.", "1.1234567", "1000000.000001", "1000000.01", "1000001", "1,000", "1e2", "abc"} {
+		if _, err := service.UpdateSettings(ctx, ProviderSettings{CurrencyPerCredit: bad}); !errors.Is(err, ErrInvalidCurrencyPerCredit) {
+			t.Errorf("UpdateSettings(CurrencyPerCredit=%q) error = %v, want ErrInvalidCurrencyPerCredit", bad, err)
+		}
+	}
+
+	// Exact fixed-point arithmetic (avoiding IEEE-754 bugs like 100 * 1.15) & half-up rounding.
+	for _, tc := range []struct {
+		credits int64
+		rate    string
+		want    string
+	}{
+		{100, "7.8", "780.00"},
+		{100, "1.15", "115.00"},
+		{1, "0.125", "0.13"},
+		{1, "0.1249", "0.12"},
+		{1, "0.005", "0.01"},
+		{1000, "0.1282", "128.20"},
+		{10, "0.001", "0.01"},
+	} {
+		_, micros, err := parseCurrencyPerCredit(tc.rate)
+		if err != nil {
+			t.Fatalf("parse rate %q: %v", tc.rate, err)
+		}
+		cents, err := calculateInvoiceTotalCents(tc.credits*100, micros)
+		if err != nil {
+			t.Fatalf("calculateInvoiceTotalCents(%d, %q) error: %v", tc.credits, tc.rate, err)
+		}
+		if got := formatCreditAmount(cents); got != tc.want {
+			t.Errorf("credits=%d rate=%s -> %q, want %q", tc.credits, tc.rate, got, tc.want)
+		}
+	}
+
+	// Configure USD at 0.1282 per credit and issue an invoice.
+	updated, err := service.UpdateSettings(ctx, ProviderSettings{
+		CompanyName:       "Rate Test Co",
+		Currency:          "USD",
+		CurrencyPerCredit: "0.128200",
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettings(USD 0.1282): %v", err)
+	}
+	if updated.CurrencyPerCredit != "0.1282" {
+		t.Fatalf("updated.CurrencyPerCredit = %q, want 0.1282", updated.CurrencyPerCredit)
+	}
+	pricing, err := service.GetActivePricing(ctx)
+	if err != nil || pricing.Currency != "USD" || pricing.CurrencyPerCredit != "0.1282" {
+		t.Fatalf("GetActivePricing = %+v, err=%v", pricing, err)
+	}
+
+	usdInvoice, err := service.Issue(ctx, userID, "1000")
+	if err != nil {
+		t.Fatalf("Issue USD 1000 credits: %v", err)
+	}
+	if usdInvoice.CreditQuantity != "1,000" || usdInvoice.CreditAmount != "128.20" || usdInvoice.Currency != "USD" || usdInvoice.CurrencyPerCredit != "0.1282" {
+		t.Fatalf("unexpected usdInvoice: %+v", usdInvoice)
+	}
+	usdHTML, err := service.GetHTML(ctx, usdInvoice.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatalf("GetHTML(usd): %v", err)
+	}
+	for _, required := range []string{
+		`class="table-rate">Rate: 1 credit = US$0.1282`,
+		`class="table-currency">Currency: USD`,
+		"<td>1,000</td>",
+		"US$128.20",
+	} {
+		if !strings.Contains(usdHTML, required) {
+			t.Errorf("USD converted invoice missing %q", required)
+		}
+	}
+
+	// Change rate to HKD 7.8; previously issued USD invoice remains immutable in list and HTML.
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{
+		CompanyName:       "Rate Test Co",
+		Currency:          "HKD",
+		CurrencyPerCredit: "7.80",
+	}); err != nil {
+		t.Fatalf("UpdateSettings(HKD 7.8): %v", err)
+	}
+	usdHTMLAfterRateChange, err := service.GetHTML(ctx, usdInvoice.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatalf("GetHTML(usd after rate change): %v", err)
+	}
+	if usdHTMLAfterRateChange != usdHTML {
+		t.Fatal("previously issued USD invoice HTML mutated after settings update")
+	}
+	hkdInvoice, err := service.Issue(ctx, userID, "100")
+	if err != nil {
+		t.Fatalf("Issue HKD 100 credits: %v", err)
+	}
+	if hkdInvoice.CreditQuantity != "100" || hkdInvoice.CreditAmount != "780.00" || hkdInvoice.Currency != "HKD" || hkdInvoice.CurrencyPerCredit != "7.8" {
+		t.Fatalf("unexpected hkdInvoice: %+v", hkdInvoice)
+	}
+	hkdHTML, err := service.GetHTML(ctx, hkdInvoice.InvoiceNumber, userID, false)
+	if err != nil {
+		t.Fatalf("GetHTML(hkd): %v", err)
+	}
+	for _, required := range []string{
+		`class="table-rate">Rate: 1 credit = HK$7.80`,
+		`class="table-currency">Currency: HKD`,
+		"<td>100</td>",
+		"HK$780.00",
+	} {
+		if !strings.Contains(hkdHTML, required) {
+			t.Errorf("HKD converted invoice missing %q", required)
+		}
+	}
+
+	// Simulate a pre-migration legacy row where total_amount_cents is NULL.
+	if _, err := service.db.ExecContext(ctx, `
+		INSERT INTO invoices (invoice_number, user_id, credit_amount_cents, total_amount_cents, currency, currency_per_credit, issued_at, rendered_html)
+		VALUES (?, ?, ?, NULL, 'HKD', '', ?, '<html/>')`,
+		"I2026080101", userID, int64(50000), time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC),
+	); err != nil {
+		t.Fatalf("insert legacy invoice row: %v", err)
+	}
+
+	listed, err := service.List(ctx, userID, false)
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("List = %+v, err=%v", listed, err)
+	}
+	byNumber := map[string]Invoice{}
+	for _, item := range listed {
+		byNumber[item.InvoiceNumber] = item
+	}
+	if got := byNumber[usdInvoice.InvoiceNumber]; got.CreditQuantity != "1,000" || got.CreditAmount != "128.20" || got.Currency != "USD" || got.CurrencyPerCredit != "0.1282" {
+		t.Errorf("listed usdInvoice mismatch: %+v", got)
+	}
+	if got := byNumber[hkdInvoice.InvoiceNumber]; got.CreditQuantity != "100" || got.CreditAmount != "780.00" || got.Currency != "HKD" || got.CurrencyPerCredit != "7.8" {
+		t.Errorf("listed hkdInvoice mismatch: %+v", got)
+	}
+	if got := byNumber["I2026080101"]; got.CreditQuantity != "500" || got.CreditAmount != "500.00" || got.Currency != "HKD" || got.CurrencyPerCredit != "1" {
+		t.Errorf("listed legacy invoice mismatch: %+v", got)
+	}
+
+	// Out-of-bounds calculated totals return clear errors without consuming daily sequence numbers.
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{Currency: "USD", CurrencyPerCredit: "0.004999"}); err != nil {
+		t.Fatalf("UpdateSettings(0.004999): %v", err)
+	}
+	if _, err := service.Issue(ctx, userID, "1"); !errors.Is(err, ErrInvoiceTotalTooSmall) {
+		t.Fatalf("tiny total error = %v, want ErrInvoiceTotalTooSmall", err)
+	}
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{Currency: "JPY", CurrencyPerCredit: "1000000"}); err != nil {
+		t.Fatalf("UpdateSettings(1000000): %v", err)
+	}
+	if _, err := service.Issue(ctx, userID, "999999999"); !errors.Is(err, ErrInvoiceTotalTooLarge) {
+		t.Fatalf("huge total error = %v, want ErrInvoiceTotalTooLarge", err)
+	}
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{Currency: "JPY", CurrencyPerCredit: "1000"}); err != nil {
+		t.Fatalf("UpdateSettings(1000): %v", err)
+	}
+	// Next valid invoice gets sequence 03 (proving the two failed issuances did not burn sequence numbers).
+	nextValid, err := service.Issue(ctx, userID, "10")
+	if err != nil {
+		t.Fatalf("Issue after failed totals: %v", err)
+	}
+	if nextValid.InvoiceNumber != "I2026121603" || nextValid.CreditAmount != "10,000.00" {
+		t.Fatalf("nextValid = %+v, want I2026121603 with 10,000.00", nextValid)
+	}
+
+	// Setting only a non-1:1 rate (even in default HKD with no company/bank info) counts as configured provider state.
+	onlyRate := storedProviderSettings{Currency: DefaultCurrency, CurrencyPerCredit: "7.8"}
+	if onlyRate.isEmpty() {
+		t.Fatalf("expected storedProviderSettings with non-1:1 rate to be non-empty")
 	}
 }
 

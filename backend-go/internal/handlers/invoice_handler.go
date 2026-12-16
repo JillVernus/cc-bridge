@@ -78,12 +78,16 @@ func (h *InvoiceHandler) List(c *gin.Context) {
 		writeInvoiceError(c, err)
 		return
 	}
-	currency, err := h.service.GetActiveCurrency(c.Request.Context())
+	pricing, err := h.service.GetActivePricing(c.Request.Context())
 	if err != nil {
 		writeInvoiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"invoices": invoices, "currency": currency})
+	c.JSON(http.StatusOK, gin.H{
+		"invoices":          invoices,
+		"currency":          pricing.Currency,
+		"currencyPerCredit": pricing.CurrencyPerCredit,
+	})
 }
 
 func (h *InvoiceHandler) View(c *gin.Context) {
@@ -262,6 +266,9 @@ func writeInvoiceError(c *gin.Context, err error) {
 		errors.Is(err, invoice.ErrInvalidAssetFormat),
 		errors.Is(err, invoice.ErrInvalidSettings),
 		errors.Is(err, invoice.ErrInvalidCurrency),
+		errors.Is(err, invoice.ErrInvalidCurrencyPerCredit),
+		errors.Is(err, invoice.ErrInvoiceTotalTooSmall),
+		errors.Is(err, invoice.ErrInvoiceTotalTooLarge),
 		errors.Is(err, invoice.ErrInvalidPaymentMethod),
 		errors.Is(err, invoice.ErrInvalidPaymentURL):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Bad Request", "message": err.Error()})

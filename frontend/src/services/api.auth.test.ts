@@ -339,6 +339,7 @@ describe('portal auth API service', () => {
       return jsonResponse({
         companyName: 'Provider Co',
         currency: 'USD',
+        currencyPerCredit: '0.13',
         paymentMethod: 'online',
         bankName: 'Test Bank',
         bankCode: '016',
@@ -359,6 +360,7 @@ describe('portal auth API service', () => {
     await api.updateInvoiceSettings({
       companyName: 'Provider Co',
       currency: 'USD',
+      currencyPerCredit: '0.13',
       paymentMethod: 'online',
       bankName: 'Test Bank',
       bankCode: '016',

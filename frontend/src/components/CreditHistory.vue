@@ -36,12 +36,14 @@
         <v-divider />
         <v-card-text class="pa-4">
           <div class="text-body-2 text-medium-emphasis mb-4">
-            Enter the credit amount required. The invoice total will use the same amount in {{ activeInvoiceCurrency }}.
+            Enter the credit quantity required. The invoice total is calculated in {{ activeInvoiceCurrency }} at
+            <strong>1 credit = {{ activeInvoiceRateLabel }}</strong
+            >.
           </div>
           <v-text-field
             v-model="invoiceAmount"
-            label="Credit amount"
-            :prefix="activeInvoiceCurrencyPrefix"
+            label="Credits"
+            suffix="credits"
             type="number"
             min="1"
             step="1"
@@ -51,6 +53,19 @@
             :disabled="issuingInvoice"
             @keyup.enter="issueInvoice"
           />
+          <div v-if="invoiceTotalPreviewText || invoicePreviewError" class="invoice-preview-box pa-3 mb-3">
+            <div class="d-flex align-center justify-space-between text-caption text-medium-emphasis">
+              <span>Rate</span>
+              <span>1 credit = {{ activeInvoiceRateLabel }}</span>
+            </div>
+            <div v-if="invoiceTotalPreviewText" class="d-flex align-center justify-space-between mt-1">
+              <span class="text-body-2 font-weight-medium">Invoice total ({{ activeInvoiceCurrency }})</span>
+              <span class="text-subtitle-1 font-weight-bold">{{ invoiceTotalPreviewText }}</span>
+            </div>
+            <div v-else-if="invoicePreviewError" class="text-caption text-error mt-1">
+              {{ invoicePreviewError }}
+            </div>
+          </div>
           <v-alert v-if="invoiceError" type="error" variant="tonal" density="compact">
             {{ invoiceError }}
           </v-alert>
@@ -87,6 +102,9 @@
         </template>
         <template #item.issuedAt="{ item }">
           {{ formatDate(item.issuedAt) }}
+        </template>
+        <template #item.creditQuantity="{ item }">
+          {{ item.creditQuantity || '-' }}
         </template>
         <template #item.creditAmount="{ item }"> {{ formatInvoiceAmount(item.creditAmount, item.currency) }} </template>
         <template #item.actions="{ item }">
@@ -365,6 +383,7 @@ export const hasCreditCostBreakdown = (item: CreditHistorySpendFields) =>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  ApiError,
   api,
   type CreditSummary,
   type CreditTransaction,
@@ -373,9 +392,12 @@ import {
   type PortalUser
 } from '../services/api'
 import {
+  DEFAULT_CURRENCY_PER_CREDIT,
   DEFAULT_INVOICE_CURRENCY,
+  calculateInvoiceTotal,
+  formatCurrencyPerCreditDisplay,
   formatInvoiceAmount,
-  invoiceCurrencyPrefix,
+  normalizeCurrencyPerCredit,
   normalizeInvoiceCurrency
 } from '../utils/invoiceCurrency'
 
@@ -390,6 +412,7 @@ const transactions = ref<CreditTransaction[]>([])
 const users = ref<PortalUser[]>([])
 const invoices = ref<InvoiceRecord[]>([])
 const invoiceCurrency = ref(DEFAULT_INVOICE_CURRENCY)
+const invoiceCurrencyPerCredit = ref(DEFAULT_CURRENCY_PER_CREDIT)
 const selectedType = ref<TransactionTypeFilter>('all')
 const selectedUserId = ref('all')
 const invoiceAmount = ref('')
@@ -405,7 +428,10 @@ let dialogRefreshId = 0
 
 const isAdminUser = computed(() => props.currentUser?.role === 'admin')
 const activeInvoiceCurrency = computed(() => normalizeInvoiceCurrency(invoiceCurrency.value))
-const activeInvoiceCurrencyPrefix = computed(() => invoiceCurrencyPrefix(activeInvoiceCurrency.value).trim())
+const activeInvoiceRate = computed(() => normalizeCurrencyPerCredit(invoiceCurrencyPerCredit.value))
+const activeInvoiceRateLabel = computed(() =>
+  formatInvoiceAmount(formatCurrencyPerCreditDisplay(activeInvoiceRate.value), activeInvoiceCurrency.value)
+)
 
 const creditFormatter = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 2,
@@ -427,9 +453,38 @@ const invoiceHeaders = computed(() => [
   { title: 'Invoice #', key: 'invoiceNumber', sortable: true },
   ...(isAdminUser.value ? [{ title: 'User', key: 'user', sortable: true }] : []),
   { title: 'Date', key: 'issuedAt', sortable: true },
-  { title: 'Credit amount', key: 'creditAmount', sortable: true },
+  { title: 'Credits', key: 'creditQuantity', sortable: true },
+  { title: 'Amount', key: 'creditAmount', sortable: true },
   { title: '', key: 'actions', sortable: false, align: 'end' as const }
 ])
+
+const invoiceTotalCalculation = computed(() => {
+  const raw = invoiceAmount.value.trim()
+  if (!raw) return null
+  const amount = Number(raw)
+  if (!Number.isInteger(amount) || amount <= 0) {
+    return { ok: false as const, reason: 'invalid_credits' as const }
+  }
+  return calculateInvoiceTotal(raw, activeInvoiceRate.value)
+})
+
+const invoiceTotalPreviewText = computed(() => {
+  const calc = invoiceTotalCalculation.value
+  if (!calc || !calc.ok) return ''
+  return formatInvoiceAmount(calc.amount, activeInvoiceCurrency.value)
+})
+
+const invoicePreviewError = computed(() => {
+  const calc = invoiceTotalCalculation.value
+  if (!calc || calc.ok) return ''
+  if (calc.reason === 'too_small') {
+    return `Calculated total must be at least ${formatInvoiceAmount('0.01', activeInvoiceCurrency.value)}`
+  }
+  if (calc.reason === 'too_large') {
+    return 'Calculated invoice total exceeds maximum allowed amount'
+  }
+  return ''
+})
 
 const canIssueInvoice = computed(() => {
   const amount = Number(invoiceAmount.value)
@@ -438,7 +493,8 @@ const canIssueInvoice = computed(() => {
     !refreshingInvoiceCurrency.value &&
     invoiceAmount.value.trim() !== '' &&
     Number.isInteger(amount) &&
-    amount > 0
+    amount > 0 &&
+    !!invoiceTotalCalculation.value?.ok
   )
 })
 
@@ -515,11 +571,25 @@ const loadInvoices = async () => {
     if (generation !== invoiceLoadGeneration) return
     invoices.value = response.invoices || []
     invoiceCurrency.value = normalizeInvoiceCurrency(response.currency)
+    invoiceCurrencyPerCredit.value = normalizeCurrencyPerCredit(response.currencyPerCredit)
   } finally {
     if (generation === invoiceLoadGeneration) {
       loadingInvoices.value = false
     }
   }
+}
+
+const extractInvoiceErrorMessage = (err: unknown, fallback: string): string => {
+  if (err instanceof ApiError && err.payload && typeof err.payload === 'object' && 'message' in err.payload) {
+    const serverMessage = (err.payload as { message?: unknown }).message
+    if (typeof serverMessage === 'string' && serverMessage.trim()) {
+      return serverMessage
+    }
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message
+  }
+  return fallback
 }
 
 const openInvoiceDialog = () => {
@@ -532,7 +602,7 @@ const openInvoiceDialog = () => {
   void loadInvoices()
     .catch(err => {
       if (refreshId === dialogRefreshId && showInvoiceDialog.value) {
-        invoiceError.value = err instanceof Error ? err.message : 'Unable to refresh invoice currency'
+        invoiceError.value = extractInvoiceErrorMessage(err, 'Unable to refresh invoice currency')
       }
     })
     .finally(() => {
@@ -565,11 +635,17 @@ const issueInvoice = async () => {
     if (response.invoice.currency) {
       invoiceCurrency.value = normalizeInvoiceCurrency(response.invoice.currency)
     }
+    if (response.invoice.currencyPerCredit) {
+      invoiceCurrencyPerCredit.value = normalizeCurrencyPerCredit(response.invoice.currencyPerCredit)
+    }
     issuedInvoiceNumber.value = response.invoice.invoiceNumber
     invoiceAmount.value = ''
     showInvoiceDialog.value = false
   } catch (err) {
-    invoiceError.value = err instanceof Error ? err.message : 'Unable to issue invoice'
+    invoiceError.value = extractInvoiceErrorMessage(err, 'Unable to issue invoice')
+    if (err instanceof ApiError && err.status === 400) {
+      void loadInvoices().catch(() => {})
+    }
   } finally {
     issuingInvoice.value = false
   }
@@ -625,6 +701,12 @@ onMounted(() => {
 .invoice-number {
   font-family: monospace;
   font-weight: 600;
+}
+
+.invoice-preview-box {
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-radius: 6px;
+  background: rgba(var(--v-theme-on-surface), 0.03);
 }
 
 .request-id,

@@ -16,10 +16,14 @@ describe('InvoiceSettings component', () => {
     expect(source).toContain('stampVersion.value += 1')
     expect(source).toContain('qrVersion.value += 1')
 
-    // Currency selector and single-select bank/online payment mode
+    // Currency selector, currency-per-credit rate, and single-select bank/online payment mode
     expect(source).toContain('<v-combobox')
     expect(source).toContain('v-model="form.currency"')
     expect(source).toContain('@update:focused="handleCurrencyFocusChange"')
+    expect(source).toContain('v-model="form.currencyPerCredit"')
+    expect(source).toContain('@blur="normalizeCurrencyPerCreditField"')
+    expect(source).toContain('currencyPerCreditError')
+    expect(source).toContain('currencyPerCreditHint')
     expect(source).toContain('v-model="form.paymentMethod"')
     expect(source).toContain('v-if="form.paymentMethod === \'bank\'"')
     expect(source).toContain('v-model="form.onlinePaymentUrl"')

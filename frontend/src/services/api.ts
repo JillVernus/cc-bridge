@@ -158,14 +158,17 @@ export interface InvoiceRecord {
   invoiceNumber: string
   userId: string
   username?: string
+  creditQuantity?: string
   creditAmount: string
   currency?: string
+  currencyPerCredit?: string
   issuedAt: string
 }
 
 export interface InvoiceListResponse {
   invoices: InvoiceRecord[]
   currency?: string
+  currencyPerCredit?: string
 }
 
 export interface IssueInvoiceResponse {
@@ -178,6 +181,7 @@ export type InvoicePaymentMethod = 'bank' | 'online'
 export interface InvoiceProviderSettings {
   companyName: string
   currency: string
+  currencyPerCredit: string
   paymentMethod: InvoicePaymentMethod
   bankName: string
   bankCode: string

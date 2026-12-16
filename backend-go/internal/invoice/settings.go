@@ -14,7 +14,9 @@ import (
 	"image/jpeg"
 	"image/png"
 	"log"
+	"math/big"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -32,9 +34,14 @@ const (
 	AssetKindStamp = "stamp"
 	AssetKindQR    = "qr"
 
-	PaymentMethodBank   = "bank"
-	PaymentMethodOnline = "online"
-	DefaultCurrency     = "HKD"
+	PaymentMethodBank              = "bank"
+	PaymentMethodOnline            = "online"
+	DefaultCurrency                = "HKD"
+	DefaultCurrencyPerCredit       = "1"
+	currencyRateScale              = int64(1_000_000)
+	defaultCurrencyPerCreditMicros = currencyRateScale
+	maxCurrencyPerCreditWhole      = int64(1_000_000)
+	maxCurrencyPerCreditMicros     = maxCurrencyPerCreditWhole * currencyRateScale
 
 	MaxAssetSizeBytes          = 2 * 1024 * 1024 // 2 MiB
 	maxImageDimensionPx        = 4096
@@ -47,18 +54,22 @@ const (
 )
 
 var (
-	ErrInvalidAssetKind     = errors.New("asset kind must be logo, stamp, or qr")
-	ErrAssetTooLarge        = errors.New("invoice asset exceeds maximum size of 2MB")
-	ErrInvalidAssetFormat   = errors.New("invoice asset must be a valid PNG, JPEG, or WebP image")
-	ErrInvalidSettings      = errors.New("invoice settings contain invalid characters or exceed length limits")
-	ErrInvalidCurrency      = errors.New("currency must be 2 to 10 uppercase letters (e.g. HKD, USD)")
-	ErrInvalidPaymentMethod = errors.New("payment method must be bank or online")
-	ErrInvalidPaymentURL    = errors.New("online payment URL must be a valid http or https URL")
+	ErrInvalidAssetKind         = errors.New("asset kind must be logo, stamp, or qr")
+	ErrAssetTooLarge            = errors.New("invoice asset exceeds maximum size of 2MB")
+	ErrInvalidAssetFormat       = errors.New("invoice asset must be a valid PNG, JPEG, or WebP image")
+	ErrInvalidSettings          = errors.New("invoice settings contain invalid characters or exceed length limits")
+	ErrInvalidCurrency          = errors.New("currency must be 2 to 10 uppercase letters (e.g. HKD, USD)")
+	ErrInvalidCurrencyPerCredit = errors.New("currency per credit must be a positive number up to 1,000,000 with at most 6 decimal places")
+	ErrInvoiceTotalTooSmall     = errors.New("calculated invoice total must be at least 0.01")
+	ErrInvoiceTotalTooLarge     = errors.New("calculated invoice total exceeds maximum allowed amount")
+	ErrInvalidPaymentMethod     = errors.New("payment method must be bank or online")
+	ErrInvalidPaymentURL        = errors.New("online payment URL must be a valid http or https URL")
 )
 
 type ProviderSettings struct {
 	CompanyName          string `json:"companyName"`
 	Currency             string `json:"currency"`
+	CurrencyPerCredit    string `json:"currencyPerCredit"`
 	PaymentMethod        string `json:"paymentMethod"`
 	BankName             string `json:"bankName"`
 	BankCode             string `json:"bankCode"`
@@ -72,9 +83,15 @@ type ProviderSettings struct {
 	HasQR                bool   `json:"hasQr"`
 }
 
+type ActivePricing struct {
+	Currency          string
+	CurrencyPerCredit string
+}
+
 type storedProviderSettings struct {
 	CompanyName          string `json:"companyName"`
 	Currency             string `json:"currency,omitempty"`
+	CurrencyPerCredit    string `json:"currencyPerCredit,omitempty"`
 	PaymentMethod        string `json:"paymentMethod,omitempty"`
 	BankName             string `json:"bankName"`
 	BankCode             string `json:"bankCode"`
@@ -111,6 +128,13 @@ func (p storedProviderSettings) effectiveCurrency() string {
 	return DefaultCurrency
 }
 
+func (p storedProviderSettings) effectiveCurrencyPerCredit() (string, int64) {
+	if canonical, micros, err := parseCurrencyPerCredit(p.CurrencyPerCredit); err == nil {
+		return canonical, micros
+	}
+	return DefaultCurrencyPerCredit, defaultCurrencyPerCreditMicros
+}
+
 func (p storedProviderSettings) effectivePaymentMethod() string {
 	if normalized, err := normalizePaymentMethod(p.PaymentMethod); err == nil {
 		return normalized
@@ -122,13 +146,78 @@ func (p storedProviderSettings) isEmpty() bool {
 	if p.effectivePaymentMethod() == PaymentMethodOnline {
 		return false
 	}
+	rate, _ := p.effectiveCurrencyPerCredit()
 	return p.CompanyName == "" &&
 		p.BankName == "" &&
 		p.BankCode == "" &&
 		p.BranchCode == "" &&
 		p.AccountNumber == "" &&
 		p.AccountHolder == "" &&
-		p.effectiveCurrency() == DefaultCurrency
+		p.effectiveCurrency() == DefaultCurrency &&
+		rate == DefaultCurrencyPerCredit
+}
+
+func parseCurrencyPerCredit(raw string) (string, int64, error) {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return DefaultCurrencyPerCredit, defaultCurrencyPerCreditMicros, nil
+	}
+
+	parts := strings.Split(cleaned, ".")
+	if len(parts) > 2 || parts[0] == "" || !allDigits(parts[0]) {
+		return "", 0, ErrInvalidCurrencyPerCredit
+	}
+
+	whole, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || whole > maxCurrencyPerCreditWhole {
+		return "", 0, ErrInvalidCurrencyPerCredit
+	}
+
+	fracMicros := int64(0)
+	if len(parts) == 2 {
+		if len(parts[1]) < 1 || len(parts[1]) > 6 || !allDigits(parts[1]) {
+			return "", 0, ErrInvalidCurrencyPerCredit
+		}
+		padded := parts[1] + strings.Repeat("0", 6-len(parts[1]))
+		fracMicros, err = strconv.ParseInt(padded, 10, 64)
+		if err != nil {
+			return "", 0, ErrInvalidCurrencyPerCredit
+		}
+	}
+
+	micros := whole*currencyRateScale + fracMicros
+	if micros <= 0 || micros > maxCurrencyPerCreditMicros {
+		return "", 0, ErrInvalidCurrencyPerCredit
+	}
+
+	if fracMicros == 0 {
+		return strconv.FormatInt(whole, 10), micros, nil
+	}
+	fracTrimmed := strings.TrimRight(fmt.Sprintf("%06d", fracMicros), "0")
+	return fmt.Sprintf("%d.%s", whole, fracTrimmed), micros, nil
+}
+
+func formatCurrencyPerCreditDisplay(micros int64) string {
+	whole := micros / currencyRateScale
+	frac := fmt.Sprintf("%06d", micros%currencyRateScale)
+	for len(frac) > 2 && frac[len(frac)-1] == '0' {
+		frac = frac[:len(frac)-1]
+	}
+	return fmt.Sprintf("%s.%s", formatThousands(whole), frac)
+}
+
+func calculateInvoiceTotalCents(creditCents int64, rateMicros int64) (int64, error) {
+	credits := creditCents / 100
+	numerator := new(big.Int).Mul(big.NewInt(credits), big.NewInt(rateMicros))
+	numerator.Add(numerator, big.NewInt(5000))
+	totalCents := new(big.Int).Quo(numerator, big.NewInt(10000))
+	if totalCents.Sign() <= 0 {
+		return 0, ErrInvoiceTotalTooSmall
+	}
+	if totalCents.Cmp(big.NewInt(maxCreditAmountCents)) > 0 {
+		return 0, ErrInvoiceTotalTooLarge
+	}
+	return totalCents.Int64(), nil
 }
 
 func normalizeCurrency(raw string) (string, error) {
@@ -231,7 +320,11 @@ func ValidateAssetKind(kind string) (string, error) {
 	}
 }
 
-func (s *Service) GetActiveCurrency(ctx context.Context) (string, error) {
+func (s *Service) GetActivePricing(ctx context.Context) (ActivePricing, error) {
+	defaults := ActivePricing{
+		Currency:          DefaultCurrency,
+		CurrencyPerCredit: DefaultCurrencyPerCredit,
+	}
 	var raw string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT value
@@ -241,20 +334,32 @@ func (s *Service) GetActiveCurrency(ctx context.Context) (string, error) {
 		providerSettingsKey,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return DefaultCurrency, nil
+		return defaults, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("load invoice currency: %w", err)
+		return ActivePricing{}, fmt.Errorf("load invoice pricing: %w", err)
 	}
 	if strings.TrimSpace(raw) == "" {
-		return DefaultCurrency, nil
+		return defaults, nil
 	}
 
 	var stored storedProviderSettings
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-		return "", fmt.Errorf("parse invoice provider settings: %w", err)
+		return ActivePricing{}, fmt.Errorf("parse invoice provider settings: %w", err)
 	}
-	return stored.effectiveCurrency(), nil
+	rate, _ := stored.effectiveCurrencyPerCredit()
+	return ActivePricing{
+		Currency:          stored.effectiveCurrency(),
+		CurrencyPerCredit: rate,
+	}, nil
+}
+
+func (s *Service) GetActiveCurrency(ctx context.Context) (string, error) {
+	pricing, err := s.GetActivePricing(ctx)
+	if err != nil {
+		return "", err
+	}
+	return pricing.Currency, nil
 }
 
 func (s *Service) GetSettings(ctx context.Context) (*ProviderSettings, error) {
@@ -300,9 +405,11 @@ func (s *Service) GetSettings(ctx context.Context) (*ProviderSettings, error) {
 		return nil, fmt.Errorf("iterate invoice settings: %w", err)
 	}
 
+	rate, _ := stored.effectiveCurrencyPerCredit()
 	return &ProviderSettings{
 		CompanyName:          stored.CompanyName,
 		Currency:             stored.effectiveCurrency(),
+		CurrencyPerCredit:    rate,
 		PaymentMethod:        stored.effectivePaymentMethod(),
 		BankName:             stored.BankName,
 		BankCode:             stored.BankCode,
@@ -322,6 +429,10 @@ func (s *Service) UpdateSettings(ctx context.Context, input ProviderSettings) (*
 	if err != nil {
 		return nil, err
 	}
+	currencyPerCredit, _, err := parseCurrencyPerCredit(input.CurrencyPerCredit)
+	if err != nil {
+		return nil, err
+	}
 	paymentMethod, err := normalizePaymentMethod(input.PaymentMethod)
 	if err != nil {
 		return nil, err
@@ -334,6 +445,7 @@ func (s *Service) UpdateSettings(ctx context.Context, input ProviderSettings) (*
 	cleaned := storedProviderSettings{
 		CompanyName:          strings.TrimSpace(input.CompanyName),
 		Currency:             currency,
+		CurrencyPerCredit:    currencyPerCredit,
 		PaymentMethod:        paymentMethod,
 		BankName:             strings.TrimSpace(input.BankName),
 		BankCode:             strings.TrimSpace(input.BankCode),
@@ -711,6 +823,7 @@ func buildRenderData(
 	provider := snapshot.provider
 	currency := provider.effectiveCurrency()
 	currencyPrefix := CurrencyPrefix(currency)
+	rateCanonical, rateMicros := provider.effectiveCurrencyPerCredit()
 	paymentMethod := provider.effectivePaymentMethod()
 
 	providerName := provider.CompanyName
@@ -796,6 +909,9 @@ func buildRenderData(
 		CreditAmount:              creditAmount,
 		Currency:                  currency,
 		CurrencyPrefix:            currencyPrefix,
+		CurrencyPerCredit:         rateCanonical,
+		CurrencyPerCreditDisplay:  formatCurrencyPerCreditDisplay(rateMicros),
+		ShowConversionRate:        rateMicros != defaultCurrencyPerCreditMicros,
 		ProviderName:              providerName,
 		PaymentMethod:             paymentMethod,
 		BankName:                  bankName,

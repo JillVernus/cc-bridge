@@ -162,11 +162,22 @@
         table-layout: fixed;
       }
 
-      .table-currency {
+      .table-meta {
+        display: flex;
+        align-items: baseline;
+        justify-content: flex-end;
+        gap: 6mm;
         margin-top: 5mm;
         color: var(--muted);
         font-size: 9pt;
         font-weight: 700;
+      }
+
+      .table-rate {
+        margin-right: auto;
+      }
+
+      .table-currency {
         text-align: right;
       }
 
@@ -407,8 +418,11 @@
       .InvoiceDate          display-ready date, e.g. 10 Aug 2026
       .CreditQuantity       whole-number credit quantity, e.g. 1,000
       .CreditAmount         display-ready amount without the currency prefix, e.g. 1,000.00
-      .Currency             currency code, e.g. HKD, USD
-      .CurrencyPrefix       currency display prefix, e.g. HK$, US$, ¥
+      .Currency                  currency code, e.g. HKD, USD
+      .CurrencyPrefix            currency display prefix, e.g. HK$, US$, ¥
+      .CurrencyPerCredit         canonical price of 1 credit in invoice currency, e.g. 1, 7.8, 0.1282
+      .CurrencyPerCreditDisplay  display-ready rate without currency prefix, e.g. 7.80, 0.1282
+      .ShowConversionRate        true when CurrencyPerCredit is not 1:1
       .ProviderName         service provider legal name
       .PaymentMethod        "bank" or "online"
       .BankName             payment bank name
@@ -476,7 +490,12 @@
           </ul>
         </section>
 
-        <div class="table-currency">Currency: {{.Currency}}</div>
+        <div class="table-meta">
+          {{- if .ShowConversionRate}}
+          <span class="table-rate">Rate: 1 credit = {{.CurrencyPrefix}}{{.CurrencyPerCreditDisplay}}</span>
+          {{- end}}
+          <span class="table-currency">Currency: {{.Currency}}</span>
+        </div>
         <table class="line-items">
           <thead>
             <tr>

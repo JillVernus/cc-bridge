@@ -33,13 +33,15 @@ var templateFiles embed.FS
 var hongKongLocation = time.FixedZone("Hong Kong", 8*60*60)
 
 type Invoice struct {
-	InvoiceNumber string    `json:"invoiceNumber"`
-	UserID        string    `json:"userId"`
-	Username      string    `json:"username,omitempty"`
-	CreditAmount  string    `json:"creditAmount"`
-	Currency      string    `json:"currency"`
-	IssuedAt      time.Time `json:"issuedAt"`
-	renderedHTML  string
+	InvoiceNumber     string    `json:"invoiceNumber"`
+	UserID            string    `json:"userId"`
+	Username          string    `json:"username,omitempty"`
+	CreditQuantity    string    `json:"creditQuantity"`
+	CreditAmount      string    `json:"creditAmount"`
+	Currency          string    `json:"currency"`
+	CurrencyPerCredit string    `json:"currencyPerCredit"`
+	IssuedAt          time.Time `json:"issuedAt"`
+	renderedHTML      string
 }
 
 type Service struct {
@@ -57,6 +59,9 @@ type renderData struct {
 	CreditAmount              string
 	Currency                  string
 	CurrencyPrefix            string
+	CurrencyPerCredit         string
+	CurrencyPerCreditDisplay  string
+	ShowConversionRate        bool
 	ProviderName              string
 	PaymentMethod             string
 	BankName                  string
@@ -139,7 +144,7 @@ func NewServiceWithTemplateDir(db database.DB, dir string) (*Service, error) {
 }
 
 func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*Invoice, error) {
-	amountCents, err := parseCreditAmount(rawCreditAmount)
+	creditCents, err := parseCreditAmount(rawCreditAmount)
 	if err != nil {
 		return nil, err
 	}
@@ -147,12 +152,22 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 	issuedAt := s.now().UTC()
 	invoiceDate := issuedAt.In(hongKongLocation)
 	dateKey := invoiceDate.Format("20060102")
-	amount := formatCreditAmount(amountCents)
+	creditQuantity := formatCreditQuantity(creditCents)
 	var issued *Invoice
 
 	err = database.TransactionContext(ctx, s.db, func(tx *database.Tx) error {
+		snapshot, err := loadInvoiceSnapshot(ctx, tx)
+		if err != nil {
+			return err
+		}
+		rateCanonical, rateMicros := snapshot.provider.effectiveCurrencyPerCredit()
+		totalAmountCents, err := calculateInvoiceTotalCents(creditCents, rateMicros)
+		if err != nil {
+			return err
+		}
+
 		var sequence int
-		err := tx.QueryRowContext(ctx, `
+		err = tx.QueryRowContext(ctx, `
 			INSERT INTO invoice_daily_sequences (invoice_date, last_sequence)
 			VALUES (?, 1)
 			ON CONFLICT (invoice_date) DO UPDATE
@@ -166,17 +181,16 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 			return fmt.Errorf("allocate invoice number: %w", err)
 		}
 
+		amount := formatCreditAmount(totalAmountCents)
 		issued = &Invoice{
-			InvoiceNumber: fmt.Sprintf("I%s%02d", dateKey, sequence),
-			UserID:        userID,
-			CreditAmount:  amount,
-			IssuedAt:      issuedAt,
+			InvoiceNumber:     fmt.Sprintf("I%s%02d", dateKey, sequence),
+			UserID:            userID,
+			CreditQuantity:    creditQuantity,
+			CreditAmount:      amount,
+			CurrencyPerCredit: rateCanonical,
+			IssuedAt:          issuedAt,
 		}
 
-		snapshot, err := loadInvoiceSnapshot(ctx, tx)
-		if err != nil {
-			return err
-		}
 		userBilling, err := loadUserBillingFromQueryer(ctx, tx, userID)
 		if err != nil {
 			return err
@@ -193,7 +207,7 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 		data := buildRenderData(
 			issued.InvoiceNumber,
 			invoiceDate.Format("02 Jan 2006"),
-			formatCreditQuantity(amountCents),
+			creditQuantity,
 			amount,
 			snapshot,
 			userBilling,
@@ -208,9 +222,9 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 		issued.renderedHTML = rendered.String()
 
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO invoices (invoice_number, user_id, credit_amount_cents, currency, issued_at, rendered_html)
-			VALUES (?, ?, ?, ?, ?, ?)`,
-			issued.InvoiceNumber, issued.UserID, amountCents, issued.Currency, issued.IssuedAt, issued.renderedHTML,
+			INSERT INTO invoices (invoice_number, user_id, credit_amount_cents, total_amount_cents, currency, currency_per_credit, issued_at, rendered_html)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			issued.InvoiceNumber, issued.UserID, creditCents, totalAmountCents, issued.Currency, issued.CurrencyPerCredit, issued.IssuedAt, issued.renderedHTML,
 		); err != nil {
 			return fmt.Errorf("store invoice: %w", err)
 		}
@@ -224,7 +238,12 @@ func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*I
 
 func (s *Service) List(ctx context.Context, userID string, includeAll bool) ([]Invoice, error) {
 	query := `
-		SELECT i.invoice_number, i.user_id, COALESCE(u.username, ''), i.credit_amount_cents, COALESCE(NULLIF(i.currency, ''), 'HKD'), i.issued_at
+		SELECT i.invoice_number, i.user_id, COALESCE(u.username, ''),
+			i.credit_amount_cents,
+			COALESCE(i.total_amount_cents, i.credit_amount_cents),
+			COALESCE(NULLIF(i.currency, ''), 'HKD'),
+			COALESCE(NULLIF(i.currency_per_credit, ''), '1'),
+			i.issued_at
 		FROM invoices i
 		LEFT JOIN users u ON u.id = i.user_id`
 	args := []any{}
@@ -243,11 +262,19 @@ func (s *Service) List(ctx context.Context, userID string, includeAll bool) ([]I
 	invoices := []Invoice{}
 	for rows.Next() {
 		var item Invoice
-		var amountCents int64
-		if err := rows.Scan(&item.InvoiceNumber, &item.UserID, &item.Username, &amountCents, &item.Currency, &item.IssuedAt); err != nil {
+		var creditCents int64
+		var totalAmountCents int64
+		var rawRate string
+		if err := rows.Scan(&item.InvoiceNumber, &item.UserID, &item.Username, &creditCents, &totalAmountCents, &item.Currency, &rawRate, &item.IssuedAt); err != nil {
 			return nil, fmt.Errorf("scan invoice: %w", err)
 		}
-		item.CreditAmount = formatCreditAmount(amountCents)
+		item.CreditQuantity = formatCreditQuantity(creditCents)
+		item.CreditAmount = formatCreditAmount(totalAmountCents)
+		if canonicalRate, _, err := parseCurrencyPerCredit(rawRate); err == nil {
+			item.CurrencyPerCredit = canonicalRate
+		} else {
+			item.CurrencyPerCredit = DefaultCurrencyPerCredit
+		}
 		invoices = append(invoices, item)
 	}
 	if err := rows.Err(); err != nil {

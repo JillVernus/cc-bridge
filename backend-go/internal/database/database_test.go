@@ -908,14 +908,24 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
 		assertColumnExists(t, db.Raw(), "request_debug_logs", "capture_seq")
 		assertColumnExists(t, db.Raw(), "request_debug_logs", "local_purge_seq")
 		assertColumnExists(t, db.Raw(), "invoices", "currency")
+		assertColumnExists(t, db.Raw(), "invoices", "total_amount_cents")
+		assertColumnExists(t, db.Raw(), "invoices", "currency_per_credit")
 		var backfilledCurrency string
-		if err := db.QueryRow(`SELECT currency FROM invoices WHERE invoice_number = ?`, "I2026081001").Scan(&backfilledCurrency); err != nil {
-			t.Fatalf("query backfilled invoice currency: %v", err)
+		var backfilledTotal sql.NullInt64
+		var backfilledRate string
+		if err := db.QueryRow(`SELECT currency, total_amount_cents, currency_per_credit FROM invoices WHERE invoice_number = ?`, "I2026081001").Scan(&backfilledCurrency, &backfilledTotal, &backfilledRate); err != nil {
+			t.Fatalf("query backfilled invoice columns: %v", err)
 		}
 		if backfilledCurrency != "HKD" {
 			t.Fatalf("expected backfilled invoice currency HKD, got %q", backfilledCurrency)
 		}
-		for _, v := range []int{34, 35, 36, 37, 40} {
+		if backfilledTotal.Valid {
+			t.Fatalf("expected legacy total_amount_cents to remain NULL, got %d", backfilledTotal.Int64)
+		}
+		if backfilledRate != "1" {
+			t.Fatalf("expected backfilled currency_per_credit '1', got %q", backfilledRate)
+		}
+		for _, v := range []int{34, 35, 36, 37, 40, 41, 42} {
 			assertMigrationRecorded(t, db.Raw(), v)
 		}
 	})
@@ -934,7 +944,9 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
             CREATE TABLE channels (id INTEGER PRIMARY KEY);
 			CREATE TABLE invoices (
 				invoice_number TEXT PRIMARY KEY,
-				currency TEXT NOT NULL DEFAULT 'HKD'
+				currency TEXT NOT NULL DEFAULT 'HKD',
+				total_amount_cents BIGINT,
+				currency_per_credit TEXT NOT NULL DEFAULT '1'
 			);
 			CREATE TABLE request_logs (
 				id TEXT PRIMARY KEY,
@@ -958,7 +970,9 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
 		assertColumnExists(t, db.Raw(), "request_debug_logs", "capture_seq")
 		assertColumnExists(t, db.Raw(), "request_debug_logs", "local_purge_seq")
 		assertColumnExists(t, db.Raw(), "invoices", "currency")
-		for _, v := range []int{34, 35, 36, 37, 40} {
+		assertColumnExists(t, db.Raw(), "invoices", "total_amount_cents")
+		assertColumnExists(t, db.Raw(), "invoices", "currency_per_credit")
+		for _, v := range []int{34, 35, 36, 37, 40, 41, 42} {
 			assertMigrationRecorded(t, db.Raw(), v)
 		}
 	})
@@ -990,6 +1004,18 @@ func TestRunMigrations_ArchiveDebugColumnsFreshAndPartial(t *testing.T) {
 		pg40 := convertMigrationSQL(m40.Up, DialectPostgreSQL)
 		if !strings.Contains(pg40, "ALTER TABLE invoices ADD COLUMN currency TEXT NOT NULL DEFAULT 'HKD'") {
 			t.Fatalf("expected currency column migration in 040, got:\n%s", pg40)
+		}
+
+		m41 := findMigration(t, 41)
+		pg41 := convertMigrationSQL(m41.Up, DialectPostgreSQL)
+		if !strings.Contains(pg41, "ALTER TABLE invoices ADD COLUMN total_amount_cents BIGINT") {
+			t.Fatalf("expected total_amount_cents column migration in 041, got:\n%s", pg41)
+		}
+
+		m42 := findMigration(t, 42)
+		pg42 := convertMigrationSQL(m42.Up, DialectPostgreSQL)
+		if !strings.Contains(pg42, "ALTER TABLE invoices ADD COLUMN currency_per_credit TEXT NOT NULL DEFAULT '1'") {
+			t.Fatalf("expected currency_per_credit column migration in 042, got:\n%s", pg42)
 		}
 	})
 }

@@ -60,7 +60,21 @@
               persistent-hint
               density="compact"
               variant="outlined"
+              class="mb-3"
               @update:focused="handleCurrencyFocusChange"
+            />
+            <v-text-field
+              v-model="form.currencyPerCredit"
+              :label="t('invoiceSettings.currencyPerCredit')"
+              :prefix="activeCurrencyPrefix"
+              :hint="currencyPerCreditHint"
+              :error-messages="currencyPerCreditError"
+              inputmode="decimal"
+              maxlength="20"
+              persistent-hint
+              density="compact"
+              variant="outlined"
+              @blur="normalizeCurrencyPerCreditField"
             />
           </v-card>
 
@@ -329,7 +343,19 @@ import {
   type InvoicePaymentMethod,
   type InvoiceProviderSettings
 } from '../services/api'
-import { DEFAULT_INVOICE_CURRENCY, INVOICE_CURRENCY_PRESETS } from '../utils/invoiceCurrency'
+import {
+  DEFAULT_CURRENCY_PER_CREDIT,
+  DEFAULT_INVOICE_CURRENCY,
+  INVOICE_CURRENCY_PRESETS,
+  calculateInvoiceTotal,
+  formatCurrencyPerCreditDisplay,
+  formatInvoiceAmount,
+  invoiceCurrencyPrefix,
+  isValidCurrencyPerCredit,
+  normalizeCurrencyPerCredit,
+  normalizeInvoiceCurrency,
+  parseCurrencyPerCredit
+} from '../utils/invoiceCurrency'
 
 const MAX_ASSET_BYTES = 2 * 1024 * 1024
 const currencyOptions = [...INVOICE_CURRENCY_PRESETS]
@@ -370,6 +396,7 @@ const snackbar = ref({ show: false, text: '', color: 'success' })
 const form = ref<{
   companyName: string
   currency: string | null
+  currencyPerCredit: string
   paymentMethod: InvoicePaymentMethod
   bankName: string
   bankCode: string
@@ -381,6 +408,7 @@ const form = ref<{
 }>({
   companyName: '',
   currency: DEFAULT_INVOICE_CURRENCY,
+  currencyPerCredit: DEFAULT_CURRENCY_PER_CREDIT,
   paymentMethod: 'bank',
   bankName: '',
   bankCode: '',
@@ -424,9 +452,30 @@ const isValidOnlinePaymentUrl = (value: string): boolean => {
   }
 }
 
+const activeCurrencyCode = computed(() => normalizeInvoiceCurrency(form.value.currency ?? undefined))
+const activeCurrencyPrefix = computed(() => invoiceCurrencyPrefix(activeCurrencyCode.value).trim())
+
 const currencyError = computed(() =>
   isValidCurrencyCode(form.value.currency) ? '' : t('invoiceSettings.invalidCurrency')
 )
+
+const currencyPerCreditError = computed(() =>
+  isValidCurrencyPerCredit(form.value.currencyPerCredit) ? '' : t('invoiceSettings.invalidCurrencyPerCredit')
+)
+
+const currencyPerCreditHint = computed(() => {
+  const parsed = parseCurrencyPerCredit(form.value.currencyPerCredit)
+  if (!parsed) {
+    return t('invoiceSettings.currencyPerCreditHint')
+  }
+  const sample = calculateInvoiceTotal('100', parsed.canonical)
+  if (!sample.ok) {
+    return t('invoiceSettings.currencyPerCreditHint')
+  }
+  const rate = formatInvoiceAmount(formatCurrencyPerCreditDisplay(parsed.canonical), activeCurrencyCode.value)
+  const sampleTotal = formatInvoiceAmount(sample.amount, activeCurrencyCode.value)
+  return t('invoiceSettings.currencyPerCreditPreview', { rate, sampleTotal })
+})
 
 const onlinePaymentUrlError = computed(() =>
   form.value.paymentMethod === 'online' && !isValidOnlinePaymentUrl(form.value.onlinePaymentUrl)
@@ -434,13 +483,15 @@ const onlinePaymentUrlError = computed(() =>
     : ''
 )
 
-const serializeFormSnapshot = () =>
-  JSON.stringify({
+const serializeFormSnapshot = () => {
+  const parsedRate = parseCurrencyPerCredit(form.value.currencyPerCredit)
+  return JSON.stringify({
     companyName: form.value.companyName.trim(),
     currency:
       String(form.value.currency ?? '')
         .trim()
         .toUpperCase() || DEFAULT_INVOICE_CURRENCY,
+    currencyPerCredit: parsedRate ? parsedRate.canonical : form.value.currencyPerCredit.trim(),
     paymentMethod: form.value.paymentMethod,
     bankName: form.value.bankName.trim(),
     bankCode: form.value.bankCode.trim(),
@@ -450,6 +501,7 @@ const serializeFormSnapshot = () =>
     onlinePaymentUrl: form.value.onlinePaymentUrl.trim(),
     onlinePaymentMessage: form.value.onlinePaymentMessage.trim()
   })
+}
 
 const hasUnsavedChanges = computed(() => loaded.value && serializeFormSnapshot() !== savedFormSnapshot.value)
 
@@ -494,10 +546,18 @@ const handleCurrencyFocusChange = (focused: boolean) => {
   }
 }
 
+const normalizeCurrencyPerCreditField = () => {
+  const parsed = parseCurrencyPerCredit(form.value.currencyPerCredit)
+  if (parsed) {
+    form.value.currencyPerCredit = parsed.canonical
+  }
+}
+
 const applySettings = (settings: InvoiceProviderSettings) => {
   form.value = {
     companyName: settings.companyName || '',
     currency: settings.currency || DEFAULT_INVOICE_CURRENCY,
+    currencyPerCredit: normalizeCurrencyPerCredit(settings.currencyPerCredit),
     paymentMethod: settings.paymentMethod === 'online' ? 'online' : 'bank',
     bankName: settings.bankName || '',
     bankCode: settings.bankCode || '',
@@ -548,8 +608,13 @@ const loadSettings = async () => {
 const saveSettings = async () => {
   if (!loaded.value || isMutating.value) return
   normalizeCurrencyField()
+  normalizeCurrencyPerCreditField()
   if (currencyError.value) {
     showSnackbar(currencyError.value, 'error')
+    return
+  }
+  if (currencyPerCreditError.value) {
+    showSnackbar(currencyPerCreditError.value, 'error')
     return
   }
   if (onlinePaymentUrlError.value) {
@@ -565,6 +630,7 @@ const saveSettings = async () => {
     const updated = await api.updateInvoiceSettings({
       ...form.value,
       currency: String(form.value.currency ?? DEFAULT_INVOICE_CURRENCY),
+      currencyPerCredit: normalizeCurrencyPerCredit(form.value.currencyPerCredit),
       onlinePaymentUrl: effectiveOnlineUrl
     })
     applySettings(updated)
