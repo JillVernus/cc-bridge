@@ -39,6 +39,11 @@ func (p *OpenAIProvider) ConvertToProviderRequest(c *gin.Context, upstream *conf
 		Temperature: claudeReq.Temperature,
 	}
 
+	if claudeReq.Stream && !upstream.StreamUsageUnsupported {
+		// Without it an OpenAI upstream reports no usage for a stream, and there is nothing to bill.
+		openaiReq.StreamOptions = &types.StreamOptions{IncludeUsage: true}
+	}
+
 	if claudeReq.MaxTokens > 0 {
 		openaiReq.MaxCompletionTokens = claudeReq.MaxTokens
 	} else {

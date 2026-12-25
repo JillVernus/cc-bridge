@@ -759,7 +759,7 @@ func main() {
 			webGroup.GET("/logs/channels/:id/stats/history", reqLogHandler.GetChannelStatsHistory)
 			webGroup.GET("/logs/sessions/active", reqLogHandler.GetActiveSessions)
 			webGroup.GET("/logs/debug/stats", reqLogHandler.GetDebugLogStats)
-			webGroup.GET("/logs/stream", reqLogHandler.StreamLogs) // SSE real-time updates
+			webGroup.GET("/logs/stream", middleware.EndWithWebSession(webAuthService, 5*time.Second), reqLogHandler.StreamLogs) // SSE real-time updates
 			webGroup.GET("/logs/:id", reqLogHandler.GetLogByID)
 			webGroup.GET("/logs/:id/debug", reqLogHandler.GetDebugLog)
 			webGroup.DELETE("/logs", middleware.RequireCSRF(webAuthService), reqLogHandler.ClearLogs)

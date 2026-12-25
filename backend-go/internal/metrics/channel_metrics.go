@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"log"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -245,11 +246,13 @@ func (m *MetricsManager) RecordFailureWithStatusDetailByIdentity(channelIndex in
 	now := time.Now()
 	metrics.LastFailureAt = &now
 
-	m.appendToWindow(metrics, false)
+	if !isRequestFaultStatus(statusCode) {
+		m.appendToWindow(metrics, false)
 
-	if metrics.CircuitBrokenAt == nil && m.isCircuitBroken(metrics) {
-		metrics.CircuitBrokenAt = &now
-		log.Printf("⚡ channel [%d] textstatus（text: %.1f%%）", channelIndex, m.calculateFailureRateInternal(metrics)*100)
+		if metrics.CircuitBrokenAt == nil && m.isCircuitBroken(metrics) {
+			metrics.CircuitBrokenAt = &now
+			log.Printf("⚡ channel [%d] textstatus（text: %.1f%%）", channelIndex, m.calculateFailureRateInternal(metrics)*100)
+		}
 	}
 
 	m.appendToHistory(metrics, now, false)
@@ -431,6 +434,17 @@ func (m *MetricsManager) ReconcileChannelIdentities(expected []ChannelIdentityEx
 			remappedByName,
 			reboundLegacy,
 		)
+	}
+}
+
+// isRequestFaultStatus reports whether a failure was caused by the request or by its client leaving.
+// It says nothing about the channel, so one user's bad requests must not take it from the others.
+func isRequestFaultStatus(statusCode int) bool {
+	switch statusCode {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity, 499:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -673,6 +687,18 @@ func (m *MetricsManager) CalculateFailureRate(channelIndex int) float64 {
 	return float64(failures) / float64(len(metrics.recentResults))
 }
 
+// bindIndexLocked keeps the current index view updated for compatibility endpoints.
+func (m *MetricsManager) bindIndexLocked(metrics *ChannelMetrics, channelIndex int) {
+	previousIndex := metrics.ChannelIndex
+	if previousIndex != channelIndex {
+		if bound, ok := m.metrics[previousIndex]; ok && bound == metrics {
+			delete(m.metrics, previousIndex)
+		}
+	}
+	m.metrics[channelIndex] = metrics
+	metrics.ChannelIndex = channelIndex
+}
+
 // CalculateFailureRateByIdentity calculates failure rate using stable channel identity.
 func (m *MetricsManager) CalculateFailureRateByIdentity(channelIndex int, channelID string) float64 {
 	m.mu.Lock()
@@ -683,15 +709,7 @@ func (m *MetricsManager) CalculateFailureRateByIdentity(channelIndex int, channe
 		return 0
 	}
 
-	// Keep current index view updated for compatibility endpoints.
-	previousIndex := metrics.ChannelIndex
-	if previousIndex != channelIndex {
-		if bound, ok := m.metrics[previousIndex]; ok && bound == metrics {
-			delete(m.metrics, previousIndex)
-		}
-	}
-	m.metrics[channelIndex] = metrics
-	metrics.ChannelIndex = channelIndex
+	m.bindIndexLocked(metrics, channelIndex)
 
 	failures := 0
 	for _, success := range metrics.recentResults {
@@ -710,9 +728,18 @@ func (m *MetricsManager) IsChannelHealthy(channelIndex int) bool {
 	return m.CalculateFailureRate(channelIndex) < m.failureThreshold
 }
 
-// IsChannelHealthyByIdentity checks health by stable channel identity.
+// IsChannelHealthyByIdentity reports whether the circuit breaker of a channel is closed. It does not
+// look at the failure rate, so a channel is only ever skipped while its recovery timer runs.
 func (m *MetricsManager) IsChannelHealthyByIdentity(channelIndex int, channelID string) bool {
-	return m.CalculateFailureRateByIdentity(channelIndex, channelID) < m.failureThreshold
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	metrics := m.getByIdentityLocked(channelIndex, channelID)
+	if metrics == nil {
+		return true
+	}
+	m.bindIndexLocked(metrics, channelIndex)
+	return metrics.CircuitBrokenAt == nil
 }
 
 func (m *MetricsManager) ShouldSuspend(channelIndex int) bool {

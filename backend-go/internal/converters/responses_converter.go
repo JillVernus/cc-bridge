@@ -126,8 +126,10 @@ func ClaudeResponseToResponses(claudeResp map[string]interface{}, sessionID stri
 	usageMap, _ := claudeResp["usage"].(map[string]interface{})
 	usage := types.ResponsesUsage{}
 	if usageMap != nil {
-		usage.PromptTokens, _ = usageMap["input_tokens"].(int)
-		usage.CompletionTokens, _ = usageMap["output_tokens"].(int)
+		// encoding/json decodes every number into a float64.
+		input, _ := usageMap["input_tokens"].(float64)
+		output, _ := usageMap["output_tokens"].(float64)
+		usage.PromptTokens, usage.CompletionTokens = int(input), int(output)
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/apikey"
@@ -37,6 +38,21 @@ var responsesWebSocketUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		return true
 	},
+}
+
+// upgradeResponsesWebSocketClient upgrades the client connection and gives its messages the size
+// limit that POST /v1/responses applies to request bodies.
+func upgradeResponsesWebSocketClient(c *gin.Context, envCfg *config.EnvConfig) (*websocket.Conn, error) {
+	conn, err := responsesWebSocketUpgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return nil, err
+	}
+	maxBodyMB := 20
+	if envCfg != nil && envCfg.MaxRequestBodyMB > 0 {
+		maxBodyMB = envCfg.MaxRequestBodyMB
+	}
+	conn.SetReadLimit(int64(maxBodyMB) * 1024 * 1024)
+	return conn, nil
 }
 
 // ResponsesWebSocketHandler handles optional WebSocket transport for /v1/responses.
@@ -84,7 +100,7 @@ func ResponsesWebSocketHandler(
 
 		// Built before the upgrade, while the gin context still holds the validated key and the
 		// rate-limit bucket identity; the relay then re-checks per request frame.
-		authorizer := newResponsesWebSocketRequestAuthorizer(c, creditChecker, apiRateLimiter)
+		authorizer := newResponsesWebSocketRequestAuthorizer(c, creditChecker, apiRateLimiter, apiKeyManager)
 
 		if value, exists := c.Get(middleware.ContextKeyValidatedKey); exists {
 			if key, ok := value.(*apikey.ValidatedKey); ok && key != nil {
@@ -135,11 +151,12 @@ func ResponsesWebSocketHandler(
 			if strings.Contains(err.Error(), "OAuth") || strings.Contains(err.Error(), "token") {
 				status = http.StatusUnauthorized
 			}
-			c.JSON(status, gin.H{"error": err.Error()})
+			body, _ := json.Marshal(gin.H{"error": err.Error()})
+			writeUpstreamErrorResponse(c, status, body)
 			return
 		}
 
-		clientConn, err := responsesWebSocketUpgrader.Upgrade(c.Writer, c.Request, nil)
+		clientConn, err := upgradeResponsesWebSocketClient(c, envCfg)
 		if err != nil {
 			return
 		}
@@ -158,6 +175,10 @@ func ResponsesWebSocketHandler(
 			return
 		}
 		defer upstreamConn.Close()
+
+		authorizer.bindRoute(func(key *apikey.ValidatedKey) bool {
+			return isChannelAllowed(upstream.ID, key.GetAllowedChannelsByType("responses"))
+		})
 
 		channelIndex := -1
 		if selection != nil {
@@ -357,7 +378,7 @@ func serveCompositeResponsesWebSocket(
 	compositeIndex := deferredSelection.ChannelIndex
 	sanitize := shouldSanitizeUpstreamError(c)
 
-	clientConn, err := responsesWebSocketUpgrader.Upgrade(c.Writer, c.Request, nil)
+	clientConn, err := upgradeResponsesWebSocketClient(c, envCfg)
 	if err != nil {
 		return
 	}
@@ -432,6 +453,11 @@ func serveCompositeResponsesWebSocket(
 	unregisterWebSocket := activeResponsesWebSockets.Register(selection.ChannelIndex, strings.TrimSpace(upstream.ID), clientConn, upstreamConn)
 	defer unregisterWebSocket()
 
+	authorizer.bindRoute(func(key *apikey.ValidatedKey) bool {
+		allowedMessages, allowedResponses := key.GetAllowedChannelsByType("messages"), key.GetAllowedChannelsByType("responses")
+		return isChannelAllowed(composite.ID, allowedResponses) &&
+			isResolvedTargetAllowedForPool(upstream.ID, selection.TargetPool, allowedMessages, allowedResponses)
+	})
 	guard := &responsesWebSocketRouteGuard{
 		composite:       composite,
 		targetChannelID: strings.TrimSpace(upstream.ID),
@@ -493,6 +519,9 @@ func readFirstResponsesCreateFrame(clientConn *websocket.Conn) ([]byte, [][]byte
 		}
 		if msgType != websocket.TextMessage && msgType != websocket.BinaryMessage {
 			continue
+		}
+		if hasAmbiguousRequestKeys(payload) {
+			return nil, nil, errors.New(ambiguousRequestMessage)
 		}
 		if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
 			return append([]byte(nil), payload...), pending, nil
@@ -781,6 +810,11 @@ type responsesWebSocketLogTracker struct {
 	debugMaxBytes int
 	debugRequest  []byte
 	debugResponse bytes.Buffer
+
+	// What an unfinished turn is charged when the client hangs up on it.
+	delivered     utils.OutputEstimator // text relayed in the current turn
+	contextTokens int                   // input and output of the last turn, which the next one resumes
+	clientLeft    bool
 }
 
 func newResponsesWebSocketLogTracker(c *gin.Context, cfgManager *config.ConfigManager, manager *requestlog.Manager, upstream *config.UpstreamConfig, selection *scheduler.SelectionResult, sch *scheduler.ChannelScheduler) *responsesWebSocketLogTracker {
@@ -829,6 +863,7 @@ func (t *responsesWebSocketLogTracker) observeClientMessage(payload []byte, requ
 	t.firstTokenDetector = streamDetectorForServiceType(upstreamServiceType(t.upstream))
 	t.debugRequest = append(t.debugRequest[:0], payload...)
 	t.debugResponse.Reset()
+	t.delivered = utils.OutputEstimator{}
 	t.model = requestModel
 	promptCacheKey := strings.TrimSpace(gjson.GetBytes(payload, "prompt_cache_key").String())
 	compoundUserID := ""
@@ -902,7 +937,7 @@ func (t *responsesWebSocketLogTracker) observeUpstreamMessage(payload []byte) {
 
 	eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
 	switch eventType {
-	case "response.completed", "response.done":
+	case "response.completed", "response.done", "response.incomplete":
 		t.completeFromPayload(payload)
 	case "error", "response.failed":
 		errMsg := strings.TrimSpace(gjson.GetBytes(payload, "error.message").String())
@@ -922,6 +957,9 @@ func (t *responsesWebSocketLogTracker) observeFirstTokenPayload(payload []byte) 
 
 	if t.requestLogID == "" || t.completed || len(strings.TrimSpace(string(payload))) == 0 {
 		return
+	}
+	if !t.clientLeft {
+		t.delivered.ObserveEvent(payload)
 	}
 	eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
 	if t.firstPayloadTime == nil && !isResponsesWebSocketFirstTokenTerminal(eventType) {
@@ -985,35 +1023,10 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 		ChannelID:            t.channelID,
 		ChannelName:          t.channelName,
 	}
-	if usage != nil {
-		tokens := utils.NormalizeOpenAIInputTokens(usage.InputTokens, usage.CachedTokens, usage.CacheWriteTokens, responseModel, t.model)
-		record.InputTokens = tokens.InputTokens
-		record.OutputTokens = usage.OutputTokens
-		record.CacheCreationInputTokens = tokens.CacheCreationInputTokens
-		record.CacheReadInputTokens = tokens.CacheReadInputTokens
-
-		pricingModel := pricing.GetManager().SelectModel(t.model, responseModel)
-		record.PricedByTargetModel = pricingModel == responseModel && responseModel != "" && responseModel != t.model
-		if pm := pricing.GetManager(); pm != nil && pricingModel != "" {
-			var multipliers *pricing.PriceMultipliers
-			if t.upstream != nil {
-				if channelMult := t.upstream.GetPriceMultipliers(pricingModel); channelMult != nil {
-					multipliers = &pricing.PriceMultipliers{
-						InputMultiplier:         channelMult.GetEffectiveMultiplier("input"),
-						OutputMultiplier:        channelMult.GetEffectiveMultiplier("output"),
-						CacheCreationMultiplier: channelMult.GetEffectiveMultiplier("cacheCreation"),
-						CacheReadMultiplier:     channelMult.GetEffectiveMultiplier("cacheRead"),
-					}
-				}
-			}
-			breakdown := pm.CalculateCostForServiceTier(pricingModel, record.InputTokens, record.OutputTokens, record.CacheCreationInputTokens, record.CacheReadInputTokens, multipliers, billingServiceTier(t.upstream, record.ServiceTier))
-			record.Price = breakdown.TotalCost
-			record.InputCost = breakdown.InputCost
-			record.OutputCost = breakdown.OutputCost
-			record.CacheCreationCost = breakdown.CacheCreationCost
-			record.CacheReadCost = breakdown.CacheReadCost
-		}
+	if usage.empty() && t.delivered.Tokens() > 0 {
+		usage = t.estimateUsageLocked() // the upstream finished the turn without reporting usage
 	}
+	t.applyUsageLocked(record, usage)
 	if err := t.manager.Update(t.requestLogID, record); err != nil {
 		log.Printf("⚠️ failed to complete Responses WebSocket request log: %v", err)
 		return
@@ -1027,6 +1040,53 @@ func (t *responsesWebSocketLogTracker) completeFromPayload(payload []byte) {
 	}
 	if refreshCtx := t.oauthQuotaRefreshContextLocked(); refreshCtx != nil {
 		go refreshCodexOAuthQuotaAfterCompletion(refreshCtx)
+	}
+}
+
+// estimateUsageLocked prices a turn from the request and the text relayed so far.
+func (t *responsesWebSocketLogTracker) estimateUsageLocked() *CodexUsage {
+	usage := &CodexUsage{InputTokens: utils.EstimateRequestTokens(t.debugRequest), OutputTokens: t.delivered.Tokens()}
+	if gjson.GetBytes(t.debugRequest, "previous_response_id").String() != "" {
+		// The request holds only what is new. The upstream resumes the rest from the last turn.
+		usage.InputTokens += t.contextTokens
+		usage.CachedTokens = t.contextTokens
+	}
+	return usage
+}
+
+// applyUsageLocked copies usage onto the record and prices it.
+func (t *responsesWebSocketLogTracker) applyUsageLocked(record *requestlog.RequestLog, usage *CodexUsage) {
+	if usage == nil {
+		return
+	}
+	responseModel := record.ResponseModel
+	t.contextTokens = usage.InputTokens + usage.OutputTokens
+	tokens := utils.NormalizeOpenAIInputTokens(usage.InputTokens, usage.CachedTokens, usage.CacheWriteTokens, responseModel, t.model)
+	record.InputTokens = tokens.InputTokens
+	record.OutputTokens = usage.OutputTokens
+	record.CacheCreationInputTokens = tokens.CacheCreationInputTokens
+	record.CacheReadInputTokens = tokens.CacheReadInputTokens
+
+	pricingModel := pricing.GetManager().SelectModel(t.model, responseModel)
+	record.PricedByTargetModel = pricingModel == responseModel && responseModel != "" && responseModel != t.model
+	if pm := pricing.GetManager(); pm != nil && pricingModel != "" {
+		var multipliers *pricing.PriceMultipliers
+		if t.upstream != nil {
+			if channelMult := t.upstream.GetPriceMultipliers(pricingModel); channelMult != nil {
+				multipliers = &pricing.PriceMultipliers{
+					InputMultiplier:         channelMult.GetEffectiveMultiplier("input"),
+					OutputMultiplier:        channelMult.GetEffectiveMultiplier("output"),
+					CacheCreationMultiplier: channelMult.GetEffectiveMultiplier("cacheCreation"),
+					CacheReadMultiplier:     channelMult.GetEffectiveMultiplier("cacheRead"),
+				}
+			}
+		}
+		breakdown := pm.CalculateCostForServiceTier(pricingModel, record.InputTokens, record.OutputTokens, record.CacheCreationInputTokens, record.CacheReadInputTokens, multipliers, billingServiceTier(t.upstream, record.ServiceTier))
+		record.Price = breakdown.TotalCost
+		record.InputCost = breakdown.InputCost
+		record.OutputCost = breakdown.OutputCost
+		record.CacheCreationCost = breakdown.CacheCreationCost
+		record.CacheReadCost = breakdown.CacheReadCost
 	}
 }
 
@@ -1131,6 +1191,9 @@ func (t *responsesWebSocketLogTracker) completeErrorLocked(status int, message s
 	if status == 499 {
 		record.UpstreamError = ""
 	}
+	if t.clientLeft && t.delivered.Tokens() > 0 {
+		t.applyUsageLocked(record, t.estimateUsageLocked())
+	}
 	if err := t.manager.Update(t.requestLogID, record); err != nil {
 		log.Printf("⚠️ failed to mark Responses WebSocket request log error: %v", err)
 		return
@@ -1190,6 +1253,24 @@ func (t *responsesWebSocketLogTracker) truncateDebugBody(body []byte) []byte {
 	truncated := append([]byte(nil), body[:t.debugMaxBytes]...)
 	truncated = append(truncated, []byte("\n... [truncated]")...)
 	return truncated
+}
+
+// clientGone records that the client side ended the connection, and reports whether a turn is still
+// running upstream.
+func (t *responsesWebSocketLogTracker) clientGone() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.clientLeft = true
+	return t.requestLogID != "" && !t.completed
+}
+
+func (t *responsesWebSocketLogTracker) turnOpen() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.requestLogID != "" && !t.completed
 }
 
 func (t *responsesWebSocketLogTracker) finish(proxyErr error) {
@@ -1281,14 +1362,40 @@ func responsesWebSocketCloseStatus(err error) int {
 	return http.StatusBadGateway
 }
 
+// responsesWebSocketDrainGrace is how long the upstream may still finish a turn after the client left,
+// so that it can be billed from real usage. It is short because relays allow one response in flight
+// per key: holding the old turn open would refuse the one the user sends right after interrupting.
+const responsesWebSocketDrainGrace = 2 * time.Second
+
 func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *websocket.Conn, logTracker *responsesWebSocketLogTracker, guard *responsesWebSocketRouteGuard, authorizer *responsesWebSocketRequestAuthorizer) error {
-	errCh := make(chan error, 2)
 	closeOnce := sync.Once{}
 	closeBoth := func() {
 		closeOnce.Do(func() {
 			_ = clientConn.Close()
 			_ = upstreamConn.Close()
 		})
+	}
+
+	// Whichever side ends first decides how the connection closes. When it is the client, an open
+	// turn keeps the upstream side reading for a moment.
+	var endOnce sync.Once
+	var endErr error
+	var draining atomic.Bool
+	clientEnded := func(err error) {
+		endOnce.Do(func() {
+			endErr = err
+			if !logTracker.clientGone() {
+				closeBoth()
+				return
+			}
+			draining.Store(true)
+			_ = upstreamConn.SetReadDeadline(time.Now().Add(responsesWebSocketDrainGrace))
+			_ = clientConn.Close()
+		})
+	}
+	upstreamEnded := func(err error) {
+		endOnce.Do(func() { endErr = err })
+		closeBoth()
 	}
 
 	// Gorilla permits only one concurrent writer per connection. The upstream→client
@@ -1303,8 +1410,7 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 		return dst.WriteMessage(msgType, payload)
 	}
 
-	copyFrames := func(dst *websocket.Conn, src *websocket.Conn) {
-		defer closeBoth()
+	copyFrames := func(dst *websocket.Conn, src *websocket.Conn) error {
 		for {
 			msgType, payload, err := src.ReadMessage()
 			if err != nil {
@@ -1313,17 +1419,22 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 				// counts against channel health, which trips the circuit breaker on a
 				// channel that is working. Only an abrupt loss is classified by side.
 				if isResponsesWebSocketNormalClose(err) {
-					errCh <- nil
-					return
+					return nil
 				}
 				side := "upstream"
 				if src == clientConn {
 					side = "client"
 				}
-				errCh <- &responsesWebSocketRelayError{side: side, operation: "read", err: err}
-				return
+				return &responsesWebSocketRelayError{side: side, operation: "read", err: err}
 			}
 			if msgType != websocket.TextMessage && msgType != websocket.BinaryMessage {
+				continue
+			}
+			// Before anything reads the frame's type or model.
+			if src == clientConn && hasAmbiguousRequestKeys(payload) {
+				if writeErr := writeToConn(clientConn, websocket.TextMessage, ambiguousFrameError()); writeErr != nil {
+					return &responsesWebSocketRelayError{side: "client", operation: "write", err: writeErr}
+				}
 				continue
 			}
 			requestModel := strings.TrimSpace(gjson.GetBytes(payload, "model").String())
@@ -1336,8 +1447,10 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 			if authorizer != nil && src == clientConn {
 				if errFrame, ok := authorizer.authorize(payload); !ok {
 					if writeErr := writeToConn(clientConn, websocket.TextMessage, errFrame); writeErr != nil {
-						errCh <- &responsesWebSocketRelayError{side: "client", operation: "write", err: writeErr}
-						return
+						return &responsesWebSocketRelayError{side: "client", operation: "write", err: writeErr}
+					}
+					if authorizer.revoked {
+						return nil // nothing on this connection can be authorized any more
 					}
 					continue
 				}
@@ -1348,8 +1461,7 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 					// Reject without forwarding: this connection owns its upstream and
 					// must not carry a request that belongs to another channel.
 					if writeErr := writeToConn(clientConn, websocket.TextMessage, errFrame); writeErr != nil {
-						errCh <- &responsesWebSocketRelayError{side: "client", operation: "write", err: writeErr}
-						return
+						return &responsesWebSocketRelayError{side: "client", operation: "write", err: writeErr}
 					}
 					continue
 				}
@@ -1358,8 +1470,7 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 			if guard != nil && src == clientConn {
 				if err := guard.slots.acquire(payload); err != nil {
 					if writeErr := writeToConn(clientConn, websocket.TextMessage, responsesWebSocketErrorFrame(guard.sanitize, http.StatusTooManyRequests, "upstream_capacity_unavailable", err.Error())); writeErr != nil {
-						errCh <- writeErr
-						return
+						return writeErr
 					}
 					continue
 				}
@@ -1371,24 +1482,40 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 					logTracker.observeUpstreamMessage(payload)
 				}
 			}
+			if src == upstreamConn && draining.Load() {
+				if !logTracker.turnOpen() {
+					return nil
+				}
+				continue
+			}
+			if src == upstreamConn {
+				// After the tracker, so the request log keeps the upstream's own wording.
+				payload = sanitizeStreamErrorPayload(authorizer != nil && authorizer.sanitize, payload)
+			}
 			sentAt := time.Now()
 			if logTracker != nil && src == clientConn && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
 				logTracker.markUpstreamRequestSent(sentAt)
 			}
 			if err := writeToConn(dst, msgType, payload); err != nil {
-				side := "upstream"
-				if dst == clientConn {
-					side = "client"
+				if dst != clientConn {
+					err = &responsesWebSocketRelayError{side: "upstream", operation: "write", err: err}
+					upstreamEnded(err)
+					return err
 				}
-				errCh <- &responsesWebSocketRelayError{side: side, operation: "write", err: err}
-				return
+				err = &responsesWebSocketRelayError{side: "client", operation: "write", err: err}
+				clientEnded(err)
+				if !draining.Load() {
+					return err
+				}
 			}
 		}
 	}
 
-	go copyFrames(upstreamConn, clientConn)
-	go copyFrames(clientConn, upstreamConn)
-	return <-errCh
+	var sides sync.WaitGroup
+	sides.Go(func() { clientEnded(copyFrames(upstreamConn, clientConn)) })
+	sides.Go(func() { upstreamEnded(copyFrames(clientConn, upstreamConn)) })
+	sides.Wait()
+	return endErr
 }
 
 func prepareResponsesWebSocketClientPayload(upstream *config.UpstreamConfig, payload []byte) ([]byte, bool) {

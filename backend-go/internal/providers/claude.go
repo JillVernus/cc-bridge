@@ -98,8 +98,9 @@ func (p *ClaudeProvider) ConvertToProviderRequest(c *gin.Context, upstream *conf
 		targetURL = baseURL + "/v1" + endpoint
 	}
 
-	if c.Request.URL.RawQuery != "" {
-		targetURL += "?" + c.Request.URL.RawQuery
+	// Without the parameters getAPIKey accepts a CC-Bridge key in.
+	if query := sanitizeQueryString(c.Request.URL.RawQuery); query != "" {
+		targetURL += "?" + query
 	}
 
 	var req *http.Request

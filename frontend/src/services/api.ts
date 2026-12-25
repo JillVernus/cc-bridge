@@ -453,6 +453,7 @@ export interface Channel {
   // Encrypted reasoning include policy for native Responses-pool channels
   responsesEncryptedReasoningMode?: 'auto' | 'always' | 'off'
   // Responses WebSocket transport support for compatible Responses-pool channels
+  streamUsageUnsupported?: boolean // Upstream rejects stream_options.include_usage; streams are billed by estimate
   responsesWebSocketEnabled?: boolean
   // Rotate API keys across Responses WebSocket connections (WebSocket dial site only)
   responsesWebSocketKeyRotation?: boolean

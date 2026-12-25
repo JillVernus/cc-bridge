@@ -36,7 +36,7 @@ func (m *Manager) validateModelAssignments(vk *ValidatedKey) error {
 	m.mu.RLock()
 	resolver := m.assignmentChannelResolver
 	m.mu.RUnlock()
-	vk = m.withOwnerPolicy(vk)
+	vk = m.withOwnerPolicy(vk, "")
 	if vk == nil {
 		return fmt.Errorf("%w: could not resolve owner policy", ErrInvalidModelAssignment)
 	}

@@ -92,6 +92,7 @@ func PrepareUpstreamHeaders(c *gin.Context, targetHost string) http.Header {
 	headers.Set("Host", targetHost)
 
 	headers.Del("x-proxy-key")
+	headers.Del("Cookie") // may hold the visitor's portal session
 	headers.Del("X-Forwarded-Host")
 	headers.Del("X-Forwarded-Proto")
 
@@ -143,6 +144,7 @@ func ForwardResponseHeaders(upstreamHeaders http.Header, clientWriter http.Respo
 		"content-length":    true,
 		"connection":        true,
 		"content-encoding":  true,
+		"set-cookie":        true, // would be stored for the portal's origin
 	}
 
 	for key, values := range upstreamHeaders {

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JillVernus/cc-bridge/internal/apikey"
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
-	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -107,14 +107,27 @@ func TestGetCurrentMessagesChannel_UserOwnedKeyGetsGenericChannelName(t *testing
 	}
 	cfgManager := createTestConfigManager(t, cfg)
 
-	r := gin.New()
-	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextKeyAPIKeyOwnerRole, webauth.RoleUser)
-		c.Next()
+	// The real middleware, because the owner role it stores is what hides the name.
+	fixture := setupWebAuthHandlerFixture(t, "development")
+	manager, err := apikey.NewManagerWithDB(fixture.db)
+	if err != nil {
+		t.Fatalf("new api key manager: %v", err)
+	}
+	NewAPIKeyHandlerWithOwnerResolver(manager, fixture.svc.GetUserByID)
+	created, err := manager.Create(&apikey.CreateAPIKeyRequest{
+		Name:             "user-key",
+		OwnerUserID:      fixture.userID,
+		AllowedEndpoints: []string{middleware.EndpointPermissionMessagesChannelCurrent},
 	})
+	if err != nil {
+		t.Fatalf("create api key: %v", err)
+	}
+	r := gin.New()
+	r.Use(middleware.WebAuthMiddlewareWithAPIKeyAndFailureLimiter(&config.EnvConfig{ProxyAccessKey: "master-key-for-tests"}, nil, manager, nil))
 	r.GET("/api/messages/channels/current", GetCurrentMessagesChannel(cfgManager))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/messages/channels/current", nil)
+	req.Header.Set("x-api-key", created.Key)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 

@@ -75,6 +75,13 @@ func (p *ResponsesProvider) ConvertToProviderRequest(
 		if err != nil {
 			return nil, bodyBytes, fmt.Errorf("failed to convert request: %w", err)
 		}
+		if openaiReq, ok := convertedReq.(map[string]interface{}); ok && stream && upstream.ServiceType == "openai" {
+			// The usage chunk is what bills the stream, so it does not depend on the client.
+			delete(openaiReq, "stream_options")
+			if !upstream.StreamUsageUnsupported {
+				openaiReq["stream_options"] = types.StreamOptions{IncludeUsage: true}
+			}
+		}
 		providerReq = convertedReq
 	}
 

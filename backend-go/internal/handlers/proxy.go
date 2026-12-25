@@ -77,6 +77,10 @@ func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigM
 		// Store request data for debug logging
 		StoreDebugRequestData(c, bodyBytes)
 
+		if rejectInvalidJSON(c, bodyBytes) || rejectAmbiguousRequest(c, bodyBytes) {
+			return
+		}
+
 		var claudeReq types.ClaudeRequest
 		if len(bodyBytes) > 0 {
 			claudeReq = parseClaudeRequestForRouting(bodyBytes)
@@ -2829,8 +2833,8 @@ func handleStreamResponse(
 	// This can happen when upstream returns an error but with 200 status code
 	contentType := resp.Header.Get("Content-Type")
 	if strings.Contains(contentType, "application/json") && !strings.Contains(contentType, "text/event-stream") {
-		// Read the response body
-		bodyBytes, err := io.ReadAll(resp.Body)
+		// Read the response body. The stream client does not limit successful responses.
+		bodyBytes, err := io.ReadAll(httpclient.LimitBody(resp.Body))
 		if err != nil {
 			log.Printf("⚠️ Failed to read non-SSE response body: %v", err)
 			c.JSON(500, gin.H{"error": "Failed to read response"})
@@ -2887,6 +2891,10 @@ func handleStreamResponse(
 		}
 
 		// Forward the response to client
+		if isError {
+			writeUpstreamErrorResponse(c, resp.StatusCode, bodyBytes)
+			return
+		}
 		c.Data(resp.StatusCode, contentType, bodyBytes)
 		return
 	}
@@ -2899,23 +2907,22 @@ func handleStreamResponse(
 
 	var logBuffer bytes.Buffer
 	var synthesizer *utils.StreamSynthesizer
+	var delivered utils.OutputEstimator
 	// /v1/messages always emits Claude-style SSE to clients after provider conversion.
 	firstTokenDetector := streamDetectorForServiceType("claude")
 	var firstTokenTime *time.Time
 	var firstStreamPayloadTime *time.Time
 
 	// We need synthesizer to extract usage/model for request logs from streaming payloads.
-	needsSynthesizer := (upstream.ServiceType == "claude" ||
-		upstream.ServiceType == "openai_chat" ||
-		upstream.ServiceType == "responses" ||
-		upstream.ServiceType == "openai-oauth") && reqLogManager != nil
+	needsSynthesizer := reqLogManager != nil
 	streamLoggingEnabled := envCfg.IsDevelopment() && envCfg.EnableResponseLogs
 
 	// Check if debug logging is enabled (need to capture response body)
 	debugLogEnabled := cfgManager.GetDebugLogConfig().Enabled
 
 	if streamLoggingEnabled || needsSynthesizer {
-		synthesizer = utils.NewStreamSynthesizerForModel(upstream.ServiceType, requestModel)
+		// "claude" for every upstream, because the events seen here are already converted.
+		synthesizer = utils.NewStreamSynthesizerForModel("claude", requestModel)
 	}
 
 	w := c.Writer
@@ -3000,6 +3007,11 @@ func handleStreamResponse(
 			if synthesizer != nil {
 				usage = synthesizer.GetUsage()
 				responseModel = synthesizer.GetModel()
+			}
+			if usage != nil && usage.InputTokens == 0 && usage.CacheReadInputTokens == 0 && usage.CacheCreationInputTokens == 0 && delivered.Tokens() > 0 {
+				// The upstream reported no usage for a stream it completed.
+				usage.InputTokens = utils.EstimateRequestTokens(debugRequestBody(c))
+				usage.OutputTokens = max(usage.OutputTokens, delivered.Tokens())
 			}
 
 			pricingModel := pricing.GetManager().SelectModel(requestModel, responseModel)
@@ -3110,10 +3122,11 @@ func handleStreamResponse(
 
 	finalizeEarlyClaudeSSEError := func(errorMsg string) {
 		finalizeStreamError(errors.New(errorMsg))
-		c.JSON(http.StatusBadGateway, gin.H{
+		body, _ := json.Marshal(gin.H{
 			"error":   "upstream returned Claude stream error",
 			"message": errorMsg,
 		})
+		writeUpstreamErrorResponse(c, http.StatusBadGateway, body)
 	}
 
 	eventStream := eventChan
@@ -3140,6 +3153,7 @@ func handleStreamResponse(
 					logBuffer.WriteString(event)
 				}
 				if synthesizer != nil {
+					delivered.ObserveSSE(event)
 					lines := strings.Split(event, "\n")
 					for _, line := range lines {
 						synthesizer.ProcessLine(line)
@@ -3153,7 +3167,7 @@ func handleStreamResponse(
 			// service types, not just "claude" passthrough.
 			if errorMsg, ok := claudeSSEErrorMessage(event); ok {
 				if streamStarted {
-					writeStreamEvent(event)
+					writeStreamEvent(sanitizeSSEErrors(shouldSanitizeUpstreamError(c), event))
 					finalizeStreamError(errors.New(errorMsg))
 				} else {
 					finalizeEarlyClaudeSSEError(errorMsg)

@@ -28,14 +28,27 @@ import (
 //   - the API key's allowed models were not checked at all (CheckModelPermission had no
 //     WebSocket call site), so a key restricted to one model could reach any model the selected
 //     upstream serves;
+//
 //   - credit balance and the per-key request rate limit were checked at the upgrade, so a user
 //     could keep submitting requests after exhausting their credit.
 //
-// The user is re-resolved per request rather than cached, matching CreditBalanceMiddleware: it
-// costs one lookup, and it is what makes a disabled account or a revoked role take effect on an
-// open connection instead of at the next reconnect.
+//   - the key itself was validated once, so revoking, disabling or rotating it, disabling its
+//     owner or narrowing its permissions did not reach a connection that was already open.
+//
+// The key and the user are re-resolved per request rather than cached, matching the HTTP
+// middleware: it costs the same lookups an HTTP request pays, and it is what makes a change take
+// effect on an open connection instead of at the next reconnect.
 type responsesWebSocketRequestAuthorizer struct {
 	validatedKey *apikey.ValidatedKey
+
+	// revalidate checks the key presented at the upgrade again. It takes the key itself, not its
+	// ID, because rotation keeps the ID and replaces the secret. Nil without a key manager.
+	revalidate func() *apikey.ValidatedKey
+	// routeAllowed reports whether a key may still use the channel this connection is bound to.
+	routeAllowed func(*apikey.ValidatedKey) bool
+	// revoked is set once the key stops validating; the connection must then be closed. Only the
+	// goroutine that reads client frames touches it.
+	revoked bool
 
 	// connCtx is the upgrade request's context, which lives as long as the relay does. The
 	// credit lookup is bound to it so a closed connection cannot leave a query running.
@@ -59,6 +72,7 @@ func newResponsesWebSocketRequestAuthorizer(
 	c *gin.Context,
 	creditChecker middleware.CreditChecker,
 	rateLimiter *middleware.RateLimiter,
+	keyManager *apikey.Manager,
 ) *responsesWebSocketRequestAuthorizer {
 	if c == nil {
 		return nil
@@ -72,6 +86,9 @@ func newResponsesWebSocketRequestAuthorizer(
 	if vk, exists := c.Get(middleware.ContextKeyValidatedKey); exists {
 		if validatedKey, ok := vk.(*apikey.ValidatedKey); ok && validatedKey != nil {
 			authorizer.validatedKey = validatedKey
+			if presented := middleware.PresentedAPIKey(c); keyManager != nil && presented != "" {
+				authorizer.revalidate = func() *apikey.ValidatedKey { return keyManager.Validate(presented) }
+			}
 			if !middleware.IsNilCreditChecker(creditChecker) && strings.TrimSpace(validatedKey.OwnerUserID) != "" {
 				authorizer.creditChecker = creditChecker
 				authorizer.ownerUserID = strings.TrimSpace(validatedKey.OwnerUserID)
@@ -95,6 +112,38 @@ func newResponsesWebSocketRequestAuthorizer(
 	return authorizer
 }
 
+// bindRoute records which channel the connection was bound to, once that is known.
+func (a *responsesWebSocketRequestAuthorizer) bindRoute(allowed func(*apikey.ValidatedKey) bool) {
+	if a != nil {
+		a.routeAllowed = allowed
+	}
+}
+
+// refreshKey applies the key's current state. It returns ok=false with an error frame when the
+// request, or the whole connection, is no longer allowed.
+func (a *responsesWebSocketRequestAuthorizer) refreshKey() ([]byte, bool) {
+	if a.revalidate == nil {
+		return nil, true
+	}
+	key := a.revalidate()
+	if key == nil {
+		a.revoked = true
+		return responsesWebSocketErrorFrame(a.sanitize, http.StatusUnauthorized, "unauthorized",
+			"Invalid proxy access key"), false
+	}
+	a.validatedKey = key
+	a.rateLimitCustomRPM = key.RateLimitRPM
+	if !key.CheckEndpointPermission("responses") {
+		return responsesWebSocketErrorFrame(a.sanitize, http.StatusForbidden, "ENDPOINT_NOT_ALLOWED",
+			"Endpoint /v1/responses not allowed for this API key"), false
+	}
+	if a.routeAllowed != nil && !a.routeAllowed(key) {
+		return responsesWebSocketErrorFrame(a.sanitize, http.StatusForbidden, "CHANNEL_NOT_ALLOWED",
+			"channel not allowed for this API key"), false
+	}
+	return nil, true
+}
+
 // authorize decides whether a client frame may be forwarded. It returns ok=false with an error
 // frame to send back instead, mirroring the composite route guard's contract.
 //
@@ -106,6 +155,10 @@ func (a *responsesWebSocketRequestAuthorizer) authorize(payload []byte) ([]byte,
 	}
 	if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) != "response.create" {
 		return nil, true
+	}
+
+	if errFrame, ok := a.refreshKey(); !ok {
+		return errFrame, false
 	}
 
 	if a.validatedKey != nil {

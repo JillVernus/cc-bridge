@@ -27,6 +27,7 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -109,9 +110,14 @@ func splitConnectEnvelopes(b []byte) (envs []connectEnvelope, rest []byte, err e
 	return envs, nil, nil
 }
 
+// errEnvelopeBudget is returned once a body has inflated past maxDecodedBytes.
+var errEnvelopeBudget = errors.New("connect: decompressed data exceeds the limit")
+
 // envelopeMessage returns the decompressed protobuf payload of a data
-// envelope, or the raw payload for uncompressed ones.
-func envelopeMessage(env connectEnvelope) ([]byte, error) {
+// envelope, or the raw payload for uncompressed ones. budget holds the bytes
+// that may still be inflated; callers that keep every message of a body share
+// one budget across its envelopes.
+func envelopeMessage(env connectEnvelope, budget *int64) ([]byte, error) {
 	if env.flags&connectFlagCompressed == 0 {
 		return env.payload, nil
 	}
@@ -120,7 +126,12 @@ func envelopeMessage(env connectEnvelope) ([]byte, error) {
 		return nil, fmt.Errorf("connect: gzip open: %w", err)
 	}
 	defer func() { _ = zr.Close() }()
-	out, err := io.ReadAll(zr)
+	out, err := io.ReadAll(io.LimitReader(zr, *budget+1))
+	if int64(len(out)) > *budget {
+		*budget = 0
+		return nil, errEnvelopeBudget
+	}
+	*budget -= int64(len(out))
 	if err != nil {
 		return nil, fmt.Errorf("connect: gunzip: %w", err)
 	}
@@ -249,11 +260,12 @@ func codeiumRequestMessages(body []byte) ([]protoMessage, error) {
 	if err == nil && len(rest) == 0 && len(envs) > 0 {
 		var msgs []protoMessage
 		var firstErr error
+		budget := int64(maxDecodedBytes)
 		for _, env := range envs {
 			if env.flags&connectFlagEndOfStream != 0 {
 				continue
 			}
-			payload, perr := envelopeMessage(env)
+			payload, perr := envelopeMessage(env, &budget)
 			if perr != nil {
 				if firstErr == nil {
 					firstErr = perr
@@ -482,7 +494,8 @@ func (p *codeiumStreamParser) note(err error) {
 }
 
 func (p *codeiumStreamParser) consume(env connectEnvelope) {
-	payload, err := envelopeMessage(env)
+	budget := int64(maxDecodedBytes) // per envelope, since none is kept
+	payload, err := envelopeMessage(env, &budget)
 	if err != nil {
 		p.note(err)
 		return
@@ -842,8 +855,9 @@ func codeiumResponseDebugJSON(body []byte, contentType string) []byte {
 	var events []map[string]any
 	var eos []byte
 	var firstErr error
+	budget := int64(maxDecodedBytes)
 	for _, env := range envs {
-		payload, perr := envelopeMessage(env)
+		payload, perr := envelopeMessage(env, &budget)
 		if perr != nil {
 			if firstErr == nil {
 				firstErr = perr

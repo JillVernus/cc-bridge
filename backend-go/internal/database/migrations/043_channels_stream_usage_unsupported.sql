@@ -1,0 +1,1 @@
+ALTER TABLE channels ADD COLUMN stream_usage_unsupported BOOLEAN NOT NULL DEFAULT FALSE;

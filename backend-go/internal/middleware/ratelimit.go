@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/ratelimit"
+	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -96,9 +97,11 @@ func RateLimitClientKey(c *gin.Context) string {
 }
 
 func getClientKey(c *gin.Context) string {
-	if keyName, exists := c.Get(ContextKeyAPIKeyName); exists {
-		if name, ok := keyName.(string); ok && name != "" {
-			return "key:" + name
+	// By ID, never by name: owners choose the names of their keys, so two owners can pick the
+	// same one, and a rename would start a fresh budget.
+	if id, exists := c.Get(ContextKeyAPIKeyID); exists {
+		if keyID, ok := id.(int64); ok {
+			return fmt.Sprintf("key:%d", keyID) // 0 is the master key
 		}
 	}
 	return "ip:" + c.ClientIP()
@@ -299,9 +302,28 @@ type AuthFailureRateLimiter struct {
 }
 
 type authFailureEntry struct {
-	count    int
+	// counts is keyed by credential, so that succeeding with one credential does not erase the
+	// failures recorded while guessing another. The IP is blocked on their sum.
+	counts   map[string]int
 	blockEnd time.Time
 	lastFail time.Time
+}
+
+// apiKeyCredential is the one bucket shared by all access-key failures: a wrong key cannot be
+// attributed to any particular key.
+const apiKeyCredential = "api-key"
+
+// PortalLoginCredential returns the failure bucket of a portal username.
+func PortalLoginCredential(username string) string {
+	return "login:" + webauth.NormalizeUsername(username)
+}
+
+func (e *authFailureEntry) total() int {
+	sum := 0
+	for _, count := range e.counts {
+		sum += count
+	}
+	return sum
 }
 
 // NewAuthFailureRateLimiterWithConfig creates an auth failure rate limiter with config
@@ -353,8 +375,8 @@ func (arl *AuthFailureRateLimiter) Stop() {
 	close(arl.stopChan)
 }
 
-// RecordFailure records an authentication failure
-func (arl *AuthFailureRateLimiter) RecordFailure(clientIP string) {
+// RecordFailure records an authentication failure for one credential tried from clientIP
+func (arl *AuthFailureRateLimiter) RecordFailure(clientIP, credential string) {
 	arl.mu.Lock()
 	defer arl.mu.Unlock()
 
@@ -367,22 +389,23 @@ func (arl *AuthFailureRateLimiter) RecordFailure(clientIP string) {
 
 	if !exists {
 		arl.failures[clientIP] = &authFailureEntry{
-			count:    1,
+			counts:   map[string]int{credential: 1},
 			lastFail: now,
 		}
 		return
 	}
 
-	entry.count++
+	entry.counts[credential]++
 	entry.lastFail = now
+	total := entry.total()
 
 	// Apply thresholds (sorted by failures descending for proper matching)
 	for i := len(arl.thresholds) - 1; i >= 0; i-- {
 		threshold := arl.thresholds[i]
-		if entry.count >= threshold.Failures {
+		if total >= threshold.Failures {
 			entry.blockEnd = now.Add(time.Duration(threshold.BlockMinutes) * time.Minute)
 			log.Printf("🔒 [Brute Force Protection] IP %s blocked for %d minutes (failures: %d)",
-				clientIP, threshold.BlockMinutes, entry.count)
+				clientIP, threshold.BlockMinutes, total)
 			break
 		}
 	}
@@ -405,9 +428,18 @@ func (arl *AuthFailureRateLimiter) IsBlocked(clientIP string) bool {
 	return time.Now().Before(entry.blockEnd)
 }
 
-// ClearFailures clears failure records for an IP (called on successful auth)
-func (arl *AuthFailureRateLimiter) ClearFailures(clientIP string) {
+// ClearFailures forgets the failures of one credential from clientIP (called on successful auth).
+// Failures recorded for other credentials, and any block they caused, stay in place.
+func (arl *AuthFailureRateLimiter) ClearFailures(clientIP, credential string) {
 	arl.mu.Lock()
 	defer arl.mu.Unlock()
-	delete(arl.failures, clientIP)
+
+	entry, exists := arl.failures[clientIP]
+	if !exists {
+		return
+	}
+	delete(entry.counts, credential)
+	if len(entry.counts) == 0 {
+		delete(arl.failures, clientIP)
+	}
 }

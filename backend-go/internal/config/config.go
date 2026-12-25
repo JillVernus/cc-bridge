@@ -330,6 +330,9 @@ type UpstreamConfig struct {
 	// Canonical values: off | force_fast | force_ultrafast | force_default.
 	CodexServiceTierOverride     string `json:"codexServiceTierOverride,omitempty"`
 	CodexPriorityStandardBilling bool   `json:"codexPriorityStandardBilling"`
+	// StreamUsageUnsupported marks an OpenAI Chat upstream that rejects stream_options. Streams are
+	// then requested without it, and priced from an estimate instead of reported usage.
+	StreamUsageUnsupported bool `json:"streamUsageUnsupported,omitempty"`
 	// Encrypted reasoning include mode for native Responses-pool channels.
 	// Canonical values: auto | always | off.
 	ResponsesEncryptedReasoningMode string `json:"responsesEncryptedReasoningMode,omitempty"`
@@ -564,6 +567,7 @@ type UpstreamUpdate struct {
 	// Canonical values: off | force_fast | force_ultrafast | force_default.
 	CodexServiceTierOverride     *string `json:"codexServiceTierOverride"`
 	CodexPriorityStandardBilling *bool   `json:"codexPriorityStandardBilling"`
+	StreamUsageUnsupported       *bool   `json:"streamUsageUnsupported"`
 	// Encrypted reasoning include mode for native Responses-pool channels.
 	// Canonical values: auto | always | off.
 	ResponsesEncryptedReasoningMode *string `json:"responsesEncryptedReasoningMode"`
@@ -2040,6 +2044,9 @@ func (cm *ConfigManager) updateUpstream(index int, updates UpstreamUpdate, expec
 	if updates.ModelMapping != nil {
 		upstream.ModelMapping = updates.ModelMapping
 	}
+	if updates.StreamUsageUnsupported != nil {
+		upstream.StreamUsageUnsupported = *updates.StreamUsageUnsupported
+	}
 	if updates.InsecureSkipVerify != nil {
 		upstream.InsecureSkipVerify = *updates.InsecureSkipVerify
 	}
@@ -2927,6 +2934,9 @@ func (cm *ConfigManager) updateResponsesUpstream(index int, updates UpstreamUpda
 	}
 	if updates.ModelMapping != nil {
 		upstream.ModelMapping = updates.ModelMapping
+	}
+	if updates.StreamUsageUnsupported != nil {
+		upstream.StreamUsageUnsupported = *updates.StreamUsageUnsupported
 	}
 	if updates.InsecureSkipVerify != nil {
 		upstream.InsecureSkipVerify = *updates.InsecureSkipVerify
@@ -4057,6 +4067,9 @@ func (cm *ConfigManager) updateGeminiUpstream(index int, updates UpstreamUpdate,
 	if updates.ModelMapping != nil {
 		upstream.ModelMapping = updates.ModelMapping
 	}
+	if updates.StreamUsageUnsupported != nil {
+		upstream.StreamUsageUnsupported = *updates.StreamUsageUnsupported
+	}
 	if updates.InsecureSkipVerify != nil {
 		upstream.InsecureSkipVerify = *updates.InsecureSkipVerify
 	}
@@ -4443,6 +4456,9 @@ func (cm *ConfigManager) updateChatUpstream(index int, updates UpstreamUpdate, e
 	}
 	if updates.ModelMapping != nil {
 		upstream.ModelMapping = updates.ModelMapping
+	}
+	if updates.StreamUsageUnsupported != nil {
+		upstream.StreamUsageUnsupported = *updates.StreamUsageUnsupported
 	}
 	if updates.InsecureSkipVerify != nil {
 		upstream.InsecureSkipVerify = *updates.InsecureSkipVerify

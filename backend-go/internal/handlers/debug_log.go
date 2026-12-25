@@ -32,6 +32,13 @@ func StoreDebugRequestData(c *gin.Context, bodyBytes []byte) {
 	c.Set(ContextKeyDebugReqHeaders, headers)
 }
 
+// debugRequestBody returns the client's request body kept by StoreDebugRequestData, or nil.
+func debugRequestBody(c *gin.Context) []byte {
+	value, _ := c.Get(ContextKeyDebugRequestBody)
+	body, _ := value.([]byte)
+	return body
+}
+
 func ApplyOutboundHeaderPolicy(c *gin.Context, cfgManager *config.ConfigManager, outboundReq *http.Request) {
 	if c == nil || cfgManager == nil || outboundReq == nil {
 		return

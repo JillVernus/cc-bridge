@@ -312,11 +312,16 @@ func runContinueThinkingFold(
 		}
 		if reqLogManager != nil && requestLogID != "" {
 			status, httpStatus, errMsg := classifyStreamingRequestLogOutcome(resp.StatusCode, c.Request.Context().Err(), err)
-			_ = reqLogManager.Update(requestLogID, &requestlog.RequestLog{
-				Status:     status,
-				HTTPStatus: httpStatus,
-				Error:      errMsg,
-			})
+			// The row already holds what the rounds cost, and Update writes every column, so only
+			// the outcome changes. A client that hangs up here still pays for the answer.
+			if row, getErr := reqLogManager.GetByID(requestLogID); getErr != nil || row == nil {
+				log.Printf("⚠️ continue-thinking: failed to load request log %s: %v", requestLogID, getErr)
+			} else {
+				row.Status, row.HTTPStatus, row.Error = status, httpStatus, errMsg
+				if updateErr := reqLogManager.Update(requestLogID, row); updateErr != nil {
+					log.Printf("⚠️ continue-thinking: failed to record the disconnect on request log %s: %v", requestLogID, updateErr)
+				}
+			}
 		}
 	}
 	if debugLogEnabled && reqLogManager != nil && requestLogID != "" {
@@ -350,14 +355,19 @@ func writeFoldedSSEFrames(c *gin.Context, out []byte, flusher http.Flusher, capt
 }
 
 func writeFoldedSSEChunk(c *gin.Context, chunk []byte, capture *bytes.Buffer) error {
-	n, err := c.Writer.Write(chunk)
-	if n > 0 && capture != nil {
-		capture.Write(chunk[:n])
+	wire := []byte(sanitizeSSEErrors(shouldSanitizeUpstreamError(c), string(chunk)))
+	n, err := c.Writer.Write(wire)
+	if capture != nil {
+		if n == len(wire) {
+			capture.Write(chunk) // the log keeps the upstream's own wording
+		} else if n > 0 {
+			capture.Write(wire[:n])
+		}
 	}
 	if err != nil {
 		return err
 	}
-	if n != len(chunk) {
+	if n != len(wire) {
 		return io.ErrShortWrite
 	}
 	return nil

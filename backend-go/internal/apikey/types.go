@@ -111,6 +111,7 @@ type ValidatedKey struct {
 	IsAdmin      bool
 	RateLimitRPM int
 	OwnerUserID  string
+	OwnerRole    string // the owner's current portal role; empty when the key has no owner
 
 	// Permission fields
 	AllowedEndpoints      []string

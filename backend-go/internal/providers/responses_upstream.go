@@ -1260,8 +1260,11 @@ func (p *ResponsesUpstreamProvider) HandleStreamResponse(body io.ReadCloser) (<-
 					closeToolBlock(itemID)
 				}
 
-			case "response.completed", "response.done":
+			case "response.completed", "response.done", "response.incomplete":
 				model, usage, stopReason, reasoningEffort := extractCompletedMeta(chunk)
+				if eventType == "response.incomplete" {
+					stopReason = "max_tokens"
+				}
 				if strings.TrimSpace(model) != "" {
 					messageModel = strings.TrimSpace(model)
 				}

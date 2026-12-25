@@ -234,6 +234,8 @@ with and without quotes, and an unparseable string. No output may contain the pa
   (`chat_completions.go:635-653`), and the codebase deliberately does not force it because
   some upstreams reject it (`providers/openai_chat.go:125-126`). Needs a product decision:
   per-channel opt-in to force it, or token estimation like the Messages pool.
+  *Decided 2026-12-25* (`20261225-01 - Fix security audit findings.md`, Step 4): always force it,
+  with a per-channel opt-out (`streamUsageUnsupported`) that bills from an estimate.
 - Responses non-stream creates two sessions per first turn (`providers/responses.go:65` and
   `handlers/responses.go:3298`); the first is orphaned until cleanup.
 - Sessions are not scoped per API key; `sess.Messages` is read outside the session lock in

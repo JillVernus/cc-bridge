@@ -37,6 +37,7 @@ func GetChatUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				"description":             up.Description,
 				"website":                 up.Website,
 				"insecureSkipVerify":      up.InsecureSkipVerify,
+				"streamUsageUnsupported":  up.StreamUsageUnsupported,
 				"responseHeaderTimeout":   up.ResponseHeaderTimeoutSecs,
 				"modelMapping":            up.ModelMapping,
 				"priceMultipliers":        up.PriceMultipliers,
@@ -79,6 +80,7 @@ func AddChatUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			Description               string            `json:"description"`
 			Website                   string            `json:"website"`
 			InsecureSkipVerify        bool              `json:"insecureSkipVerify"`
+			StreamUsageUnsupported    bool              `json:"streamUsageUnsupported"`
 			ResponseHeaderTimeoutSecs int               `json:"responseHeaderTimeout"`
 			ModelMapping              map[string]string `json:"modelMapping"`
 			Priority                  int               `json:"priority"`
@@ -133,6 +135,7 @@ func AddChatUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			Description:               req.Description,
 			Website:                   req.Website,
 			InsecureSkipVerify:        req.InsecureSkipVerify,
+			StreamUsageUnsupported:    req.StreamUsageUnsupported,
 			ResponseHeaderTimeoutSecs: req.ResponseHeaderTimeoutSecs,
 			ModelMapping:              req.ModelMapping,
 			Priority:                  req.Priority,

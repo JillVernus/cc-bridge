@@ -81,7 +81,7 @@ func decodeErrorFrame(t *testing.T, frame []byte) (status float64, code string) 
 // CheckModelPermission had no WebSocket call site at all, only HTTP ones.
 func TestResponsesWebSocketAuthorizerEnforcesModelPermission(t *testing.T) {
 	validatedKey := &apikey.ValidatedKey{AllowedModels: []string{"gpt-5-codex"}}
-	authorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), nil, nil)
+	authorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), nil, nil, nil)
 	if authorizer == nil {
 		t.Fatal("expected an authorizer for a key carrying restrictions")
 	}
@@ -105,7 +105,7 @@ func TestResponsesWebSocketAuthorizerEnforcesModelPermission(t *testing.T) {
 
 	t.Run("the owner's allowance applies too", func(t *testing.T) {
 		owned := &apikey.ValidatedKey{OwnerAllowedModels: []string{"gpt-5-codex"}}
-		ownerAuthorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(owned, 0), nil, nil)
+		ownerAuthorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(owned, 0), nil, nil, nil)
 		if _, ok := ownerAuthorizer.authorize([]byte(`{"type":"response.create","model":"gpt-5-pro"}`)); ok {
 			t.Fatal("a model outside the owner's allowance was allowed through")
 		}
@@ -141,7 +141,7 @@ func TestResponsesWebSocketAuthorizerRechecksCreditPerRequest(t *testing.T) {
 		spendErrs: []error{nil, credit.ErrInsufficientCredit},
 	}
 	validatedKey := &apikey.ValidatedKey{OwnerUserID: "user-1"}
-	authorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), checker, nil)
+	authorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), checker, nil, nil)
 
 	request := []byte(`{"type":"response.create","model":"gpt-5-codex"}`)
 
@@ -160,7 +160,7 @@ func TestResponsesWebSocketAuthorizerRechecksCreditPerRequest(t *testing.T) {
 
 	t.Run("an owner that can no longer be resolved is refused", func(t *testing.T) {
 		gone := &stubCreditChecker{resolveEr: errors.New("user deleted")}
-		goneAuthorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), gone, nil)
+		goneAuthorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), gone, nil, nil)
 		frame, ok := goneAuthorizer.authorize(request)
 		if ok {
 			t.Fatal("a request was billed to an unresolvable owner")
@@ -175,7 +175,7 @@ func TestResponsesWebSocketAuthorizerRechecksRateLimit(t *testing.T) {
 	// One request per minute, so the second frame on the same connection is over the limit.
 	limiter := middleware.NewRateLimiterWithConfig(ratelimit.EndpointRateLimit{Enabled: true, RequestsPerMinute: 1})
 	validatedKey := &apikey.ValidatedKey{}
-	authorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), nil, limiter)
+	authorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), nil, limiter, nil)
 
 	request := []byte(`{"type":"response.create","model":"gpt-5-codex"}`)
 	if _, ok := authorizer.authorize(request); !ok {
@@ -196,10 +196,10 @@ func TestResponsesWebSocketAuthorizerRechecksRateLimit(t *testing.T) {
 // so nothing is enforceable per request and the authorizer must not exist at all rather than run
 // checks that cannot fail on every frame.
 func TestResponsesWebSocketAuthorizerIsAbsentWhenNothingIsEnforceable(t *testing.T) {
-	if got := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(nil, 0), nil, nil); got != nil {
+	if got := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(nil, 0), nil, nil, nil); got != nil {
 		t.Fatalf("expected no authorizer for master-key traffic, got %+v", got)
 	}
-	if got := newResponsesWebSocketRequestAuthorizer(nil, nil, nil); got != nil {
+	if got := newResponsesWebSocketRequestAuthorizer(nil, nil, nil, nil); got != nil {
 		t.Fatal("expected no authorizer without a request context")
 	}
 
@@ -217,7 +217,7 @@ func TestResponsesWebSocketAuthorizerIgnoresTypedNilCreditChecker(t *testing.T) 
 	var checker middleware.CreditChecker = service
 
 	validatedKey := &apikey.ValidatedKey{OwnerUserID: "user-1"}
-	authorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), checker, nil)
+	authorizer := newResponsesWebSocketRequestAuthorizer(newAuthzTestContext(validatedKey, 0), checker, nil, nil)
 	if authorizer == nil {
 		t.Fatal("expected an authorizer for a key with an owner")
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -56,7 +57,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (session
 		return "", "", nil, err
 	}
 
-	if _, err := s.store.CreateSession(ctx, user.ID, hashToken(sessionToken), hashToken(csrfToken), time.Now().UTC().Add(defaultSessionTTL)); err != nil {
+	if _, err := s.store.CreateSession(ctx, user.ID, user.PasswordHash, hashToken(sessionToken), hashToken(csrfToken), time.Now().UTC().Add(defaultSessionTTL)); err != nil {
 		return "", "", nil, err
 	}
 	if err := s.store.setLastLoginAt(ctx, user.ID, time.Now().UTC()); err != nil {
@@ -150,7 +151,16 @@ func (s *Service) ChangePassword(ctx context.Context, userID, oldPassword, newPa
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(oldPassword)); err != nil {
 		return ErrInvalidPassword
 	}
-	if err := s.setPassword(ctx, userID, newPassword); err != nil {
+	newHash, err := hashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	// Conditional on the hash just verified, so an overlapping admin reset is not overwritten by
+	// someone who only knew the previous password.
+	if err := s.store.ReplacePasswordHash(ctx, userID, user.PasswordHash, newHash); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return ErrInvalidPassword
+		}
 		return err
 	}
 	return s.store.DeleteSessionsForUser(ctx, userID)
@@ -161,11 +171,11 @@ func (s *Service) CreateUser(ctx context.Context, username, password, role strin
 		return nil, err
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := hashPassword(password)
 	if err != nil {
-		return nil, fmt.Errorf("hash password: %w", err)
+		return nil, err
 	}
-	return s.store.CreateUser(ctx, username, string(hash), role)
+	return s.store.CreateUser(ctx, username, hash, role)
 }
 
 func (s *Service) DisableUser(ctx context.Context, actorID, targetID string) error {
@@ -246,11 +256,19 @@ func (s *Service) RevokeSessions(ctx context.Context, targetID string) error {
 }
 
 func (s *Service) setPassword(ctx context.Context, userID, password string) error {
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	return s.store.SetPasswordHash(ctx, userID, hash)
+}
+
+func hashPassword(password string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return fmt.Errorf("hash password: %w", err)
+		return "", fmt.Errorf("hash password: %w", err)
 	}
-	return s.store.SetPasswordHash(ctx, userID, string(hash))
+	return string(hash), nil
 }
 
 func validatePassword(password string) error {

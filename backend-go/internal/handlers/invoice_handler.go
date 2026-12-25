@@ -295,6 +295,8 @@ func writeInvoiceError(c *gin.Context, err error) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Payload Too Large", "message": err.Error()})
 	case errors.Is(err, invoice.ErrSequenceExhausted):
 		c.JSON(http.StatusConflict, gin.H{"error": "Conflict", "message": err.Error()})
+	case errors.Is(err, invoice.ErrSelfIssueLimit):
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too Many Requests", "message": err.Error()})
 	case errors.Is(err, invoice.ErrInvoiceNotFound),
 		errors.Is(err, invoice.ErrTargetUserNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Not Found", "message": err.Error()})

@@ -6,6 +6,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+
+	"github.com/JillVernus/cc-bridge/internal/httpclient"
 )
 
 func DecompressGzipIfNeeded(resp *http.Response, bodyBytes []byte) []byte {
@@ -20,7 +22,7 @@ func DecompressGzipIfNeeded(resp *http.Response, bodyBytes []byte) []byte {
 	}
 	defer reader.Close()
 
-	decompressed, err := io.ReadAll(reader)
+	decompressed, err := io.ReadAll(httpclient.LimitBody(reader))
 	if err != nil {
 		log.Printf("⚠️ Failed to read gzip response body: %v", err)
 		return bodyBytes

@@ -241,11 +241,12 @@ func codeiumFixtureDisplayUsage(t *testing.T, body []byte) map[string]int {
 		t.Fatalf("fixture envelopes: %v", err)
 	}
 	var out map[string]int
+	budget := int64(maxDecodedBytes)
 	for _, env := range envs {
 		if env.flags&connectFlagEndOfStream != 0 {
 			continue
 		}
-		payload, err := envelopeMessage(env)
+		payload, err := envelopeMessage(env, &budget)
 		if err != nil {
 			continue
 		}

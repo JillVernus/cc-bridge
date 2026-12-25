@@ -171,7 +171,7 @@ func TestSessionsByTokenHash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	session, err := store.CreateSession(ctx, user.ID, "token-hash", "csrf-hash", time.Now().Add(time.Hour))
+	session, err := store.CreateSession(ctx, user.ID, user.PasswordHash, "token-hash", "csrf-hash", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -257,13 +257,13 @@ func TestDeleteSessionsForUser(t *testing.T) {
 		t.Fatalf("create other user: %v", err)
 	}
 
-	if _, err := store.CreateSession(ctx, user.ID, "token-1", "csrf-1", time.Now().Add(time.Hour)); err != nil {
+	if _, err := store.CreateSession(ctx, user.ID, user.PasswordHash, "token-1", "csrf-1", time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("create first session: %v", err)
 	}
-	if _, err := store.CreateSession(ctx, user.ID, "token-2", "csrf-2", time.Now().Add(time.Hour)); err != nil {
+	if _, err := store.CreateSession(ctx, user.ID, user.PasswordHash, "token-2", "csrf-2", time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("create second session: %v", err)
 	}
-	if _, err := store.CreateSession(ctx, other.ID, "token-3", "csrf-3", time.Now().Add(time.Hour)); err != nil {
+	if _, err := store.CreateSession(ctx, other.ID, other.PasswordHash, "token-3", "csrf-3", time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("create other session: %v", err)
 	}
 

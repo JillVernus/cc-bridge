@@ -1132,3 +1132,31 @@ func newInvoiceServiceForTest(t *testing.T) (*Service, string) {
 	}
 	return service, user.ID
 }
+
+func TestSelfIssueLimitLeavesNumbersForOthers(t *testing.T) {
+	service, userID := newInvoiceServiceForTest(t)
+	ctx := context.Background()
+	service.now = func() time.Time { return time.Date(2026, time.December, 16, 4, 0, 0, 0, time.UTC) }
+	if _, err := service.UpdateSettings(ctx, ProviderSettings{AllowUserSelfIssue: true}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	for i := range maxDailySelfIssue {
+		if _, err := service.IssueForSelf(ctx, userID, "1"); err != nil {
+			t.Fatalf("self-issue %d: %v", i+1, err)
+		}
+	}
+	if _, err := service.IssueForSelf(ctx, userID, "1"); !errors.Is(err, ErrSelfIssueLimit) {
+		t.Fatalf("over the limit: error = %v, want ErrSelfIssueLimit", err)
+	}
+
+	// The refused request gave its number back, and an administrator is not limited.
+	issued, err := service.Issue(ctx, userID, "1")
+	if err != nil || issued.InvoiceNumber != "I2026121606" {
+		t.Fatalf("admin issue = %+v, err=%v, want I2026121606", issued, err)
+	}
+
+	service.now = func() time.Time { return time.Date(2026, time.December, 17, 4, 0, 0, 0, time.UTC) }
+	if _, err := service.IssueForSelf(ctx, userID, "1"); err != nil {
+		t.Fatalf("self-issue on the next day: %v", err)
+	}
+}

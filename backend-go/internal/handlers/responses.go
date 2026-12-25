@@ -154,6 +154,10 @@ func ResponsesHandlerWithAPIKey(
 		// Store request data for debug logging
 		StoreDebugRequestData(c, bodyBytes)
 
+		if rejectAmbiguousRequest(c, bodyBytes) {
+			return
+		}
+
 		var responsesReq types.ResponsesRequest
 		if len(bodyBytes) > 0 {
 			_ = json.Unmarshal(bodyBytes, &responsesReq)
@@ -3005,6 +3009,26 @@ func handleResponsesSuccess(
 
 		needConvert := upstreamType != "responses" && upstreamType != "openai-oauth"
 		var converterState any
+		sanitizeErrors := shouldSanitizeUpstreamError(c)
+
+		// The final event carries the usage. When the client leaves early the bridge keeps
+		// reading for it, so that closing the connection does not avoid the charge.
+		var streamWriteErr error
+		clientGone := false
+		var drainLimit *time.Timer
+		defer func() {
+			if drainLimit != nil {
+				drainLimit.Stop()
+			}
+		}()
+		var delivered utils.OutputEstimator
+		upstreamFailed := false
+		clientWriteFailed := func(err error) {
+			log.Printf("⚠️ stream response transfer error: %v", err)
+			streamWriteErr = err
+			clientGone = true
+			drainLimit = time.AfterFunc(responsesDrainTimeout, func() { _ = resp.Body.Close() })
+		}
 
 		c.Status(resp.StatusCode)
 		flusher, _ := c.Writer.(http.Flusher)
@@ -3013,7 +3037,6 @@ func handleResponsesSuccess(
 
 		var codexUsage *CodexUsage
 		var responseModel string
-		var streamWriteErr error
 		firstTokenDetector := streamDetectorForServiceType(upstreamType)
 		var firstTokenTime *time.Time
 		var firstStreamPayloadTime *time.Time
@@ -3045,11 +3068,23 @@ func handleResponsesSuccess(
 				synthesizer.ProcessLine(line)
 			}
 
-			if (upstreamType == "responses" || upstreamType == "openai-oauth") && reqLogManager != nil {
-				if usage, model := extractCodexUsageFromSSE(line); usage != nil {
-					codexUsage = usage
-					if model != "" {
-						responseModel = model
+			// Reads usage from what the client gets, which is the Responses format for every upstream.
+			meter := func(event string) {
+				if !clientGone {
+					delivered.ObserveSSE(event)
+				}
+				for _, eventLine := range strings.Split(event, "\n") {
+					if data, ok := responsesSSEData(eventLine); ok {
+						switch gjson.Get(data, "type").String() {
+						case "error", "response.failed":
+							upstreamFailed = true
+						}
+					}
+					if usage, model := extractCodexUsageFromSSE(eventLine); usage != nil {
+						codexUsage = usage
+						if model != "" {
+							responseModel = model
+						}
 					}
 				}
 			}
@@ -3064,37 +3099,38 @@ func handleResponsesSuccess(
 					&converterState,
 				)
 				for _, event := range events {
-					_, err := c.Writer.Write([]byte(event))
-					if err != nil {
-						log.Printf("⚠️ stream response transfer error: %v", err)
-						streamWriteErr = err
-						break
+					meter(event)
+					if clientGone {
+						continue
+					}
+					if _, err := c.Writer.Write([]byte(sanitizeSSEErrors(sanitizeErrors, event))); err != nil {
+						clientWriteFailed(err)
+						continue
 					}
 					if streamLoggingEnabled || debugLogEnabled {
 						logBuffer.WriteString(event)
 					}
 				}
-				if streamWriteErr != nil {
-					break
-				}
 			} else {
+				meter(line)
 				writtenLine := line + "\n"
-				_, err := c.Writer.Write([]byte(writtenLine))
-				if err != nil {
-					log.Printf("⚠️ stream response transfer error: %v", err)
-					streamWriteErr = err
-					break
-				}
-				if streamLoggingEnabled || debugLogEnabled {
-					logBuffer.WriteString(writtenLine)
+				if !clientGone {
+					if _, err := c.Writer.Write([]byte(sanitizeSSEErrors(sanitizeErrors, writtenLine))); err != nil {
+						clientWriteFailed(err)
+					} else if streamLoggingEnabled || debugLogEnabled {
+						logBuffer.WriteString(writtenLine)
+					}
 				}
 			}
 
-			if flusher != nil {
+			if flusher != nil && !clientGone {
 				flusher.Flush()
 			}
 
 			if isResponsesTerminalLine {
+				if clientGone {
+					break
+				}
 				_, err := c.Writer.Write([]byte("\n"))
 				if err != nil {
 					log.Printf("⚠️ stream response transfer error: %v", err)
@@ -3142,6 +3178,15 @@ func handleResponsesSuccess(
 		}
 
 		if reqLogManager != nil && requestLogID != "" {
+			// A failed or truncated upstream response is not charged; one the client received, or
+			// walked away from, is.
+			if codexUsage.empty() && !upstreamFailed && (clientGone || streamWriteErr == nil) && delivered.Tokens() > 0 {
+				codexUsage = &CodexUsage{
+					InputTokens:  utils.EstimateRequestTokens(originalRequestJSON),
+					OutputTokens: delivered.Tokens(),
+				}
+			}
+
 			pricingModel := pricing.GetManager().SelectModel(originalReq.Model, responseModel)
 
 			// Native Responses streams may batch output deltas near completion while
@@ -3263,8 +3308,17 @@ func handleResponsesSuccess(
 		return
 	}
 
-	if reqLogManager != nil && requestLogID != "" && (upstreamType == "responses" || upstreamType == "openai-oauth") {
+	if reqLogManager != nil && requestLogID != "" {
 		codexUsage, responseModel := extractCodexUsageFromJSON(bodyBytes)
+		if upstreamType != "responses" && upstreamType != "openai-oauth" {
+			// The upstream's own format was only understood by the converter.
+			responseModel = responsesResp.Model
+			codexUsage = &CodexUsage{
+				InputTokens:  responsesResp.Usage.PromptTokens,
+				OutputTokens: responsesResp.Usage.CompletionTokens,
+				TotalTokens:  responsesResp.Usage.TotalTokens,
+			}
+		}
 
 		pricingModel := pricing.GetManager().SelectModel(originalReq.Model, responseModel)
 
@@ -3359,6 +3413,9 @@ func handleResponsesSuccess(
 	c.JSON(200, responsesResp)
 }
 
+// responsesDrainTimeout bounds how long an abandoned stream is read for its usage.
+const responsesDrainTimeout = 5 * time.Minute
+
 type CodexUsage struct {
 	InputTokens      int
 	OutputTokens     int
@@ -3392,12 +3449,11 @@ func (s *responsesTerminalSSEState) Observe(line string) bool {
 	}
 
 	payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-	if payload == "[DONE]" || s.lastEvent == "response.completed" || s.lastEvent == "response.done" {
+	if payload == "[DONE]" || utils.IsBillableResponsesTerminal(s.lastEvent) {
 		return true
 	}
 
-	eventType := strings.TrimSpace(gjson.Get(payload, "type").String())
-	return eventType == "response.completed" || eventType == "response.done"
+	return utils.IsBillableResponsesTerminal(gjson.Get(payload, "type").String())
 }
 
 func isResponsesFinalizationSSELine(line string, lastEvent string) bool {
@@ -3421,7 +3477,7 @@ func isResponsesFinalizationSSELine(line string, lastEvent string) bool {
 
 func isResponsesFinalizationEventType(eventType string) bool {
 	eventType = strings.TrimSpace(eventType)
-	if eventType == "response.completed" || eventType == "response.done" {
+	if utils.IsBillableResponsesTerminal(eventType) {
 		return true
 	}
 	return strings.HasPrefix(eventType, "response.") && strings.HasSuffix(eventType, ".done")
@@ -3454,6 +3510,11 @@ func responsesSSEData(line string) (string, bool) {
 	return jsonStr, true
 }
 
+// empty reports whether no tokens were reported. A nil receiver is empty.
+func (u *CodexUsage) empty() bool {
+	return u == nil || (u.InputTokens == 0 && u.OutputTokens == 0)
+}
+
 func extractCodexUsageFromSSE(line string) (*CodexUsage, string) {
 	jsonStr, ok := responsesSSEData(line)
 	if !ok {
@@ -3480,7 +3541,7 @@ func extractCodexUsageFromSSE(line string) (*CodexUsage, string) {
 		return nil, ""
 	}
 
-	if event.Type != "response.completed" && event.Type != "response.done" {
+	if !utils.IsBillableResponsesTerminal(event.Type) {
 		return nil, ""
 	}
 

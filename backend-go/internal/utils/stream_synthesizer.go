@@ -168,7 +168,7 @@ func (s *StreamSynthesizer) processResponses(data map[string]interface{}) {
 			builder.Reset()
 			builder.WriteString(text)
 		}
-	case "response.completed":
+	case "response.completed", "response.done", "response.incomplete":
 		if respObj, ok := data["response"].(map[string]interface{}); ok {
 			if outputArr, ok := respObj["output"].([]interface{}); ok {
 				for i, item := range outputArr {

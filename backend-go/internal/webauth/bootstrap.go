@@ -71,6 +71,9 @@ func (s *Service) bootstrapResetAdmin(ctx context.Context, username, password st
 }
 
 func (s *Service) createOrResetBootstrapAdmin(ctx context.Context, username, password string) (*User, error) {
+	if config.IsPlaceholderAdminPassword(password) {
+		return nil, ErrSampleAdminPassword
+	}
 	user, err := s.store.GetUserByUsername(ctx, username)
 	if err != nil && err != ErrNotFound {
 		return nil, err

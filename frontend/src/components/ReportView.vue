@@ -448,6 +448,7 @@
 
 <script setup lang="ts">
 import { formatCSVRow } from '../utils/csv'
+import { escapeHtml } from '../utils/escapeHtml'
 import { getForwardProxyDomainAlias, useSubscriptionAccountLabels } from '../composables/useSubscriptionAccounts'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useTheme } from 'vuetify'
@@ -962,12 +963,13 @@ const modelDonutSeries = computed(() => {
   return entries.map(([, s]) => parseFloat(s.cost.toFixed(4)))
 })
 
+// Model names are client-supplied and ApexCharts inserts labels through innerHTML.
 const modelDonutLabels = computed(() => {
   if (!stats.value?.byModel) return []
   return Object.entries(stats.value.byModel)
     .sort((a, b) => b[1].cost - a[1].cost)
     .slice(0, 8)
-    .map(([name]) => name)
+    .map(([name]) => escapeHtml(name))
 })
 
 const modelDonutOptions = computed(() => ({

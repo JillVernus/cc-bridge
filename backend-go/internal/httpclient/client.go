@@ -3,10 +3,43 @@ package httpclient
 import (
 	"crypto/tls"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"time"
 )
+
+// MaxBufferedResponseBytes bounds the decoded size of a response that is read into memory in full.
+// It leaves room for several base64-encoded images in one response.
+const MaxBufferedResponseBytes = 64 << 20
+
+// cappedTransport applies MaxBufferedResponseBytes to every body handlers read in full: all
+// responses of the standard client, and the error responses of the stream client. A successful
+// stream is relayed piece by piece and stays unlimited. Reading past the limit returns an error.
+type cappedTransport struct {
+	base   http.RoundTripper
+	stream bool
+}
+
+func (t cappedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if !t.stream || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		resp.Body = LimitBody(resp.Body)
+	}
+	return resp, nil
+}
+
+// LimitBody applies MaxBufferedResponseBytes to a body about to be buffered in full.
+func LimitBody(body io.ReadCloser) io.ReadCloser {
+	return http.MaxBytesReader(nil, body, MaxBufferedResponseBytes)
+}
+
+// refuseRedirect returns a 3xx to the caller as it is, so an upstream cannot make the bridge
+// fetch an address of its choosing. A channel's base URL must therefore be its final URL.
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 type ClientManager struct {
 	mu      sync.RWMutex
@@ -57,8 +90,9 @@ func (cm *ClientManager) GetStandardClient(timeout time.Duration, insecure bool,
 	}
 
 	client := &http.Client{
-		Transport: transport,
-		Timeout:   timeout,
+		Transport:     cappedTransport{base: transport},
+		Timeout:       timeout,
+		CheckRedirect: refuseRedirect,
 	}
 
 	cm.clients[key] = client
@@ -101,8 +135,9 @@ func (cm *ClientManager) GetStreamClient(insecure bool, responseHeaderTimeout in
 	}
 
 	client := &http.Client{
-		Transport: transport,
-		Timeout:   0,
+		Transport:     cappedTransport{base: transport, stream: true},
+		Timeout:       0,
+		CheckRedirect: refuseRedirect,
 	}
 
 	cm.clients[key] = client

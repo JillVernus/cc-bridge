@@ -276,6 +276,9 @@ export default {
     websitePlaceholder: 'e.g., https://platform.openai.com',
     skipTlsVerify: 'Skip TLS Certificate Verification',
     skipTlsVerifyHint: 'Only enable temporarily for self-signed or domain mismatch',
+    streamUsageUnsupported: 'Upstream Rejects Stream Usage',
+    streamUsageUnsupportedHint:
+      'Enable only if streaming fails because of stream_options. Streams are then billed from a rough token estimate.',
     responseTimeout: 'Response Header Timeout (sec)',
     responseTimeoutHint: 'Max wait time for upstream to start responding, default 120s',
     codexServiceTierOverride: 'Codex Service Tier Override',

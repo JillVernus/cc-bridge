@@ -256,6 +256,27 @@
                   </div>
                 </v-col>
 
+                <v-col cols="12" md="6" v-if="showStreamUsageToggle">
+                  <div class="channel-toggle-row">
+                    <div class="channel-toggle-copy">
+                      <v-icon color="warning">mdi-counter</v-icon>
+                      <div class="channel-toggle-text">
+                        <div class="text-body-1 font-weight-medium">{{ t('addChannel.streamUsageUnsupported') }}</div>
+                        <div class="text-caption text-medium-emphasis">
+                          {{ t('addChannel.streamUsageUnsupportedHint') }}
+                        </div>
+                      </div>
+                    </div>
+                    <v-switch
+                      class="channel-toggle-switch"
+                      inset
+                      color="warning"
+                      hide-details
+                      v-model="form.streamUsageUnsupported"
+                    />
+                  </div>
+                </v-col>
+
                 <v-col cols="12" md="6" v-if="!isCompositeChannel">
                   <v-text-field
                     v-model.number="form.responseHeaderTimeout"
@@ -1904,6 +1925,7 @@ const form = reactive({
   codexPriorityStandardBilling: false,
   codexServiceTierOverride: 'off' as 'off' | 'force_fast' | 'force_ultrafast' | 'force_default',
   responsesEncryptedReasoningMode: 'auto' as 'auto' | 'always' | 'off',
+  streamUsageUnsupported: false,
   responsesWebSocketEnabled: false,
   responsesWebSocketKeyRotation: false,
   continueThinkingEnabled: false,
@@ -2086,6 +2108,12 @@ const showResponsesEncryptedReasoningMode = computed(() => {
 
 // Responses composites may opt into WebSocket transport: the session is routed from the
 // first model-bearing request and dialed against a WebSocket-enabled target channel.
+// The service types whose requests carry stream_options.
+const showStreamUsageToggle = computed(() => {
+  if (form.serviceType === 'openaiold') return props.channelType !== 'responses'
+  return form.serviceType === 'openai' || form.serviceType === 'openai_chat'
+})
+
 const showResponsesWebSocketToggle = computed(() => {
   return props.channelType === 'responses' && !!form.serviceType
 })
@@ -2641,6 +2669,7 @@ const resetForm = () => {
   form.codexPriorityStandardBilling = false
   form.codexServiceTierOverride = 'off'
   form.responsesEncryptedReasoningMode = 'auto'
+  form.streamUsageUnsupported = false
   form.responsesWebSocketEnabled = false
   form.responsesWebSocketKeyRotation = false
   form.continueThinkingEnabled = false
@@ -2746,6 +2775,7 @@ const loadChannelData = (channel: Channel) => {
   form.codexPriorityStandardBilling = channel.codexPriorityStandardBilling ?? false
   form.codexServiceTierOverride = channel.codexServiceTierOverride || 'off'
   form.responsesEncryptedReasoningMode = channel.responsesEncryptedReasoningMode || 'auto'
+  form.streamUsageUnsupported = !!channel.streamUsageUnsupported
   form.responsesWebSocketEnabled = !!channel.responsesWebSocketEnabled
   form.responsesWebSocketKeyRotation = !!channel.responsesWebSocketKeyRotation
   form.continueThinkingEnabled = !!channel.continueThinkingEnabled
@@ -3150,6 +3180,7 @@ const handleSubmit = async () => {
     responsesEncryptedReasoningMode: showResponsesEncryptedReasoningMode.value
       ? form.responsesEncryptedReasoningMode
       : undefined,
+    streamUsageUnsupported: showStreamUsageToggle.value ? form.streamUsageUnsupported : undefined,
     responsesWebSocketEnabled: showResponsesWebSocketToggle.value ? form.responsesWebSocketEnabled : undefined,
     responsesWebSocketKeyRotation: showResponsesWebSocketKeyRotationToggle.value
       ? form.responsesWebSocketKeyRotation

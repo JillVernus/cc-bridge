@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/httpclient"
 )
 
 const defaultContentFilterStatusCode = 429
@@ -40,7 +41,7 @@ func checkContentFilterOnBody(bodyBytes []byte, filter *config.ContentFilter) co
 // events, and checks for content filter keywords. Returns the buffered body bytes so the
 // caller can restore the response body for normal processing if no match is found.
 func checkContentFilterOnStream(resp *http.Response, filter *config.ContentFilter) (contentFilterResult, []byte, error) {
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := io.ReadAll(httpclient.LimitBody(resp.Body))
 	resp.Body.Close()
 	if err != nil {
 		return contentFilterResult{}, nil, err

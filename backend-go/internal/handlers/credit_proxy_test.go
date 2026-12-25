@@ -129,6 +129,7 @@ type creditProxyIntegrationFixture struct {
 	requestLogManager *requestlog.Manager
 	admin             *webauth.User
 	user              *webauth.User
+	authService       *webauth.Service
 }
 
 func newCreditProxyIntegrationFixture(t *testing.T) *creditProxyIntegrationFixture {
@@ -182,6 +183,7 @@ func newCreditProxyIntegrationFixture(t *testing.T) *creditProxyIntegrationFixtu
 		requestLogManager: requestLogManager,
 		admin:             admin,
 		user:              user,
+		authService:       authService,
 	}
 }
 

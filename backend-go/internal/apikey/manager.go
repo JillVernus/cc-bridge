@@ -940,10 +940,11 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 	m.mu.RLock()
 	if vk, ok := m.cache[keyHash]; ok {
 		m.mu.RUnlock()
-		if !m.ownerAllowsValidation(vk.OwnerUserID, vk.IsAdmin) {
+		ownerRole, ok := m.validateOwner(vk.OwnerUserID, vk.IsAdmin)
+		if !ok {
 			return nil
 		}
-		vk = m.withOwnerPolicy(vk)
+		vk = m.withOwnerPolicy(vk, ownerRole)
 		if vk == nil {
 			return nil
 		}
@@ -973,7 +974,8 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 		return nil
 	}
 	ownerID := nullStringValue(ownerUserID)
-	if !m.ownerAllowsValidation(ownerID, isAdmin) {
+	ownerRole, ok := m.validateOwner(ownerID, isAdmin)
+	if !ok {
 		return nil
 	}
 
@@ -991,7 +993,7 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 		AllowedModels:         unmarshalStringSlice(allowedModels),
 		ModelAssignments:      unmarshalModelAssignments(modelAssignments),
 	}
-	vk = m.withOwnerPolicy(vk)
+	vk = m.withOwnerPolicy(vk, ownerRole)
 	if vk == nil {
 		return nil
 	}
@@ -999,6 +1001,7 @@ func (m *Manager) Validate(key string) *ValidatedKey {
 	// Add to cache
 	m.mu.Lock()
 	cached := *vk
+	cached.OwnerRole = ""
 	cached.OwnerAllowedEndpoints = nil
 	cached.OwnerAllowedModels = nil
 	m.cache[keyHash] = &cached
@@ -1085,39 +1088,42 @@ func nullStringValue(value sql.NullString) string {
 	return value.String
 }
 
-func (m *Manager) ownerAllowsValidation(ownerUserID string, isAdmin bool) bool {
+// validateOwner reports whether the key's owner may use it, and the owner's current role.
+func (m *Manager) validateOwner(ownerUserID string, isAdmin bool) (role string, ok bool) {
 	if strings.TrimSpace(ownerUserID) == "" {
-		return true
+		return "", true
 	}
 	m.mu.RLock()
 	resolver := m.ownerStatusResolver
 	m.mu.RUnlock()
 	if resolver == nil {
-		return true
+		return "", true
 	}
 	active, role, err := resolver(ownerUserID)
 	if err != nil || !active {
-		return false
+		return "", false
 	}
-	return !isAdmin || role == "admin"
+	return role, !isAdmin || role == "admin"
 }
 
-func (m *Manager) withOwnerPolicy(vk *ValidatedKey) *ValidatedKey {
+// withOwnerPolicy returns a copy of vk carrying the owner's current role and limits.
+func (m *Manager) withOwnerPolicy(vk *ValidatedKey, ownerRole string) *ValidatedKey {
 	if vk == nil || strings.TrimSpace(vk.OwnerUserID) == "" {
 		return vk
 	}
+	withPolicy := *vk
+	withPolicy.OwnerRole = ownerRole
 	m.mu.RLock()
 	resolver := m.ownerPolicyResolver
 	m.mu.RUnlock()
 	if resolver == nil {
-		return vk
+		return &withPolicy
 	}
 
 	allowedEndpoints, allowedModels, err := resolver(vk.OwnerUserID)
 	if err != nil {
 		return nil
 	}
-	withPolicy := *vk
 	withPolicy.OwnerAllowedEndpoints = append([]string(nil), allowedEndpoints...)
 	withPolicy.OwnerAllowedModels = append([]string(nil), allowedModels...)
 	return &withPolicy

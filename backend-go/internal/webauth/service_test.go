@@ -216,7 +216,7 @@ func TestExpiredSessionCannotRotateCSRFToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	session, err := store.CreateSession(ctx, user.ID, "expired-token-hash", "csrf-hash", time.Now().Add(-time.Minute))
+	session, err := store.CreateSession(ctx, user.ID, user.PasswordHash, "expired-token-hash", "csrf-hash", time.Now().Add(-time.Minute))
 	if err != nil {
 		t.Fatalf("create expired session: %v", err)
 	}

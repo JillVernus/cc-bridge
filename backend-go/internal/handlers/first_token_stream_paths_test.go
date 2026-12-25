@@ -1832,7 +1832,7 @@ func TestStreamChunkChannelToClient_FallsBackToFirstPayload(t *testing.T) {
 	close(outCh)
 	close(errCh)
 
-	firstTokenTime, err := streamChunkChannelToClient(c, outCh, errCh, &capture, detector, false)
+	firstTokenTime, err := streamChunkChannelToClient(c, outCh, errCh, &capture, detector, false, false)
 	if err != nil {
 		t.Fatalf("streamChunkChannelToClient failed: %v", err)
 	}

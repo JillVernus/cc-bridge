@@ -104,3 +104,25 @@ func TestAPIRateLimitMiddleware_UsesContextCustomRPMAndSetsHeaders(t *testing.T)
 		t.Fatalf("Retry-After is empty, want non-empty")
 	}
 }
+
+func TestRateLimitBucketFollowsKeyID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	key := func(id any, name string) string {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		if id != nil {
+			c.Set(ContextKeyAPIKeyID, id)
+		}
+		c.Set(ContextKeyAPIKeyName, name)
+		return RateLimitClientKey(c)
+	}
+	if key(int64(1), "shared") == key(int64(2), "shared") {
+		t.Error("two keys with one name share a bucket")
+	}
+	if key(int64(1), "before") != key(int64(1), "after") {
+		t.Error("renaming a key starts a new bucket")
+	}
+	if key(int64(0), "master") == key(int64(3), "master") {
+		t.Error("a key named master shares the master key's bucket")
+	}
+}

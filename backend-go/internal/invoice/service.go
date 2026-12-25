@@ -25,6 +25,7 @@ var (
 	ErrInvalidAmount     = errors.New("credit amount must be a positive whole number")
 	ErrInvoiceNotFound   = errors.New("invoice not found")
 	ErrSequenceExhausted = errors.New("daily invoice sequence is exhausted")
+	ErrSelfIssueLimit    = errors.New("daily self-issue limit reached; please try again tomorrow or contact an administrator")
 )
 
 //go:embed template.sample.html
@@ -143,6 +144,10 @@ func NewServiceWithTemplateDir(db database.DB, dir string) (*Service, error) {
 	}, nil
 }
 
+// maxDailySelfIssue is how many invoices a user may have for one day before self-issue is refused.
+// All users and admins share 99 invoice numbers per day, so none may take them all.
+const maxDailySelfIssue = 5
+
 func (s *Service) Issue(ctx context.Context, userID, rawCreditAmount string) (*Invoice, error) {
 	return s.issue(ctx, userID, rawCreditAmount, false)
 }
@@ -202,6 +207,18 @@ func (s *Service) issue(ctx context.Context, rawUserID, rawCreditAmount string, 
 		}
 		if err != nil {
 			return fmt.Errorf("allocate invoice number: %w", err)
+		}
+		if isSelfIssue {
+			// Checked after the allocation, whose row lock makes concurrent requests take turns.
+			// Refusing rolls the number back.
+			var issuedToday int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND invoice_number LIKE ?`,
+				userID, "I"+dateKey+"%").Scan(&issuedToday); err != nil {
+				return fmt.Errorf("count invoices issued today: %w", err)
+			}
+			if issuedToday >= maxDailySelfIssue {
+				return ErrSelfIssueLimit
+			}
 		}
 
 		amount := formatCreditAmount(totalAmountCents)

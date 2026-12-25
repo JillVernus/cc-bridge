@@ -22,6 +22,7 @@ var (
 	ErrDisabledUser          = errors.New("webauth: user is disabled")
 	ErrLastActiveAdmin       = errors.New("webauth: cannot remove the last active admin")
 	ErrBootstrapPassword     = errors.New("webauth: CC_BRIDGE_ADMIN_PASSWORD is required to bootstrap an admin")
+	ErrSampleAdminPassword   = errors.New("webauth: CC_BRIDGE_ADMIN_PASSWORD is the published sample value; choose another")
 	ErrInvalidSession        = errors.New("webauth: invalid session")
 	ErrInvalidPassword       = errors.New("webauth: invalid password")
 	ErrPasswordRequired      = errors.New("webauth: password is required")

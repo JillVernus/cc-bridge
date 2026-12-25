@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -123,8 +122,11 @@ func (p *OpenAIChatProvider) ConvertToProviderRequest(c *gin.Context, upstream *
 		"messages": messages,
 		"stream":   claudeReq.Stream,
 	}
-	// NOTE: Don't set `stream_options.include_usage` here by default; not all OpenAI-compatible
-	// upstreams accept it. We rely on estimation for request logs when usage isn't provided.
+	// Real usage bills more accurately than the estimate below. Channels whose upstream rejects the
+	// option set StreamUsageUnsupported and keep the estimate.
+	if claudeReq.Stream && !upstream.StreamUsageUnsupported {
+		openaiReq["stream_options"] = types.StreamOptions{IncludeUsage: true}
+	}
 	if claudeReq.MaxTokens > 0 {
 		openaiReq["max_tokens"] = claudeReq.MaxTokens
 	}
@@ -389,7 +391,7 @@ func (p *OpenAIChatProvider) HandleStreamResponse(body io.ReadCloser) (<-chan st
 		if usageInputTokens > 0 {
 			inputTokens = usageInputTokens
 		}
-		outputTokens := estimateTokensFromRunes(outputRuneCount)
+		outputTokens := utils.EstimateTokensFromRunes(outputRuneCount)
 		if usageOutputTokens > 0 {
 			outputTokens = usageOutputTokens
 		}
@@ -502,21 +504,12 @@ func estimateOpenAIChatInputTokens(messages []map[string]interface{}) int {
 		}
 		totalRunes += utf8.RuneCountInString(content)
 	}
-	return estimateTokensFromRunes(totalRunes)
+	return utils.EstimateTokensFromRunes(totalRunes)
 }
 
 func estimateTokensFromText(text string) int {
 	if text == "" {
 		return 0
 	}
-	return estimateTokensFromRunes(utf8.RuneCountInString(text))
-}
-
-func estimateTokensFromRunes(runeCount int) int {
-	if runeCount <= 0 {
-		return 0
-	}
-	// Rough heuristic: ~4 chars per token.
-	// Keep it stable and deterministic for request logging (not for billing accuracy).
-	return int(math.Ceil(float64(runeCount) / 4.0))
+	return utils.EstimateTokensFromRunes(utf8.RuneCountInString(text))
 }

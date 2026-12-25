@@ -284,6 +284,7 @@ func parseCommaSeparated(value string) []string {
 var placeholderProxyAccessKeys = []string{
 	"your-proxy-access-key",        // internal/config/env.go default
 	"your-super-strong-secret-key", // docker-compose.yml / docker-compose.postgres.yml fallback
+	"your-secure-access-key-here",  // earlier backend-go/.env.example
 	"your-secret-key",
 	"changeme",
 	"change-me",
@@ -303,4 +304,13 @@ func IsPlaceholderProxyAccessKey(key string) bool {
 		}
 	}
 	return false
+}
+
+// sampleAdminPassword shipped in earlier versions of backend-go/.env.example. It satisfies the
+// password length rule, so only this check keeps it from becoming a real admin login.
+const sampleAdminPassword = "change-this-before-first-start"
+
+// IsPlaceholderAdminPassword reports whether the portal bootstrap password is this repo's sample.
+func IsPlaceholderAdminPassword(password string) bool {
+	return strings.EqualFold(strings.TrimSpace(password), sampleAdminPassword)
 }

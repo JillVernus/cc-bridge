@@ -180,6 +180,9 @@ func validateAndSetContext(c *gin.Context, envCfg *config.EnvConfig, apiKeyManag
 			c.Set(ContextKeyIsBootstrap, false)
 			c.Set(ContextKeyRateLimitRPM, vk.RateLimitRPM)
 			c.Set(ContextKeyValidatedKey, vk)
+			if vk.OwnerRole != "" {
+				c.Set(ContextKeyAPIKeyOwnerRole, vk.OwnerRole)
+			}
 
 			if envCfg.ShouldLog("info") {
 				log.Printf("✅ [text] IP: %s | Path: %s | Time: %s | Key: %s",
@@ -234,6 +237,12 @@ func isStaticResource(path string) bool {
 	}
 
 	return false
+}
+
+// PresentedAPIKey returns the access key the client sent, for callers that must validate it again
+// after the middleware has run.
+func PresentedAPIKey(c *gin.Context) string {
+	return getAPIKey(c)
 }
 
 func getAPIKey(c *gin.Context) string {
@@ -355,6 +364,9 @@ func ProxyAuthMiddlewareWithAPIKey(envCfg *config.EnvConfig, apiKeyManager *apik
 				c.Set(ContextKeyIsBootstrap, false)
 				c.Set(ContextKeyRateLimitRPM, vk.RateLimitRPM)
 				c.Set(ContextKeyValidatedKey, vk) // Store full ValidatedKey for permission checks
+				if vk.OwnerRole != "" {
+					c.Set(ContextKeyAPIKeyOwnerRole, vk.OwnerRole)
+				}
 				c.Next()
 				return
 			}
@@ -415,6 +427,41 @@ func RequireWebAuth(authSvc *webauth.Service) gin.HandlerFunc {
 			return
 		}
 
+		c.Next()
+	}
+}
+
+// EndWithWebSession cancels a long-lived request once its web session stops authenticating:
+// revoked, expired, demoted (SetRole deletes the sessions) or user disabled. Use it after
+// RequireWebAuth on streaming routes, which otherwise check the session only once.
+func EndWithWebSession(authSvc *webauth.Service, interval time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		sessionToken, err := c.Cookie(webSessionCookieName)
+		if err != nil {
+			abortWebUnauthorized(c)
+			return
+		}
+		ctx, cancel := context.WithCancel(c.Request.Context())
+		defer cancel()
+		c.Request = c.Request.WithContext(ctx)
+
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					// Any error ends the stream, a database failure included: the client
+					// reconnects by itself, and an unverifiable session must not keep reading.
+					if _, _, err := authSvc.AuthenticateSession(ctx, sessionToken); err != nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
 		c.Next()
 	}
 }
@@ -687,7 +734,7 @@ func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvC
 			}
 
 			if failureLimiter != nil {
-				failureLimiter.ClearFailures(clientIP)
+				failureLimiter.ClearFailures(clientIP, apiKeyCredential)
 			}
 
 			// Set context values
@@ -697,6 +744,9 @@ func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvC
 			c.Set(ContextKeyIsBootstrap, false)
 			c.Set(ContextKeyRateLimitRPM, vk.RateLimitRPM)
 			c.Set(ContextKeyValidatedKey, vk)
+			if vk.OwnerRole != "" {
+				c.Set(ContextKeyAPIKeyOwnerRole, vk.OwnerRole)
+			}
 
 			if envCfg.ShouldLog("info") {
 				log.Printf("✅ [text] IP: %s | Path: %s | Time: %s | Key: %s",
@@ -709,7 +759,7 @@ func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvC
 	// Fallback to bootstrap admin key (PROXY_ACCESS_KEY)
 	if secureCompare(providedKey, envCfg.ProxyAccessKey) {
 		if failureLimiter != nil {
-			failureLimiter.ClearFailures(clientIP)
+			failureLimiter.ClearFailures(clientIP, apiKeyCredential)
 		}
 
 		// Bootstrap admin has full admin privileges
@@ -728,7 +778,7 @@ func validateAndSetContextWithFailureLimiter(c *gin.Context, envCfg *config.EnvC
 	}
 
 	if failureLimiter != nil {
-		failureLimiter.RecordFailure(clientIP)
+		failureLimiter.RecordFailure(clientIP, apiKeyCredential)
 	}
 
 	reason := "text"

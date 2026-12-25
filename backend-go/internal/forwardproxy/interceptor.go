@@ -59,7 +59,7 @@ func (s *Server) handleMITMConnect(w http.ResponseWriter, _ *http.Request, targe
 
 	// TLS dial to real upstream
 	upstreamTLSConn, err := tls.DialWithDialer(
-		&net.Dialer{Timeout: 10 * time.Second},
+		s.destinationDialer(),
 		"tcp",
 		targetAddr,
 		&tls.Config{

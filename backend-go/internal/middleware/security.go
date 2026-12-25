@@ -1,8 +1,6 @@
 package middleware
 
 import (
-	"strings"
-
 	"github.com/gin-gonic/gin"
 )
 
@@ -13,9 +11,12 @@ func SecurityHeadersMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 
-		// Skip security headers for API proxy endpoints
-		// These are typically used by non-browser clients
-		if strings.HasPrefix(path, "/v1/") {
+		// Proxied responses carry upstream content on the portal's origin. If a browser opens
+		// one, the sandbox keeps its scripts away from the visitor's session; API clients
+		// ignore both headers.
+		if isProxyAPIPath(path) {
+			c.Header("X-Content-Type-Options", "nosniff")
+			c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
 			c.Next()
 			return
 		}

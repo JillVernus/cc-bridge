@@ -44,26 +44,40 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
+	// A cross-site page can only send JSON after a CORS preflight, which is refused, so this
+	// keeps another site from signing the visitor into an account of its choosing.
+	if c.ContentType() != "application/json" {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "Unsupported Media Type", "message": "Content-Type must be application/json"})
+		return
+	}
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Payload Too Large", "message": "Request body too large"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Bad Request", "message": "Invalid JSON body"})
 		return
 	}
 
+	credential := middleware.PortalLoginCredential(req.Username)
 	sessionToken, csrfToken, user, err := h.service.Login(c.Request.Context(), req.Username, req.Password)
 	if err != nil {
 		if errors.Is(err, webauth.ErrInvalidCredentials) && h.failureLimiter != nil {
-			h.failureLimiter.RecordFailure(clientIP)
+			h.failureLimiter.RecordFailure(clientIP, credential)
 		}
 		writeWebAuthError(c, err)
 		return
 	}
 
 	if h.failureLimiter != nil {
-		h.failureLimiter.ClearFailures(clientIP)
+		h.failureLimiter.ClearFailures(clientIP, credential)
 	}
 	h.setSessionCookie(c, sessionToken)
 	c.JSON(http.StatusOK, gin.H{

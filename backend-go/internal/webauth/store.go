@@ -221,6 +221,15 @@ func (s *Store) SetPasswordHash(ctx context.Context, id, hash string) error {
 		WHERE id = ?`, hash, time.Now().UTC(), id)
 }
 
+// ReplacePasswordHash sets a new hash only while oldHash is still current. It returns ErrNotFound
+// when the password has changed since oldHash was read.
+func (s *Store) ReplacePasswordHash(ctx context.Context, id, oldHash, newHash string) error {
+	return s.execUserUpdate(ctx, `
+		UPDATE users
+		SET password_hash = ?, updated_at = ?
+		WHERE id = ? AND password_hash = ?`, newHash, time.Now().UTC(), id, oldHash)
+}
+
 func (s *Store) SetUserPermissions(ctx context.Context, id string, allowedEndpoints, allowedModels []string) error {
 	return s.execUserUpdate(ctx, `
 		UPDATE users
@@ -257,7 +266,11 @@ func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-func (s *Store) CreateSession(ctx context.Context, userID, tokenHash, csrfHash string, expiresAt time.Time) (*Session, error) {
+// CreateSession stores a session for a user whose password was just verified against
+// verifiedPasswordHash. The insert is conditional on that hash still being current and the user
+// still being active, so a login overlapping a password reset cannot outlive it: either the
+// session is refused here, or it is committed first and the reset's session deletion removes it.
+func (s *Store) CreateSession(ctx context.Context, userID, verifiedPasswordHash, tokenHash, csrfHash string, expiresAt time.Time) (*Session, error) {
 	now := time.Now().UTC()
 	session := &Session{
 		ID:            uuid.NewString(),
@@ -268,14 +281,31 @@ func (s *Store) CreateSession(ctx context.Context, userID, tokenHash, csrfHash s
 		CreatedAt:     now,
 	}
 
-	_, err := s.db.ExecContext(ctx, `
+	query := `
 		INSERT INTO web_sessions (
 			id, user_id, token_hash, csrf_token_hash, expires_at, created_at
-		) VALUES (?, ?, ?, ?, ?, ?)`,
-		session.ID, session.UserID, session.TokenHash, session.CSRFTokenHash, session.ExpiresAt, session.CreatedAt,
+		)
+		SELECT ?, id, ?, ?, ?, ?
+		FROM users
+		WHERE id = ? AND password_hash = ? AND status = ?`
+	if s.db.Dialect() == database.DialectPostgreSQL {
+		// Make this insert and a concurrent password update wait for each other. SQLite has a
+		// single writer and needs no lock clause.
+		query += " FOR SHARE"
+	}
+	result, err := s.db.ExecContext(ctx, query,
+		session.ID, session.TokenHash, session.CSRFTokenHash, session.ExpiresAt, session.CreatedAt,
+		userID, verifiedPasswordHash, UserStatusActive,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create session: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("create session: %w", err)
+	}
+	if rows == 0 {
+		return nil, ErrInvalidCredentials
 	}
 	return session, nil
 }

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v1.5.163
+
+- fix(security): Fix the confirmed findings of the 2026-12-25 audit (`docs/20261225-01 - Fix security audit findings.md`):
+  - Portal: escape names in report chart tooltips; cap login bodies and require `application/json`; stop a login that overlaps a password reset from creating a session; count failed logins and API keys per credential; end the log stream when its session ends. The sample access key and admin password are refused at startup; `.env.example` now leaves them empty.
+  - Upstreams: refuse redirects (set the channel's base URL to its final address), cap buffered responses at 64 MiB, serve proxied content under a sandbox CSP, drop cookies in both directions and the client's `?key=`, and sanitize errors inside Messages, Responses and Chat streams for normal users.
+  - API keys: rate-limit by key ID, reject requests with duplicate or differently cased `model`, `type`, `service_tier` or `speed` fields, and re-check the key before every WebSocket turn.
+  - Billing: always request stream usage from OpenAI Chat upstreams, without showing the usage chunk to clients that did not ask for it. Charge converted streams, Gemini JSON-array streams, `response.incomplete`, and streams the client abandons. Estimate tokens when an upstream reports none. Channels whose upstream rejects `stream_options` need the new "Upstream Rejects Stream Usage" switch (migration 043).
+  - Forward proxy: screen the address actually connected to, and limit how far Codeium messages may inflate.
+  - Circuit breaker: ignore 400, 413, 422 and client disconnects, and skip a channel only while its recovery timer runs.
+  - Invoices: limit self-issue to 5 invoices per user per day. Administrators are not limited.
+
 - fix: Remove temporary Chat Completions file logging and replace captured formatting test data with synthetic examples.
 - fix: Require an explicit PostgreSQL password for the Compose sample and live migrations. Existing volumes must use the current database role password.
 - docs: Document local image builds separately from published images and add security reporting and issue templates.

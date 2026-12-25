@@ -313,7 +313,7 @@ func TestWebAuthLoginRecordsFailuresAndClearsOnSuccess(t *testing.T) {
 		t.Fatalf("blocked login status = %d, want %d; body=%s", w.Code, http.StatusTooManyRequests, w.Body.String())
 	}
 
-	limiter.ClearFailures(clientIP)
+	limiter.ClearFailures(clientIP, middleware.PortalLoginCredential("admin"))
 	req = httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"admin","password":"admin-password"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = clientIP + ":1234"

@@ -1827,5 +1827,13 @@ func extractGeminiUsageFromStreamBytes(streamTail []byte) *GeminiUsage {
 			usage = u
 		}
 	}
+	if usage == nil {
+		// Without alt=sse the stream is one JSON array. Its last usage object is the total, and
+		// searching from the end also works when the tail starts in the middle of the array.
+		start := max(bytes.LastIndex(streamTail, []byte(`"usageMetadata":`)), bytes.LastIndex(streamTail, []byte(`"cpaUsageMetadata":`)))
+		if start >= 0 {
+			usage = extractGeminiUsageFromJSON(append([]byte("{"), streamTail[start:]...))
+		}
+	}
 	return usage
 }

@@ -39,6 +39,7 @@ type wsFrameConn interface {
 type wsFoldDriver struct {
 	client   wsFrameConn
 	upstream wsFrameConn
+	sanitize bool // hide upstream error wording from portal users
 
 	// Per-round request trace. Seeded with the round-1 frame by the orchestrator;
 	// overwritten by each OpenContinuation.
@@ -162,7 +163,7 @@ func (d *wsFoldDriver) Emit(event map[string]any) {
 	if err != nil {
 		return
 	}
-	if err := d.client.WriteMessage(websocket.TextMessage, b); err != nil && d.writeErr == nil {
+	if err := d.client.WriteMessage(websocket.TextMessage, sanitizeStreamErrorPayload(d.sanitize, b)); err != nil && d.writeErr == nil {
 		d.writeErr = err
 	}
 }
@@ -223,6 +224,14 @@ func foldResponsesWebSocketFrames(
 			continue
 		}
 
+		// Before anything reads the frame's type or model.
+		if hasAmbiguousRequestKeys(payload) {
+			if werr := clientConn.WriteMessage(websocket.TextMessage, ambiguousFrameError()); werr != nil {
+				return werr
+			}
+			continue
+		}
+
 		// Mirror the raw proxy: sanitize OAuth encrypted-reasoning state carried in
 		// the client's own frame before it reaches upstream.
 		payload, overridden := prepareResponsesWebSocketClientPayload(fc.upstream, payload)
@@ -240,6 +249,9 @@ func foldResponsesWebSocketFrames(
 		if errFrame, ok := fc.authorizer.authorize(payload); !ok {
 			if werr := clientConn.WriteMessage(websocket.TextMessage, errFrame); werr != nil {
 				return werr
+			}
+			if fc.authorizer.revoked {
+				return nil // nothing on this connection can be authorized any more
 			}
 			continue
 		}
@@ -344,6 +356,7 @@ func runResponsesWebSocketFoldTurn(
 	driver := &wsFoldDriver{
 		client:    clientConn,
 		upstream:  upstreamConn,
+		sanitize:  shouldSanitizeUpstreamError(fc.c),
 		reqBody:   round1Frame,
 		reqSentAt: startTime,
 		nextRound: 2,

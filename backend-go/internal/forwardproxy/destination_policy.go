@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -87,8 +88,8 @@ func (s *Server) checkDestinationAllowed(ctx context.Context, hostOnly string) e
 
 	addrs, err := net.DefaultResolver.LookupIPAddr(resolveCtx, host)
 	if err != nil {
-		// A name that cannot be resolved cannot be screened. Let it through: the dial that
-		// follows will fail on its own, and refusing here would turn every transient DNS
+		// A name that cannot be resolved cannot be screened here. Let it through: the dial that
+		// follows fails on its own or screens the address it finds, and refusing here would turn every transient DNS
 		// hiccup into a policy error that looks like a misconfiguration.
 		return nil
 	}
@@ -98,6 +99,29 @@ func (s *Server) checkDestinationAllowed(ctx context.Context, hostOnly string) e
 		}
 	}
 	return nil
+}
+
+// destinationDialer returns the dialer for every upstream connection. It applies the screen again to
+// the address actually being connected to, because the name can resolve differently by then, its
+// first lookup may have failed, and a redirect leads to a host that was never screened.
+func (s *Server) destinationDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout: 10 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			if s.allowsPrivateDestinations() {
+				return nil
+			}
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return fmt.Errorf("parse destination address %q: %w", address, err)
+			}
+			host, _, _ = strings.Cut(host, "%") // IPv6 zone
+			if ip := net.ParseIP(host); isBlockedDestinationIP(ip) {
+				return fmt.Errorf("destination address %s is in a blocked network", host)
+			}
+			return nil
+		},
+	}
 }
 
 // allowsPrivateDestinations reports whether the screen has been switched off for this deployment,

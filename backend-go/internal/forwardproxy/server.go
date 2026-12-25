@@ -186,6 +186,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		now:                        time.Now,
 	}
 
+	s.httpClient.Transport.(*http.Transport).DialContext = s.destinationDialer().DialContext
+
 	discoveryStore, err := NewDiscoveryStore(discoveryPath)
 	if err != nil {
 		return nil, fmt.Errorf("init discovery store: %w", err)
@@ -294,7 +296,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBlindTunnel(w http.ResponseWriter, _ *http.Request, targetAddr string) {
-	upstreamConn, err := net.DialTimeout("tcp", targetAddr, 10*time.Second)
+	upstreamConn, err := s.destinationDialer().Dial("tcp", targetAddr)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to connect to %s: %v", targetAddr, err), http.StatusBadGateway)
 		return

@@ -281,18 +281,28 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		claudeResp.StopReason = "max_tokens"
 	}
 
-	if usageMetadata, ok := geminiResp["usageMetadata"].(map[string]interface{}); ok {
-		usage := &types.Usage{}
-		if promptTokens, ok := usageMetadata["promptTokenCount"].(float64); ok {
-			usage.InputTokens = int(promptTokens)
-		}
-		if candidatesTokens, ok := usageMetadata["candidatesTokenCount"].(float64); ok {
-			usage.OutputTokens = int(candidatesTokens)
-		}
+	if usage := geminiUsage(geminiResp); usage != nil {
 		claudeResp.Usage = usage
 	}
 
 	return claudeResp, nil
+}
+
+// geminiUsage reads the token counts of a Gemini response or stream chunk, or returns nil. Thinking
+// tokens are billed as output, as in the Gemini and Chat pools.
+func geminiUsage(resp map[string]interface{}) *types.Usage {
+	metadata, ok := resp["usageMetadata"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	count := func(name string) int {
+		value, _ := metadata[name].(float64)
+		return int(value)
+	}
+	return &types.Usage{
+		InputTokens:  count("promptTokenCount"),
+		OutputTokens: count("candidatesTokenCount") + count("thoughtsTokenCount"),
+	}
 }
 
 func (p *GeminiProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string, <-chan error, error) {
@@ -421,12 +431,21 @@ func (p *GeminiProvider) HandleStreamResponse(body io.ReadCloser) (<-chan string
 					textBlockStarted = false
 				}
 
+				stopReason := ""
 				if strings.Contains(strings.ToLower(finishReason), "stop") {
+					stopReason = "end_turn"
+				} else if finishReason == "MAX_TOKENS" {
+					stopReason = "max_tokens"
+				}
+				if stopReason != "" {
 					event := map[string]interface{}{
 						"type": "message_delta",
 						"delta": map[string]string{
-							"stop_reason": "end_turn",
+							"stop_reason": stopReason,
 						},
+					}
+					if usage := geminiUsage(chunk); usage != nil {
+						event["usage"] = usage
 					}
 					eventJSON, _ := json.Marshal(event)
 					eventChan <- fmt.Sprintf("event: message_delta\ndata: %s\n\n", eventJSON)

@@ -42,7 +42,7 @@ func serveAssignedResponsesWebSocket(
 
 	sanitize := shouldSanitizeUpstreamError(c)
 
-	clientConn, err := responsesWebSocketUpgrader.Upgrade(c.Writer, c.Request, nil)
+	clientConn, err := upgradeResponsesWebSocketClient(c, envCfg)
 	if err != nil {
 		return
 	}
@@ -167,6 +167,10 @@ func serveAssignedResponsesWebSocket(
 	slotContext, cancelSlots := context.WithCancel(c.Request.Context())
 	slots := &responsesWebSocketAssignmentSlots{ctx: slotContext, cancel: cancelSlots, limiter: channelRateLimiter, upstream: upstream}
 	defer slots.close()
+	authorizer.bindRoute(func(key *apikey.ValidatedKey) bool {
+		allowedMessages, allowedResponses := key.GetAllowedChannelsByType("messages"), key.GetAllowedChannelsByType("responses")
+		return isResolvedTargetAllowedForPool(upstream.ID, selection.TargetPool, allowedMessages, allowedResponses)
+	})
 	guard := &responsesWebSocketRouteGuard{
 		composite:       selection.CompositeUpstream,
 		targetChannelID: strings.TrimSpace(upstream.ID),
