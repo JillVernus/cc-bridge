@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v1.5.168
+
+- fix: Session searches no longer fail for lack of a session to start from. An upstream forgets such a session about an hour after its last use, so cc-bridge now sends a small request with the best 2 known ones when they were not used for 40 minutes (`session keep-alive` in the request log, at most about 70 a day per channel). A search also no longer starts from a session on the account that new sessions share.
+- fix: Price the requests of model degrade detection. Session searches, keep-alive requests and discarded degraded responses now have a price and count towards the channel's quota; discarded responses are charged to the client's API key.
+
 ## v1.5.167
 
 - feat: Model degrade detection can move a conversation to a healthy upstream session after a failed check, off by default ("Switch session after a failed check"). The retry goes to a session that passed its last 5 checks, or else to one found by a search with small test requests; "New sessions to try" limits the search (default 8, 0 turns it off). The conversation then stays in that session, and a failed check is retried twice instead of once. It only helps on upstreams that pick the account by session. Test requests appear in the request log as client `cc-bridge`, without a price; the log also records the upstream session for administrators (migration 045).

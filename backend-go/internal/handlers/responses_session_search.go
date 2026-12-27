@@ -15,7 +15,6 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/degradecheck"
 	"github.com/JillVernus/cc-bridge/internal/providers"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
-	"github.com/JillVernus/cc-bridge/internal/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -109,14 +108,14 @@ func (d *responsesDegradeCheck) searchSession(upstream *config.UpstreamConfig, a
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(client.Request.Context()), sessionSearchTimeout)
 		defer cancel()
 		started := time.Now()
-		seed, err := d.reqLogManager.SearchSeed(upstream.Name, account)
+		seeds, err := d.reqLogManager.SearchSeeds(upstream.Name)
 		if err != nil {
 			log.Printf("⚠️ [Degrade Check] %v", err)
 		}
 
 		var mu sync.Mutex // guards the rest
 		var found degradecheck.Session
-		id, tried, repeats := degradecheck.ParseSession(seed).ID, 0, 0
+		id, tried, repeats := searchID(seeds, account), 0, 0
 		failed := map[string]bool{account: account != ""}
 		next := func() (degradecheck.Session, bool) {
 			mu.Lock()
@@ -153,7 +152,7 @@ func (d *responsesDegradeCheck) searchSession(upstream *config.UpstreamConfig, a
 			wg.Go(func() {
 				for candidate, ok := next(); ok; candidate, ok = next() {
 					passes := 0
-					for passes < sessionProbePasses && ctx.Err() == nil && accept(d.probe(ctx, client, upstream, apiKey, candidate)) {
+					for passes < sessionProbePasses && ctx.Err() == nil && accept(d.probe(ctx, client, upstream, apiKey, candidate, "session search")) {
 						passes++
 					}
 					if passes == sessionProbePasses {
@@ -173,20 +172,36 @@ func (d *responsesDegradeCheck) searchSession(upstream *config.UpstreamConfig, a
 	})
 }
 
+// searchID picks the ID a search starts from, or "" when none is known. An ID that has been on one
+// account only may be stuck there, so it had better not be the one that just failed.
+func searchID(seeds []requestlog.SearchSeed, failedAccount string) string {
+	if len(seeds) == 0 {
+		return ""
+	}
+	best := seeds[0]
+	if best.Accounts < 2 {
+		for _, seed := range seeds {
+			if seed.Account != failedAccount {
+				best = seed
+				break
+			}
+		}
+	}
+	return degradecheck.ParseSession(best.Session).ID
+}
+
 // probe reports whether a session answers well and on which account, and logs the request under no
-// client.
-func (d *responsesDegradeCheck) probe(ctx context.Context, client *gin.Context, upstream *config.UpstreamConfig, apiKey string, session degradecheck.Session) (bool, string) {
+// client. purpose is shown in the log.
+func (d *responsesDegradeCheck) probe(ctx context.Context, client *gin.Context, upstream *config.UpstreamConfig, apiKey string, session degradecheck.Session, purpose string) (bool, string) {
 	started := time.Now()
 	passed, account, raw, status, err := d.sendProbe(ctx, client, upstream, apiKey, session)
 	if ctx.Err() != nil && err != nil {
 		return false, "" // another candidate was found first, or time is up
 	}
-	trackResponsesUsage(d.usageManager, upstream, d.responsesReq.Model, 0)
-
 	record := d.logRecord(upstream, started, time.Now(), status, "")
 	record.InitialTime, record.Model, record.Endpoint = started, d.responsesReq.Model, "/v1/responses"
 	record.ReasoningEffort, record.Stream, record.Transport = "low", true, responsesTransport(true)
-	record.ClientID, record.FailoverInfo = "cc-bridge", "session search"
+	record.ClientID, record.FailoverInfo = "cc-bridge", purpose
 	label := "pass"
 	switch {
 	case err != nil:
@@ -198,11 +213,9 @@ func (d *responsesDegradeCheck) probe(ctx context.Context, client *gin.Context, 
 		record.Status = requestlog.StatusCompleted
 	}
 	if usage, responseModel := heldUsage(raw, true); usage != nil {
-		record.ResponseModel = responseModel
-		tokens := utils.NormalizeOpenAIInputTokens(usage.InputTokens, usage.CachedTokens, usage.CacheWriteTokens, responseModel, d.responsesReq.Model)
-		record.InputTokens, record.OutputTokens = tokens.InputTokens, usage.OutputTokens
-		record.CacheCreationInputTokens, record.CacheReadInputTokens = tokens.CacheCreationInputTokens, tokens.CacheReadInputTokens
+		d.recordUsage(record, upstream, usage, responseModel, "")
 	}
+	trackResponsesUsage(d.usageManager, upstream, d.responsesReq.Model, record.Price)
 	if logErr := d.reqLogManager.Add(record); logErr != nil {
 		log.Printf("⚠️ [Degrade Check] failed to log probe: %v", logErr)
 	} else if logErr := d.reqLogManager.SetDegradeCheck(record.ID, requestlog.DegradeResult{Label: label, Account: account, Session: session.String()}); logErr != nil {

@@ -490,6 +490,10 @@ func main() {
 		usageQuotaManager.ReloadFromDB()
 		log.Printf("✅ usage quota manager connected to database storage")
 	}
+	if reqLogManager != nil {
+		keepAlive := &handlers.SessionKeepAlive{EnvCfg: envCfg, CfgManager: cfgManager, ReqLogManager: reqLogManager, UsageManager: usageQuotaManager}
+		go keepAlive.Run(rootCtx)
+	}
 
 	// When using unified database, get the manager from dbStorageMgr
 	var apiKeyManager *apikey.Manager

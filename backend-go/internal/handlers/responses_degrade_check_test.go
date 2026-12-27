@@ -14,6 +14,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/degradecheck"
 	"github.com/JillVernus/cc-bridge/internal/metrics"
+	"github.com/JillVernus/cc-bridge/internal/pricing"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/JillVernus/cc-bridge/internal/session"
@@ -51,6 +52,15 @@ func degradeStream(text string) degradeReply {
 	return degradeReply{http.StatusOK, body}
 }
 
+func setDegradeTestPricing(t *testing.T) {
+	t.Helper()
+	ensureChatTestPricingManager(t)
+	pm := pricing.GetManager()
+	before := pm.GetConfig()
+	t.Cleanup(func() { pm.UpdateConfigFromDB(before) })
+	pm.UpdateConfigFromDB(pricing.PricingConfig{Models: map[string]pricing.ModelPricing{"gpt-6.3-astra": {InputPrice: 2, OutputPrice: 10}}})
+}
+
 func degradeJSON(text string) degradeReply {
 	return degradeReply{http.StatusOK, fmt.Sprintf(`{"id":"r","object":"response","status":"completed","model":"gpt-6.3-astra",
 		"output":[{"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":%q}]}],
@@ -59,6 +69,7 @@ func degradeJSON(text string) degradeReply {
 
 func TestResponsesDegradeCheck(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	setDegradeTestPricing(t)
 	const (
 		streamed = `{"model":"gpt-6.3-astra","stream":true,"prompt_cache_key":"key-1","reasoning":{"effort":"low"},"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`
 		plain    = `{"model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":"hi"}`
@@ -186,7 +197,7 @@ func TestResponsesDegradeCheck(t *testing.T) {
 						t.Errorf("retry row lost the request's identity: %+v", r)
 					}
 					discarded := strings.HasPrefix(r.DegradeCheck, "wrong") || r.DegradeCheck == "none"
-					if discarded && (r.InputTokens == 0 || r.Price != 0) {
+					if discarded && (r.InputTokens == 0 || r.Price == 0) {
 						t.Errorf("discarded attempt: %d input tokens, price %v", r.InputTokens, r.Price)
 					}
 					if r.DegradeCheck == "pass" && r.InputTokens != 50 {
@@ -366,6 +377,7 @@ func newSearchUpstream(t *testing.T, healthy func(n int, id, key string) bool) *
 
 func TestResponsesDegradeCheckSearchesSessions(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	setDegradeTestPricing(t)
 	setup := func(t *testing.T, u *searchUpstream, limit int) (post func(client string) string, logs *requestlog.Manager) {
 		cfgManager := newTestConfigManagerWithConfig(t, config.Config{ResponsesLoadBalance: "failover", ResponsesUpstream: []config.UpstreamConfig{{
 			ID: "ch", Name: "channel", BaseURL: u.URL, ServiceType: "responses", Status: "active", APIKeys: []string{"sk"}, Priority: 1,
@@ -420,6 +432,9 @@ func TestResponsesDegradeCheckSearchesSessions(t *testing.T) {
 		for _, row := range recent.Requests {
 			if row.ClientID == "cc-bridge" {
 				probes++
+				if row.InputTokens != 50 || row.Price == 0 || row.Status != requestlog.StatusCompleted {
+					t.Errorf("probe row %+v", row)
+				}
 			}
 		}
 		if probes < 5 || probes > u.probes {
@@ -485,4 +500,62 @@ func TestResponsesDegradeCheckSearchesSessions(t *testing.T) {
 			t.Errorf("%d probes, want 3 with the known ID and 3 with new ones", u.probes)
 		}
 	})
+}
+
+func TestSessionKeepAlive(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setDegradeTestPricing(t)
+	u := newSearchUpstream(t, func(int, string, string) bool { return true })
+	upstream := func(id, name string, check config.DegradeCheck) config.UpstreamConfig {
+		check.Rules = []config.DegradeCheckRule{{Model: "gpt-6.3-astra"}}
+		return config.UpstreamConfig{ID: id, Name: name, BaseURL: u.URL, ServiceType: "responses", Status: "active", APIKeys: []string{"sk"}, DegradeCheck: &check}
+	}
+	logs := newTestRequestLogManager(t)
+	k := &SessionKeepAlive{EnvCfg: &config.EnvConfig{RequestTimeout: 30000}, ReqLogManager: logs, CfgManager: newTestConfigManagerWithConfig(t, config.Config{ResponsesUpstream: []config.UpstreamConfig{
+		upstream("a", "on", config.DegradeCheck{Enabled: true, SwitchSession: true, SearchLimit: 8}),
+		upstream("b", "no search", config.DegradeCheck{Enabled: true, SwitchSession: true}),
+		upstream("c", "off", config.DegradeCheck{SwitchSession: true, SearchLimit: 8}),
+	}})}
+	now := time.Now()
+	add := func(channel, session, account string, age time.Duration) {
+		t.Helper()
+		row := &requestlog.RequestLog{InitialTime: now.Add(-age), Type: "responses", ProviderName: channel, Model: "gpt-6.3-astra", Endpoint: "/v1/responses", ChannelName: channel}
+		if err := logs.Add(row); err != nil {
+			t.Fatal(err)
+		}
+		if err := logs.SetDegradeCheck(row.ID, requestlog.DegradeResult{Label: "pass", Account: account, Session: session}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, channel := range []string{"on", "no search", "off"} {
+		add(channel, "old", "shared", 3*time.Hour)
+		add(channel, "old", "pool-1", 45*time.Minute)
+	}
+	add("on", "single", "pool-2", 45*time.Minute)
+
+	k.refresh(t.Context(), now)
+	if u.probes != 1 || len(u.sessions) != 2 { // "mine" is there from the start
+		t.Fatalf("%d probes, sessions %v, want one", u.probes, u.sessions)
+	}
+	for session := range u.sessions {
+		if session != "mine/mine" && (!strings.HasPrefix(session, "old/") || session == "old/old") {
+			t.Errorf("probed %q, want the known ID with a new cache key", session)
+		}
+	}
+	recent, err := logs.GetRecent(&requestlog.RequestLogFilter{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := recent.Requests[0]; row.ClientID != "cc-bridge" || row.FailoverInfo != "session keep-alive" || row.Price == 0 || row.ChannelName != "on" {
+		t.Errorf("logged %+v", row)
+	}
+
+	k.refresh(t.Context(), now.Add(30*time.Minute))
+	if u.probes != 1 {
+		t.Errorf("used again after 30 minutes")
+	}
+	k.refresh(t.Context(), now.Add(41*time.Minute))
+	if u.probes != 2 {
+		t.Errorf("%d probes after 41 minutes, want 2", u.probes)
+	}
 }

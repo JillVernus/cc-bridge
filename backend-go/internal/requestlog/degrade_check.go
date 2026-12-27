@@ -1,6 +1,7 @@
 package requestlog
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -17,6 +18,8 @@ const (
 	// busySessionWindow decides which sessions count as using an upstream session now.
 	busySessionWindow  = 10 * time.Minute
 	healthySessionScan = 2000
+	// sharedAccountIDs is how many other IDs must have settled on an account to call it shared.
+	sharedAccountIDs = 2
 )
 
 // DegradeResult is what model degrade detection learned from one response. Empty fields keep the
@@ -130,51 +133,75 @@ func (m *Manager) HealthySession(upstreamName, model string, exclude []string) (
 	return best, nil
 }
 
-// SearchSeed returns the upstream session whose ID is most likely to open other accounts when paired
-// with a new cache key, or "" when none is known. An upstream may keep new sessions on one shared
-// account and move only some IDs on to its pool, so this is the latest session on the account that
-// the fewest IDs have been on, if possible not the one that just failed.
-func (m *Manager) SearchSeed(upstreamName, failedAccount string) (string, error) {
+// SearchSeed is an upstream session whose ID can open other accounts when paired with a new cache key.
+type SearchSeed struct {
+	Session  string // the latest one with this ID
+	Account  string // where that was
+	Model    string // as the client named it
+	LastUsed time.Time
+	Accounts int // how many accounts the ID has been on
+}
+
+// SearchSeeds returns the known seeds of an upstream, best first. An upstream may keep new sessions
+// on one shared account and move only some IDs on to its pool. An account is taken for the shared one
+// when several other IDs have been there and nowhere else; an ID now on it is no seed. IDs seen on
+// more accounts come first, then those used later.
+func (m *Manager) SearchSeeds(upstreamName string) ([]SearchSeed, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	rows, err := m.db.Query(m.convertQuery(`SELECT upstream_session, upstream_account FROM request_logs
+	rows, err := m.db.Query(m.convertQuery(`SELECT upstream_session, upstream_account, model, initial_time FROM request_logs
 		WHERE initial_time >= ? AND provider_name = ? AND upstream_session <> '' AND upstream_account <> ''
 		ORDER BY initial_time DESC LIMIT ?`), time.Now().Add(-healthySessionWindow), upstreamName, healthySessionScan)
 	if err != nil {
-		return "", fmt.Errorf("find search seed: %w", err)
+		return nil, fmt.Errorf("find search seeds: %w", err)
 	}
 	defer rows.Close()
 
-	type use struct{ session, account string }
-	var latest []use // of each ID, latest first
-	seen := make(map[string]bool)
-	idsOn := make(map[string]map[string]bool)
+	type use struct {
+		SearchSeed
+		accounts map[string]bool
+		others   int // IDs that have only been on that account
+	}
+	byID := make(map[string]*use)
+	var uses []*use // latest first
 	for rows.Next() {
-		var u use
-		if err := rows.Scan(&u.session, &u.account); err != nil {
-			return "", fmt.Errorf("find search seed: %w", err)
+		var seed SearchSeed
+		if err := rows.Scan(&seed.Session, &seed.Account, &seed.Model, &seed.LastUsed); err != nil {
+			return nil, fmt.Errorf("find search seeds: %w", err)
 		}
-		id := degradecheck.ParseSession(u.session).ID
-		if idsOn[u.account] == nil {
-			idsOn[u.account] = make(map[string]bool)
+		id := degradecheck.ParseSession(seed.Session).ID
+		u := byID[id]
+		if u == nil {
+			u = &use{SearchSeed: seed, accounts: make(map[string]bool)}
+			byID[id] = u
+			uses = append(uses, u)
 		}
-		idsOn[u.account][id] = true
-		if !seen[id] {
-			seen[id] = true
-			latest = append(latest, u)
-		}
+		u.accounts[seed.Account] = true
 	}
 	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("find search seed: %w", err)
+		return nil, fmt.Errorf("find search seeds: %w", err)
 	}
-	if len(latest) == 0 {
-		return "", nil
-	}
-	rank := func(u use) int {
-		if u.account == failedAccount {
-			return 2*len(idsOn[u.account]) + 1
+
+	settled := make(map[string]int) // IDs that have only been on this account
+	for _, u := range uses {
+		u.Accounts = len(u.accounts)
+		if u.Accounts == 1 {
+			settled[u.Account]++
 		}
-		return 2 * len(idsOn[u.account])
 	}
-	return slices.MinFunc(latest, func(a, b use) int { return rank(a) - rank(b) }).session, nil
+	for _, u := range uses {
+		u.others = settled[u.Account]
+		if u.Accounts == 1 {
+			u.others--
+		}
+	}
+	uses = slices.DeleteFunc(uses, func(u *use) bool { return u.others >= sharedAccountIDs })
+	slices.SortStableFunc(uses, func(a, b *use) int {
+		return cmp.Or(cmp.Compare(a.others, b.others), cmp.Compare(b.Accounts, a.Accounts))
+	})
+	seeds := make([]SearchSeed, len(uses))
+	for i, u := range uses {
+		seeds[i] = u.SearchSeed
+	}
+	return seeds, nil
 }

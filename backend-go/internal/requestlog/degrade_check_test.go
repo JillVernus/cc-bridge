@@ -1,6 +1,7 @@
 package requestlog
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -81,18 +82,19 @@ func TestHealthySession(t *testing.T) {
 	}
 }
 
-func TestSearchSeed(t *testing.T) {
+func TestSearchSeeds(t *testing.T) {
 	m, err := NewManager(t.TempDir() + "/logs.db")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
 
-	now, n := time.Now().Add(-time.Hour), 0
+	n := 0
+	start := time.Now().Add(-time.Hour)
 	add := func(upstream, session, account string) {
 		t.Helper()
 		n++
-		row := &RequestLog{InitialTime: now.Add(time.Duration(n) * time.Second), Type: "responses",
+		row := &RequestLog{InitialTime: start.Add(time.Duration(n) * time.Second), Type: "responses",
 			ProviderName: upstream, Model: "m", Endpoint: "/v1/responses", ChannelName: upstream}
 		if err := m.Add(row); err != nil {
 			t.Fatal(err)
@@ -101,31 +103,41 @@ func TestSearchSeed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := func(session string) {
+	want := func(sessions ...string) []SearchSeed {
 		t.Helper()
-		if got, err := m.SearchSeed("up", "shared"); err != nil || got != session {
-			t.Errorf("got %q, %v, want %q", got, err, session)
+		seeds, err := m.SearchSeeds("up")
+		if err != nil {
+			t.Fatal(err)
 		}
+		got := []string{}
+		for _, seed := range seeds {
+			got = append(got, seed.Session)
+		}
+		if !slices.Equal(got, sessions) {
+			t.Errorf("got %q, want %q", got, sessions)
+		}
+		return seeds
 	}
 
 	add("other", "x", "pool-0")
-	want("")
-	add("up", "a", "shared")
-	want("a")
-	add("up", "p", "pool-0")
-	add("up", "a", "shared")
-	want("p") // both accounts have one ID, but the other one failed
-	add("up", "q", "pool-0")
+	want()
 	add("up", "b", "shared")
 	add("up", "b", "pool-1") // moved on
+	add("up", "a", "shared")
+	// The ID seen on more accounts comes first although "a" was used later.
+	seeds := want("b", "a")
+	if seeds[0].Accounts != 2 || seeds[0].Account != "pool-1" || seeds[0].Model != "m" || !seeds[0].LastUsed.Equal(start.Add(3*time.Second)) {
+		t.Errorf("seed %+v", seeds[0])
+	}
 	add("up", "c", "shared")
-	want("b")
-	add("up", "b/k2", "pool-2") // the same ID again does not make an account look shared
-	add("up", "b/k3", "pool-2")
 	add("up", "d", "shared")
-	want("b/k3")
-	add("up", "b", "shared") // moved back
+	want("b") // several IDs settled there: shared
+	add("up", "b/k2", "pool-2")
 	add("up", "e", "pool-3")
-	add("up", "f", "shared")
-	want("e")
+	add("up", "e/k3", "pool-2") // two seeds on one account do not make it shared
+	want("b/k2", "e/k3")
+	add("up", "f", "pool-4") // started there
+	want("b/k2", "e/k3", "f")
+	add("up", "b/k4", "shared") // moved back
+	want("e/k3", "f")
 }

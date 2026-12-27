@@ -1,6 +1,6 @@
 # Model degrade detection
 
-Status: implemented in v1.5.166; switching and searching sessions in v1.5.167.
+Status: implemented in v1.5.166; switching and searching sessions in v1.5.167; keep-alive in v1.5.168.
 
 ## Background
 
@@ -127,8 +127,8 @@ and hold back a delta tail that could be the start of one. Tool-call input is ne
 
 - Two nullable `request_logs` columns: `degrade_check` (`pass`, `wrong:<answer>`, `none`, `inconclusive`, `skipped`) and
   `upstream_account` (`safety_identifier`, when present). The session ID already holds `prompt_cache_key`.
-- A discarded attempt gets its own row, with estimated usage because the stream was closed early, and no price, so
-  the user is not charged for it. It still counts toward the channel's request quota.
+- A discarded attempt gets its own row, with estimated usage because the stream was closed early, and a
+  price, because the upstream charges for it. It counts toward the channel's quota.
 - The log table shows the result beside the transport icon. The account is visible to admins only.
 
 ### Interactions
@@ -205,14 +205,19 @@ Behaviour:
   accounts named all 6 in 9 of 9 responses and degraded ones none in 7 of 7. Facts of 2026 separate `gpt-6.3-astra`
   just as well, but a healthy `gpt-6.2-sol` does not know them. The conversation is sent again only after
   a session has passed two probes. Two sessions are tried at a time, for at most 60 seconds, while the client waits.
-- Each try pairs a new `prompt_cache_key` with the ID of a known session. That is the latest session on the account
-  which the fewest IDs have been on in the past 24 hours, because the shared account is the one most IDs pass through.
-  With no such ID, or after 3 probes on accounts that already failed, both values are new.
+- Each try pairs a new `prompt_cache_key` with the ID of a known session, a seed. An account where at least 2 IDs have
+  been and stayed in the past 24 hours counts as the shared one, and an ID that is on it now is no seed. IDs that have
+  been on more accounts come first. With no seed, or after 3 probes on accounts that already failed, both values are new.
 - An account that failed is not accepted later in the same search, even if it passes then. After 3 probes on failed
   accounts with new IDs, the search ends: the upstream has no others to offer.
+- An upstream forgot that an ID had left the shared account about an hour after its last use: IDs used 38 and 47 minutes
+  before still worked, those unused for an hour or more did not. So every 5 minutes cc-bridge looks for the best 2 IDs that
+  have been on more than one account, and sends one probe with each that was not used for 40 minutes. This is logged as
+  `session keep-alive`, at most about 70 requests a day per channel, and also runs for channels in the reserve pool.
 - Requests for the same channel and model share one search. A found session is offered to others for 10 minutes; after
   a search that found nothing, there is none for 2 minutes.
-- Probes are logged as client `cc-bridge` with `session search`, without a price.
+- Probes are logged as client `cc-bridge` with `session search`. They have a price and count towards the channel's
+  quota, but belong to no API key.
 
 With real Codex on that upstream, 5 of 5 searches that started from a known ID found a session, in 11 to 46 seconds and
 2 to 4 tries. Two of the sessions then lasted to the end of the turn; the others failed again after 0, 1 and 3
@@ -225,10 +230,13 @@ Trade-offs:
 - A search on demand in place of keeping a stock of healthy sessions: the first failure waits, but nothing is spent
   while no one needs it, and a stock goes stale.
 
-Limits: a turn can still stop when no ID has left the shared account yet, or when no try passes. Accounts change, so
+Limits: a turn can still stop when no ID has left the shared account yet, or when no try passes. An ID leaves only by
+chance: in the log of one day, 3 of the IDs that started there did so in about 150 requests. Other models, a service tier, a
+long input and a higher effort as the first request did not make a new ID leave. Accounts change, so
 two passed probes do not promise that a session stays good. There is no hard cap on how many clients share a session.
 New client sessions start in their own session and move only after a failure.
 
 ## Commits
 
 - `85f31abd` - Detection (v1.5.166)
+- `f0fc6792` - Switching and searching sessions (v1.5.167)

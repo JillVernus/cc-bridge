@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/continuethinking"
 	"github.com/JillVernus/cc-bridge/internal/degradecheck"
 	"github.com/JillVernus/cc-bridge/internal/providers"
 	"github.com/JillVernus/cc-bridge/internal/quota"
@@ -261,11 +262,19 @@ func (d *responsesDegradeCheck) resend(upstream *config.UpstreamConfig, apiKey s
 }
 
 // finishAttempt logs a discarded response and, for a retry, opens the log row of the next attempt
-// and returns its ID. The row carries tokens but no price: the client did not get this response, so
-// it is not charged for it.
+// and returns its ID. The client did not get this response, but the upstream charges for it.
 func (d *responsesDegradeCheck) finishAttempt(resp *http.Response, upstream *config.UpstreamConfig, body, held []byte, message string, retry bool, requestLogID string, startTime time.Time) string {
-	trackResponsesUsage(d.usageManager, upstream, d.responsesReq.Model, 0)
+	usage, responseModel := heldUsage(held, d.responsesReq.Stream)
+	if usage == nil {
+		// The stream was closed before it reported any.
+		var output utils.OutputEstimator
+		output.ObserveSSE(string(held))
+		usage = &CodexUsage{InputTokens: utils.EstimateRequestTokens(body), OutputTokens: output.Tokens()}
+	}
 	if d.reqLogManager == nil || requestLogID == "" {
+		var unlogged requestlog.RequestLog
+		d.recordUsage(&unlogged, upstream, usage, responseModel, "")
+		trackResponsesUsage(d.usageManager, upstream, d.responsesReq.Model, unlogged.Price)
 		return ""
 	}
 	row, err := d.reqLogManager.GetByID(requestLogID)
@@ -281,17 +290,8 @@ func (d *responsesDegradeCheck) finishAttempt(resp *http.Response, upstream *con
 		record.Status, action = requestlog.StatusRetryWait, requestlog.FailoverActionRetryWait
 	}
 	record.FailoverInfo = requestlog.FormatFailoverInfo(resp.StatusCode, "model_degraded", action, "")
-	usage, responseModel := heldUsage(held, d.responsesReq.Stream)
-	if usage == nil {
-		// The stream was closed before it reported any.
-		var output utils.OutputEstimator
-		output.ObserveSSE(string(held))
-		usage = &CodexUsage{InputTokens: utils.EstimateRequestTokens(body), OutputTokens: output.Tokens()}
-	}
-	tokens := utils.NormalizeOpenAIInputTokens(usage.InputTokens, usage.CachedTokens, usage.CacheWriteTokens, responseModel, d.responsesReq.Model)
-	record.ResponseModel = responseModel
-	record.InputTokens, record.OutputTokens = tokens.InputTokens, usage.OutputTokens
-	record.CacheCreationInputTokens, record.CacheReadInputTokens = tokens.CacheCreationInputTokens, tokens.CacheReadInputTokens
+	d.recordUsage(record, upstream, usage, responseModel, row.ServiceTier)
+	trackResponsesUsage(d.usageManager, upstream, d.responsesReq.Model, record.Price)
 	if err := d.reqLogManager.Update(requestLogID, record); err != nil {
 		log.Printf("⚠️ [Degrade Check] failed to update request log %s: %v", requestLogID, err)
 	}
@@ -346,6 +346,19 @@ func (d *responsesDegradeCheck) logRecord(upstream *config.UpstreamConfig, start
 		ChannelID:    d.channelIndex,
 		ChannelName:  d.channelName,
 		Error:        message,
+	}
+}
+
+// recordUsage adds the tokens and the price of a response to its log row.
+func (d *responsesDegradeCheck) recordUsage(record *requestlog.RequestLog, upstream *config.UpstreamConfig, usage *CodexUsage, responseModel, serviceTier string) {
+	tokens := utils.NormalizeOpenAIInputTokens(usage.InputTokens, usage.CachedTokens, usage.CacheWriteTokens, responseModel, d.responsesReq.Model)
+	record.ResponseModel = responseModel
+	record.InputTokens, record.OutputTokens = tokens.InputTokens, usage.OutputTokens
+	record.CacheCreationInputTokens, record.CacheReadInputTokens = tokens.CacheCreationInputTokens, tokens.CacheReadInputTokens
+	round := continuethinking.RoundUsage{OutputTokens: usage.OutputTokens, ResponseModel: responseModel}
+	if cost := computeContinueThinkingCost(upstream, &d.responsesReq, round, tokens, serviceTier); cost != nil {
+		record.Price, record.InputCost, record.OutputCost = cost.TotalCost, cost.InputCost, cost.OutputCost
+		record.CacheCreationCost, record.CacheReadCost = cost.CacheCreationCost, cost.CacheReadCost
 	}
 }
 

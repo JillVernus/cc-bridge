@@ -444,7 +444,7 @@ export default {
       'Retries in an upstream session that passed its last 5 checks and stays there, so the turn can continue. Allows 2 retries instead of 1. Only helps on upstreams that pick the account by session; each switch loses the prompt cache once.',
     searchLimit: 'New sessions to try',
     searchLimitHint:
-      'When no healthy session is known, small test requests look for one, 2 at a time for up to 60 seconds while the request waits. If none is found, there is no new search for 2 minutes. 0 turns this off.',
+      'When no healthy session is known, small test requests look for one, 2 at a time for up to 60 seconds while the request waits. If none is found, there is no new search for 2 minutes. A small request about every 40 minutes keeps known sessions usable. 0 turns this off.',
     transportNote:
       'Without switching, a failed check is retried once in the same session. Saving with detection on turns off Responses WebSocket and Continue Thinking for this channel.'
   },
