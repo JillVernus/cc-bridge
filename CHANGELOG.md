@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v1.5.170
+
+- fix: Model degrade detection leaves the request with which Codex names a new conversation alone. It took an upstream session and started a search of its own, and often failed because Codex waits only 30 seconds for it.
+- feat: Charge the checks and searches of model degrade detection to the user whose request started them. Only administrators see these requests; normal users see their cost as `System check` in the credit history.
+- feat: Capture debug logs for these requests, and shorten the message of a stopped request to `model degrade detected, request abort`. Normal users see this message in their request log; other errors stay reduced to a code.
+
 ## v1.5.169
 
 - feat: Model degrade detection no longer adds a question to conversations or edits responses. Each conversation is sent in an upstream session of its own that passed a check instead. When a request arrives and that check is older than "Check again after (minutes)" (default 1), or the upstream account changed, the request first waits for a small separate check of the session, about 7 seconds; after two failures in a row it goes to another session. When no session is free, the request waits for a search of up to 60 seconds, and stops with `model degrade detected` if none has passed.

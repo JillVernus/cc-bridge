@@ -251,7 +251,7 @@
         </template>
 
         <template #item.model="{ item }">
-          <span class="model-cell">{{ item.model || '-' }}</span>
+          <span class="model-cell">{{ item.model || (item.type === 'debit' && item.remark) || '-' }}</span>
         </template>
 
         <template #item.tokens="{ item }">

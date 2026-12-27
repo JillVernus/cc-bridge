@@ -1,6 +1,7 @@
 package requestlog
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -109,4 +110,63 @@ func TestSearchSeeds(t *testing.T) {
 	want("b/k2", "e/k3", "f")
 	add("up", "b/k4", "shared") // moved back
 	want("e/k3", "f")
+}
+
+func TestChecksAreHiddenFromUsers(t *testing.T) {
+	m, err := NewManager(filepath.Join(t.TempDir(), "logs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	key := int64(7)
+	for id, client := range map[string]string{"request": "codex", "no-client": "", "check": DegradeCheckClient} {
+		if err := m.Add(&RequestLog{ID: id, InitialTime: time.Now(), Status: StatusCompleted, Model: "m", ClientID: client, SessionID: id, APIKeyID: &key, Price: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tt := range map[string]struct {
+		filter RequestLogFilter
+		want   int
+	}{
+		"user":  {RequestLogFilter{APIKeyIDs: []int64{key}, RedactChannel: true}, 2},
+		"admin": {RequestLogFilter{APIKeyIDs: []int64{key}, IncludeMaster: true}, 3},
+		"all":   {RequestLogFilter{}, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recent, err := m.GetRecent(&tt.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stats, err := m.GetStats(&tt.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sessions, err := m.GetActiveSessions(time.Hour, &tt.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check, err := m.GetByIDScoped("check", &tt.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(recent.Requests) != tt.want || int(stats.TotalRequests) != tt.want || len(sessions) != tt.want || (check != nil) != (tt.want == 3) {
+				t.Errorf("%d requests, %d in stats, %d sessions, check %v, want %d", len(recent.Requests), stats.TotalRequests, len(sessions), check, tt.want)
+			}
+		})
+	}
+}
+
+func TestUsersSeeWhyARequestWasStopped(t *testing.T) {
+	user := &RequestLogFilter{APIKeyIDs: []int64{7}, RedactChannel: true}
+	for text, want := range map[string]string{DegradeStopMessage: DegradeStopMessage, "secret upstream text": "upstream_502"} {
+		record := RequestLog{Status: StatusError, HTTPStatus: 502, Error: text, UpstreamError: "secret", FailoverInfo: "secret"}
+		updated := RedactEventForScope(NewLogUpdatedEvent("id", &record), user).Data.(LogUpdatedPayload)
+		redactLogForScope(&record, user)
+		if record.Error != want || record.UpstreamError != "" || record.FailoverInfo != "" {
+			t.Errorf("%q: log shows %q, %q, %q", text, record.Error, record.UpstreamError, record.FailoverInfo)
+		}
+		if updated.Error != want || updated.UpstreamError != "" || updated.FailoverInfo != "" {
+			t.Errorf("%q: event shows %q, %q, %q", text, updated.Error, updated.UpstreamError, updated.FailoverInfo)
+		}
+	}
 }

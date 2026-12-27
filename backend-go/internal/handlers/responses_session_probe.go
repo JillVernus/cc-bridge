@@ -34,6 +34,8 @@ type sessionProber struct {
 	model         string // as the client named it
 	channelIndex  int
 	channelName   string
+	// apiKeyID is the API key whose request needed the check, nil for the keep-alive. Its user pays.
+	apiKeyID *int64
 	// client is the request whose headers a probe copies. It must not be in use elsewhere.
 	client *http.Request
 }
@@ -46,41 +48,56 @@ type probeResult struct {
 // probe checks a session and logs the request. purpose is shown in the log.
 func (p *sessionProber) probe(ctx context.Context, session degradecheck.Session, purpose string) probeResult {
 	started := time.Now()
-	passed, account, raw, status, err := p.send(ctx, session)
+	reply, err := p.send(ctx, session)
 	if err != nil && ctx.Err() == context.Canceled {
 		return probeResult{label: requestlog.DegradeInconclusive} // the result is no longer wanted
 	}
-	result := probeResult{label: requestlog.DegradeFail, account: account}
+	result := probeResult{label: requestlog.DegradeFail, account: reply.account}
 	record := &requestlog.RequestLog{
 		Status: requestlog.StatusCompleted, InitialTime: started, CompleteTime: time.Now(), DurationMs: time.Since(started).Milliseconds(),
 		Type: p.upstream.ServiceType, ProviderName: p.upstream.Name, Model: p.model, ReasoningEffort: "low",
-		Stream: true, Transport: responsesTransport(true), Endpoint: "/v1/responses", HTTPStatus: status,
+		Stream: true, Transport: responsesTransport(true), Endpoint: "/v1/responses", HTTPStatus: reply.status, APIKeyID: p.apiKeyID,
 		ChannelID: p.channelIndex, ChannelName: p.channelName, ClientID: requestlog.DegradeCheckClient, FailoverInfo: purpose,
 	}
 	if err != nil {
 		record.Status, record.Error, result.label = requestlog.StatusError, err.Error(), requestlog.DegradeInconclusive
-	} else if passed {
+	} else if reply.passed {
 		result.label = requestlog.DegradePass
 	}
-	p.recordUsage(record, raw)
+	p.recordUsage(record, reply.body)
 	trackResponsesUsage(p.usageManager, p.upstream, p.model, record.Price)
 	if p.reqLogManager == nil {
 		return result
 	}
 	if err := p.reqLogManager.Add(record); err != nil {
 		log.Printf("⚠️ [Degrade Check] failed to log probe: %v", err)
-	} else if err := p.reqLogManager.SetDegradeCheck(record.ID, requestlog.DegradeResult{Label: result.label, Account: account, Session: session.String()}); err != nil {
-		log.Printf("⚠️ [Degrade Check] %v", err)
+		return result
+	}
+	SaveDebugLog(reply.context, p.cfgManager, p.reqLogManager, record.ID, reply.status, reply.header, reply.body)
+	setDegradeResult(p.reqLogManager, record.ID, requestlog.DegradeResult{Label: result.label, Account: reply.account, Session: session.String()})
+	// Only an update charges the user, and it shows the label in open log tables.
+	if err := p.reqLogManager.Update(record.ID, record); err != nil {
+		log.Printf("⚠️ [Degrade Check] failed to charge probe: %v", err)
 	}
 	return result
 }
 
-func (p *sessionProber) send(ctx context.Context, session degradecheck.Session) (passed bool, account string, raw []byte, status int, err error) {
+type probeReply struct {
+	context *gin.Context // of the probe, for the debug log
+	passed  bool
+	account string
+	status  int
+	header  http.Header
+	body    []byte
+}
+
+func (p *sessionProber) send(ctx context.Context, session degradecheck.Session) (probeReply, error) {
+	c := &gin.Context{Request: p.client.Clone(ctx)}
+	reply := probeReply{context: c}
 	body, err := degradecheck.ProbeRequest(p.model)
 	if err != nil {
-		return false, "", nil, 0, err
+		return reply, err
 	}
-	c := &gin.Context{Request: p.client.Clone(ctx)}
 	c.Request.Body = io.NopCloser(bytes.NewReader(body))
 	// These describe the client's own turn and can change the format of the response.
 	for name := range c.Request.Header {
@@ -88,23 +105,28 @@ func (p *sessionProber) send(ctx context.Context, session degradecheck.Session) 
 			c.Request.Header.Del(name)
 		}
 	}
+	c.Request.Header.Set("session-id", session.ID) // not the client's own, also in the debug log
+	StoreDebugRequestData(c, body)
 	provider := &providers.ResponsesProvider{UpstreamSession: session}
 	req, _, err := provider.ConvertToProviderRequest(c, p.upstream, p.apiKey)
 	if err != nil {
-		return false, "", nil, 0, err
+		return reply, err
 	}
 	applyResponsesUserAgentPolicy(c, p.cfgManager, p.upstream, req)
 	ApplyOutboundHeaderPolicy(c, p.cfgManager, req)
 	resp, err := sendResponsesRequest(req.WithContext(ctx), p.upstream, p.envCfg, true)
 	if err != nil {
-		return false, "", nil, http.StatusBadGateway, fmt.Errorf("send probe: %w", err)
+		reply.status = http.StatusBadGateway
+		return reply, fmt.Errorf("send probe: %w", err)
 	}
 	defer resp.Body.Close()
+	reply.status, reply.header = resp.StatusCode, resp.Header
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return false, "", nil, resp.StatusCode, fmt.Errorf("probe: upstream returned status %d", resp.StatusCode)
+		reply.body, _ = io.ReadAll(io.LimitReader(resp.Body, 64<<10)) // for the debug log only
+		return reply, fmt.Errorf("probe: upstream returned status %d", resp.StatusCode)
 	}
-	passed, account, raw, err = degradecheck.ReadProbe(resp.Body)
-	return passed, account, raw, resp.StatusCode, err
+	reply.passed, reply.account, reply.body, err = degradecheck.ReadProbe(resp.Body)
+	return reply, err
 }
 
 // recordUsage adds the tokens and the price of a streamed response to its log row.

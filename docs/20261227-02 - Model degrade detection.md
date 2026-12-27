@@ -73,6 +73,9 @@ the session ID and `prompt_cache_key` sent upstream.
   a spare starts in the background, so that the next conversation need not wait.
 - When no free session is known, the request waits for a search. If that finds nothing, it shares the session with the
   fewest conversations.
+- The request with which Codex names a new conversation is left alone: it is recognized by an output schema with only a
+  `title`. Codex sends it beside the first turn with a cache key of its own, so it took a second session, started a second
+  search, and failed when that took longer than the 30 seconds Codex waits.
 - Sessions are kept per channel, model and API key, in memory. After a restart they are read back from the request log.
 
 ### Checking
@@ -104,15 +107,22 @@ each that was not used for 40 minutes. That is at most about 70 requests a day p
 
 ### Stopping
 
-A request without a session gets `response.failed` with code `invalid_prompt`, which Codex 0.180.0 shows as written and
-does not retry; 403, 422 and unknown codes were tried 6 times and 502 30 times. Non-streaming requests get HTTP 400.
+A request without a session gets `response.failed` with code `invalid_prompt` and the text
+`model degrade detected, request abort`, which Codex 0.180.0 shows as written and does not retry; 403, 422 and unknown
+codes were tried 6 times and 502 30 times. Non-streaming requests get HTTP 400. Normal users see this text in their
+request log, while other errors are reduced to a code for them.
 
 ### Logs
 
 - `degrade_check`: `routed` or `blocked` for client requests, `pass`, `fail` or `inconclusive` for probes. Rows of older
   versions keep their labels. `upstream_account` and `upstream_session` are visible to admins only.
-- Probes are logged as client `cc-bridge` with `session check`, `session search` or `session keep-alive`. They have a
-  price and count towards the channel's quota, but belong to no API key.
+- Probes are logged as client `cc-bridge` with `session check`, `session search` or `session keep-alive`, and have a debug
+  log like other requests. They have a price and count towards the channel's quota.
+- A check or search is charged to the API key whose request started it, so its user pays, also when other users then share
+  the session. The keep-alive belongs to no key.
+- Only admins see probes. For normal users the request log, its statistics, active sessions, debug logs and live events
+  leave them out. The credit history shows them as `System check` with the amount only, because the balances would not add
+  up without them. So the cost in a user's statistics is a little lower than what was debited.
 
 ### Interactions
 

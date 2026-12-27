@@ -48,7 +48,7 @@ func TestSessionKeepAlive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row := recent.Requests[0]; row.ClientID != "cc-bridge" || row.FailoverInfo != "session keep-alive" || row.Price == 0 || row.ChannelName != "on" {
+	if row := recent.Requests[0]; row.ClientID != "cc-bridge" || row.FailoverInfo != "session keep-alive" || row.Price == 0 || row.ChannelName != "on" || row.APIKeyID != nil {
 		t.Errorf("logged %+v", row)
 	}
 

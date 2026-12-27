@@ -19,8 +19,12 @@ const (
 	DegradeRouted       = "routed"       // a client request sent in a checked session
 	DegradeBlocked      = "blocked"      // a client request stopped because no session passed
 
-	// DegradeCheckClient is the client ID of checks.
+	// DegradeCheckClient is the client ID of checks. Normal users do not see requests with it.
 	DegradeCheckClient = "cc-bridge"
+
+	// DegradeStopMessage is the error of a request that was stopped. It is the only error text that
+	// normal users see in full: it is written here and says nothing about the upstream.
+	DegradeStopMessage = "model degrade detected, request abort"
 )
 
 const (

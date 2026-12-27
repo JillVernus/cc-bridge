@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/credit"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
@@ -224,6 +225,31 @@ func TestCreditHandlerListTransactionsIncludesEnrichedMetadata(t *testing.T) {
 	}
 	if bytes.Contains(w.Body.Bytes(), []byte("providerName")) || bytes.Contains(w.Body.Bytes(), []byte("endpoint")) {
 		t.Fatalf("credit transactions response exposed hidden channel details: %s", w.Body.String())
+	}
+}
+
+func TestCreditHandlerShowsChecksToUsersAsAmountOnly(t *testing.T) {
+	fixture := setupWebAuthHandlerFixture(t, "development")
+	mustGrantCreditForHandlerTest(t, fixture, fixture.userID, 10, "seed balance")
+	seedRequestLogForCreditHandlerTest(t, fixture, "check-1", 1.25, "gpt-5", "/v1/responses", "Codex")
+	if _, err := fixture.db.Exec("UPDATE request_logs SET client_id = ?", requestlog.DegradeCheckClient); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.credit.Debit(context.Background(), credit.DebitInput{UserID: fixture.userID, Amount: 1.25, SourceRequestLogID: "check-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/credits/transactions", "/api/credits/me"} {
+		cookie, _, _ := loginViaHandler(t, fixture, "user", "user-password")
+		w := performWebAuthJSONRequest(t, fixture.router, http.MethodGet, path, nil, cookie, "")
+		debit := findCreditTransactionByType(t, decodeCreditTransactionsResponse(t, w.Body.Bytes()), credit.TransactionTypeDebit)
+		if debit.Amount != 1.25 || debit.BalanceAfter != 8.75 || debit.Remark != "System check" || debit.Model != "" || debit.SourceRequestLogID != "" || debit.InputTokens != 0 || debit.InputCost != 0 {
+			t.Errorf("%s: %+v", path, debit)
+		}
+	}
+	cookie, _, _ := loginViaHandler(t, fixture, "admin", "admin-password")
+	w := performWebAuthJSONRequest(t, fixture.router, http.MethodGet, "/api/credits/transactions", nil, cookie, "")
+	if debit := findCreditTransactionByType(t, decodeCreditTransactionsResponse(t, w.Body.Bytes()), credit.TransactionTypeDebit); debit.Model != "gpt-5" || debit.SourceRequestLogID != "check-1" {
+		t.Errorf("administrator: %+v", debit)
 	}
 }
 

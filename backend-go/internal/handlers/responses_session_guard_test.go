@@ -13,6 +13,7 @@ import (
 
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/metrics"
+	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/pricing"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
@@ -140,10 +141,11 @@ func TestSessionGuard(t *testing.T) {
 				ServiceType: "responses", Status: "active", APIKeys: []string{"sk"}, Priority: i + 1,
 				DegradeCheck: &config.DegradeCheck{Enabled: true, CheckMinutes: 5, SearchLimit: limit, Rules: []config.DegradeCheckRule{{Model: "gpt-6.3-astra"}}}})
 		}
-		cfgManager := newTestConfigManagerWithConfig(t, config.Config{ResponsesLoadBalance: "failover", ResponsesUpstream: configured})
+		cfgManager := newTestConfigManagerWithConfig(t, config.Config{ResponsesLoadBalance: "failover", DebugLog: config.DebugLogConfig{Enabled: true}, ResponsesUpstream: configured})
 		affinity := session.NewTraceAffinityManager()
 		t.Cleanup(affinity.Stop)
 		router := gin.New()
+		router.Use(func(c *gin.Context) { c.Set(middleware.ContextKeyAPIKeyID, int64(7)) })
 		router.POST("/v1/responses", ResponsesHandler(&config.EnvConfig{ProxyAccessKey: "k", RequestTimeout: 30000}, cfgManager,
 			session.NewSessionManager(time.Hour, 10, 100), scheduler.NewChannelScheduler(cfgManager, metrics.NewMetricsManager(), metrics.NewMetricsManager(), affinity), logs))
 		return bridge{u, logs, func(client string) string {
@@ -161,7 +163,7 @@ func TestSessionGuard(t *testing.T) {
 		}}
 	}
 	stopped := func(body string) bool {
-		return strings.Contains(body, "response.failed") && strings.Contains(body, "model degrade detected")
+		return strings.Contains(body, "response.failed") && strings.Contains(body, `"message":"model degrade detected, request abort"`)
 	}
 	rows := func(t *testing.T, logs *requestlog.Manager, probes bool) []requestlog.RequestLog {
 		t.Helper()
@@ -200,6 +202,9 @@ func TestSessionGuard(t *testing.T) {
 				return tried[key], "account-" + key
 			}
 			b := restart(t, u, newTestRequestLogManager(t), channels, 8)
+			var mu sync.Mutex
+			charged := map[string]bool{}
+			b.logs.SetCreditDebitRecorder(func(id string) { mu.Lock(); defer mu.Unlock(); charged[id] = true })
 			var wg sync.WaitGroup
 			for _, client := range []string{"one", "two"} {
 				wg.Go(func() {
@@ -228,12 +233,22 @@ func TestSessionGuard(t *testing.T) {
 				}
 			}
 			var probes []requestlog.RequestLog
-			eventually(t, "every probe to be recorded", func() bool {
+			eventually(t, "every probe to be recorded and charged", func() bool {
 				probes = rows(t, b.logs, true)
-				return !slices.ContainsFunc(probes, func(r requestlog.RequestLog) bool { return r.DegradeCheck == "" })
+				mu.Lock()
+				defer mu.Unlock()
+				return !slices.ContainsFunc(probes, func(r requestlog.RequestLog) bool {
+					return r.DegradeCheck == "" || !r.HasDebugData || !charged[r.ID]
+				})
 			})
 			for _, row := range probes {
-				if row.InputTokens != 50 || row.Price == 0 || row.Status != requestlog.StatusCompleted || row.DegradeCheck != "pass" && row.DegradeCheck != "fail" {
+				debug, err := b.logs.GetDebugLog(row.ID)
+				if err != nil || !strings.Contains(debug.RequestBody, "Booker Prize") || !strings.Contains(debug.ResponseBody, "safety_identifier") ||
+					!strings.HasPrefix(row.UpstreamSession, debug.RequestHeaders["Session-Id"]) {
+					t.Errorf("debug log %+v, %v", debug, err)
+				}
+				if row.InputTokens != 50 || row.Price == 0 || row.Status != requestlog.StatusCompleted || row.DegradeCheck != "pass" && row.DegradeCheck != "fail" ||
+					row.APIKeyID == nil || *row.APIKeyID != 7 {
 					t.Errorf("probe row %+v", row)
 				}
 			}
@@ -279,6 +294,19 @@ func TestSessionGuard(t *testing.T) {
 			b := restart(t, newSessionUpstream(t, own(false)), newTestRequestLogManager(t), channels, 3)
 			b.post("gpt-other:one")
 			if real, probes := b.sent(false), b.sent(true); !slices.Equal(real, []string{"one/one"}) || len(probes) != 0 {
+				t.Errorf("sent in %q with %d probes", real, len(probes))
+			}
+		})
+
+		run("leaves the naming of a conversation alone", func(t *testing.T) {
+			b := restart(t, newSessionUpstream(t, own(false)), newTestRequestLogManager(t), channels, 3)
+			b.post(`gpt-6.3-astra:one","text":{"format":{"type":"json_schema","schema":{"properties":{"title":{"type":"string"}}}}},"x":"`)
+			if real, probes := b.sent(false), b.sent(true); len(real) != 1 || !strings.HasSuffix(real[0], "/one") || len(probes) != 0 {
+				t.Errorf("sent in %q with %d probes", real, len(probes))
+			}
+			// Other structured output can be the work itself.
+			b.post(`gpt-6.3-astra:two","text":{"format":{"type":"json_schema","schema":{"properties":{"title":{"type":"string"},"body":{"type":"string"}}}}},"x":"`)
+			if real, probes := b.sent(false), b.sent(true); len(real) != 1 || len(probes) == 0 {
 				t.Errorf("sent in %q with %d probes", real, len(probes))
 			}
 		})

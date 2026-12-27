@@ -99,6 +99,7 @@ type LogUpdatedPayload struct {
 	CacheReadCost     float64 `json:"cacheReadCost"`
 	// Other fields
 	APIKeyID              *int64    `json:"apiKeyId"`
+	ClientID              string    `json:"-"` // for scoping only
 	HasDebugData          bool      `json:"hasDebugData"`
 	Error                 string    `json:"error,omitempty"`
 	UpstreamError         string    `json:"upstreamError,omitempty"`
@@ -219,6 +220,7 @@ func NewLogUpdatedEvent(id string, record *RequestLog) *LogEvent {
 			CacheCreationCost:        record.CacheCreationCost,
 			CacheReadCost:            record.CacheReadCost,
 			APIKeyID:                 record.APIKeyID,
+			ClientID:                 record.ClientID,
 			HasDebugData:             record.HasDebugData,
 			Error:                    record.Error,
 			UpstreamError:            record.UpstreamError,
@@ -296,6 +298,25 @@ func EventAPIKeyID(event *LogEvent) (*int64, bool) {
 		return payload.APIKeyID, true
 	default:
 		return nil, false
+	}
+}
+
+// IsDegradeCheckEvent reports whether a request-log event is about a check of model degrade detection.
+func IsDegradeCheckEvent(event *LogEvent) bool {
+	if event == nil {
+		return false
+	}
+	switch payload := event.Data.(type) {
+	case LogCreatedPayload:
+		return payload.ClientID == DegradeCheckClient
+	case *LogCreatedPayload:
+		return payload.ClientID == DegradeCheckClient
+	case LogUpdatedPayload:
+		return payload.ClientID == DegradeCheckClient
+	case *LogUpdatedPayload:
+		return payload.ClientID == DegradeCheckClient
+	default:
+		return false
 	}
 }
 

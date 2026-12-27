@@ -16,6 +16,7 @@ import (
 
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/degradecheck"
+	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/providers"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/types"
@@ -426,6 +427,14 @@ type sessionRoute struct {
 	release   func()
 }
 
+// isTitleRequest recognizes the request with which Codex names a new conversation. It is sent beside
+// the first turn with a cache key of its own, so it would take a session and start a search of its
+// own, and Codex gives up on it after 30 seconds. A weaker model can name a conversation too.
+func isTitleRequest(body []byte) bool {
+	properties := gjson.GetBytes(body, "text.format.schema.properties").Map()
+	return len(properties) == 1 && properties["title"].Exists()
+}
+
 // routeResponsesSession makes the provider send a request in a checked session when the channel asks
 // for it. It returns false when no session passed; the request must not be sent then. The route is
 // nil when the request goes out as it is.
@@ -433,10 +442,13 @@ func routeResponsesSession(c *gin.Context, provider *providers.ResponsesProvider
 	// The provider also serves the channel tried before this one.
 	provider.UpstreamSession = degradecheck.Session{}
 	guard, ok := c.Value(contextKeySessionGuard).(*sessionGuard)
-	if !ok || !prober.upstream.ShouldCheckDegrade(config.RedirectModel(gjson.GetBytes(body, "model").String(), prober.upstream)) {
+	if !ok || isTitleRequest(body) || !prober.upstream.ShouldCheckDegrade(config.RedirectModel(gjson.GetBytes(body, "model").String(), prober.upstream)) {
 		return nil, true
 	}
 	prober.client = c.Request
+	if id, ok := c.Value(middleware.ContextKeyAPIKeyID).(int64); ok {
+		prober.apiKeyID = &id
+	}
 	session, ok := guard.acquire(c.Request.Context(), prober, strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String()))
 	if !ok || session == (degradecheck.Session{}) {
 		return nil, ok
@@ -516,7 +528,7 @@ func (r *accountReader) Read(buffer []byte) (int, error) {
 // is one that clients do not retry. It returns the status for the channel metrics.
 func stopDegradedRequest(c *gin.Context, logs *requestlog.Manager, upstream *config.UpstreamConfig, request *types.ResponsesRequest, requestID string, started time.Time, channelIndex int, channelName string) int {
 	status := degradeCheckFailureStatus
-	message := fmt.Sprintf("model degrade detected: every upstream session tried for %s answered like a weaker model. Try again in %d minutes.", request.Model, int(sessionSearchPause.Minutes()))
+	message := requestlog.DegradeStopMessage
 	if c.Request.Context().Err() != nil {
 		status, message = 499, "client disconnected during the search for an upstream session"
 	}

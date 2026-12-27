@@ -41,6 +41,7 @@ type Transaction struct {
 	Model                    string    `json:"model,omitempty"`
 	Endpoint                 string    `json:"-"`
 	ProviderName             string    `json:"-"`
+	ClientID                 string    `json:"-"` // of the request
 	InputTokens              int       `json:"inputTokens"`
 	OutputTokens             int       `json:"outputTokens"`
 	CacheCreationInputTokens int       `json:"cacheCreationInputTokens"`

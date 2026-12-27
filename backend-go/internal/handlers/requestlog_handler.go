@@ -1189,6 +1189,9 @@ func eventAllowedForScope(event *requestlog.LogEvent, scope *requestlog.RequestL
 	case requestlog.EventLogStats, requestlog.EventSubscriptionQuota:
 		return scope == nil || !scope.RedactChannel
 	case requestlog.EventLogCreated, requestlog.EventLogUpdated:
+		if scope != nil && scope.RedactChannel && requestlog.IsDegradeCheckEvent(event) {
+			return false
+		}
 		apiKeyID, ok := requestlog.EventAPIKeyID(event)
 		return ok && apiKeyAllowedForScope(apiKeyID, scope)
 	default:

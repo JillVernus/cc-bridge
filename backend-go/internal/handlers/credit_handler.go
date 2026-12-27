@@ -8,6 +8,7 @@ import (
 
 	"github.com/JillVernus/cc-bridge/internal/credit"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/webauth"
 	"github.com/gin-gonic/gin"
 )
@@ -46,7 +47,7 @@ func (h *CreditHandler) Me(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"account":      summary.Account,
-		"transactions": redactGrantActorMetadata(summary.Transactions),
+		"transactions": redactTransactionsForUser(summary.Transactions),
 		"total":        summary.Total,
 		"hasMore":      summary.HasMore,
 	})
@@ -84,7 +85,7 @@ func (h *CreditHandler) ListTransactions(c *gin.Context) {
 		return
 	}
 	if current.Role != webauth.RoleAdmin {
-		transactions = redactGrantActorMetadata(transactions)
+		transactions = redactTransactionsForUser(transactions)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -167,7 +168,9 @@ func parseOptionalNonNegativeInt(value string) (int, error) {
 	return parsed, nil
 }
 
-func redactGrantActorMetadata(transactions []credit.Transaction) []credit.Transaction {
+// redactTransactionsForUser hides who granted credit, and what a check of model degrade detection was.
+// The debit itself stays, so that the balances add up.
+func redactTransactionsForUser(transactions []credit.Transaction) []credit.Transaction {
 	if len(transactions) == 0 {
 		return transactions
 	}
@@ -178,6 +181,13 @@ func redactGrantActorMetadata(transactions []credit.Transaction) []credit.Transa
 		if redacted[i].Type == credit.TransactionTypeGrant {
 			redacted[i].ActorUserID = ""
 			redacted[i].ActorUsername = ""
+		}
+		if t := redacted[i]; t.ClientID == requestlog.DegradeCheckClient {
+			redacted[i] = credit.Transaction{
+				ID: t.ID, UserID: t.UserID, Username: t.Username, Type: t.Type, Amount: t.Amount,
+				BalanceBefore: t.BalanceBefore, BalanceAfter: t.BalanceAfter,
+				Remark: "System check", RequestTime: t.RequestTime, CreatedAt: t.CreatedAt,
+			}
 		}
 	}
 	return redacted

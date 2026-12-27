@@ -193,6 +193,19 @@ func TestRequestLogHandlerEventAllowedForScopeFiltersByAPIKey(t *testing.T) {
 	}
 }
 
+func TestRequestLogEventsOfChecksAreHiddenFromUsers(t *testing.T) {
+	key := int64(101)
+	record := &requestlog.RequestLog{ID: "check", APIKeyID: &key, ClientID: requestlog.DegradeCheckClient}
+	for _, event := range []*requestlog.LogEvent{requestlog.NewLogCreatedEvent(record), requestlog.NewLogUpdatedEvent("check", record)} {
+		if eventAllowedForScope(event, &requestlog.RequestLogFilter{APIKeyIDs: []int64{key}, RedactChannel: true}) {
+			t.Errorf("%s reaches the user", event.Type)
+		}
+		if !eventAllowedForScope(event, &requestlog.RequestLogFilter{APIKeyIDs: []int64{key}, IncludeMaster: true}) {
+			t.Errorf("%s does not reach the administrator", event.Type)
+		}
+	}
+}
+
 func TestRequestLogHandlerDebugDataEventAllowedForScopeUsesLogScope(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	handler, mgr := newRequestLogHandlerScopeTest(t)

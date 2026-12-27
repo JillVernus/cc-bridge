@@ -109,6 +109,13 @@ func appendAPIKeyScope(conditions []string, args []interface{}, filter *RequestL
 		return conditions, args
 	}
 
+	if filter.RedactChannel {
+		// Checks are paid for by the user whose request needed them, but only administrators see them.
+		clientColumn := strings.Replace(column, "api_key_id", "client_id", 1)
+		conditions = append(conditions, fmt.Sprintf("COALESCE(%s, '') <> ?", clientColumn))
+		args = append(args, DegradeCheckClient)
+	}
+
 	hasIDScope := filter.APIKeyIDs != nil
 	if !hasIDScope && !filter.IncludeMaster {
 		return conditions, args
@@ -166,6 +173,10 @@ func redactRequestLogTextFields(record *RequestLog) {
 
 func redactErrorDetails(httpStatus int, errorText, upstreamError, failoverInfo *string) {
 	if *errorText == "" && *upstreamError == "" && *failoverInfo == "" {
+		return
+	}
+	if *errorText == DegradeStopMessage {
+		*upstreamError, *failoverInfo = "", ""
 		return
 	}
 	if httpStatus >= 400 {
