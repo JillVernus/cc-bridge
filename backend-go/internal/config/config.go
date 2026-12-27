@@ -872,6 +872,7 @@ type ConfigManager struct {
 	// keyed per channel so dials to other channels cannot do the same.
 	responsesWSKeyCounters map[string]*int
 	watcher                *fsnotify.Watcher
+	watcherDone            chan struct{} // closed when the watcher goroutine has returned
 	failedKeysCache        map[string]*FailedKey
 	keyRecoveryTime        time.Duration
 	maxFailureCount        int
@@ -1482,8 +1483,11 @@ func (cm *ConfigManager) startWatcher() error {
 	}
 
 	cm.watcher = watcher
+	done := make(chan struct{})
+	cm.watcherDone = done
 
 	go func() {
+		defer close(done)
 		for {
 			select {
 			case event, ok := <-watcher.Events:
@@ -2790,9 +2794,12 @@ func maskAPIKey(key string) string {
 	return key[:8] + "***" + key[length-5:]
 }
 
+// Close stops the file watcher and waits for a reload in progress, which may still write files.
 func (cm *ConfigManager) Close() error {
 	if cm.watcher != nil {
-		return cm.watcher.Close()
+		err := cm.watcher.Close()
+		<-cm.watcherDone
+		return err
 	}
 	return nil
 }

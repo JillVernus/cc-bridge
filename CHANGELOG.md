@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v1.5.164
+
+- fix(config): Wait for a reload in progress when the config manager closes, so it no longer writes files afterwards.
+- test: Fix three tests that depended on the time zone, on a slow upstream, and on that reload.
+
 ## v1.5.163
 
 - fix(security): Fix the confirmed findings of the 2026-12-25 audit (`docs/20261225-01 - Fix security audit findings.md`):

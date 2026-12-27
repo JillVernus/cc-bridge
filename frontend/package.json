@@ -1,6 +1,6 @@
 {
   "name": "cc-bridge-frontend",
-  "version": "1.5.163",
+  "version": "1.5.164",
   "license": "MIT",
   "private": true,
   "type": "module",

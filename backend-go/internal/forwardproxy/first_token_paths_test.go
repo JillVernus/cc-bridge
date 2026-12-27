@@ -14,6 +14,9 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 )
 
+// The log counts whole milliseconds, and a local upstream can answer in less than one.
+const firstTokenDelay = 5 * time.Millisecond
+
 func TestProxySSEResponse_RecordsFirstTokenForMITMPath(t *testing.T) {
 	reqLogManager := newForwardProxyTestRequestLogManager(t)
 
@@ -197,6 +200,7 @@ func TestHandleHTTPForward_RecordsFirstTokenForSSEPath(t *testing.T) {
 	reqLogManager := newForwardProxyTestRequestLogManager(t)
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(firstTokenDelay)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "event: content_block_delta\n")
@@ -260,6 +264,7 @@ func TestHandleHTTPForward_RecordsFirstTokenForZenMessagesThinkingStream(t *test
 	reqLogManager := newForwardProxyTestRequestLogManager(t)
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(firstTokenDelay)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "event: message_start\n")
@@ -324,6 +329,7 @@ func TestHandleHTTPForward_RecordsFirstTokenForOpenAIToolCallStream(t *testing.T
 	reqLogManager := newForwardProxyTestRequestLogManager(t)
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(firstTokenDelay)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"function":{"name":"bash"},"id":"call_1","index":0,"type":"function"}]}}],"id":"chatcmpl-1","model":"claude-haiku-4.5"}`+"\n\n")

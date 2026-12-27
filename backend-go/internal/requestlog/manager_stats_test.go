@@ -448,7 +448,8 @@ func TestGetActiveSessions_UsesAPIKeyScope(t *testing.T) {
 
 	keyOne := int64(1)
 	keyTwo := int64(2)
-	now := time.Now().UTC()
+	// Local time, as every caller records it: SQLite compares times as text, so mixed zones do not match.
+	now := time.Now()
 	for _, tc := range []struct {
 		id       string
 		session  string
