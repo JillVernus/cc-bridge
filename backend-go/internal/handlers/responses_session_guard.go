@@ -58,21 +58,22 @@ const (
 // upstream itself reported no error.
 const degradeCheckFailureStatus = http.StatusBadGateway
 
-// sessionGuard sends conversations to upstream sessions whose account passed a check, and checks
+// SessionGuard sends conversations to upstream sessions whose account passed a check, and checks
 // those again while they are in use. It is a cache of what the request log holds.
 //
 // Requests at the same time in one session may be spread over other accounts and stay there. So a
 // check never overlaps a request of its session, and conversations get a session each if possible.
-type sessionGuard struct {
+type SessionGuard struct {
 	mu    sync.Mutex
 	pools map[string]*sessionPool // by channel, model and API key
 }
 
 type sessionPool struct {
-	sessions map[degradecheck.Session]*checkedSession
-	clients  map[string]*sessionUse // by the client's own session
-	failed   map[string]time.Time   // accounts that failed a check
-	search   *sessionSearch
+	channelID, model string
+	sessions         map[degradecheck.Session]*checkedSession
+	clients          map[string]*sessionUse // by the client's own session
+	failed           map[string]time.Time   // accounts that failed a check
+	search           *sessionSearch
 	// turnedAway is when a request last found no session.
 	turnedAway time.Time
 }
@@ -86,10 +87,12 @@ type checkedSession struct {
 	inFlight  int           // requests being served
 }
 
+// accountChanged reports whether the upstream has moved the session since its check.
+func (s *checkedSession) accountChanged() bool { return s.served != "" && s.served != s.account }
+
 // due reports whether the session needs a check before the next request.
 func (s *checkedSession) due(now time.Time, maxAge time.Duration) bool {
-	changed := s.served != "" && s.served != s.account
-	return s.inFlight == 0 && !now.Before(s.nextCheck) && (changed || now.Sub(s.checkedAt) >= maxAge)
+	return s.inFlight == 0 && !now.Before(s.nextCheck) && (s.accountChanged() || now.Sub(s.checkedAt) >= maxAge)
 }
 
 type sessionUse struct {
@@ -104,13 +107,14 @@ type sessionSearch struct {
 	inconclusive bool
 }
 
-func newSessionGuard() *sessionGuard { return &sessionGuard{pools: make(map[string]*sessionPool)} }
+// NewSessionGuard returns a guard that knows no sessions yet.
+func NewSessionGuard() *SessionGuard { return &SessionGuard{pools: make(map[string]*sessionPool)} }
 
-func (g *sessionGuard) pool(p *sessionProber) *sessionPool {
+func (g *SessionGuard) pool(p *sessionProber) *sessionPool {
 	key := strings.Join([]string{p.upstream.ID, p.model, p.apiKey}, "\x00")
 	pool := g.pools[key]
 	if pool == nil {
-		pool = &sessionPool{sessions: make(map[degradecheck.Session]*checkedSession), clients: make(map[string]*sessionUse), failed: make(map[string]time.Time)}
+		pool = &sessionPool{channelID: p.upstream.ID, model: p.model, sessions: make(map[degradecheck.Session]*checkedSession), clients: make(map[string]*sessionUse), failed: make(map[string]time.Time)}
 		g.pools[key] = pool
 	}
 	return pool
@@ -125,15 +129,21 @@ func (pool *sessionPool) prune(now time.Time) {
 	maps.DeleteFunc(pool.failed, func(_ string, at time.Time) bool { return now.Sub(at) > sessionSearchPause })
 }
 
-// leastUsed returns the checked session that the fewest conversations use now, then the one checked
-// last, and how many use it.
-func (pool *sessionPool) leastUsed(now time.Time) (best degradecheck.Session, users int) {
+// users counts the conversations that use each session now.
+func (pool *sessionPool) users(now time.Time) map[degradecheck.Session]int {
 	count := make(map[degradecheck.Session]int)
 	for _, use := range pool.clients {
 		if now.Sub(use.at) < sessionBusyWindow {
 			count[use.session]++
 		}
 	}
+	return count
+}
+
+// leastUsed returns the checked session that the fewest conversations use now, then the one checked
+// last, and how many use it.
+func (pool *sessionPool) leastUsed(now time.Time) (best degradecheck.Session, users int) {
+	count := pool.users(now)
 	for session, s := range pool.sessions {
 		if best == (degradecheck.Session{}) || count[session] < count[best] ||
 			count[session] == count[best] && s.checkedAt.After(pool.sessions[best].checkedAt) {
@@ -163,7 +173,7 @@ func (pool *sessionPool) load(p *sessionProber, now time.Time) {
 // acquire returns a checked session for a conversation. It waits for a check that is due, and for a
 // search when every known session is in use or none is known. It returns a zero Session and true when
 // the upstream could not be checked at all, and false when no session passed.
-func (g *sessionGuard) acquire(ctx context.Context, p *sessionProber, client string) (degradecheck.Session, bool) {
+func (g *SessionGuard) acquire(ctx context.Context, p *sessionProber, client string) (degradecheck.Session, bool) {
 	for {
 		session, ok, wait := g.tryAcquire(p, client)
 		if wait == nil {
@@ -179,7 +189,7 @@ func (g *sessionGuard) acquire(ctx context.Context, p *sessionProber, client str
 
 // tryAcquire returns what to wait for when there is no answer yet. A session it returns counts as in
 // flight until release.
-func (g *sessionGuard) tryAcquire(p *sessionProber, client string) (session degradecheck.Session, ok bool, wait <-chan struct{}) {
+func (g *SessionGuard) tryAcquire(p *sessionProber, client string) (session degradecheck.Session, ok bool, wait <-chan struct{}) {
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -236,7 +246,7 @@ func (g *sessionGuard) tryAcquire(p *sessionProber, client string) (session degr
 }
 
 // release ends what tryAcquire counted as in flight.
-func (g *sessionGuard) release(p *sessionProber, session degradecheck.Session) {
+func (g *SessionGuard) release(p *sessionProber, session degradecheck.Session) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if s := g.pool(p).sessions[session]; s != nil && s.inFlight > 0 {
@@ -246,7 +256,7 @@ func (g *sessionGuard) release(p *sessionProber, session degradecheck.Session) {
 
 // startCheck checks a session again. It outlives the request, since others may wait for it too. The
 // caller holds g.mu.
-func (g *sessionGuard) startCheck(pool *sessionPool, p *sessionProber, session degradecheck.Session) {
+func (g *SessionGuard) startCheck(pool *sessionPool, p *sessionProber, session degradecheck.Session) {
 	s := pool.sessions[session]
 	s.check = make(chan struct{})
 	p = p.detach()
@@ -282,7 +292,7 @@ func (g *sessionGuard) startCheck(pool *sessionPool, p *sessionProber, session d
 
 // startSearch returns the current search, one that found nothing a moment ago, or a new one. The
 // caller holds g.mu.
-func (g *sessionGuard) startSearch(pool *sessionPool, p *sessionProber, now time.Time) *sessionSearch {
+func (g *SessionGuard) startSearch(pool *sessionPool, p *sessionProber, now time.Time) *sessionSearch {
 	if search := pool.search; search != nil && (search.ended.IsZero() || now.Sub(search.ended) < sessionSearchPause) {
 		return search
 	}
@@ -420,7 +430,7 @@ func searchID(seeds []requestlog.SearchSeed, failed map[string]time.Time) string
 
 // sessionRoute is the checked session one client request is sent in.
 type sessionRoute struct {
-	guard     *sessionGuard
+	guard     *SessionGuard
 	prober    *sessionProber
 	session   degradecheck.Session
 	requestID string
@@ -441,7 +451,7 @@ func isTitleRequest(body []byte) bool {
 func routeResponsesSession(c *gin.Context, provider *providers.ResponsesProvider, prober *sessionProber, body []byte, requestID string) (*sessionRoute, bool) {
 	// The provider also serves the channel tried before this one.
 	provider.UpstreamSession = degradecheck.Session{}
-	guard, ok := c.Value(contextKeySessionGuard).(*sessionGuard)
+	guard, ok := c.Value(contextKeySessionGuard).(*SessionGuard)
 	if !ok || isTitleRequest(body) || !prober.upstream.ShouldCheckDegrade(config.RedirectModel(gjson.GetBytes(body, "model").String(), prober.upstream)) {
 		return nil, true
 	}

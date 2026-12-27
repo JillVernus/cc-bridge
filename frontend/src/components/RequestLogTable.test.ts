@@ -84,7 +84,7 @@ describe('RequestLogTable log admin controls', () => {
     expect(source).toContain(
       "const canOpenDebugDetails = computed(() => props.currentUserRole === 'admin' || props.currentUserRole === 'user')"
     )
-    expect(source).toContain("const classes = [animationClass, canOpenDebugDetails.value ? 'clickable-row' : '']")
+    expect(source).toContain("canOpenDebugDetails.value ? 'clickable-row' : ''")
     expect(source).toContain('if (canOpenDebugDetails.value) openDebugModal(item)')
     expect(source).toContain('if (!canOpenDebugDetails.value) return')
     expect(source).toContain(':current-user-role="currentUserRole"')

@@ -93,7 +93,7 @@ func ResponsesHandler(
 	channelScheduler *scheduler.ChannelScheduler,
 	reqLogManager *requestlog.Manager,
 ) gin.HandlerFunc {
-	return ResponsesHandlerWithAPIKey(envCfg, cfgManager, sessionManager, channelScheduler, reqLogManager, nil, nil, nil, nil)
+	return ResponsesHandlerWithAPIKey(envCfg, cfgManager, sessionManager, channelScheduler, reqLogManager, nil, nil, nil, nil, NewSessionGuard())
 }
 
 func ResponsesHandlerWithAPIKey(
@@ -106,8 +106,8 @@ func ResponsesHandlerWithAPIKey(
 	usageManager *quota.UsageManager,
 	failoverTracker *config.FailoverTracker,
 	channelRateLimiter *middleware.ChannelRateLimiter,
+	sessions *SessionGuard,
 ) gin.HandlerFunc {
-	sessions := newSessionGuard()
 	return gin.HandlerFunc(func(c *gin.Context) {
 		c.Set(contextKeySessionGuard, sessions)
 		if _, exists := c.Get(middleware.ContextKeyAPIKeyID); !exists {

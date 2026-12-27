@@ -88,7 +88,7 @@ func newAssignmentHarness(t *testing.T, pool string, queue bool) *assignmentHarn
 	var handler gin.HandlerFunc
 	switch pool {
 	case "responses":
-		handler = ResponsesHandlerWithAPIKey(env, h.cfg, session.NewSessionManager(time.Hour, 100, 100000), sch, nil, nil, nil, tracker, h.limiter)
+		handler = ResponsesHandlerWithAPIKey(env, h.cfg, session.NewSessionManager(time.Hour, 100, 100000), sch, nil, nil, nil, tracker, h.limiter, NewSessionGuard())
 	case "messages":
 		handler = ProxyHandlerWithAPIKey(env, h.cfg, sch, nil, nil, nil, tracker, h.limiter)
 	case "gemini":

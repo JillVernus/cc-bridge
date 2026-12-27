@@ -123,6 +123,17 @@ request log, while other errors are reduced to a code for them.
 - Only admins see probes. For normal users the request log, its statistics, active sessions, debug logs and live events
   leave them out. The credit history shows them as `System check` with the amount only, because the balances would not add
   up without them. So the cost in a user's statistics is a little lower than what was debited.
+- In the admin's request log, probes have a blue bar at the left edge and `Check`, `Search` or `Keep-alive` as client.
+
+### Status in the request log
+
+The bar above the request log has one chip per channel with detection, for admins only. It counts down to the earliest
+check of a session in use; when the time is over it says `Check on next request`, because nothing runs on a timer. A
+click lists the healthy accounts: how many conversations use each, its last and next check, and how long it stays usable
+(an hour after its last passed check).
+
+`GET /api/responses/checked-sessions` returns this from memory, with times in seconds from now, so the clock of the
+browser does not matter. After a restart the list is empty until the first request reads the sessions from the log.
 
 ### Interactions
 
@@ -180,9 +191,12 @@ Because good accounts stay good, a check every few minutes is enough and none of
 - [x] Redesign step 4b: checks before the request in place of beside it, a session per conversation. Two tool loops of 15
   files at the same time: 36 requests, one account per conversation, no overlap, 3 checks, the first search 16 seconds
 - [x] Redesign step 5: full Go suite on the CI runner, `bun run type-check`, `bun test`
+- [x] Marker for probes, countdown and list of healthy accounts in the request log
 
 ## Commits
 
 - `85f31abd` - Detection (v1.5.166)
 - `f0fc6792` - Switching and searching sessions (v1.5.167)
 - `4727af26` - Keep-alive and prices (v1.5.168)
+- `c2894b9b` - Separate checks and a session per conversation (v1.5.169)
+- `2e39fa0d` - Naming request, charges and visibility of checks (v1.5.170)

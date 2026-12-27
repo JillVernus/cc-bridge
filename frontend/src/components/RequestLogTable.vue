@@ -1077,6 +1077,7 @@
         </template>
       </v-tooltip>
       <v-spacer />
+      <CheckedSessionChips v-if="canManageLogAdminSettings" />
       <!-- One chip per concurrency-limited channel: slots in use and requests waiting (admin only) -->
       <v-tooltip v-for="channel in concurrencyChips" :key="channel.key" location="top">
         <template v-slot:activator="{ props }">
@@ -1118,6 +1119,7 @@
           class="mobile-log-card mb-3"
           :class="{
             'pending-card': item.status === 'pending',
+            'session-check-card': sessionCheckKind(item),
             'card-enter': newIds.has(item.id),
             'card-flash': updatedIds.has(item.id)
           }"
@@ -1190,7 +1192,11 @@
               <div class="d-flex align-center">
                 <v-icon size="14" class="mr-1">mdi-laptop</v-icon>
                 <span class="text-grey mr-1">{{ t('requestLog.client') }}:</span>
-                <v-tooltip v-if="item.clientId" location="top" max-width="400">
+                <v-chip v-if="sessionCheckKind(item)" size="x-small" variant="flat" color="info">
+                  <v-icon start size="12">mdi-shield-search</v-icon>
+                  {{ t(`requestLog.sessionCheck.${sessionCheckKind(item)}`) }}
+                </v-chip>
+                <v-tooltip v-else-if="item.clientId" location="top" max-width="400">
                   <template v-slot:activator="{ props }">
                     <span v-bind="props" class="text-truncate">{{ item.clientId }}</span>
                   </template>
@@ -1715,7 +1721,18 @@
             <template v-slot:activator="{ props }">
               <div v-bind="props" class="stacked-cell">
                 <span v-if="item.clientId" class="client-id-with-transport">
+                  <v-chip
+                    v-if="sessionCheckKind(item)"
+                    size="x-small"
+                    variant="flat"
+                    color="info"
+                    class="session-check-chip"
+                  >
+                    <v-icon start size="12">mdi-shield-search</v-icon>
+                    {{ t(`requestLog.sessionCheck.${sessionCheckKind(item)}`) }}
+                  </v-chip>
                   <span
+                    v-else
                     class="text-caption mono-text id-cell"
                     :class="{ 'clickable-id': canManageLogAdminSettings }"
                     @click.stop="canManageLogAdminSettings && openAliasDialog(item.clientId)"
@@ -1776,6 +1793,9 @@
                   <span class="id-label">{{ t('requestLog.continueThinking') }}:</span>
                   {{ getContinueThinkingLabel(item) }}
                 </div>
+                <div v-if="sessionCheckKind(item)">
+                  {{ t(`requestLog.sessionCheckHint.${sessionCheckKind(item)}`) }}
+                </div>
                 <div v-if="getDegradeCheckView(item)">
                   <span class="id-label">{{ t('requestLog.degradeCheck') }}:</span>
                   {{ getDegradeCheckView(item)?.label }}
@@ -1799,7 +1819,18 @@
           <v-tooltip v-else-if="item.clientId" location="top" max-width="600">
             <template v-slot:activator="{ props }">
               <span v-bind="props" class="client-id-with-transport">
+                <v-chip
+                  v-if="sessionCheckKind(item)"
+                  size="x-small"
+                  variant="flat"
+                  color="info"
+                  class="session-check-chip"
+                >
+                  <v-icon start size="12">mdi-shield-search</v-icon>
+                  {{ t(`requestLog.sessionCheck.${sessionCheckKind(item)}`) }}
+                </v-chip>
                 <span
+                  v-else
                   class="text-caption mono-text id-cell"
                   :class="{ 'clickable-id': canManageLogAdminSettings }"
                   @click.stop="canManageLogAdminSettings && openAliasDialog(item.clientId)"
@@ -1853,6 +1884,9 @@
               <div v-if="getContinueThinkingIcon(item)">
                 <span class="id-label">{{ t('requestLog.continueThinking') }}:</span>
                 {{ getContinueThinkingLabel(item) }}
+              </div>
+              <div v-if="sessionCheckKind(item)">
+                {{ t(`requestLog.sessionCheckHint.${sessionCheckKind(item)}`) }}
               </div>
               <div v-if="getDegradeCheckView(item)">
                 <span class="id-label">{{ t('requestLog.degradeCheck') }}:</span>
@@ -2021,6 +2055,7 @@ import {
   type ChannelConcurrencyEntry
 } from '../services/api'
 import RequestDebugModal from './RequestDebugModal.vue'
+import CheckedSessionChips from './CheckedSessionChips.vue'
 import SubscriptionAccountDialog from './SubscriptionAccountDialog.vue'
 import {
   useLogStream,
@@ -2041,6 +2076,7 @@ import {
   formatRequestLogDurationCompact,
   formatRequestLogTps
 } from '../utils/requestLogTps'
+import { sessionCheckKind } from '../utils/checkedSessions'
 import { stripModelEffortSuffix } from '../utils/requestLogModel'
 import {
   POINTER_RESIZE_EVENTS,
@@ -4753,7 +4789,13 @@ const playRowShift = (oldTops: Map<string, number>) => {
 
 const getRowProps = ({ item }: { item: RequestLog }) => {
   const animationClass = newIds.value.has(item.id) ? 'row-enter' : updatedIds.value.has(item.id) ? 'row-flash' : ''
-  const classes = [animationClass, canOpenDebugDetails.value ? 'clickable-row' : ''].filter(Boolean).join(' ')
+  const classes = [
+    animationClass,
+    canOpenDebugDetails.value ? 'clickable-row' : '',
+    sessionCheckKind(item) ? 'session-check-row' : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
   return {
     class: classes,
     onClick: () => {
@@ -6212,6 +6254,19 @@ button.quota-reset:focus-visible {
   background-color: rgba(var(--v-theme-primary), 0.08) !important;
 }
 
+/* Requests that cc-bridge sent itself to check upstream sessions */
+.log-table :deep(tr.session-check-row > td) {
+  background-color: rgba(var(--v-theme-info), 0.08);
+}
+
+.log-table :deep(tr.session-check-row > td:first-child) {
+  box-shadow: inset 4px 0 0 0 rgb(var(--v-theme-info));
+}
+
+.session-check-chip {
+  flex-shrink: 0;
+}
+
 /* Summary table row flash animation */
 .summary-table tr.summary-row-flash,
 .summary-table-custom tr.summary-row-flash {
@@ -7089,6 +7144,10 @@ button.quota-reset:focus-visible {
 
 .v-theme--dark .mobile-log-card:active {
   box-shadow: 1px 1px 0 0 rgba(255, 255, 255, 0.7);
+}
+
+.mobile-log-card.session-check-card {
+  border-left: 6px solid rgb(var(--v-theme-info));
 }
 
 .mobile-log-card.pending-card {

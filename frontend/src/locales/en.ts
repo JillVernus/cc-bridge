@@ -446,6 +446,34 @@ export default {
     transportNote:
       'The tests are separate requests of about 250 tokens, logged as client cc-bridge. A small one about every 40 minutes keeps known sessions usable. Saving with detection on turns off Responses WebSocket and Continue Thinking for this channel.'
   },
+  checkedSessions: {
+    chip: {
+      countdown: 'Next check {time}',
+      due: 'Check on next request',
+      checking: 'Checking...',
+      searching: 'Searching account...',
+      none: 'No checked account'
+    },
+    chipTooltip: 'Model degrade detection of {name}: click for the healthy accounts',
+    title: 'Healthy accounts of {name}',
+    subtitle: 'Checked again after {minutes} min',
+    searchingMore: 'searching for another one',
+    account: 'Account',
+    unknownAccount: 'not named by the upstream',
+    model: 'Model',
+    conversations: 'Conversations',
+    spare: 'Spare',
+    lastCheck: 'Last check',
+    ago: '{time} ago',
+    nextCheck: 'Next check',
+    checkingNow: 'Now',
+    onNextRequest: 'On next request',
+    usableFor: 'Usable for',
+    empty:
+      'None is known right now. The next request looks one up in the request log or searches for one, and waits meanwhile.',
+    emptySearching: 'None is known yet. A search is running.',
+    hint: 'When the countdown is over, the check runs with the next request, not by itself. Each passed check makes the account usable for another hour. An account that fails twice in a row is dropped.'
+  },
   responsesComposite: {
     title: 'Model Routing Rules',
     badge: 'Codex Routing',
@@ -629,6 +657,16 @@ export default {
     continueThinkingHeld: 'Continue-thinking held: round {round}',
     continueThinkingFoldedReturn: 'Continue-thinking folded return: round {round} returned to client',
     degradeCheck: 'Model check',
+    sessionCheck: {
+      check: 'Check',
+      search: 'Search',
+      keepAlive: 'Keep-alive'
+    },
+    sessionCheckHint: {
+      check: 'Sent by cc-bridge to check a known account for model degrade',
+      search: 'Sent by cc-bridge to find a healthy account',
+      keepAlive: 'Sent by cc-bridge to keep a session usable for searches'
+    },
     degradePass: 'passed',
     degradeFail: 'failed',
     degradeRouted: 'sent in a checked session',

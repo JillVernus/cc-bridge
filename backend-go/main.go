@@ -643,6 +643,7 @@ func main() {
 	var apiRateLimiter, portalRateLimiter *middleware.RateLimiter
 	var authFailureLimiter *middleware.AuthFailureRateLimiter
 	channelRateLimiter := middleware.NewChannelRateLimiter()
+	sessionGuard := handlers.NewSessionGuard()
 	channelRateLimiter.SetConcurrencyLimitLookup(cfgManager.ConcurrencyLimit)
 	log.Printf("✅ channel rate limiter initialized")
 
@@ -813,6 +814,7 @@ func main() {
 			apiGroup.GET("/channels/concurrency", handlers.GetChannelConcurrency(cfgManager, channelRateLimiter))
 			apiGroup.DELETE("/channels/scheduler/model-cooldowns", handlers.ClearModelCooldown(channelScheduler))
 
+			apiGroup.GET("/responses/checked-sessions", handlers.GetCheckedSessions(cfgManager, sessionGuard))
 			apiGroup.GET("/responses/channels", handlers.GetResponsesUpstreams(cfgManager))
 			apiGroup.POST("/responses/channels", handlers.AddResponsesUpstream(cfgManager))
 			apiGroup.PUT("/responses/channels/:id", handlers.UpdateResponsesUpstream(cfgManager, channelScheduler))
@@ -975,7 +977,7 @@ func main() {
 		//   POST /v1/models/gemini-2.0-flash:streamGenerateContent?alt=sse
 		v1Group.POST("/models/*action", handlers.GeminiHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
 		v1Group.POST("/messages", handlers.ProxyHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
-		v1Group.POST("/responses", handlers.ResponsesHandlerWithAPIKey(envCfg, cfgManager, sessionManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
+		v1Group.POST("/responses", handlers.ResponsesHandlerWithAPIKey(envCfg, cfgManager, sessionManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter, sessionGuard))
 		v1Group.GET("/responses", handlers.ResponsesWebSocketHandler(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, failoverTracker, channelRateLimiter, creditChecker, apiRateLimiter))
 		v1Group.POST("/chat/completions", handlers.ChatCompletionsHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
 

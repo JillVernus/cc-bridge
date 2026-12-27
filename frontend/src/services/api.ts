@@ -1210,6 +1210,11 @@ class ApiService {
     return this.request('/channels/concurrency')
   }
 
+  // Upstream sessions that passed a model degrade check, for channels with detection (admin only)
+  async getCheckedSessions(): Promise<{ channels: CheckedSessionsChannel[] }> {
+    return this.request('/responses/checked-sessions')
+  }
+
   // Resumes channels held back by a substituted-model cooldown. No channel clears every
   // one; a model requires the channel it belongs to.
   async clearModelCooldown(channelId?: string, model?: string): Promise<{ cleared: number }> {
@@ -2134,6 +2139,26 @@ export interface ChannelConcurrencyEntry {
   inFlight: number
   queued: number
   queueEnabled: boolean
+}
+
+export interface CheckedSessionsChannel {
+  channelId: string
+  name: string
+  checkMinutes: number
+  searching: boolean
+  sessions: CheckedSession[]
+}
+
+// Times are seconds from the moment of the response.
+export interface CheckedSession {
+  session: string
+  account: string
+  model: string
+  conversations: number // using it in the last minutes; 0 makes it a spare
+  checking: boolean
+  checkedAgo: number
+  nextCheckIn: number // 0: the next request waits for a check
+  expiresIn: number // forgotten then, unless a check passes before
 }
 
 export interface PriorityPricing {

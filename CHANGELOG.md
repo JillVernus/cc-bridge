@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v1.5.171
+
+- feat: Show administrators the state of model degrade detection above the request log: a countdown to the next check for each channel, and on click the healthy accounts with their last and next check and how long each stays usable.
+- feat: Mark the requests of model degrade detection in the request log with a blue bar and `Check`, `Search` or `Keep-alive` in the client column.
+
 ## v1.5.170
 
 - fix: Model degrade detection leaves the request with which Codex names a new conversation alone. It took an upstream session and started a search of its own, and often failed because Codex waits only 30 seconds for it.
