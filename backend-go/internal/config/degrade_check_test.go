@@ -35,11 +35,11 @@ func TestShouldCheckDegrade(t *testing.T) {
 
 func TestNormalizeDegradeCheck(t *testing.T) {
 	setting := func() *DegradeCheck {
-		return &DegradeCheck{Enabled: true, Rules: []DegradeCheckRule{{Model: " m ", Efforts: []string{"LOW", "low", ""}}, {Model: " "}}}
+		return &DegradeCheck{Enabled: true, SwitchSession: true, SearchLimit: 99, Rules: []DegradeCheckRule{{Model: " m ", Efforts: []string{"LOW", "low", ""}}, {Model: " "}}}
 	}
 	channel := UpstreamConfig{ServiceType: "responses", ContinueThinkingEnabled: true, ResponsesWebSocketEnabled: true, DegradeCheck: setting()}
 	normalizeUpstreamDegradeCheck("responses", &channel)
-	want := &DegradeCheck{Enabled: true, Rules: []DegradeCheckRule{{Model: "m", Efforts: []string{"low"}}}}
+	want := &DegradeCheck{Enabled: true, SwitchSession: true, SearchLimit: maxDegradeSearch, Rules: []DegradeCheckRule{{Model: "m", Efforts: []string{"low"}}}}
 	if !reflect.DeepEqual(channel.DegradeCheck, want) {
 		t.Errorf("got %+v", channel.DegradeCheck)
 	}
@@ -67,7 +67,7 @@ func TestDegradeCheckSurvivesSaveAndLoad(t *testing.T) {
 
 	// The first save inserts the row, the others update it.
 	for _, want := range []*DegradeCheck{
-		{Enabled: true, Rules: []DegradeCheckRule{{Model: "a"}, {Model: "b", Efforts: []string{"low"}}}},
+		{Enabled: true, SwitchSession: true, SearchLimit: 8, Rules: []DegradeCheckRule{{Model: "a"}, {Model: "b", Efforts: []string{"low"}}}},
 		{Enabled: false, Rules: []DegradeCheckRule{{Model: "a"}}},
 		nil,
 	} {

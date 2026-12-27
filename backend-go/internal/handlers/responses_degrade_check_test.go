@@ -214,3 +214,275 @@ func TestDegradeCheckExcludesWebSocket(t *testing.T) {
 		t.Fatal("a checked channel must not serve WebSocket, which bypasses the check")
 	}
 }
+
+func TestResponsesDegradeCheckSwitchesSession(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, channels := range []int{1, 2} {
+		t.Run(fmt.Sprintf("%d channels", channels), func(t *testing.T) {
+			degraded := map[string]bool{"mine": true}
+			var sent []string // session-id header and prompt_cache_key of each upstream request
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				key := gjson.GetBytes(body, "prompt_cache_key").String()
+				sent = append(sent, r.Header.Get("session-id")+"/"+key)
+				if gjson.GetBytes(body, "client_metadata.thread").String() != "mine" {
+					t.Error("other fields changed")
+				}
+				reply := degradeStream("<pm>Takaichi</pm>")
+				if degraded[key] {
+					reply = degradeStream("<pm>unknown</pm>")
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, reply.body)
+			}))
+			defer upstream.Close()
+
+			var configured []config.UpstreamConfig
+			for i := range channels {
+				configured = append(configured, config.UpstreamConfig{
+					ID: fmt.Sprintf("ch-%d", i), Name: fmt.Sprintf("channel-%d", i), BaseURL: upstream.URL, ServiceType: "responses",
+					Status: "active", APIKeys: []string{"sk"}, Index: i, Priority: i + 1,
+					DegradeCheck: &config.DegradeCheck{Enabled: true, SwitchSession: true, Rules: []config.DegradeCheckRule{{Model: "gpt-6.3-astra"}}},
+				})
+			}
+			cfgManager := newTestConfigManagerWithConfig(t, config.Config{ResponsesUpstream: configured, ResponsesLoadBalance: "failover"})
+			affinity := session.NewTraceAffinityManager()
+			defer affinity.Stop()
+			channelScheduler := scheduler.NewChannelScheduler(cfgManager, metrics.NewMetricsManager(), metrics.NewMetricsManager(), affinity)
+			logs := newTestRequestLogManager(t)
+			router := gin.New()
+			router.POST("/v1/responses", ResponsesHandler(&config.EnvConfig{ProxyAccessKey: "k", RequestTimeout: 30000}, cfgManager,
+				session.NewSessionManager(time.Hour, 10, 100), channelScheduler, logs))
+			post := func(client string) (string, []string) {
+				t.Helper()
+				sent = nil
+				req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(
+					`{"model":"gpt-6.3-astra","stream":true,"prompt_cache_key":"`+client+`","client_metadata":{"thread":"mine"},"input":"hi"}`))
+				req.Header.Set("x-api-key", "k")
+				req.Header.Set("session-id", client)
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, req)
+				return w.Body.String(), sent
+			}
+			expect := func(step, client string, stopped bool, want ...string) {
+				t.Helper()
+				body, got := post(client)
+				if !slices.Equal(got, want) || strings.Contains(body, "model degrade detected") != stopped {
+					t.Fatalf("%s: sent %v, want %v; stopped = %v", step, got, want, !stopped)
+				}
+			}
+
+			expect("no healthy session known", "mine", true, "mine/mine", "mine/mine", "mine/mine")
+			for range 5 {
+				expect("healthy client", "good", false, "good/good")
+			}
+			expect("moves to the healthy session", "mine", false, "mine/mine", "good/good")
+			expect("stays there", "mine", false, "good/good")
+
+			degraded["good"] = true
+			expect("the healthy session degrades", "mine", true, "good/good", "good/good", "good/good")
+			recent, err := logs.GetRecent(&requestlog.RequestLogFilter{Limit: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row := recent.Requests[0]; row.SessionID != "mine" || row.UpstreamSession != "good" {
+				t.Errorf("logged session %q sent as %q, want mine sent as good", row.SessionID, row.UpstreamSession)
+			}
+		})
+	}
+}
+
+func TestRoutedSession(t *testing.T) {
+	for _, tt := range []struct{ header, key, want string }{
+		{"", "a", "a"}, {"a", "a", "a"}, {"root", "a", "root/a"}, {"", "", ""}, {"root", "", ""}, {"", "a/b", ""},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+		if tt.header != "" {
+			c.Request.Header.Set("session-id", tt.header)
+		}
+		if got := routedSession(c, []byte(`{"prompt_cache_key":"`+tt.key+`"}`)); got.String() != tt.want || degradecheck.ParseSession(tt.want) != got {
+			t.Errorf("header %q, key %q: got %q, want %q", tt.header, tt.key, got, tt.want)
+		}
+	}
+}
+
+// searchUpstream picks an account by session as real ones do. healthy decides on the nth new session.
+type searchUpstream struct {
+	*httptest.Server
+	mu       sync.Mutex
+	sessions map[string]bool
+	healthy  func(n int, id, key string) bool
+	account  func(id, key string) string // default: one for each session
+	probes   int
+	real     []string
+	inFlight int
+	peak     int
+}
+
+func newSearchUpstream(t *testing.T, healthy func(n int, id, key string) bool) *searchUpstream {
+	u := &searchUpstream{sessions: map[string]bool{"mine/mine": false}, healthy: healthy}
+	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		id, key := r.Header.Get("session-id"), gjson.GetBytes(body, "prompt_cache_key").String()
+		probe := strings.Contains(string(body), "Booker Prize")
+		u.mu.Lock()
+		good, seen := u.sessions[id+"/"+key]
+		if !seen {
+			good = u.healthy(len(u.sessions), id, key)
+			u.sessions[id+"/"+key] = good
+		}
+		if probe {
+			u.probes++
+			if r.Header.Get("X-Codex-Turn-Metadata") != "" {
+				t.Error("the probe carries the client's turn metadata")
+			}
+		} else {
+			u.real = append(u.real, id+"/"+key)
+		}
+		u.inFlight++
+		u.peak = max(u.peak, u.inFlight)
+		u.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+
+		text := "<pm>unknown</pm>\n1. unknown\n2. unknown"
+		if good {
+			text = "<pm>Takaichi</pm>\nDone. Flesh, Mamdani, Kast, Martinis, Yaghi"
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		account := id + "/" + key
+		if u.account != nil {
+			account = u.account(id, key)
+		}
+		body = []byte(strings.Replace(degradeStream(text).body, "user-late", account, 1))
+		_, _ = io.WriteString(w, strings.Replace(string(body), `"response":{`, `"response":{"safety_identifier":"`+account+`",`, 1))
+		u.mu.Lock()
+		u.inFlight--
+		u.mu.Unlock()
+	}))
+	t.Cleanup(u.Close)
+	return u
+}
+
+func TestResponsesDegradeCheckSearchesSessions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setup := func(t *testing.T, u *searchUpstream, limit int) (post func(client string) string, logs *requestlog.Manager) {
+		cfgManager := newTestConfigManagerWithConfig(t, config.Config{ResponsesLoadBalance: "failover", ResponsesUpstream: []config.UpstreamConfig{{
+			ID: "ch", Name: "channel", BaseURL: u.URL, ServiceType: "responses", Status: "active", APIKeys: []string{"sk"}, Priority: 1,
+			DegradeCheck: &config.DegradeCheck{Enabled: true, SwitchSession: true, SearchLimit: limit, Rules: []config.DegradeCheckRule{{Model: "gpt-6.3-astra"}}},
+		}}})
+		affinity := session.NewTraceAffinityManager()
+		t.Cleanup(affinity.Stop)
+		logs = newTestRequestLogManager(t)
+		router := gin.New()
+		router.POST("/v1/responses", ResponsesHandler(&config.EnvConfig{ProxyAccessKey: "k", RequestTimeout: 30000}, cfgManager,
+			session.NewSessionManager(time.Hour, 10, 100), scheduler.NewChannelScheduler(cfgManager, metrics.NewMetricsManager(), metrics.NewMetricsManager(), affinity), logs))
+		return func(client string) string {
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(
+				`{"model":"gpt-6.3-astra","stream":true,"prompt_cache_key":"`+client+`","input":"hi"}`))
+			req.Header.Set("x-api-key", "k")
+			req.Header.Set("session-id", client)
+			req.Header.Set("X-Codex-Turn-Metadata", "{}")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			return w.Body.String()
+		}, logs
+	}
+	stopped := func(body string) bool { return strings.Contains(body, "model degrade detected") }
+
+	t.Run("finds one and shares it", func(t *testing.T) {
+		u := newSearchUpstream(t, func(n int, id, key string) bool { return n == 5 })
+		u.sessions["other/other"] = false
+		post, logs := setup(t, u, 8)
+		var wg sync.WaitGroup
+		for _, client := range []string{"mine", "other"} {
+			wg.Go(func() {
+				if body := post(client); stopped(body) || !strings.Contains(body, "Done.") {
+					t.Errorf("%s was stopped: %s", client, body)
+				}
+			})
+		}
+		wg.Wait()
+		if len(u.real) != 4 || u.real[2] != u.real[3] {
+			t.Errorf("real requests %v, want one failure each and then the same new session", u.real)
+		}
+		if u.peak > 3 { // two probes, and one client may still be in its first request
+			t.Errorf("%d requests at once", u.peak)
+		}
+		if body := post("mine"); stopped(body) || u.real[4] != u.real[3] {
+			t.Errorf("the client did not stay: %v", u.real)
+		}
+		recent, err := logs.GetRecent(&requestlog.RequestLogFilter{Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		probes := 0
+		for _, row := range recent.Requests {
+			if row.ClientID == "cc-bridge" {
+				probes++
+			}
+		}
+		if probes < 5 || probes > u.probes {
+			t.Errorf("%d probes logged of %d sent", probes, u.probes)
+		}
+	})
+
+	t.Run("gives up at the limit and does not search again soon", func(t *testing.T) {
+		u := newSearchUpstream(t, func(int, string, string) bool { return false })
+		post, _ := setup(t, u, 3)
+		for range 2 {
+			if !stopped(post("mine")) {
+				t.Error("a degraded response got through")
+			}
+		}
+		if u.probes != 3 {
+			t.Errorf("%d probes, want 3", u.probes)
+		}
+	})
+
+	t.Run("needs two passes", func(t *testing.T) {
+		calls := 0
+		u := newSearchUpstream(t, nil)
+		u.healthy = func(n int, id, key string) bool { calls++; return true }
+		post, _ := setup(t, u, 1)
+		if stopped(post("mine")) || u.probes != 2 || calls != 1 {
+			t.Errorf("%d probes in %d sessions, want 2 in 1", u.probes, calls)
+		}
+	})
+
+	t.Run("switched off", func(t *testing.T) {
+		u := newSearchUpstream(t, func(int, string, string) bool { return true })
+		post, _ := setup(t, u, 0)
+		if !stopped(post("mine")) || u.probes != 0 {
+			t.Errorf("%d probes, want none", u.probes)
+		}
+	})
+
+	t.Run("starts from an ID that left the shared account", func(t *testing.T) {
+		// New IDs stay on the shared account, which passes now and then. "moved" opens the pool.
+		u := newSearchUpstream(t, func(n int, id, key string) bool { return id == "moved" && key != "moved" })
+		u.sessions["moved/moved"] = true
+		u.account = func(id, key string) string {
+			if id == "moved" {
+				return "pool-" + key
+			}
+			return "shared"
+		}
+		post, _ := setup(t, u, 8)
+		if stopped(post("moved")) || stopped(post("new")) {
+			t.Fatalf("no session found: %v", u.real)
+		}
+		if last := u.real[len(u.real)-1]; !strings.HasPrefix(last, "moved/") || last == "moved/moved" || u.probes > 4 {
+			t.Errorf("continued in %s after %d probes", last, u.probes)
+		}
+	})
+
+	t.Run("gives up when only failed accounts answer", func(t *testing.T) {
+		u := newSearchUpstream(t, func(n int, id, key string) bool { return true })
+		u.account = func(string, string) string { return "shared" }
+		post, _ := setup(t, u, 20)
+		if !stopped(post("mine")) || u.probes > 7 || u.probes < 6 {
+			t.Errorf("%d probes, want 3 with the known ID and 3 with new ones", u.probes)
+		}
+	})
+}

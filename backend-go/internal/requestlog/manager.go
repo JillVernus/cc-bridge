@@ -145,6 +145,7 @@ func redactLogForScope(record *RequestLog, filter *RequestLogFilter) {
 	record.Domain = ""
 	record.DegradeCheck = ""
 	record.UpstreamAccount = ""
+	record.UpstreamSession = ""
 	record.ProviderName = GenericProviderLabel(record.Type, record.Endpoint)
 	// The model the upstream answered with, which is the model cc-bridge actually routed to
 	// once a channel's model mapping or a composite target override has been applied. It names
@@ -810,7 +811,7 @@ func (m *Manager) initSchema() error {
 		log.Printf("⚠️ Failed to create channel_suspensions table: %v", err)
 	}
 
-	for _, column := range []string{"subscription_account_key", "degrade_check", "upstream_account"} {
+	for _, column := range []string{"subscription_account_key", "degrade_check", "upstream_account", "upstream_session"} {
 		if exists, err := m.columnExists("request_logs", column); err != nil {
 			return err
 		} else if !exists {
@@ -1307,7 +1308,7 @@ func (m *Manager) getCompleteRecordForSSE(id string) (*RequestLog, error) {
 			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
 			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE((` + subscriptionAccountGroupExpr + `), ''),
-			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, COALESCE(r.degrade_check, ''), COALESCE(r.upstream_account, ''),
+			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, COALESCE(r.degrade_check, ''), COALESCE(r.upstream_account, ''), COALESCE(r.upstream_session, ''),
 			   CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
 			   COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
 		FROM request_logs r
@@ -1359,7 +1360,7 @@ func (m *Manager) getCompleteRecordForSSE(id string) (*RequestLog, error) {
 		&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
 		&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
 		&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName, &r.SubscriptionAccountKey,
-		&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.DegradeCheck, &r.UpstreamAccount,
+		&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.DegradeCheck, &r.UpstreamAccount, &r.UpstreamSession,
 		&hasDebugData, &hasArchivedDebug,
 	)
 	if err != nil && isAnyMissingColumnErr(err) {
@@ -1545,7 +1546,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
 			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE((`+subscriptionAccountGroupExpr+`), ''),
-			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, COALESCE(r.degrade_check, ''), COALESCE(r.upstream_account, ''), r.created_at,
+			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, COALESCE(r.degrade_check, ''), COALESCE(r.upstream_account, ''), COALESCE(r.upstream_session, ''), r.created_at,
 			   CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
 			   COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
 		FROM request_logs r
@@ -1631,7 +1632,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 				&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
 				&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
 				&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName, &r.SubscriptionAccountKey,
-				&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.DegradeCheck, &r.UpstreamAccount, &createdAt,
+				&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.DegradeCheck, &r.UpstreamAccount, &r.UpstreamSession, &createdAt,
 				&hasDebugData, &hasArchivedDebug,
 			)
 		}
@@ -2311,7 +2312,7 @@ func (m *Manager) getByIDLocked(id string, filter *RequestLogFilter) (*RequestLo
 			   r.cache_creation_input_tokens, r.cache_read_input_tokens, r.total_tokens,
 			   r.price, r.input_cost, r.output_cost, r.cache_creation_cost, r.cache_read_cost,
 			   r.http_status, r.stream, r.transport, r.channel_id, r.channel_uid, r.channel_name, COALESCE((` + subscriptionAccountGroupExpr + `), ''),
-			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, COALESCE(r.degrade_check, ''), COALESCE(r.upstream_account, ''), r.created_at,
+			   r.endpoint, r.domain, r.client_id, r.session_id, r.api_key_id, r.error, r.upstream_error, r.failover_info, COALESCE(r.degrade_check, ''), COALESCE(r.upstream_account, ''), COALESCE(r.upstream_session, ''), r.created_at,
 			   CASE WHEN d.request_id IS NOT NULL OR r.has_archived_debug THEN 1 ELSE 0 END as has_debug_data,
 			   COALESCE(r.has_archived_debug, FALSE) as has_archived_debug
 		FROM request_logs r
@@ -2364,7 +2365,7 @@ func (m *Manager) getByIDLocked(id string, filter *RequestLogFilter) (*RequestLo
 		&r.CacheCreationInputTokens, &r.CacheReadInputTokens, &r.TotalTokens,
 		&r.Price, &r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
 		&r.HTTPStatus, &r.Stream, &transport, &channelID, &channelUID, &channelName, &r.SubscriptionAccountKey,
-		&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.DegradeCheck, &r.UpstreamAccount, &r.CreatedAt,
+		&endpoint, &domain, &clientID, &sessionID, &apiKeyID, &errorStr, &upstreamErrorStr, &failoverInfoStr, &r.DegradeCheck, &r.UpstreamAccount, &r.UpstreamSession, &r.CreatedAt,
 		&hasDebugData, &hasArchivedDebug,
 	)
 	if err != nil && isAnyMissingColumnErr(err) {

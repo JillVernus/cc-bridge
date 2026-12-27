@@ -431,6 +431,8 @@ export interface DegradeCheckRule {
 export interface DegradeCheck {
   enabled: boolean
   rules: DegradeCheckRule[]
+  switchSession?: boolean // Retry in another upstream session that keeps passing
+  searchLimit?: number // New sessions to try when none is known to be healthy; 0 = do not search
 }
 
 export interface Channel {
@@ -2039,6 +2041,7 @@ export interface RequestLog {
   upstreamError?: string
   degradeCheck?: string // Degrade check result: pass, wrong:<answer>, none, inconclusive or skipped
   upstreamAccount?: string // Upstream account that served a checked request (admins only)
+  upstreamSession?: string // Session a checked request was sent in; differs from sessionId after a switch (admins only)
   failoverInfo?: string // Failover handling info (e.g., "429:QUOTA_EXHAUSTED > suspended > next channel")
   hasDebugData?: boolean // Whether debug data (headers/body) is available
   hasArchivedDebug?: boolean // Whether debug payload has been moved to Archive PostgreSQL

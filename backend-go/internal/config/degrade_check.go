@@ -8,10 +8,19 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/utils"
 )
 
+// maxDegradeSearch bounds SearchLimit: a request waits while the search runs.
+const maxDegradeSearch = 20
+
 // DegradeCheck turns on model degrade detection for a Responses channel. See internal/degradecheck.
 type DegradeCheck struct {
 	Enabled bool               `json:"enabled"`
 	Rules   []DegradeCheckRule `json:"rules,omitempty"`
+	// SwitchSession retries a degraded request in another upstream session that keeps passing. It
+	// helps on upstreams that pick the account by session.
+	SwitchSession bool `json:"switchSession,omitempty"`
+	// SearchLimit is how many new upstream sessions to try when none is known to be healthy. 0 = do
+	// not search.
+	SearchLimit int `json:"searchLimit,omitempty"`
 }
 
 // DegradeCheckRule selects requests by the model sent upstream, after model mapping, and by
@@ -50,7 +59,8 @@ func normalizeUpstreamDegradeCheck(channelType string, upstream *UpstreamConfig)
 		return
 	}
 
-	check := DegradeCheck{Enabled: upstream.DegradeCheck.Enabled}
+	check := DegradeCheck{Enabled: upstream.DegradeCheck.Enabled, SwitchSession: upstream.DegradeCheck.SwitchSession,
+		SearchLimit: min(max(upstream.DegradeCheck.SearchLimit, 0), maxDegradeSearch)}
 	for _, rule := range upstream.DegradeCheck.Rules {
 		normalized := DegradeCheckRule{Model: strings.TrimSpace(rule.Model)}
 		if normalized.Model == "" {

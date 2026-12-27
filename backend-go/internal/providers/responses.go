@@ -11,6 +11,7 @@ import (
 
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/converters"
+	"github.com/JillVernus/cc-bridge/internal/degradecheck"
 	"github.com/JillVernus/cc-bridge/internal/session"
 	"github.com/JillVernus/cc-bridge/internal/types"
 	"github.com/JillVernus/cc-bridge/internal/utils"
@@ -19,6 +20,8 @@ import (
 
 type ResponsesProvider struct {
 	SessionManager *session.SessionManager
+	// UpstreamSession, when set, is sent in place of the client's session.
+	UpstreamSession degradecheck.Session
 }
 
 func (p *ResponsesProvider) ConvertToProviderRequest(
@@ -53,6 +56,10 @@ func (p *ResponsesProvider) ConvertToProviderRequest(
 		}
 		if config.ShouldIncludeResponsesEncryptedReasoning("responses", upstream.ServiceType, upstream.ResponsesEncryptedReasoningMode) {
 			utils.EnsureResponsesEncryptedReasoningInclude(reqMap)
+		}
+
+		if p.UpstreamSession != (degradecheck.Session{}) {
+			reqMap["prompt_cache_key"] = p.UpstreamSession.CacheKey
 		}
 
 		providerReq = reqMap
@@ -97,6 +104,9 @@ func (p *ResponsesProvider) ConvertToProviderRequest(
 	}
 
 	req.Header = utils.PrepareUpstreamHeaders(c, req.URL.Host)
+	if p.UpstreamSession != (degradecheck.Session{}) {
+		req.Header.Set("session-id", p.UpstreamSession.ID)
+	}
 
 	req.Header.Del("authorization")
 	req.Header.Del("x-api-key")

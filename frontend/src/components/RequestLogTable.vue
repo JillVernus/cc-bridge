@@ -1783,6 +1783,9 @@
                 <div v-if="item.upstreamAccount">
                   <span class="id-label">{{ t('requestLog.upstreamAccount') }}:</span> {{ item.upstreamAccount }}
                 </div>
+                <div v-if="item.upstreamSession && item.upstreamSession !== item.sessionId">
+                  <span class="id-label">{{ t('requestLog.upstreamSession') }}:</span> {{ item.upstreamSession }}
+                </div>
               </div>
               <div v-else>
                 <span class="id-label">{{ t('requestLog.clientId') }}:</span> —
@@ -1857,6 +1860,9 @@
               </div>
               <div v-if="item.upstreamAccount">
                 <span class="id-label">{{ t('requestLog.upstreamAccount') }}:</span> {{ item.upstreamAccount }}
+              </div>
+              <div v-if="item.upstreamSession && item.upstreamSession !== item.sessionId">
+                <span class="id-label">{{ t('requestLog.upstreamSession') }}:</span> {{ item.upstreamSession }}
               </div>
             </div>
           </v-tooltip>
@@ -3527,6 +3533,7 @@ const handleLogUpdated = (payload: LogUpdatedPayload) => {
     updated.failoverInfo = payload.failoverInfo
     updated.degradeCheck = payload.degradeCheck
     updated.upstreamAccount = payload.upstreamAccount
+    updated.upstreamSession = payload.upstreamSession
     updated.responseModel = payload.responseModel
     updated.reasoningEffort = payload.reasoningEffort || oldLog.reasoningEffort
     updated.serviceTier = payload.serviceTier ?? oldLog.serviceTier

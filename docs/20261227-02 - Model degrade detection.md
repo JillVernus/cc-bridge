@@ -1,6 +1,6 @@
 # Model degrade detection
 
-Status: implemented in v1.5.166.
+Status: implemented in v1.5.166; switching and searching sessions in v1.5.167.
 
 ## Background
 
@@ -12,7 +12,7 @@ billing the requested one. The account can change in the middle of a task, so ev
 - cc-bridge adds the question, checks the answer and removes it. Codex is not changed.
 - It is a channel-level switch. The admin chooses which models it applies to, and optionally which reasoning efforts.
 - No answer counts as degraded, the same as a wrong answer.
-- Detection first. Reusing healthy keys is a separate, later step.
+- Detection first, then switching to a healthy session after a failure.
 
 ## Canary
 
@@ -172,9 +172,63 @@ config normalizer enforces it, and `isResponsesWebSocketEligible` refuses the ch
   and cache share. At most 2 concurrent requests. Title generation is covered by unit tests only
 - [x] Step 8: Full Go suite on the CI runner, `bun run type-check`, `bun test`
 
-## Next: reusing healthy keys (not in this plan)
+## Switching to a healthy upstream session
 
-Track recent results per model and `prompt_cache_key`, prefer keys that keep passing, and drop one when it
-fails. This needs an upstream that keeps a key on one account.
+Optional per channel (`switchSession` in `channels.degrade_check`, default off). It only helps on upstreams that
+pick the account by session.
+
+What one such upstream did on 2026-12-27:
+
+| Question | Result |
+|---|---|
+| New sessions | All 10 landed on one shared account and were still there when last tried, up to 2 minutes later. It answered well in 13 of 44 requests, at random, whichever session asked |
+| Sessions that had moved to an account of their own | 12 of 12 good answers; one had been good for hours |
+| What decides the account | `prompt_cache_key` and `session-id` together. Changing only one gives another account. `thread-id`, `x-client-request-id` and the metadata have no effect |
+| Which IDs reach other accounts | It depends on the `session-id` alone. 3 IDs that had once left the shared account: 12 of 12 new cache keys reached other accounts, 8 of them good. 3 IDs that had not: 12 of 12 stayed on it |
+| How many of those accounts are good | 36 new cache keys with one such ID reached 26 accounts; 16 keys (44%) passed 4 of 4 probes. Of 21 that passed once, 5 failed later, 2 of those after a second pass |
+
+Behaviour:
+
+- A failed check is retried up to twice instead of once. The retry goes to a healthy session when one is known,
+  otherwise to one found by a search, otherwise it stays in the same session and keeps the prompt cache.
+- Healthy means the last 5 or more checks of the past 24 hours passed, for the same channel and model. Among those,
+  take the one the fewest client sessions used in the last 10 minutes, then the longest streak.
+- The client session stays in the session where it last passed, so the prompt cache is lost once per switch.
+- `request_logs.upstream_session` (migration 045) records the session used. Both lookups read the log, so there is no
+  other state to keep. It is visible to admins only.
+
+### Searching for a healthy session
+
+`searchLimit` is how many new sessions to try (form default 8, maximum 20, 0 turns the search off).
+
+- A probe is a request of its own that asks for 6 facts of late 2025 and passes with 4, about 250 tokens. Healthy
+  accounts named all 6 in 9 of 9 responses and degraded ones none in 7 of 7. Facts of 2026 separate `gpt-6.3-astra`
+  just as well, but a healthy `gpt-6.2-sol` does not know them. The conversation is sent again only after
+  a session has passed two probes. Two sessions are tried at a time, for at most 60 seconds, while the client waits.
+- Each try pairs a new `prompt_cache_key` with the ID of a known session. That is the latest session on the account
+  which the fewest IDs have been on in the past 24 hours, because the shared account is the one most IDs pass through.
+  With no such ID, or after 3 probes on accounts that already failed, both values are new.
+- An account that failed is not accepted later in the same search, even if it passes then. After 3 probes on failed
+  accounts with new IDs, the search ends: the upstream has no others to offer.
+- Requests for the same channel and model share one search. A found session is offered to others for 10 minutes; after
+  a search that found nothing, there is none for 2 minutes.
+- Probes are logged as client `cc-bridge` with `session search`, without a price.
+
+With real Codex on that upstream, 5 of 5 searches that started from a known ID found a session, in 11 to 46 seconds and
+2 to 4 tries. Two of the sessions then lasted to the end of the turn; the others failed again after 0, 1 and 3
+requests, and each failure started another search. A search without a known ID took 44 seconds and found nothing.
+
+Trade-offs:
+
+- Probes in place of sending the real request to each new session: they add a wait, but a real request costs 10,000 or
+  more uncached tokens per try.
+- A search on demand in place of keeping a stock of healthy sessions: the first failure waits, but nothing is spent
+  while no one needs it, and a stock goes stale.
+
+Limits: a turn can still stop when no ID has left the shared account yet, or when no try passes. Accounts change, so
+two passed probes do not promise that a session stays good. There is no hard cap on how many clients share a session.
+New client sessions start in their own session and move only after a failure.
 
 ## Commits
+
+- `85f31abd` - Detection (v1.5.166)

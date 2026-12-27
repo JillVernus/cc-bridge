@@ -2812,6 +2812,9 @@ const loadChannelData = (channel: Channel) => {
   form.continueThinkingEnabled = !!channel.continueThinkingEnabled
   form.degradeCheck = {
     enabled: !!channel.degradeCheck?.enabled,
+    switchSession: !!channel.degradeCheck?.switchSession,
+    // The server omits 0. Leave it unset while switching is off, so switching it on applies the default.
+    searchLimit: channel.degradeCheck?.searchLimit ?? (channel.degradeCheck?.switchSession ? 0 : undefined),
     rules: (channel.degradeCheck?.rules ?? []).map(rule => ({ model: rule.model, efforts: rule.efforts ?? [] }))
   }
 
@@ -3222,7 +3225,7 @@ const handleSubmit = async () => {
       : undefined,
     continueThinkingEnabled: showContinueThinkingToggle.value ? form.continueThinkingEnabled : undefined,
     degradeCheck: showDegradeCheck.value
-      ? { enabled: form.degradeCheck.enabled, rules: form.degradeCheck.rules.filter(rule => rule.model) }
+      ? { ...form.degradeCheck, rules: form.degradeCheck.rules.filter(rule => rule.model) }
       : undefined,
     // Quota settings - always send quotaType (empty string clears quota)
     // Note: Use validNumber helper to convert NaN to undefined (v-model.number returns NaN for empty inputs)

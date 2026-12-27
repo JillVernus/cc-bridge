@@ -115,6 +115,7 @@ type RequestLog struct {
 	FailoverInfo             string     `json:"failoverInfo,omitempty"`    // Failover handling info: "429:QUOTA_EXHAUSTED > suspended > Failover to channel 2"
 	DegradeCheck             string     `json:"degradeCheck,omitempty"`    // Model degrade detection: "pass", "wrong:<answer>", "none", "inconclusive"; empty = not checked
 	UpstreamAccount          string     `json:"upstreamAccount,omitempty"` // Account the upstream says served the request (safety_identifier)
+	UpstreamSession          string     `json:"upstreamSession,omitempty"` // Session the request was sent in, which degrade detection may have replaced
 	HasDebugData             bool       `json:"hasDebugData"`              // Whether debug data (headers/body) is available
 	HasArchivedDebug         bool       `json:"hasArchivedDebug,omitempty"`
 	CreatedAt                time.Time  `json:"createdAt"`

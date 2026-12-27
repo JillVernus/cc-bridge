@@ -439,8 +439,14 @@ export default {
     addRule: 'Add model',
     removeRule: 'Remove model',
     modelRequired: 'Add at least one model.',
+    switchSession: 'Switch session after a failed check',
+    switchSessionHint:
+      'Retries in an upstream session that passed its last 5 checks and stays there, so the turn can continue. Allows 2 retries instead of 1. Only helps on upstreams that pick the account by session; each switch loses the prompt cache once.',
+    searchLimit: 'New sessions to try',
+    searchLimitHint:
+      'When no healthy session is known, small test requests look for one, 2 at a time for up to 60 seconds while the request waits. If none is found, there is no new search for 2 minutes. 0 turns this off.',
     transportNote:
-      'A failed check is retried once. Saving with detection on turns off Responses WebSocket and Continue Thinking for this channel.'
+      'Without switching, a failed check is retried once in the same session. Saving with detection on turns off Responses WebSocket and Continue Thinking for this channel.'
   },
   responsesComposite: {
     title: 'Model Routing Rules',
@@ -631,6 +637,7 @@ export default {
     degradeInconclusive: 'inconclusive, the response ended before an answer',
     degradeSkipped: 'skipped, the response cannot carry an answer',
     upstreamAccount: 'Upstream account',
+    upstreamSession: 'Switched to session',
     providerType: 'Provider Type',
     legacyProviderName: 'Legacy Provider Name',
     filters: 'Filters',

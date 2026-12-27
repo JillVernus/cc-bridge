@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,8 +22,12 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// degradeCheckAttempts is how often one request is sent before a degraded answer stops it.
-const degradeCheckAttempts = 2
+// degradeCheckAttempts is how often one request is sent before a degraded answer stops it, and
+// degradeCheckSwitchAttempts the same where a retry may move to another upstream session.
+const (
+	degradeCheckAttempts       = 2
+	degradeCheckSwitchAttempts = 3
+)
 
 // degradeCheckFailureStatus is what channel metrics record for a request stopped by the check. The
 // upstream itself reported success.
@@ -40,13 +45,19 @@ type responsesDegradeCheck struct {
 	channelIndex  int
 	channelName   string
 
-	insertion degradecheck.Insertion
-	model     string
+	insertion     degradecheck.Insertion
+	model         string
+	attempts      int
+	ownSession    degradecheck.Session
+	switchSession bool
+	failed        []string // upstream sessions that failed this request
 }
 
 // newResponsesDegradeCheck adds the question to body when the channel checks this model and effort.
 // The check is nil when it does not, and body is then returned unchanged.
 func newResponsesDegradeCheck(check responsesDegradeCheck, upstream *config.UpstreamConfig, body []byte) (*responsesDegradeCheck, []byte) {
+	// The provider also serves the channel tried before this one.
+	check.provider.UpstreamSession = degradecheck.Session{}
 	model := config.RedirectModel(gjson.GetBytes(body, "model").String(), upstream)
 	effort := utils.ExtractResponsesReasoningEffort(body, check.c.GetHeader("X-Codex-Turn-Metadata"))
 	if !upstream.ShouldCheckDegrade(model, effort) {
@@ -56,8 +67,64 @@ func newResponsesDegradeCheck(check responsesDegradeCheck, upstream *config.Upst
 	if err != nil {
 		log.Printf("⚠️ [Degrade Check] question not added: %v", err)
 	}
-	check.insertion, check.model = insertion, model
+	check.insertion, check.model, check.attempts = insertion, model, degradeCheckAttempts
+	check.ownSession = routedSession(check.c, body)
+	if upstream.DegradeCheck.SwitchSession && check.reqLogManager != nil {
+		check.switchSession, check.attempts = true, degradeCheckSwitchAttempts
+		stored, err := check.reqLogManager.LastPassedSession(upstream.Name, check.responsesReq.Model, strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String()))
+		if err != nil {
+			log.Printf("⚠️ [Degrade Check] %v", err)
+		}
+		if session := degradecheck.ParseSession(stored); session != check.ownSession {
+			check.provider.UpstreamSession = session
+		}
+	}
 	return &check, questioned
+}
+
+// routedSession is the session an upstream sees when the request is sent unchanged.
+func routedSession(c *gin.Context, body []byte) degradecheck.Session {
+	key := strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
+	id := c.GetHeader("session-id")
+	if id == "" {
+		id = key
+	}
+	if key == "" || strings.Contains(id+key, "/") {
+		return degradecheck.Session{} // cannot be stored and sent again
+	}
+	return degradecheck.Session{ID: id, CacheKey: key}
+}
+
+func (d *responsesDegradeCheck) session() degradecheck.Session {
+	if d.provider.UpstreamSession != (degradecheck.Session{}) {
+		return d.provider.UpstreamSession
+	}
+	return d.ownSession
+}
+
+func (d *responsesDegradeCheck) hasFailed(session degradecheck.Session) bool {
+	return slices.Contains(d.failed, session.String())
+}
+
+// moveSession sends the retry in a session that keeps passing, or in one found by a search. Without
+// either the retry stays where it is and keeps the prompt cache. account is the one that just failed.
+func (d *responsesDegradeCheck) moveSession(upstream *config.UpstreamConfig, apiKey, account string) {
+	if !d.switchSession {
+		return
+	}
+	d.failed = append(d.failed, d.session().String())
+	healthy, err := d.reqLogManager.HealthySession(upstream.Name, d.responsesReq.Model, d.failed)
+	if err != nil {
+		log.Printf("⚠️ [Degrade Check] %v", err)
+	}
+	session := degradecheck.ParseSession(healthy)
+	if healthy == "" {
+		session = d.searchSession(upstream, apiKey, account)
+	}
+	if session != (degradecheck.Session{}) {
+		log.Printf("🧪 [Degrade Check] channel '%s' model %s: retrying in upstream session %s", d.channelName, d.model, session)
+		d.provider.UpstreamSession = session
+	}
 }
 
 // verify returns the response to relay to the client, with the answer removed. It returns nil when
@@ -88,9 +155,9 @@ func (d *responsesDegradeCheck) verify(resp *http.Response, upstream *config.Ups
 		resp.Body.Close()
 
 		log.Printf("🧪 [Degrade Check] channel '%s' model %s attempt %d/%d: %s (account %q)",
-			d.channelName, d.model, attempt, degradeCheckAttempts, verdict.Label(), account)
+			d.channelName, d.model, attempt, d.attempts, verdict.Label(), account)
 		message := degradeMessage(d.model, verdict)
-		retry := attempt < degradeCheckAttempts && d.c.Request.Context().Err() == nil
+		retry := attempt < d.attempts && d.c.Request.Context().Err() == nil
 		next := d.finishAttempt(resp, upstream, body, held, message, retry, *requestLogID, *startTime)
 		if !retry {
 			d.writeStop(message)
@@ -100,6 +167,7 @@ func (d *responsesDegradeCheck) verify(resp *http.Response, upstream *config.Ups
 			*requestLogID = next
 		}
 
+		d.moveSession(upstream, apiKey, account)
 		sentAt := time.Now()
 		*startTime = sentAt
 		retried, err := d.resend(upstream, apiKey, body)
@@ -176,7 +244,7 @@ func (d *responsesDegradeCheck) record(requestLogID, label, account string) {
 	if d.reqLogManager == nil || requestLogID == "" {
 		return
 	}
-	if err := d.reqLogManager.SetDegradeCheck(requestLogID, label, account); err != nil {
+	if err := d.reqLogManager.SetDegradeCheck(requestLogID, requestlog.DegradeResult{Label: label, Account: account, Session: d.session().String()}); err != nil {
 		log.Printf("⚠️ [Degrade Check] %v", err)
 	}
 }

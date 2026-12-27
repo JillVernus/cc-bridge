@@ -107,7 +107,9 @@ func ResponsesHandlerWithAPIKey(
 	failoverTracker *config.FailoverTracker,
 	channelRateLimiter *middleware.ChannelRateLimiter,
 ) gin.HandlerFunc {
+	sessionSearch := newSessionSearch()
 	return gin.HandlerFunc(func(c *gin.Context) {
+		c.Set(contextKeySessionSearch, sessionSearch)
 		if _, exists := c.Get(middleware.ContextKeyAPIKeyID); !exists {
 			middleware.ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager)(c)
 			if c.IsAborted() {

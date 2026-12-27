@@ -89,6 +89,7 @@ export interface LogUpdatedPayload {
   upstreamError?: string
   degradeCheck?: string
   upstreamAccount?: string
+  upstreamSession?: string
   failoverInfo?: string
   responseModel?: string
   reasoningEffort?: string

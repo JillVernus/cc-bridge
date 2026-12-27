@@ -62,6 +62,36 @@
         </v-btn>
 
         <div v-if="!hasModel" class="text-caption text-error mt-2">{{ t('degradeCheck.modelRequired') }}</div>
+
+        <div class="degrade-switch mt-4">
+          <div class="degrade-copy">
+            <div class="text-body-2 font-weight-medium">{{ t('degradeCheck.switchSession') }}</div>
+            <div class="text-caption text-medium-emphasis">{{ t('degradeCheck.switchSessionHint') }}</div>
+          </div>
+          <v-switch
+            :model-value="!!modelValue.switchSession"
+            :aria-label="t('degradeCheck.switchSession')"
+            inset
+            color="primary"
+            hide-details
+            @update:model-value="value => setSwitchSession(!!value)"
+          />
+        </div>
+        <v-text-field
+          v-if="modelValue.switchSession"
+          :model-value="modelValue.searchLimit ?? 0"
+          :label="t('degradeCheck.searchLimit')"
+          :hint="t('degradeCheck.searchLimitHint')"
+          persistent-hint
+          type="number"
+          min="0"
+          max="20"
+          variant="outlined"
+          density="compact"
+          class="degrade-limit mt-3"
+          @update:model-value="value => setSearchLimit(Number(value))"
+        />
+
         <div class="text-caption text-medium-emphasis mt-3">{{ t('degradeCheck.transportNote') }}</div>
       </template>
     </v-card-text>
@@ -92,7 +122,24 @@ const setRules = (rules: DegradeCheckRule[]) => emit('update:modelValue', { ...p
 const setEnabled = (enabled: boolean) => {
   const rules = props.modelValue.rules
   // Start with an empty row, so the switch leads straight to the choice it needs.
-  emit('update:modelValue', { enabled, rules: enabled && rules.length === 0 ? [{ model: '', efforts: [] }] : rules })
+  emit('update:modelValue', {
+    ...props.modelValue,
+    enabled,
+    rules: enabled && rules.length === 0 ? [{ model: '', efforts: [] }] : rules
+  })
+}
+
+const defaultSearchLimit = 8
+const maxSearchLimit = 20 // the server applies the same limit
+
+const setSwitchSession = (switchSession: boolean) => {
+  const searchLimit = props.modelValue.searchLimit ?? defaultSearchLimit
+  emit('update:modelValue', { ...props.modelValue, switchSession, searchLimit })
+}
+
+const setSearchLimit = (value: number) => {
+  const searchLimit = Math.min(Math.max(Math.floor(value) || 0, 0), maxSearchLimit)
+  emit('update:modelValue', { ...props.modelValue, searchLimit })
 }
 
 const updateRule = (index: number, change: Partial<DegradeCheckRule>) =>
@@ -109,6 +156,17 @@ const removeRule = (index: number) => setRules(props.modelValue.rules.filter((_,
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
+}
+
+.degrade-switch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.degrade-limit {
+  max-width: 420px;
 }
 
 .degrade-copy {
