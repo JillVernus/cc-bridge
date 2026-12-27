@@ -112,8 +112,10 @@ type RequestLog struct {
 	APIKeyID                 *int64     `json:"apiKeyId"`            // API key ID for tracking (nil = not set, 0 = master key)
 	Error                    string     `json:"error,omitempty"`
 	UpstreamError            string     `json:"upstreamError,omitempty"`
-	FailoverInfo             string     `json:"failoverInfo,omitempty"` // Failover handling info: "429:QUOTA_EXHAUSTED > suspended > Failover to channel 2"
-	HasDebugData             bool       `json:"hasDebugData"`           // Whether debug data (headers/body) is available
+	FailoverInfo             string     `json:"failoverInfo,omitempty"`    // Failover handling info: "429:QUOTA_EXHAUSTED > suspended > Failover to channel 2"
+	DegradeCheck             string     `json:"degradeCheck,omitempty"`    // Model degrade detection: "pass", "wrong:<answer>", "none", "inconclusive"; empty = not checked
+	UpstreamAccount          string     `json:"upstreamAccount,omitempty"` // Account the upstream says served the request (safety_identifier)
+	HasDebugData             bool       `json:"hasDebugData"`              // Whether debug data (headers/body) is available
 	HasArchivedDebug         bool       `json:"hasArchivedDebug,omitempty"`
 	CreatedAt                time.Time  `json:"createdAt"`
 }

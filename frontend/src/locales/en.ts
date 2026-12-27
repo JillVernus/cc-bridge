@@ -428,6 +428,20 @@ export default {
     contentFilterTab: 'Content Filter'
   },
 
+  degradeCheck: {
+    title: 'Model degrade detection',
+    hint: 'Asks a short question with a known answer in each request and stops the turn when the model answers it wrong or skips it.',
+    rulesHint:
+      'Only listed models are checked. Before adding a new model or effort, confirm on a healthy account that it answers correctly: a model that cannot is always blocked.',
+    model: 'Upstream model',
+    efforts: 'Reasoning effort',
+    allEfforts: 'All efforts',
+    addRule: 'Add model',
+    removeRule: 'Remove model',
+    modelRequired: 'Add at least one model.',
+    transportNote:
+      'A failed check is retried once. Saving with detection on turns off Responses WebSocket and Continue Thinking for this channel.'
+  },
   responsesComposite: {
     title: 'Model Routing Rules',
     badge: 'Codex Routing',
@@ -610,6 +624,13 @@ export default {
     continueThinking: 'Continue-thinking',
     continueThinkingHeld: 'Continue-thinking held: round {round}',
     continueThinkingFoldedReturn: 'Continue-thinking folded return: round {round} returned to client',
+    degradeCheck: 'Model check',
+    degradePass: 'passed',
+    degradeWrong: 'failed, answered "{answer}"',
+    degradeNoAnswer: 'failed, no answer',
+    degradeInconclusive: 'inconclusive, the response ended before an answer',
+    degradeSkipped: 'skipped, the response cannot carry an answer',
+    upstreamAccount: 'Upstream account',
     providerType: 'Provider Type',
     legacyProviderName: 'Legacy Provider Name',
     filters: 'Filters',

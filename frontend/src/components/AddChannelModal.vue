@@ -402,6 +402,14 @@
                   </div>
                 </v-col>
 
+                <v-col cols="12" v-if="showDegradeCheck">
+                  <DegradeCheckEditor
+                    v-model="form.degradeCheck"
+                    :model-suggestions="degradeCheckModelSuggestions"
+                    :effort-options="thinkingSuffixLevels"
+                  />
+                </v-col>
+
                 <v-col cols="12" md="6" v-if="!isCompositeChannel">
                   <v-select
                     v-model="form.keyLoadBalance"
@@ -1584,10 +1592,12 @@ import type {
   CompositeMapping,
   CompositeTargetPool,
   CompositeTargetRef,
+  DegradeCheck,
   ContentFilterRule as ApiContentFilterRule
 } from '../services/api'
 import { api } from '../services/api'
 import CompositeChannelEditor from './CompositeChannelEditor.vue'
+import DegradeCheckEditor from './DegradeCheckEditor.vue'
 import ResponsesCompositeRuleEditor from './ResponsesCompositeRuleEditor.vue'
 
 // i18n
@@ -1929,6 +1939,7 @@ const form = reactive({
   responsesWebSocketEnabled: false,
   responsesWebSocketKeyRotation: false,
   continueThinkingEnabled: false,
+  degradeCheck: { enabled: false, rules: [] } as DegradeCheck,
   // Composite channel mappings
   compositeMappings: [] as CompositeMapping[],
   // Quota settings
@@ -2106,6 +2117,21 @@ const showResponsesEncryptedReasoningMode = computed(() => {
   return props.channelType === 'responses' && form.serviceType === 'responses'
 })
 
+const showDegradeCheck = computed(() => {
+  return props.channelType === 'responses' && form.serviceType === 'responses'
+})
+
+// The check needs one plain HTTP response per request, so the server turns WebSocket and
+// continue-thinking off while it is on.
+const degradeCheckActive = computed(() => showDegradeCheck.value && form.degradeCheck.enabled)
+
+// The models known to answer the check question correctly at every effort they were tried at.
+const verifiedDegradeCheckModels = ['gpt-6.3-astra', 'gpt-6.2-sol']
+
+const degradeCheckModelSuggestions = computed(() => [
+  ...new Set([...verifiedDegradeCheckModels, ...responsesModelSuggestions.value])
+])
+
 // Responses composites may opt into WebSocket transport: the session is routed from the
 // first model-bearing request and dialed against a WebSocket-enabled target channel.
 // The service types whose requests carry stream_options.
@@ -2115,7 +2141,7 @@ const showStreamUsageToggle = computed(() => {
 })
 
 const showResponsesWebSocketToggle = computed(() => {
-  return props.channelType === 'responses' && !!form.serviceType
+  return props.channelType === 'responses' && !!form.serviceType && !degradeCheckActive.value
 })
 
 // Key rotation only acts on the WebSocket dial site, so it is meaningless unless the
@@ -2130,6 +2156,7 @@ const showResponsesWebSocketKeyRotationToggle = computed(() => {
 
 // Continue-thinking fold: eligible on native Responses-pool channels (responses + openai-oauth)
 const showContinueThinkingToggle = computed(() => {
+  if (degradeCheckActive.value) return false
   return props.channelType === 'responses' && (form.serviceType === 'responses' || form.serviceType === 'openai-oauth')
 })
 
@@ -2617,6 +2644,9 @@ const isFormValid = computed(() => {
       !compositeMappingsValidationError.value
     )
   }
+  if (degradeCheckActive.value && !form.degradeCheck.rules.some(rule => rule.model)) {
+    return false
+  }
   // For regular channels: need at least one key (existing or new)
   return (
     form.name.trim() &&
@@ -2673,6 +2703,7 @@ const resetForm = () => {
   form.responsesWebSocketEnabled = false
   form.responsesWebSocketKeyRotation = false
   form.continueThinkingEnabled = false
+  form.degradeCheck = { enabled: false, rules: [] }
   form.compositeMappings = []
   // Reset quota settings
   form.quotaType = ''
@@ -2779,6 +2810,10 @@ const loadChannelData = (channel: Channel) => {
   form.responsesWebSocketEnabled = !!channel.responsesWebSocketEnabled
   form.responsesWebSocketKeyRotation = !!channel.responsesWebSocketKeyRotation
   form.continueThinkingEnabled = !!channel.continueThinkingEnabled
+  form.degradeCheck = {
+    enabled: !!channel.degradeCheck?.enabled,
+    rules: (channel.degradeCheck?.rules ?? []).map(rule => ({ model: rule.model, efforts: rule.efforts ?? [] }))
+  }
 
   // Load composite mappings
   form.compositeMappings = normalizeCompositeMappings(channel.compositeMappings || [])
@@ -3186,6 +3221,9 @@ const handleSubmit = async () => {
       ? form.responsesWebSocketKeyRotation
       : undefined,
     continueThinkingEnabled: showContinueThinkingToggle.value ? form.continueThinkingEnabled : undefined,
+    degradeCheck: showDegradeCheck.value
+      ? { enabled: form.degradeCheck.enabled, rules: form.degradeCheck.rules.filter(rule => rule.model) }
+      : undefined,
     // Quota settings - always send quotaType (empty string clears quota)
     // Note: Use validNumber helper to convert NaN to undefined (v-model.number returns NaN for empty inputs)
     quotaType: form.quotaType,

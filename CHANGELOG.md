@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v1.5.166
+
+- feat: Add model degrade detection for API-key Responses channels, off by default. The channel form selects the upstream models, and optionally the reasoning efforts, to check. Each checked request carries a short question with a known answer; the answer is removed before the client sees the response. A wrong or missing answer is retried once on the same key, then the turn stops with `model degrade detected`. The request log shows the result, and the upstream account to administrators (migration 044). While it is on, Responses WebSocket and Continue Thinking are turned off for that channel. See `docs/20261227-02 - Model degrade detection.md`.
+
 ## v1.5.165
 
 - feat: Show the request log's Time column in 24-hour format and narrow its default width from 140px to 90px. A saved width of 140px moves to the new default; other saved widths are kept.

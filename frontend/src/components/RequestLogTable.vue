@@ -1745,6 +1745,15 @@
                   >
                     {{ getContinueThinkingIcon(item) }}
                   </v-icon>
+                  <v-icon
+                    v-if="getDegradeCheckView(item)"
+                    class="transport-icon"
+                    :color="getDegradeCheckView(item)?.color"
+                    size="13"
+                    @click.stop
+                  >
+                    {{ getDegradeCheckView(item)?.icon }}
+                  </v-icon>
                 </span>
                 <span v-else class="text-caption mono-text id-cell">—</span>
                 <span v-if="item.sessionId" class="stacked-secondary mono-text">
@@ -1766,6 +1775,13 @@
                 <div v-if="getContinueThinkingIcon(item)">
                   <span class="id-label">{{ t('requestLog.continueThinking') }}:</span>
                   {{ getContinueThinkingLabel(item) }}
+                </div>
+                <div v-if="getDegradeCheckView(item)">
+                  <span class="id-label">{{ t('requestLog.degradeCheck') }}:</span>
+                  {{ getDegradeCheckView(item)?.label }}
+                </div>
+                <div v-if="item.upstreamAccount">
+                  <span class="id-label">{{ t('requestLog.upstreamAccount') }}:</span> {{ item.upstreamAccount }}
                 </div>
               </div>
               <div v-else>
@@ -1810,6 +1826,15 @@
                 >
                   {{ getContinueThinkingIcon(item) }}
                 </v-icon>
+                <v-icon
+                  v-if="getDegradeCheckView(item)"
+                  class="transport-icon"
+                  :color="getDegradeCheckView(item)?.color"
+                  size="13"
+                  @click.stop
+                >
+                  {{ getDegradeCheckView(item)?.icon }}
+                </v-icon>
               </span>
             </template>
             <div class="id-tooltip">
@@ -1825,6 +1850,13 @@
               <div v-if="getContinueThinkingIcon(item)">
                 <span class="id-label">{{ t('requestLog.continueThinking') }}:</span>
                 {{ getContinueThinkingLabel(item) }}
+              </div>
+              <div v-if="getDegradeCheckView(item)">
+                <span class="id-label">{{ t('requestLog.degradeCheck') }}:</span>
+                {{ getDegradeCheckView(item)?.label }}
+              </div>
+              <div v-if="item.upstreamAccount">
+                <span class="id-label">{{ t('requestLog.upstreamAccount') }}:</span> {{ item.upstreamAccount }}
               </div>
             </div>
           </v-tooltip>
@@ -3493,6 +3525,8 @@ const handleLogUpdated = (payload: LogUpdatedPayload) => {
     updated.error = payload.error
     updated.upstreamError = payload.upstreamError
     updated.failoverInfo = payload.failoverInfo
+    updated.degradeCheck = payload.degradeCheck
+    updated.upstreamAccount = payload.upstreamAccount
     updated.responseModel = payload.responseModel
     updated.reasoningEffort = payload.reasoningEffort || oldLog.reasoningEffort
     updated.serviceTier = payload.serviceTier ?? oldLog.serviceTier
@@ -4432,6 +4466,20 @@ const getContinueThinkingLabel = (item: RequestLog) => {
     default:
       return ''
   }
+}
+
+// Results written by the backend: pass, wrong:<answer>, none, inconclusive, skipped.
+const getDegradeCheckView = (item: RequestLog) => {
+  const result = item.degradeCheck
+  if (!result) return null
+  if (result === 'pass') return { icon: 'mdi-shield-check', color: 'success', label: t('requestLog.degradePass') }
+  if (result === 'none') return { icon: 'mdi-shield-alert', color: 'error', label: t('requestLog.degradeNoAnswer') }
+  if (result.startsWith('wrong:')) {
+    const answer = result.slice('wrong:'.length)
+    return { icon: 'mdi-shield-alert', color: 'error', label: t('requestLog.degradeWrong', { answer }) }
+  }
+  const label = result === 'skipped' ? t('requestLog.degradeSkipped') : t('requestLog.degradeInconclusive')
+  return { icon: 'mdi-shield-outline', color: 'grey', label }
 }
 
 const formatTimingMetric = (item: RequestLog, metric: 'firstToken' | 'duration' | 'streamingDuration' | 'tps') => {

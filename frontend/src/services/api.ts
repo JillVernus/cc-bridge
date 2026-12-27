@@ -423,6 +423,16 @@ export interface ContentFilterRule {
   statusCode?: number
 }
 
+export interface DegradeCheckRule {
+  model: string
+  efforts?: string[] // Empty means every effort
+}
+
+export interface DegradeCheck {
+  enabled: boolean
+  rules: DegradeCheckRule[]
+}
+
 export interface Channel {
   id?: string // Unique channel ID (for composite mapping references)
   name: string
@@ -459,6 +469,8 @@ export interface Channel {
   responsesWebSocketKeyRotation?: boolean
   // Continue-thinking fold for Codex reasoning-truncation on native Responses-pool channels
   continueThinkingEnabled?: boolean
+  // Model degrade detection on API-key Responses channels
+  degradeCheck?: DegradeCheck
   quotaType?: 'requests' | 'credit' | ''
   quotaLimit?: number
   quotaResetAt?: string
@@ -2025,6 +2037,8 @@ export interface RequestLog {
   apiKeyId?: number // API key ID for tracking
   error?: string
   upstreamError?: string
+  degradeCheck?: string // Degrade check result: pass, wrong:<answer>, none, inconclusive or skipped
+  upstreamAccount?: string // Upstream account that served a checked request (admins only)
   failoverInfo?: string // Failover handling info (e.g., "429:QUOTA_EXHAUSTED > suspended > next channel")
   hasDebugData?: boolean // Whether debug data (headers/body) is available
   hasArchivedDebug?: boolean // Whether debug payload has been moved to Archive PostgreSQL

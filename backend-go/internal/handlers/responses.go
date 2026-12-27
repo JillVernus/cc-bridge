@@ -956,6 +956,12 @@ func tryResponsesChannelWithAllKeys(
 			effectiveBodyBytes = ensureContinueThinkingInclude(effectiveBodyBytes)
 		}
 
+		degradeCheck, questionedBodyBytes := newResponsesDegradeCheck(responsesDegradeCheck{
+			c: c, envCfg: envCfg, cfgManager: cfgManager, reqLogManager: reqLogManager, usageManager: usageManager,
+			provider: provider, responsesReq: responsesReq, channelIndex: logChannelIndex, channelName: logChannelName,
+		}, upstream, effectiveBodyBytes)
+		effectiveBodyBytes = questionedBodyBytes
+
 		c.Request.Body = io.NopCloser(bytes.NewReader(effectiveBodyBytes))
 
 		var apiKey string
@@ -1051,6 +1057,15 @@ func tryResponsesChannelWithAllKeys(
 								log.Printf("🔀 [Model Check/Responses] channel '%s' answered with %q, not %q — failing over",
 									upstream.Name, served, modelCheck.SentModel)
 								return false, responsesModelMismatchFailover(compatResp.StatusCode, served), currentRequestLogID
+							}
+							if degradeCheck != nil {
+								if compatResp = degradeCheck.verify(compatResp, &compatUpstream, apiKey, sanitizedBodyBytes, &currentRequestLogID, &currentStartTime); compatResp == nil {
+									return true, &struct {
+										Status       int
+										Body         []byte
+										FailoverInfo string
+									}{Status: degradeCheckFailureStatus}, currentRequestLogID
+								}
 							}
 							if failoverTracker != nil {
 								failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
@@ -1503,6 +1518,16 @@ func tryResponsesChannelWithAllKeys(
 			log.Printf("🔀 [Model Check/Responses] channel '%s' answered with %q, not %q — failing over",
 				upstream.Name, served, modelCheck.SentModel)
 			return false, responsesModelMismatchFailover(resp.StatusCode, served), currentRequestLogID
+		}
+
+		if degradeCheck != nil {
+			if resp = degradeCheck.verify(resp, upstream, apiKey, effectiveBodyBytes, &currentRequestLogID, &currentStartTime); resp == nil {
+				return true, &struct {
+					Status       int
+					Body         []byte
+					FailoverInfo string
+				}{Status: degradeCheckFailureStatus}, currentRequestLogID
+			}
 		}
 
 		handleResponsesSuccess(c, resp, provider, upstream, envCfg, cfgManager, sessionManager, currentStartTime, &responsesReq, effectiveBodyBytes, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, ctOpener)
@@ -2240,6 +2265,12 @@ func handleSingleChannelResponses(
 			effectiveBodyBytes = ensureContinueThinkingInclude(effectiveBodyBytes)
 		}
 
+		degradeCheck, questionedBodyBytes := newResponsesDegradeCheck(responsesDegradeCheck{
+			c: c, envCfg: envCfg, cfgManager: cfgManager, reqLogManager: reqLogManager, usageManager: usageManager,
+			provider: provider, responsesReq: responsesReq, channelIndex: logChannelIndex, channelName: logChannelName,
+		}, upstream, effectiveBodyBytes)
+		effectiveBodyBytes = questionedBodyBytes
+
 		c.Request.Body = io.NopCloser(bytes.NewReader(effectiveBodyBytes))
 
 		var apiKey string
@@ -2358,6 +2389,12 @@ func handleSingleChannelResponses(
 						} else if compatResp.StatusCode >= 200 && compatResp.StatusCode < 300 {
 							if failoverTracker != nil {
 								failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
+							}
+							if degradeCheck != nil {
+								if compatResp = degradeCheck.verify(compatResp, &compatUpstream, apiKey, sanitizedBodyBytes, &currentRequestLogID, &currentStartTime); compatResp == nil {
+									recordSingleFailure(degradeCheckFailureStatus)
+									return
+								}
 							}
 							recordSingleSuccess(compatResp.StatusCode)
 							handleResponsesSuccess(c, compatResp, provider, upstream, envCfg, cfgManager, sessionManager, currentStartTime, &responsesReq, sanitizedBodyBytes, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, maybeContinueThinkingOpener(upstream, &ctRequestContext{c: c, cfgManager: cfgManager, upstream: upstream, envCfg: envCfg, responsesReq: responsesReq}))
@@ -2823,6 +2860,13 @@ func handleSingleChannelResponses(
 		// Reset error counters on success
 		if failoverTracker != nil {
 			failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
+		}
+
+		if degradeCheck != nil {
+			if resp = degradeCheck.verify(resp, upstream, apiKey, effectiveBodyBytes, &currentRequestLogID, &currentStartTime); resp == nil {
+				recordSingleFailure(degradeCheckFailureStatus)
+				return
+			}
 		}
 
 		recordSingleSuccess(resp.StatusCode)

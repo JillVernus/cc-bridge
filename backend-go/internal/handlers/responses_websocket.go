@@ -319,6 +319,10 @@ func isResponsesWebSocketEligible(upstream *config.UpstreamConfig) bool {
 	if !upstream.ResponsesWebSocketEnabled {
 		return false
 	}
+	// Degrade detection only reads HTTP responses.
+	if upstream.DegradeCheck != nil && upstream.DegradeCheck.Enabled {
+		return false
+	}
 	return !strings.EqualFold(strings.TrimSpace(upstream.ServiceType), "composite")
 }
 

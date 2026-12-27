@@ -87,6 +87,8 @@ export interface LogUpdatedPayload {
   hasDebugData: boolean
   error?: string
   upstreamError?: string
+  degradeCheck?: string
+  upstreamAccount?: string
   failoverInfo?: string
   responseModel?: string
   reasoningEffort?: string

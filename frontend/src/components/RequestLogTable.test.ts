@@ -223,6 +223,17 @@ describe('RequestLogTable continue-thinking indicators', () => {
   })
 })
 
+describe('RequestLogTable model degrade check', () => {
+  test('shows the result beside the transport icon in both client layouts and follows live updates', async () => {
+    const source = await readRequestLogTableSource()
+
+    expect(source.split('{{ getDegradeCheckView(item)?.icon }}')).toHaveLength(3)
+    expect(source.split('{{ getDegradeCheckView(item)?.label }}')).toHaveLength(3)
+    expect(source).toContain('updated.degradeCheck = payload.degradeCheck')
+    expect(source).toContain('updated.upstreamAccount = payload.upstreamAccount')
+  })
+})
+
 describe('RequestLogTable reasoning effort badges', () => {
   test('renders lowercase text badges in compact and expanded model layouts', async () => {
     const source = await readRequestLogTableSource()

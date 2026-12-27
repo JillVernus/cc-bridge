@@ -1246,6 +1246,7 @@ func GetResponsesUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				"responsesWebSocketEnabled":       up.ResponsesWebSocketEnabled,
 				"responsesWebSocketKeyRotation":   up.ResponsesWebSocketKeyRotation,
 				"continueThinkingEnabled":         up.ContinueThinkingEnabled,
+				"degradeCheck":                    up.DegradeCheck,
 				"latency":                         nil,
 				"status":                          status,
 				"priority":                        priority,

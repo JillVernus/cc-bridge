@@ -103,6 +103,8 @@ type LogUpdatedPayload struct {
 	Error                 string    `json:"error,omitempty"`
 	UpstreamError         string    `json:"upstreamError,omitempty"`
 	FailoverInfo          string    `json:"failoverInfo,omitempty"`
+	DegradeCheck          string    `json:"degradeCheck,omitempty"`
+	UpstreamAccount       string    `json:"upstreamAccount,omitempty"`
 	ResponseModel         string    `json:"responseModel,omitempty"`
 	ReasoningEffort       string    `json:"reasoningEffort,omitempty"`
 	ServiceTier           *string   `json:"serviceTier,omitempty"`
@@ -220,6 +222,8 @@ func NewLogUpdatedEvent(id string, record *RequestLog) *LogEvent {
 			Error:                    record.Error,
 			UpstreamError:            record.UpstreamError,
 			FailoverInfo:             record.FailoverInfo,
+			DegradeCheck:             record.DegradeCheck,
+			UpstreamAccount:          record.UpstreamAccount,
 			ResponseModel:            record.ResponseModel,
 			ReasoningEffort:          record.ReasoningEffort,
 			ServiceTier:              updatedEventServiceTier(record),
@@ -377,6 +381,8 @@ func redactLogUpdatedPayload(payload *LogUpdatedPayload, showResponseModel bool)
 	payload.SubscriptionAccountKey = ""
 	payload.ChannelName = ""
 	payload.Domain = ""
+	payload.DegradeCheck = ""
+	payload.UpstreamAccount = ""
 	if !showResponseModel {
 		payload.ResponseModel = ""
 	}

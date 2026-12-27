@@ -30,3 +30,27 @@ describe('AddChannelModal composite rule persistence', () => {
     expect(payload).not.toContain('if (m.matchType) return')
   })
 })
+
+describe('AddChannelModal model degrade detection', () => {
+  test('loads, resets and saves the rules on API-key Responses channels only', async () => {
+    const source = await readAddChannelModalSource()
+
+    expect(source).toMatch(
+      /const showDegradeCheck = computed\(\(\) => \{\s*return props\.channelType === 'responses' && form\.serviceType === 'responses'/
+    )
+    expect(source).toContain('form.degradeCheck = { enabled: false, rules: [] }')
+    expect(source).toContain('enabled: !!channel.degradeCheck?.enabled')
+    expect(source).toContain('rules: form.degradeCheck.rules.filter(rule => rule.model)')
+  })
+
+  test('blocks saving an enabled check without a model and hides the transports it turns off', async () => {
+    const source = await readAddChannelModalSource()
+    const valid = source.match(/const isFormValid = computed[\s\S]*?\n\}\)/)?.[0] ?? ''
+    const webSocket = source.match(/const showResponsesWebSocketToggle = computed[\s\S]*?\n\}\)/)?.[0] ?? ''
+    const continueThinking = source.match(/const showContinueThinkingToggle = computed[\s\S]*?\n\}\)/)?.[0] ?? ''
+
+    expect(valid).toContain('degradeCheckActive.value && !form.degradeCheck.rules.some(rule => rule.model)')
+    expect(webSocket).toContain('!degradeCheckActive.value')
+    expect(continueThinking).toContain('if (degradeCheckActive.value) return false')
+  })
+})

@@ -178,24 +178,28 @@ func normalizeConfigCodexServiceTierOverrides(cfg *Config) {
 		normalizeUpstreamResponsesEncryptedReasoningMode("messages", &cfg.Upstream[i])
 		normalizeUpstreamResponsesWebSocket("messages", &cfg.Upstream[i])
 		normalizeUpstreamContinueThinking("messages", &cfg.Upstream[i])
+		normalizeUpstreamDegradeCheck("messages", &cfg.Upstream[i])
 	}
 	for i := range cfg.ResponsesUpstream {
 		normalizeUpstreamCodexServiceTierOverride("responses", &cfg.ResponsesUpstream[i])
 		normalizeUpstreamResponsesEncryptedReasoningMode("responses", &cfg.ResponsesUpstream[i])
 		normalizeUpstreamResponsesWebSocket("responses", &cfg.ResponsesUpstream[i])
 		normalizeUpstreamContinueThinking("responses", &cfg.ResponsesUpstream[i])
+		normalizeUpstreamDegradeCheck("responses", &cfg.ResponsesUpstream[i])
 	}
 	for i := range cfg.GeminiUpstream {
 		normalizeUpstreamCodexServiceTierOverride("gemini", &cfg.GeminiUpstream[i])
 		normalizeUpstreamResponsesEncryptedReasoningMode("gemini", &cfg.GeminiUpstream[i])
 		normalizeUpstreamResponsesWebSocket("gemini", &cfg.GeminiUpstream[i])
 		normalizeUpstreamContinueThinking("gemini", &cfg.GeminiUpstream[i])
+		normalizeUpstreamDegradeCheck("gemini", &cfg.GeminiUpstream[i])
 	}
 	for i := range cfg.ChatUpstream {
 		normalizeUpstreamCodexServiceTierOverride("chat", &cfg.ChatUpstream[i])
 		normalizeUpstreamResponsesEncryptedReasoningMode("chat", &cfg.ChatUpstream[i])
 		normalizeUpstreamResponsesWebSocket("chat", &cfg.ChatUpstream[i])
 		normalizeUpstreamContinueThinking("chat", &cfg.ChatUpstream[i])
+		normalizeUpstreamDegradeCheck("chat", &cfg.ChatUpstream[i])
 	}
 }
 
@@ -350,14 +354,16 @@ type UpstreamConfig struct {
 	// channels. When enabled, the proxy detects the 518n-2 truncation fingerprint
 	// and silently asks the model to continue thinking, folding multiple upstream
 	// rounds into one downstream SSE response. Isolated in internal/continuethinking.
-	ContinueThinkingEnabled bool       `json:"continueThinkingEnabled,omitempty"`
-	QuotaType               string     `json:"quotaType,omitempty"` // "requests" | "credit" | "" (text)
-	QuotaLimit              float64    `json:"quotaLimit,omitempty"`
-	QuotaResetAt            *time.Time `json:"quotaResetAt,omitempty"`
-	QuotaResetInterval      int        `json:"quotaResetInterval,omitempty"`
-	QuotaResetUnit          string     `json:"quotaResetUnit,omitempty"` // "hours" | "days" | "weeks" | "months"
-	QuotaModels             []string   `json:"quotaModels,omitempty"`
-	QuotaResetMode          string     `json:"quotaResetMode,omitempty"` // "fixed" | "rolling", text "fixed"
+	ContinueThinkingEnabled bool `json:"continueThinkingEnabled,omitempty"`
+	// Model degrade detection for API-key Responses channels.
+	DegradeCheck       *DegradeCheck `json:"degradeCheck,omitempty"`
+	QuotaType          string        `json:"quotaType,omitempty"` // "requests" | "credit" | "" (text)
+	QuotaLimit         float64       `json:"quotaLimit,omitempty"`
+	QuotaResetAt       *time.Time    `json:"quotaResetAt,omitempty"`
+	QuotaResetInterval int           `json:"quotaResetInterval,omitempty"`
+	QuotaResetUnit     string        `json:"quotaResetUnit,omitempty"` // "hours" | "days" | "weeks" | "months"
+	QuotaModels        []string      `json:"quotaModels,omitempty"`
+	QuotaResetMode     string        `json:"quotaResetMode,omitempty"` // "fixed" | "rolling", text "fixed"
 	// Per-channel rate limiting (upstream protection)
 	RateLimitRpm int  `json:"rateLimitRpm,omitempty"` // Requests per minute (0 = disabled)
 	QueueEnabled bool `json:"queueEnabled,omitempty"` // Enable queue mode instead of reject
@@ -576,14 +582,16 @@ type UpstreamUpdate struct {
 	// Rotate API keys across Responses WebSocket connections.
 	ResponsesWebSocketKeyRotation *bool `json:"responsesWebSocketKeyRotation"`
 	// Continue-thinking (Codex reasoning-truncation fold) toggle.
-	ContinueThinkingEnabled *bool      `json:"continueThinkingEnabled"`
-	QuotaType               *string    `json:"quotaType"`
-	QuotaLimit              *float64   `json:"quotaLimit"`
-	QuotaResetAt            *time.Time `json:"quotaResetAt"`
-	QuotaResetInterval      *int       `json:"quotaResetInterval"`
-	QuotaResetUnit          *string    `json:"quotaResetUnit"`
-	QuotaModels             []string   `json:"quotaModels"`
-	QuotaResetMode          *string    `json:"quotaResetMode"`
+	ContinueThinkingEnabled *bool `json:"continueThinkingEnabled"`
+	// Model degrade detection. Replaces the whole setting when present.
+	DegradeCheck       *DegradeCheck `json:"degradeCheck"`
+	QuotaType          *string       `json:"quotaType"`
+	QuotaLimit         *float64      `json:"quotaLimit"`
+	QuotaResetAt       *time.Time    `json:"quotaResetAt"`
+	QuotaResetInterval *int          `json:"quotaResetInterval"`
+	QuotaResetUnit     *string       `json:"quotaResetUnit"`
+	QuotaModels        []string      `json:"quotaModels"`
+	QuotaResetMode     *string       `json:"quotaResetMode"`
 	// Per-channel rate limiting
 	RateLimitRpm *int  `json:"rateLimitRpm"`
 	QueueEnabled *bool `json:"queueEnabled"`
@@ -2868,6 +2876,10 @@ func (cm *ConfigManager) addResponsesUpstream(upstream UpstreamConfig, expectedR
 		upstream.ResponsesWebSocketEnabled = true
 	}
 
+	if err := validateDegradeCheck(&upstream); err != nil {
+		return err
+	}
+
 	config := cloneConfig(cm.config)
 
 	// Set the Index to the new position
@@ -2989,6 +3001,12 @@ func (cm *ConfigManager) updateResponsesUpstream(index int, updates UpstreamUpda
 	}
 	if updates.ContinueThinkingEnabled != nil {
 		upstream.ContinueThinkingEnabled = *updates.ContinueThinkingEnabled
+	}
+	if updates.DegradeCheck != nil {
+		upstream.DegradeCheck = updates.DegradeCheck
+	}
+	if err := validateDegradeCheck(upstream); err != nil {
+		return false, err
 	}
 	if updates.QuotaType != nil {
 		upstream.QuotaType = *updates.QuotaType
