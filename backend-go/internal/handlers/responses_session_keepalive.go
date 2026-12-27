@@ -8,11 +8,8 @@ import (
 
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/degradecheck"
-	"github.com/JillVernus/cc-bridge/internal/providers"
 	"github.com/JillVernus/cc-bridge/internal/quota"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
-	"github.com/JillVernus/cc-bridge/internal/types"
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
@@ -52,7 +49,7 @@ func (k *SessionKeepAlive) refresh(ctx context.Context, now time.Time) {
 	for i := range upstreams {
 		upstream := &upstreams[i]
 		check := upstream.DegradeCheck
-		if check == nil || !check.Enabled || !check.SwitchSession || check.SearchLimit <= 0 {
+		if check == nil || !check.Enabled {
 			continue
 		}
 		seeds, err := k.ReqLogManager.SearchSeeds(upstream.Name)
@@ -84,18 +81,17 @@ func (k *SessionKeepAlive) use(ctx context.Context, upstream *config.UpstreamCon
 		log.Printf("⚠️ [Degrade Check] channel '%s': session keep-alive: %v", upstream.Name, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, sessionSearchTimeout)
+	ctx, cancel := context.WithTimeout(ctx, sessionProbeTimeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", http.NoBody)
 	if err != nil {
 		log.Printf("⚠️ [Degrade Check] session keep-alive: %v", err)
 		return
 	}
-	d := &responsesDegradeCheck{
+	prober := &sessionProber{
 		envCfg: k.EnvCfg, cfgManager: k.CfgManager, reqLogManager: k.ReqLogManager, usageManager: k.UsageManager,
-		provider: &providers.ResponsesProvider{}, responsesReq: types.ResponsesRequest{Model: seed.Model, Stream: true},
-		channelIndex: index, channelName: upstream.Name,
+		upstream: upstream, apiKey: apiKey, model: seed.Model, channelIndex: index, channelName: upstream.Name, client: request,
 	}
 	session := degradecheck.Session{ID: degradecheck.ParseSession(seed.Session).ID, CacheKey: uuid.NewString()}
-	d.probe(ctx, &gin.Context{Request: request}, upstream, apiKey, session, "session keep-alive")
+	prober.probe(ctx, session, "session keep-alive")
 }

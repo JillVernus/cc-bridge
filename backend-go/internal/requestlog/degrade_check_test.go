@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestHealthySession(t *testing.T) {
+func TestCheckedAndRoutedSessions(t *testing.T) {
 	m, err := NewManager(t.TempDir() + "/logs.db")
 	if err != nil {
 		t.Fatal(err)
@@ -14,71 +14,40 @@ func TestHealthySession(t *testing.T) {
 	defer m.Close()
 
 	now := time.Now()
-	add := func(upstream, model, session, user string, age time.Duration, results ...string) {
+	add := func(age time.Duration, client, conversation, session, label string) {
 		t.Helper()
-		for i, result := range results { // oldest first, one second apart
-			row := &RequestLog{InitialTime: now.Add(-age + time.Duration(i-len(results))*time.Second), Type: "responses",
-				ProviderName: upstream, Model: model, SessionID: user, Endpoint: "/v1/responses", ChannelName: upstream}
-			if err := m.Add(row); err != nil {
-				t.Fatal(err)
-			}
-			if err := m.SetDegradeCheck(row.ID, DegradeResult{Label: result, Session: session}); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	five := []string{"pass", "pass", "pass", "pass", "pass"}
-	healthy := func(exclude ...string) string {
-		t.Helper()
-		session, err := m.HealthySession("up", "m", exclude)
-		if err != nil {
+		row := &RequestLog{InitialTime: now.Add(-age), Type: "responses", ProviderName: "up", Model: "m", Endpoint: "/v1/responses", ChannelName: "up", ClientID: client, SessionID: conversation}
+		if err := m.Add(row); err != nil {
 			t.Fatal(err)
 		}
-		return session
-	}
-
-	add("up", "m", "short", "u1", time.Hour, "pass", "pass", "pass", "pass")
-	add("up", "m", "broken", "u2", time.Hour, append(five, "wrong:unknown")...)
-	add("up", "m", "silent", "u3", time.Hour, append(five, "none")...)
-	add("up", "m", "stale", "u4", 25*time.Hour, five...)
-	add("other", "m", "other-upstream", "u5", time.Hour, five...)
-	add("up", "m2", "other-model", "u6", time.Hour, five...)
-	if got := healthy(); got != "" {
-		t.Fatalf("offered %q, but no session qualifies", got)
-	}
-
-	// Results that say nothing about the model do not end a streak.
-	add("up", "m", "long", "u7", time.Hour, append([]string{"wrong:x", "pass"}, append(five, "skipped", "inconclusive")...)...)
-	add("up", "m", "idle", "u8", time.Hour, five...)
-	if got := healthy(); got != "long" {
-		t.Errorf("got %q, want the longest streak", got)
-	}
-	add("up", "m", "long", "u7", 0, "pass")
-	if got := healthy(); got != "idle" {
-		t.Errorf("got %q, want the session nobody is using", got)
-	}
-	if got := healthy("idle"); got != "long" {
-		t.Errorf("got %q, want the one that was not excluded", got)
-	}
-	if got := healthy("idle", "long"); got != "" {
-		t.Errorf("got excluded session %q", got)
-	}
-
-	last := func(user string) string {
-		t.Helper()
-		session, err := m.LastPassedSession("up", "m", user)
-		if err != nil {
+		if err := m.SetDegradeCheck(row.ID, DegradeResult{Label: label, Account: "a-" + session, Session: session}); err != nil {
 			t.Fatal(err)
 		}
-		return session
 	}
-	add("up", "m", "long", "u2", 0, "pass")
-	add("up", "m", "idle", "u2", 0, "wrong:unknown")
-	if got := last("u2"); got != "long" {
-		t.Errorf("last passed session %q, want long", got)
+	add(50*time.Minute, DegradeCheckClient, "", "went-bad", DegradePass)
+	add(40*time.Minute, DegradeCheckClient, "", "went-bad", DegradeFail)
+	add(40*time.Minute, DegradeCheckClient, "", "now-and-then", DegradeFail)
+	add(30*time.Minute, DegradeCheckClient, "", "now-and-then", DegradePass)
+	add(20*time.Minute, DegradeCheckClient, "", "good", DegradePass)
+	add(10*time.Minute, DegradeCheckClient, "", "good", DegradeInconclusive)
+	add(2*time.Hour, DegradeCheckClient, "", "old", DegradePass)
+	add(10*time.Minute, "codex", "c1", "good", DegradeRouted)
+	add(5*time.Minute, "codex", "c1", "client-row", "pass") // from an older version
+
+	checked, err := m.CheckedSessions("up", "m", now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := last("nobody") + last(""); got != "" {
-		t.Errorf("unknown client got session %q", got)
+	if len(checked) != 1 || checked[0].Session != "good" || checked[0].Account != "a-good" || !checked[0].CheckedAt.Equal(now.Add(-20*time.Minute)) {
+		t.Errorf("checked sessions %+v", checked)
+	}
+	for conversation, want := range map[string]string{"c1": "good", "c2": "", "": ""} {
+		if got, err := m.LastRoutedSession("up", "m", conversation); err != nil || got != want {
+			t.Errorf("%q was routed to %q, %v, want %q", conversation, got, err, want)
+		}
+	}
+	if other, err := m.CheckedSessions("up", "other", now.Add(-time.Hour)); err != nil || len(other) != 0 {
+		t.Errorf("another model got %+v, %v", other, err)
 	}
 }
 

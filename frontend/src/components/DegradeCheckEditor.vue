@@ -30,21 +30,6 @@
             hide-details
             @update:model-value="value => updateRule(index, { model: String(value ?? '').trim() })"
           />
-          <v-select
-            :model-value="rule.efforts"
-            :items="effortOptions"
-            :label="t('degradeCheck.efforts')"
-            :placeholder="t('degradeCheck.allEfforts')"
-            persistent-placeholder
-            multiple
-            chips
-            closable-chips
-            clearable
-            variant="outlined"
-            density="compact"
-            hide-details
-            @update:model-value="value => updateRule(index, { efforts: value ?? [] })"
-          />
           <v-btn
             icon
             size="small"
@@ -63,34 +48,22 @@
 
         <div v-if="!hasModel" class="text-caption text-error mt-2">{{ t('degradeCheck.modelRequired') }}</div>
 
-        <div class="degrade-switch mt-4">
-          <div class="degrade-copy">
-            <div class="text-body-2 font-weight-medium">{{ t('degradeCheck.switchSession') }}</div>
-            <div class="text-caption text-medium-emphasis">{{ t('degradeCheck.switchSessionHint') }}</div>
-          </div>
-          <v-switch
-            :model-value="!!modelValue.switchSession"
-            :aria-label="t('degradeCheck.switchSession')"
-            inset
-            color="primary"
-            hide-details
-            @update:model-value="value => setSwitchSession(!!value)"
+        <div class="degrade-numbers mt-4">
+          <v-text-field
+            v-for="field in numberFields"
+            :key="field.name"
+            :model-value="modelValue[field.name] ?? field.initial"
+            :label="t(`degradeCheck.${field.name}`)"
+            :hint="t(`degradeCheck.${field.name}Hint`)"
+            persistent-hint
+            type="number"
+            min="1"
+            :max="field.max"
+            variant="outlined"
+            density="compact"
+            @update:model-value="value => setNumber(field, Number(value))"
           />
         </div>
-        <v-text-field
-          v-if="modelValue.switchSession"
-          :model-value="modelValue.searchLimit ?? 0"
-          :label="t('degradeCheck.searchLimit')"
-          :hint="t('degradeCheck.searchLimitHint')"
-          persistent-hint
-          type="number"
-          min="0"
-          max="20"
-          variant="outlined"
-          density="compact"
-          class="degrade-limit mt-3"
-          @update:model-value="value => setSearchLimit(Number(value))"
-        />
 
         <div class="text-caption text-medium-emphasis mt-3">{{ t('degradeCheck.transportNote') }}</div>
       </template>
@@ -106,7 +79,6 @@ import type { DegradeCheck, DegradeCheckRule } from '../services/api'
 const props = defineProps<{
   modelValue: DegradeCheck
   modelSuggestions: string[]
-  effortOptions: readonly string[]
 }>()
 
 const emit = defineEmits<{
@@ -125,27 +97,26 @@ const setEnabled = (enabled: boolean) => {
   emit('update:modelValue', {
     ...props.modelValue,
     enabled,
-    rules: enabled && rules.length === 0 ? [{ model: '', efforts: [] }] : rules
+    rules: enabled && rules.length === 0 ? [{ model: '' }] : rules
   })
 }
 
-const defaultSearchLimit = 8
-const maxSearchLimit = 20 // the server applies the same limit
+// The server applies the same defaults and limits.
+const numberFields = [
+  { name: 'checkMinutes', initial: 1, max: 30 },
+  { name: 'searchLimit', initial: 8, max: 20 }
+] as const
 
-const setSwitchSession = (switchSession: boolean) => {
-  const searchLimit = props.modelValue.searchLimit ?? defaultSearchLimit
-  emit('update:modelValue', { ...props.modelValue, switchSession, searchLimit })
-}
-
-const setSearchLimit = (value: number) => {
-  const searchLimit = Math.min(Math.max(Math.floor(value) || 0, 0), maxSearchLimit)
-  emit('update:modelValue', { ...props.modelValue, searchLimit })
-}
+const setNumber = (field: (typeof numberFields)[number], value: number) =>
+  emit('update:modelValue', {
+    ...props.modelValue,
+    [field.name]: Math.min(Math.max(Math.floor(value) || field.initial, 1), field.max)
+  })
 
 const updateRule = (index: number, change: Partial<DegradeCheckRule>) =>
   setRules(props.modelValue.rules.map((rule, i) => (i === index ? { ...rule, ...change } : rule)))
 
-const addRule = () => setRules([...props.modelValue.rules, { model: '', efforts: [] }])
+const addRule = () => setRules([...props.modelValue.rules, { model: '' }])
 
 const removeRule = (index: number) => setRules(props.modelValue.rules.filter((_, i) => i !== index))
 </script>
@@ -158,15 +129,10 @@ const removeRule = (index: number) => setRules(props.modelValue.rules.filter((_,
   gap: 8px;
 }
 
-.degrade-switch {
+.degrade-numbers {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-}
-
-.degrade-limit {
-  max-width: 420px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
 
 .degrade-copy {
@@ -175,20 +141,15 @@ const removeRule = (index: number) => setRules(props.modelValue.rules.filter((_,
 
 .degrade-rule {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
 }
 
 @media (max-width: 600px) {
-  .degrade-rule {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .degrade-rule > :nth-child(2) {
-    grid-column: 1;
-    grid-row: 2;
+  .degrade-numbers {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

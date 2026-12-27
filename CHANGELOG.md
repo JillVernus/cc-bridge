@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v1.5.169
+
+- feat: Model degrade detection no longer adds a question to conversations or edits responses. Each conversation is sent in an upstream session of its own that passed a check instead. When a request arrives and that check is older than "Check again after (minutes)" (default 1), or the upstream account changed, the request first waits for a small separate check of the session, about 7 seconds; after two failures in a row it goes to another session. When no session is free, the request waits for a search of up to 60 seconds, and stops with `model degrade detected` if none has passed.
+- fix: Model degrade detection no longer makes Codex look up the added question on the web, and no longer stops healthy conversations that skipped it during tool calls.
+- The reasoning efforts and "Switch session after a failed check" settings are gone; existing channels keep working and always use checked sessions. See `docs/20261227-02 - Model degrade detection.md`.
+
 ## v1.5.168
 
 - fix: Session searches no longer fail for lack of a session to start from. An upstream forgets such a session about an hour after its last use, so cc-bridge now sends a small request with the best 2 known ones when they were not used for 40 minutes (`session keep-alive` in the request log, at most about 70 a day per channel). A search also no longer starts from a session on the account that new sessions share.

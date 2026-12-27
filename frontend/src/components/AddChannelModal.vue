@@ -406,7 +406,6 @@
                   <DegradeCheckEditor
                     v-model="form.degradeCheck"
                     :model-suggestions="degradeCheckModelSuggestions"
-                    :effort-options="thinkingSuffixLevels"
                   />
                 </v-col>
 
@@ -2812,10 +2811,9 @@ const loadChannelData = (channel: Channel) => {
   form.continueThinkingEnabled = !!channel.continueThinkingEnabled
   form.degradeCheck = {
     enabled: !!channel.degradeCheck?.enabled,
-    switchSession: !!channel.degradeCheck?.switchSession,
-    // The server omits 0. Leave it unset while switching is off, so switching it on applies the default.
-    searchLimit: channel.degradeCheck?.searchLimit ?? (channel.degradeCheck?.switchSession ? 0 : undefined),
-    rules: (channel.degradeCheck?.rules ?? []).map(rule => ({ model: rule.model, efforts: rule.efforts ?? [] }))
+    checkMinutes: channel.degradeCheck?.checkMinutes,
+    searchLimit: channel.degradeCheck?.searchLimit,
+    rules: (channel.degradeCheck?.rules ?? []).map(rule => ({ model: rule.model }))
   }
 
   // Load composite mappings

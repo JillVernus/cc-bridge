@@ -4475,11 +4475,14 @@ const getContinueThinkingLabel = (item: RequestLog) => {
   }
 }
 
-// Results written by the backend: pass, wrong:<answer>, none, inconclusive, skipped.
+// Results written by the backend. wrong:<answer>, none and skipped are from versions up to v1.5.168.
 const getDegradeCheckView = (item: RequestLog) => {
   const result = item.degradeCheck
   if (!result) return null
   if (result === 'pass') return { icon: 'mdi-shield-check', color: 'success', label: t('requestLog.degradePass') }
+  if (result === 'routed') return { icon: 'mdi-shield-check', color: 'success', label: t('requestLog.degradeRouted') }
+  if (result === 'fail') return { icon: 'mdi-shield-alert', color: 'error', label: t('requestLog.degradeFail') }
+  if (result === 'blocked') return { icon: 'mdi-shield-alert', color: 'error', label: t('requestLog.degradeBlocked') }
   if (result === 'none') return { icon: 'mdi-shield-alert', color: 'error', label: t('requestLog.degradeNoAnswer') }
   if (result.startsWith('wrong:')) {
     const answer = result.slice('wrong:'.length)

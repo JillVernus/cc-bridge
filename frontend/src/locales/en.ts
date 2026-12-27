@@ -430,23 +430,21 @@ export default {
 
   degradeCheck: {
     title: 'Model degrade detection',
-    hint: 'Asks a short question with a known answer in each request and stops the turn when the model answers it wrong or skips it.',
+    hint: 'Sends requests only to upstream sessions whose account answered a short knowledge test like the real model.',
     rulesHint:
-      'Only listed models are checked. Before adding a new model or effort, confirm on a healthy account that it answers correctly: a model that cannot is always blocked.',
+      'Only listed models are checked. Before adding a new model, confirm on a healthy account that it passes: a model that cannot is always blocked.',
     model: 'Upstream model',
-    efforts: 'Reasoning effort',
-    allEfforts: 'All efforts',
     addRule: 'Add model',
     removeRule: 'Remove model',
     modelRequired: 'Add at least one model.',
-    switchSession: 'Switch session after a failed check',
-    switchSessionHint:
-      'Retries in an upstream session that passed its last 5 checks and stays there, so the turn can continue. Allows 2 retries instead of 1. Only helps on upstreams that pick the account by session; each switch loses the prompt cache once.',
+    checkMinutes: 'Check again after (minutes)',
+    checkMinutesHint:
+      'When the last test of its session is older than this, a request first waits for a new one, usually 5 to 10 seconds. 1 to 30.',
     searchLimit: 'New sessions to try',
     searchLimitHint:
-      'When no healthy session is known, small test requests look for one, 2 at a time for up to 60 seconds while the request waits. If none is found, there is no new search for 2 minutes. A small request about every 40 minutes keeps known sessions usable. 0 turns this off.',
+      'When no session has passed, the request waits up to 60 seconds while tests look for one, 2 at a time. If none passes, the request is stopped. 1 to 20.',
     transportNote:
-      'Without switching, a failed check is retried once in the same session. Saving with detection on turns off Responses WebSocket and Continue Thinking for this channel.'
+      'The tests are separate requests of about 250 tokens, logged as client cc-bridge. A small one about every 40 minutes keeps known sessions usable. Saving with detection on turns off Responses WebSocket and Continue Thinking for this channel.'
   },
   responsesComposite: {
     title: 'Model Routing Rules',
@@ -632,12 +630,15 @@ export default {
     continueThinkingFoldedReturn: 'Continue-thinking folded return: round {round} returned to client',
     degradeCheck: 'Model check',
     degradePass: 'passed',
+    degradeFail: 'failed',
+    degradeRouted: 'sent in a checked session',
+    degradeBlocked: 'stopped, no session passed',
     degradeWrong: 'failed, answered "{answer}"',
     degradeNoAnswer: 'failed, no answer',
-    degradeInconclusive: 'inconclusive, the response ended before an answer',
+    degradeInconclusive: 'inconclusive, no complete answer',
     degradeSkipped: 'skipped, the response cannot carry an answer',
     upstreamAccount: 'Upstream account',
-    upstreamSession: 'Switched to session',
+    upstreamSession: 'Upstream session',
     providerType: 'Provider Type',
     legacyProviderName: 'Legacy Provider Name',
     filters: 'Filters',

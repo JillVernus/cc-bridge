@@ -40,8 +40,8 @@ describe('AddChannelModal model degrade detection', () => {
     )
     expect(source).toContain('form.degradeCheck = { enabled: false, rules: [] }')
     expect(source).toContain('enabled: !!channel.degradeCheck?.enabled')
-    expect(source).toContain('switchSession: !!channel.degradeCheck?.switchSession')
-    expect(source).toContain('searchLimit: channel.degradeCheck?.searchLimit ??')
+    expect(source).toContain('checkMinutes: channel.degradeCheck?.checkMinutes')
+    expect(source).toContain('searchLimit: channel.degradeCheck?.searchLimit')
     expect(source).toContain('{ ...form.degradeCheck, rules: form.degradeCheck.rules.filter(rule => rule.model) }')
   })
 

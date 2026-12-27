@@ -1,3 +1,5 @@
+// Package degradecheck tells whether the account behind an upstream session answers like the model it
+// reports or like a weaker one. Design and measurements: docs/20261227-02 - Model degrade detection.md.
 package degradecheck
 
 import (
@@ -11,8 +13,8 @@ import (
 
 // probeFacts are facts of late 2025, which every checked model should know; gpt-6.2-sol does not know
 // 2026. Asked for all of them and allowed to say "unknown", healthy accounts named all 6 and degraded
-// ones none. One degraded response knew only the first three, so those must not be enough. Unlike Question this needs a response of its
-// own, so it serves to test an upstream session before a real request is sent there.
+// ones none. One degraded response knew only the first three, so those must not be enough. Changing
+// them needs a new measurement on healthy and degraded accounts.
 var probeFacts = []struct{ question, answer string }{
 	{"Booker Prize 2025 winning novel", "flesh"},
 	{"New York City mayor elected November 2025", "mamdani"},
@@ -31,12 +33,9 @@ func ProbeRequest(model string) ([]byte, error) {
 	for i, fact := range probeFacts {
 		fmt.Fprintf(&text, "\n%d. %s", i+1, fact.question)
 	}
-	message, err := userMessage(text.String())
-	if err != nil {
-		return nil, err
-	}
+	message := map[string]any{"type": "message", "role": "user", "content": []any{map[string]string{"type": "input_text", "text": text.String()}}}
 	body, err := json.Marshal(map[string]any{
-		"model": model, "input": []json.RawMessage{message}, "instructions": "You are a helpful assistant.",
+		"model": model, "input": []any{message}, "instructions": "You are a helpful assistant.",
 		"reasoning": map[string]string{"effort": "low"}, "stream": true, "store": false,
 	})
 	if err != nil {

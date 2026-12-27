@@ -1,0 +1,440 @@
+package handlers
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/metrics"
+	"github.com/JillVernus/cc-bridge/internal/pricing"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
+	"github.com/JillVernus/cc-bridge/internal/scheduler"
+	"github.com/JillVernus/cc-bridge/internal/session"
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+)
+
+func setProbeTestPricing(t *testing.T) {
+	t.Helper()
+	ensureChatTestPricingManager(t)
+	pm := pricing.GetManager()
+	before := pm.GetConfig()
+	t.Cleanup(func() { pm.UpdateConfigFromDB(before) })
+	pm.UpdateConfigFromDB(pricing.PricingConfig{Models: map[string]pricing.ModelPricing{"gpt-6.3-astra": {InputPrice: 2, OutputPrice: 10}}})
+}
+
+// sessionUpstream answers by session, like an upstream that picks the account by it.
+type sessionUpstream struct {
+	*httptest.Server
+	mu       sync.Mutex
+	behave   func(id, key string) (healthy bool, account string)
+	broken   bool // probes get an error
+	delay    time.Duration
+	running  map[string]int // requests by session
+	overlaps int
+	requests []sessionRequest
+}
+
+type sessionRequest struct {
+	probe         bool
+	session, body string
+}
+
+func sessionReply(text, account string) string {
+	event := func(data string) string {
+		return "event: " + gjson.Get(data, "type").String() + "\ndata: " + data + "\n\n"
+	}
+	return event(fmt.Sprintf(`{"type":"response.created","response":{"id":"r","model":"gpt-6.3-astra","safety_identifier":%q}}`, account)) +
+		event(fmt.Sprintf(`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":%q}`, text)) +
+		event(fmt.Sprintf(`{"type":"response.completed","response":{"id":"r","model":"gpt-6.3-astra","safety_identifier":%q,"output":[],"usage":{"input_tokens":50,"output_tokens":7,"total_tokens":57}}}`, account))
+}
+
+func newSessionUpstream(t *testing.T, behave func(id, key string) (bool, string)) *sessionUpstream {
+	u := &sessionUpstream{behave: behave, running: make(map[string]int)}
+	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		id, key := r.Header.Get("session-id"), gjson.GetBytes(body, "prompt_cache_key").String()
+		probe := strings.Contains(string(body), "Booker Prize")
+		if probe && r.Header.Get("X-Codex-Turn-Metadata") != "" {
+			t.Error("the probe carries the client's turn metadata")
+		}
+		u.mu.Lock()
+		u.requests = append(u.requests, sessionRequest{probe, id + "/" + key, string(body)})
+		healthy, account := u.behave(id, key)
+		broken := u.broken
+		if u.running[key]++; u.running[key] > 1 {
+			u.overlaps++
+		}
+		u.mu.Unlock()
+		time.Sleep(u.delay)
+		u.set(func() { u.running[key]-- })
+		if probe && broken {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		text := "Done."
+		if probe && healthy {
+			text = "Flesh, Mamdani, Kast, Martinis, Yaghi, Takaichi"
+		} else if probe {
+			text = "unknown"
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, sessionReply(text, account))
+	}))
+	t.Cleanup(u.Close)
+	return u
+}
+
+func (u *sessionUpstream) set(change func()) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	change()
+}
+
+// sent lists the sessions of the probes or of the other requests, in order.
+func (u *sessionUpstream) sent(probes bool) []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	sessions := []string{}
+	for _, r := range u.requests {
+		if r.probe == probes {
+			sessions = append(sessions, r.session)
+		}
+	}
+	return sessions
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for range 300 {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("never happened: %s", what)
+}
+
+func TestSessionGuard(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setProbeTestPricing(t)
+
+	type bridge struct {
+		*sessionUpstream
+		logs *requestlog.Manager
+		post func(client string) string
+	}
+	const plain = `{"model":"%s","stream":true,"prompt_cache_key":"%s","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`
+	// restart returns a bridge with nothing in memory. One and two channels take different paths.
+	restart := func(t *testing.T, u *sessionUpstream, logs *requestlog.Manager, channels, limit int) bridge {
+		var configured []config.UpstreamConfig
+		for i := range channels {
+			configured = append(configured, config.UpstreamConfig{ID: fmt.Sprintf("ch-%d", i), Name: fmt.Sprintf("channel-%d", i), Index: i, BaseURL: u.URL,
+				ServiceType: "responses", Status: "active", APIKeys: []string{"sk"}, Priority: i + 1,
+				DegradeCheck: &config.DegradeCheck{Enabled: true, CheckMinutes: 5, SearchLimit: limit, Rules: []config.DegradeCheckRule{{Model: "gpt-6.3-astra"}}}})
+		}
+		cfgManager := newTestConfigManagerWithConfig(t, config.Config{ResponsesLoadBalance: "failover", ResponsesUpstream: configured})
+		affinity := session.NewTraceAffinityManager()
+		t.Cleanup(affinity.Stop)
+		router := gin.New()
+		router.POST("/v1/responses", ResponsesHandler(&config.EnvConfig{ProxyAccessKey: "k", RequestTimeout: 30000}, cfgManager,
+			session.NewSessionManager(time.Hour, 10, 100), scheduler.NewChannelScheduler(cfgManager, metrics.NewMetricsManager(), metrics.NewMetricsManager(), affinity), logs))
+		return bridge{u, logs, func(client string) string {
+			model, key, _ := strings.Cut(client, ":")
+			if key == "" {
+				model, key = "gpt-6.3-astra", client
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(fmt.Sprintf(plain, model, key)))
+			req.Header.Set("x-api-key", "k")
+			req.Header.Set("session-id", key)
+			req.Header.Set("X-Codex-Turn-Metadata", "{}")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			return w.Body.String()
+		}}
+	}
+	stopped := func(body string) bool {
+		return strings.Contains(body, "response.failed") && strings.Contains(body, "model degrade detected")
+	}
+	rows := func(t *testing.T, logs *requestlog.Manager, probes bool) []requestlog.RequestLog {
+		t.Helper()
+		recent, err := logs.GetRecent(&requestlog.RequestLogFilter{Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Reverse(recent.Requests)
+		return slices.DeleteFunc(recent.Requests, func(r requestlog.RequestLog) bool { return (r.ClientID == "cc-bridge") != probes })
+	}
+	// checked puts a session that passed some time ago into the log.
+	checked := func(t *testing.T, logs *requestlog.Manager, session, account string, age time.Duration) {
+		t.Helper()
+		row := &requestlog.RequestLog{InitialTime: time.Now().Add(-age), Type: "responses", ProviderName: "channel-0", ChannelName: "channel-0", Model: "gpt-6.3-astra", Endpoint: "/v1/responses", ClientID: "cc-bridge"}
+		if err := logs.Add(row); err != nil {
+			t.Fatal(err)
+		}
+		if err := logs.SetDegradeCheck(row.ID, requestlog.DegradeResult{Label: requestlog.DegradePass, Account: account, Session: session}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own := func(healthy bool) func(id, key string) (bool, string) {
+		return func(id, key string) (bool, string) { return healthy, "account-" + id + key }
+	}
+
+	for _, channels := range []int{1, 2} {
+		run := func(name string, test func(t *testing.T)) { t.Run(fmt.Sprintf("%s/%d channels", name, channels), test) }
+
+		run("searches first and stays", func(t *testing.T) {
+			tried := map[string]bool{}
+			u := newSessionUpstream(t, nil)
+			u.behave = func(id, key string) (bool, string) {
+				if _, seen := tried[key]; !seen {
+					tried[key] = len(tried) >= 3 // the first sessions are bad
+				}
+				return tried[key], "account-" + key
+			}
+			b := restart(t, u, newTestRequestLogManager(t), channels, 8)
+			var wg sync.WaitGroup
+			for _, client := range []string{"one", "two"} {
+				wg.Go(func() {
+					if body := b.post(client); strings.TrimSpace(strings.ReplaceAll(body, "account-", "")) == "" || !strings.Contains(body, `"delta":"Done."`) || stopped(body) {
+						t.Errorf("%s got %q", client, body)
+					}
+				})
+			}
+			wg.Wait()
+			b.post("one")
+			sent := u.sent(false)
+			if len(sent) != 3 || sent[0] == sent[1] || sent[2] != sent[0] && sent[2] != sent[1] {
+				t.Errorf("requests sent in %q, want a session for each conversation", sent)
+			}
+			u.mu.Lock()
+			for _, r := range u.requests {
+				key := gjson.Get(r.body, "prompt_cache_key").String()
+				if !r.probe && (!tried[key] || gjson.Get(r.body, "input.#").Int() != 1 || gjson.Get(r.body, "input.0.content.0.text").String() != "hi") {
+					t.Errorf("sent %s, healthy %v", r.body, tried[key])
+				}
+			}
+			u.mu.Unlock()
+			for _, row := range rows(t, b.logs, false) {
+				if row.DegradeCheck != "routed" || row.UpstreamAccount == "" || row.UpstreamSession == "" || row.Status != requestlog.StatusCompleted {
+					t.Errorf("request row %+v", row)
+				}
+			}
+			var probes []requestlog.RequestLog
+			eventually(t, "every probe to be recorded", func() bool {
+				probes = rows(t, b.logs, true)
+				return !slices.ContainsFunc(probes, func(r requestlog.RequestLog) bool { return r.DegradeCheck == "" })
+			})
+			for _, row := range probes {
+				if row.InputTokens != 50 || row.Price == 0 || row.Status != requestlog.StatusCompleted || row.DegradeCheck != "pass" && row.DegradeCheck != "fail" {
+					t.Errorf("probe row %+v", row)
+				}
+			}
+		})
+
+		run("stops when none passes", func(t *testing.T) {
+			b := restart(t, newSessionUpstream(t, own(false)), newTestRequestLogManager(t), channels, 3)
+			for range 2 { // the second one comes during the pause
+				if body := b.post("one"); !stopped(body) {
+					t.Errorf("got %q", body)
+				}
+			}
+			if real, probes := b.sent(false), b.sent(true); len(real) != 0 || len(probes) != 3 {
+				t.Errorf("sent %d requests and %d probes, want 0 and 3", len(real), len(probes))
+			}
+			for _, row := range rows(t, b.logs, false) {
+				if row.DegradeCheck != "blocked" || row.Status != requestlog.StatusError || row.Error == "" {
+					t.Errorf("row %+v", row)
+				}
+			}
+		})
+
+		run("gives up early when only a failed account answers", func(t *testing.T) {
+			answers := 0
+			u := newSessionUpstream(t, nil)
+			u.behave = func(string, string) (bool, string) { answers++; return answers > 2, "shared" }
+			b := restart(t, u, newTestRequestLogManager(t), channels, 20)
+			if body := b.post("one"); !stopped(body) || len(u.sent(true)) > 6 {
+				t.Errorf("%d probes, got %q", len(u.sent(true)), body)
+			}
+		})
+
+		run("sends as usual when the upstream cannot be checked", func(t *testing.T) {
+			u := newSessionUpstream(t, own(true))
+			u.broken = true
+			b := restart(t, u, newTestRequestLogManager(t), channels, 2)
+			if body := b.post("one"); !strings.Contains(body, "Done.") || !slices.Equal(u.sent(false), []string{"one/one"}) {
+				t.Errorf("sent in %q, got %q", u.sent(false), body)
+			}
+		})
+
+		run("leaves other models alone", func(t *testing.T) {
+			b := restart(t, newSessionUpstream(t, own(false)), newTestRequestLogManager(t), channels, 3)
+			b.post("gpt-other:one")
+			if real, probes := b.sent(false), b.sent(true); !slices.Equal(real, []string{"one/one"}) || len(probes) != 0 {
+				t.Errorf("sent in %q with %d probes", real, len(probes))
+			}
+		})
+
+		// spare keeps a request from starting a search for the next conversation.
+		spare := func(t *testing.T, logs *requestlog.Manager) {
+			checked(t, logs, "spare/spare", "spare", 30*time.Minute)
+		}
+
+		run("uses a recent check without another", func(t *testing.T) {
+			u, logs := newSessionUpstream(t, func(string, string) (bool, string) { return true, "good" }), newTestRequestLogManager(t)
+			checked(t, logs, "s/k", "good", 4*time.Minute)
+			spare(t, logs)
+			b := restart(t, u, logs, channels, 8)
+			b.post("one")
+			b.post("one")
+			if real, probes := b.sent(false), b.sent(true); !slices.Equal(real, []string{"s/k", "s/k"}) || len(probes) != 0 {
+				t.Errorf("sent in %q with probes %q", real, probes)
+			}
+		})
+
+		run("checks before a request, and moves on when that fails", func(t *testing.T) {
+			healthy := true
+			u, logs := newSessionUpstream(t, nil), newTestRequestLogManager(t)
+			u.behave = func(id, key string) (bool, string) { return healthy || key != "k", "account-" + id + key }
+			checked(t, logs, "s/k", "account-sk", 10*time.Minute)
+			spare(t, logs)
+			b := restart(t, u, logs, channels, 8)
+			b.post("one")
+			b.post("one") // it passed, so it is recent now
+			if real, probes := u.sent(false), u.sent(true); !slices.Equal(real, []string{"s/k", "s/k"}) || !slices.Equal(probes, []string{"s/k"}) {
+				t.Fatalf("sent in %q with probes %q", real, probes)
+			}
+
+			u.set(func() { healthy = false; u.requests = nil })
+			logs = newTestRequestLogManager(t)
+			checked(t, logs, "s/k", "account-sk", 10*time.Minute)
+			spare(t, logs)
+			b = restart(t, u, logs, channels, 8)
+			body := b.post("one")
+			if real, probes := u.sent(false), u.sent(true); stopped(body) || !slices.Equal(real, []string{"spare/spare"}) || !slices.Equal(probes[:2], []string{"s/k", "s/k"}) {
+				t.Errorf("sent in %q with probes %q, got %q", real, probes, body)
+			}
+		})
+
+		run("goes on when a check gets no answer", func(t *testing.T) {
+			u, logs := newSessionUpstream(t, own(true)), newTestRequestLogManager(t)
+			u.broken = true
+			checked(t, logs, "s/k", "account-sk", 10*time.Minute)
+			spare(t, logs)
+			b := restart(t, u, logs, channels, 8)
+			b.post("one")
+			b.post("one")
+			if real, probes := u.sent(false), u.sent(true); !slices.Equal(real, []string{"s/k", "s/k"}) || !slices.Equal(probes, []string{"s/k"}) {
+				t.Errorf("sent in %q with probes %q", real, probes)
+			}
+		})
+
+		run("checks before the next request when the account changed", func(t *testing.T) {
+			for _, reached := range []bool{true, false} {
+				u, logs := newSessionUpstream(t, nil), newTestRequestLogManager(t)
+				answers := 0
+				u.behave = func(id, key string) (bool, string) {
+					if answers++; key == "k" && answers == 2 && !reached {
+						return true, "old" // the check does not get to the account of the conversation
+					}
+					return true, "new"
+				}
+				checked(t, logs, "s/k", "old", time.Minute)
+				spare(t, logs)
+				b := restart(t, u, logs, channels, 8)
+				b.post("one")
+				b.post("one")
+				want := []string{"s/k", "s/k"}
+				if !reached {
+					want[1] = "spare/spare"
+				}
+				if real, probes := u.sent(false), u.sent(true); !slices.Equal(real, want) || probes[0] != "s/k" {
+					t.Errorf("reached %v: sent in %q with probes %q", reached, real, probes)
+				}
+			}
+		})
+
+		run("gives each conversation a session of its own", func(t *testing.T) {
+			u, logs := newSessionUpstream(t, own(true)), newTestRequestLogManager(t)
+			u.delay = 10 * time.Millisecond
+			checked(t, logs, "s/k", "account-sk", 10*time.Minute)
+			b := restart(t, u, logs, channels, 8)
+			b.post("one")
+			var wg sync.WaitGroup
+			for _, client := range []string{"one", "two", "three"} {
+				wg.Go(func() {
+					for range 3 {
+						b.post(client)
+					}
+				})
+			}
+			wg.Wait()
+			used := map[string]int{}
+			for _, session := range u.sent(false) {
+				used[session]++
+			}
+			if len(used) != 3 || used["s/k"] != 4 || u.overlaps != 0 {
+				t.Errorf("used %v with %d overlaps", used, u.overlaps)
+			}
+			b = restart(t, u, logs, channels, 8)
+			b.post("one")
+			if sent := u.sent(false); sent[len(sent)-1] != "s/k" {
+				t.Errorf("after a restart the conversation moved to %q", sent[len(sent)-1])
+			}
+		})
+
+		run("shares a session when no other is found", func(t *testing.T) {
+			u, logs := newSessionUpstream(t, func(_, key string) (bool, string) { return key == "k", "account-" + key }), newTestRequestLogManager(t)
+			checked(t, logs, "s/k", "account-k", time.Minute)
+			b := restart(t, u, logs, channels, 3)
+			b.post("one")
+			b.post("two")
+			if real := u.sent(false); !slices.Equal(real, []string{"s/k", "s/k"}) {
+				t.Errorf("sent in %q", real)
+			}
+		})
+
+		run("searches from an ID that left the shared account", func(t *testing.T) {
+			u, logs := newSessionUpstream(t, nil), newTestRequestLogManager(t)
+			u.behave = func(id, key string) (bool, string) {
+				if id == "moved" {
+					return true, "pool-" + key
+				}
+				return false, "shared"
+			}
+			checked(t, logs, "moved", "shared", 3*time.Hour)
+			checked(t, logs, "moved/k", "pool", 2*time.Hour)
+			b := restart(t, u, logs, channels, 8)
+			if body := b.post("one"); stopped(body) {
+				t.Errorf("got %q", body)
+			}
+			if sent := u.sent(false); len(sent) != 1 || !strings.HasPrefix(sent[0], "moved/") || sent[0] == "moved/k" {
+				t.Errorf("sent in %q", sent)
+			}
+		})
+	}
+}
+
+func TestAccountReader(t *testing.T) {
+	stream := sessionReply(`say \"safety_identifier\": \"fake\"`, "real")
+	for _, size := range []int{1, 7, 4096} {
+		var found []string
+		ended := false
+		var out strings.Builder
+		r := &accountReader{ReadCloser: io.NopCloser(strings.NewReader(strings.Replace(stream, `"safety_identifier"`, `"x"`, 1))), ended: func() { ended = true }, found: func(account string) { found = append(found, account) }}
+		if _, err := io.CopyBuffer(struct{ io.Writer }{&out}, struct{ io.Reader }{r}, make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+		if !ended || !slices.Equal(found, []string{"real"}) || out.String() != strings.Replace(stream, `"safety_identifier"`, `"x"`, 1) {
+			t.Errorf("size %d: found %q", size, found)
+		}
+	}
+}

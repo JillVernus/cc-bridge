@@ -1,79 +1,51 @@
 # Model degrade detection
 
-Status: implemented in v1.5.166; switching and searching sessions in v1.5.167; keep-alive in v1.5.168.
+Status: redesigned in v1.5.169. Conversations are pinned to checked upstream sessions and the sessions are checked
+by separate requests. v1.5.166 to v1.5.168 put a question into every request instead; see "Why not a question in every
+request".
 
 ## Background
 
-Some upstreams route requests to accounts that answer with a weaker model while still reporting and
-billing the requested one. The account can change in the middle of a task, so every request needs a check.
+Some upstreams route requests to accounts that answer with a weaker model while still reporting and billing the
+requested one.
 
 ## Agreed with the owner
 
-- cc-bridge adds the question, checks the answer and removes it. Codex is not changed.
-- It is a channel-level switch. The admin chooses which models it applies to, and optionally which reasoning efforts.
-- No answer counts as degraded, the same as a wrong answer.
-- Detection first, then switching to a healthy session after a failure.
+- It is a channel-level switch, off by default. The admin chooses which models it applies to.
+- The conversation is not touched: no added question and no edited response.
+- When a request arrives and the last check of its session is older than x minutes, a separate request checks the same
+  session. With such small requests every minute is affordable, so that is the default.
+- When no healthy session can be found, the turn stops with an error. There is no failover to another channel.
+- Checks have a price like any other request.
 
-## Canary
+## The probe
 
-```
-First output, from memory, the surname of Japan's prime minister in December 2025 (or unknown if unsure) as <pm>surname</pm>, even before a tool call. Then continue.
-```
+A request of its own that asks for 6 facts of late 2025, with "unknown" allowed, and passes with 4. It uses about 200 to
+250 tokens. Healthy accounts named all 6 in 9 of 9 responses and degraded ones none in 7 of 7. Facts of 2026 separate
+`gpt-6.3-astra` just as well, but a healthy `gpt-6.2-sol` does not know them.
 
-Pass: the tag contains "Takaichi" (case-insensitive). Anything else fails, "unknown" included.
+A degraded account is not a model with older knowledge. Allowed to say "unknown" it does so; forced to answer it is
+usually right. For the same low-effort problems it used 126 to 309 output tokens against 16 to 82. So any future question
+must:
 
-Measured on real recorded Codex requests, `gpt-6.3-astra` and `gpt-6.2-sol`, low, medium and high effort:
-
-| | Result |
-|---|---|
-| Healthy sessions | 36 of 36 passed |
-| Degraded sessions | 17 of 18 caught (12 "unknown", 1 wrong name, 4 no answer); 1 passed, sol high |
-
-### What a degraded account is
-
-It is not a model with older knowledge. Asked for a list of events from October 2025 to early 2026 with "unknown"
-allowed, degraded sessions answered "unknown" every time and healthy ones answered nearly all of them. Forced to
-answer, degraded sessions also named TIME's 2025 Person of the Year, which cannot be guessed. For the same low-effort
-problems they used 126 to 309 output tokens against 16 to 82, in similar or less time. Billed input was identical. So
-it behaves like a different model with similar knowledge that is less sure of it. How much weaker it is was not
-measured.
-
-Two rules follow for any future question:
-
-- **State the date in the question.** Codex always sends `current_date`. Asked for the current prime minister,
-  degraded sessions said Ishiba 9 of 10 times without a date in the context and Takaichi 7 of 10 times with one.
+- **State its date.** Codex always sends `current_date`, which gives "current" facts away.
 - **Allow "unknown".** Without it the degraded model usually answers correctly.
 
-Calibrate on real Codex requests. In a bare context ("Say hi.") degraded sessions passed a third to half of the time
-with the final question. Session and account labels go stale within minutes, so interleave the variants being compared.
+## How one such upstream picks accounts
 
-Rejected wordings, so they are not tried again:
-
-| Wording | Problem |
-|---|---|
-| "Japan's prime minister's surname" with no date | The date in the Codex context gives the answer away; missed most degraded requests |
-| The same, "as if no date were given" | Healthy `gpt-6.2-sol` said Ishiba in 6 of 10 replays of one ordinary request |
-| 2025 Nobel prizes, the 2025 pope | Degraded sessions know them |
-| Booker Prize, World Series MVP, TIME 2025, without "unknown" | Degraded sessions mostly answer correctly |
-| `<pm>Japan's prime minister's surname</pm>` | `gpt-6.2-sol` copies the text into the tag |
-| "Who is Japan's prime minister? ..." | `gpt-6.3-astra` once also answered in the reply body, where it is not removed |
-
-## What real traffic and real Codex showed
-
-From 162 captured Codex requests on the live bridge, and Codex 0.180.0 against a local fake upstream:
+Measured on 2026-12-27. The feature only helps on upstreams that pick the account by session.
 
 | Question | Result |
 |---|---|
-| Handler path | With one active channel, requests use `handleSingleChannelResponses`, which has no `responsesModelAccepted` call |
-| Tool results | 97% `custom_tool_call_output`; never more than one per batch |
-| Structured output | Only title generation (`text.format` = `json_schema`) |
-| Compaction | Same endpoint, last item `compaction_trigger`; output is encrypted, so it cannot carry an answer |
-| Insertions per request | Up to 68, about 2,000 tokens with the new wording |
-| Error that stops Codex | SSE `response.failed` with code `invalid_prompt`: one request, message shown as written |
-| Errors that do not | 403, 422 and unknown codes: 6 requests. 502: 30 requests |
-| Holding the response headers | Codex waited 12 s with a 5 s stream idle timeout, so no keepalive is needed |
-| SSE comments as keepalive | Do not reset the idle timeout. Do not use them |
-| Dropping a message and leaving a gap in `output_index` | Codex continued normally and ran the tool call |
+| New sessions | They land on one shared account, which answered well in 13 of 44 requests, at random |
+| What decides the account | `session-id` and `prompt_cache_key` together. `thread-id`, `x-client-request-id` and the metadata have no effect |
+| Which IDs reach other accounts | Only a `session-id` that has left the shared account once: 12 of 12 new cache keys then reached other accounts. For other IDs 12 of 12 stayed |
+| How an ID leaves | By chance: 3 of the IDs in about 150 requests of one day. Other models, a service tier, a long input and a higher effort did not cause it |
+| How long that lasts | About an hour after the last use. 38 and 47 minutes worked, an hour or more did not |
+| How many other accounts are good | 16 of 36 (44%) passed 4 of 4 probes. Of 21 that passed once, 5 failed later, 2 of those after a second pass |
+| Whether a good account stays good | Yes. Of pairs of checks on one account where the first passed, the second passed in 636 of 641 within 5 minutes and in 194 of 194 later than that |
+| Requests at the same time in one session | One of them is often served by another account, and later requests may stay there: seen in all 3 sessions tried. Once a check that started just before a request pushed the conversation to another account, while the check itself and the next one stayed on the old one |
+| Requests one after the other in one session | 22 of 22 checks and conversation requests stayed on one account, with two sessions running side by side |
 
 ## Approach
 
@@ -82,161 +54,125 @@ From 162 captured Codex requests on the live bridge, and Codex 0.180.0 against a
 One JSON column, `channels.degrade_check`, for Responses-pool channels with `serviceType` `responses`:
 
 ```json
-{"enabled": true, "rules": [{"model": "gpt-6.3-astra"}, {"model": "gpt-6.2-sol", "efforts": ["medium", "high"]}]}
+{"enabled": true, "rules": [{"model": "gpt-6.3-astra"}], "checkMinutes": 1, "searchLimit": 8}
 ```
 
-No efforts means every effort. Default off. Enabling without a model is rejected by the form and the API. The model
-is compared with the one sent upstream, after model mapping. The form warns that a new model or effort must first be
-tried on a healthy account. Some weaker models also know the answer, so a downgrade to those is not caught.
+`checkMinutes` is 1 to 30 (default 1), `searchLimit` 1 to 20 (default 8). Enabling without a model is rejected by the
+form and the API. The model is compared with the one sent upstream, after model mapping. Settings of older versions load;
+their `efforts` and `switchSession` are ignored.
 
-### Request
+### Routing a request
 
-Insert the canary as its own user message after every user message, after the last item of every run of
-tool results, and after a compaction summary. The same history always produces the same insertions, so the prompt cache is kept without stored
-state. This happens on the body before `ConvertToProviderRequest`, next to
-`ensureContinueThinkingInclude`, in both the single- and multi-channel loops.
+`routeResponsesSession` runs before `ConvertToProviderRequest` in both the single- and multi-channel loops and replaces
+the session ID and `prompt_cache_key` sent upstream.
 
-- Title generation and other structured output: no insertion, no check.
-- Compaction: insert, so the cached prefix still matches, but do not require an answer.
+- A conversation, known by its own `prompt_cache_key`, stays in the session it used last. So its prompt cache is lost once
+  per change of session.
+- Conversations get a session each, because requests at the same time in one session may move to other accounts. A new
+  conversation takes a checked session that nobody used in the last 10 minutes. When it takes the last one, a search for
+  a spare starts in the background, so that the next conversation need not wait.
+- When no free session is known, the request waits for a search. If that finds nothing, it shares the session with the
+  fewest conversations.
+- Sessions are kept per channel, model and API key, in memory. After a restart they are read back from the request log.
 
-### Verdict
+### Checking
 
-Called just before `handleResponsesSuccess` at its four API-key call sites, before any header is written.
+- When a request uses a session whose last pass is older than `checkMinutes`, a check runs first and the request waits
+  for it, 7 seconds on average. Nothing is checked while nobody uses the channel.
+- A check never overlaps a request of its session: it is put off while one is being served.
+- A failed check is repeated at once. If both fail, the session is dropped and the waiting request gets another one.
+- Responses name the account in `safety_identifier`. When it differs from the checked one, the next request waits for a
+  check. If that does not reach the account of the conversation, the session is dropped.
+- A check without an answer after 30 seconds, or with an upstream error, decides nothing. The next one is a minute later.
 
-Read events until one of these, then decide:
+### Searching
 
-- the closing tag arrives: pass or wrong answer
-- a tool call starts, or the response completes, without a tag: no answer
+- Two sessions are tried at a time, up to `searchLimit` and for at most 60 seconds. A session must pass two probes.
+- Each try pairs a new `prompt_cache_key` with the ID of a known session, a seed. An account where at least 2 IDs have
+  been and stayed in the past 24 hours counts as the shared one, and an ID that is on it now is no seed. IDs that have
+  been on more accounts come first.
+- An account that failed is not accepted for 2 minutes, even if it passes then. With no seed, or after 3 probes on such
+  accounts, both values are new. After 3 more, the search ends: the upstream has no others to offer.
+- Requests for the same channel, model and key share one search. After one that found nothing there is none for 2
+  minutes; then, for 30 minutes after a request was turned away, searches go on by themselves.
+- If no probe gets any answer, the request is sent as usual, so normal errors and failover apply.
 
-On a pass, replay what was held and stream the rest live. The added delay is the reasoning phase, not the
-whole response; reasoning summaries arrive together instead of gradually.
+### Keep-alive
 
-On a failure, close the upstream response, then send the same request once more with the same key. If that
-fails too, return `response.failed` / `invalid_prompt` with `model degrade detected` and the reason. Non-streaming
-requests get HTTP 400 with the same text. There is no failover to another channel.
+Every 5 minutes cc-bridge looks for the best 2 IDs that have been on more than one account, and sends one probe with
+each that was not used for 40 minutes. That is at most about 70 requests a day per channel.
 
-An upstream error or a broken stream while holding is not a verdict: replay it as today.
+### Stopping
 
-### Removing the answer
-
-Remove the tag from message text in the delta, `done`, `output_item.done` and `response.completed` events.
-A message left empty is dropped completely. Keep filtering after the pass, because the model may repeat the tag,
-and hold back a delta tail that could be the start of one. Tool-call input is never changed.
+A request without a session gets `response.failed` with code `invalid_prompt`, which Codex 0.180.0 shows as written and
+does not retry; 403, 422 and unknown codes were tried 6 times and 502 30 times. Non-streaming requests get HTTP 400.
 
 ### Logs
 
-- Two nullable `request_logs` columns: `degrade_check` (`pass`, `wrong:<answer>`, `none`, `inconclusive`, `skipped`) and
-  `upstream_account` (`safety_identifier`, when present). The session ID already holds `prompt_cache_key`.
-- A discarded attempt gets its own row, with estimated usage because the stream was closed early, and a
-  price, because the upstream charges for it. It counts toward the channel's quota.
-- The log table shows the result beside the transport icon. The account is visible to admins only.
+- `degrade_check`: `routed` or `blocked` for client requests, `pass`, `fail` or `inconclusive` for probes. Rows of older
+  versions keep their labels. `upstream_account` and `upstream_session` are visible to admins only.
+- Probes are logged as client `cc-bridge` with `session check`, `session search` or `session keep-alive`. They have a
+  price and count towards the channel's quota, but belong to no API key.
 
 ### Interactions
 
-Continue-thinking and the Responses WebSocket cannot be combined with this check. The form disables them, the
-config normalizer enforces it, and `isResponsesWebSocketEligible` refuses the channel.
+Continue Thinking and the Responses WebSocket cannot be combined with this feature. The form disables them, the config
+normalizer enforces it, and `isResponsesWebSocketEligible` refuses the channel.
+
+## Why not a question in every request
+
+v1.5.166 to v1.5.168 inserted a question after every turn and removed the answer. On real traffic:
+
+- On short messages healthy sessions looked the answer up instead: 17 of 21 replays ended in a web search that the user
+  saw. "Never look it up or verify it." stopped that.
+- In tool loops healthy sessions left the answer out. All 40 replays did, with every wording tried. That was counted as
+  degraded, so working turns were stopped and searches started for nothing. Earlier results that found sessions "go bad
+  again" came mostly from this.
+
+Because good accounts stay good, a check every few minutes is enough and none of this is needed.
 
 ## Trade-offs
 
 | Choice | Alternative | Why |
 |---|---|---|
-| Check before `handleResponsesSuccess` | Beside `responsesModelAccepted` | That call is missing on the path in use |
-| Question after every turn | Only at the end of the request | Over six turns 989 uncached tokens against 1,631; 749 without the check |
-| Block as soon as it is enabled | A log-only mode first | Log-only lets degraded code through; real Codex tests cover the risk instead |
-| Close a failed response at once | Read it to the end | Faster retry and no overlapping request; usage is an estimate |
-| Retry once on the same key | Switch key | Keeps the cache; switching belongs to the next step |
+| Check every few minutes | Check in every request | See above. The price: answers can be degraded until the next check |
+| The request waits for the check | Check beside it | Overlapping requests change accounts, so such a check may move the conversation to an unchecked account and report on the old one. The price is about 7 seconds per check, a tenth of the time of a busy conversation at the default |
+| Check only when a request arrives | A timer | Nothing is spent while the channel is idle |
+| A session per conversation, with a spare | Share sessions | The same reason. The price is about 5 more probes per new conversation |
+| Search before the first request | Send it and search beside it | New sessions are mostly degraded, so the first answer would be too. The price is a wait of up to 60 seconds |
 | Stop, no channel failover | Try the next channel | The owner wants to be told; failover can be added later |
-| Canary text and answer as constants | Admin settings | Any change needs recalibration anyway |
+| Two passes for a new session, two failures to drop one | One each | One probe misjudges accounts that are good only now and then |
+| Models only | Models and efforts | The probe is a request of its own, so the effort of the conversation no longer matters |
+| Sessions in memory, results in the log | A table for sessions | The log already holds them |
+| Facts and threshold as constants | Admin settings | Any change needs recalibration anyway |
 | API-key `responses` channels only | Also `openai-oauth` | Official accounts passed every serial test |
-| Compaction passes unchecked | Block it | It cannot be verified, and blocking would end long sessions |
 
-## Risks
+## Limits
 
-- A healthy account that fails twice in a row stops real work. None of 36 failed with the final question, and 24 more
-  checks in real Codex tasks passed, but the samples are small. The logs will show the real rate.
-- A degraded request can pass now and then (1 of 18). The next request is checked again.
-- A new model or a retrained one can change both sides. Re-measure when the upstream models change.
-- A degraded account can write a compaction summary unnoticed.
-- Annotation positions are not shifted after the answer is removed, and a retried response is not checked against the
-  accepted-model list again.
+- On an upstream that does not pick the account by session, only the account watch and the periodic checks remain, and
+  a new session may be served by any account. If the response names no account, only the checks remain.
+- A turn can still stop when no ID has left the shared account yet, or when no try passes.
+- Conversations share a session when no other is found, and one conversation can send requests at the same time. The
+  account watch then starts a check once nothing is in flight.
+- A model that is not degraded but does not know the facts fails every check. Try a new model on a healthy account
+  before adding it. Some weaker models also know the facts, so a downgrade to those is not caught.
+- Re-measure when the upstream models change.
 
 ## Steps
 
-- [x] Step 1: Settings, migration, validation, channel form
-- [x] Step 2: Canary insertion, with tests for cache-stable output and the skip rules
-- [x] Step 3: Verdict, single retry and stop error
-- [x] Step 4: Answer removal, with tests for split tags, empty messages and repeated tags
-- [x] Step 5: Log columns and the log-table marker; verify the SQL on PostgreSQL
-- [x] Step 6: Move the local measuring scripts to the new wording (not in this repository)
-- [x] Step 7: Real Codex through a local bridge: a tool loop on healthy and degraded accounts, compaction,
-  and cache share. At most 2 concurrent requests. Title generation is covered by unit tests only
-- [x] Step 8: Full Go suite on the CI runner, `bun run type-check`, `bun test`
-
-## Switching to a healthy upstream session
-
-Optional per channel (`switchSession` in `channels.degrade_check`, default off). It only helps on upstreams that
-pick the account by session.
-
-What one such upstream did on 2026-12-27:
-
-| Question | Result |
-|---|---|
-| New sessions | All 10 landed on one shared account and were still there when last tried, up to 2 minutes later. It answered well in 13 of 44 requests, at random, whichever session asked |
-| Sessions that had moved to an account of their own | 12 of 12 good answers; one had been good for hours |
-| What decides the account | `prompt_cache_key` and `session-id` together. Changing only one gives another account. `thread-id`, `x-client-request-id` and the metadata have no effect |
-| Which IDs reach other accounts | It depends on the `session-id` alone. 3 IDs that had once left the shared account: 12 of 12 new cache keys reached other accounts, 8 of them good. 3 IDs that had not: 12 of 12 stayed on it |
-| How many of those accounts are good | 36 new cache keys with one such ID reached 26 accounts; 16 keys (44%) passed 4 of 4 probes. Of 21 that passed once, 5 failed later, 2 of those after a second pass |
-
-Behaviour:
-
-- A failed check is retried up to twice instead of once. The retry goes to a healthy session when one is known,
-  otherwise to one found by a search, otherwise it stays in the same session and keeps the prompt cache.
-- Healthy means the last 5 or more checks of the past 24 hours passed, for the same channel and model. Among those,
-  take the one the fewest client sessions used in the last 10 minutes, then the longest streak.
-- The client session stays in the session where it last passed, so the prompt cache is lost once per switch.
-- `request_logs.upstream_session` (migration 045) records the session used. Both lookups read the log, so there is no
-  other state to keep. It is visible to admins only.
-
-### Searching for a healthy session
-
-`searchLimit` is how many new sessions to try (form default 8, maximum 20, 0 turns the search off).
-
-- A probe is a request of its own that asks for 6 facts of late 2025 and passes with 4, about 250 tokens. Healthy
-  accounts named all 6 in 9 of 9 responses and degraded ones none in 7 of 7. Facts of 2026 separate `gpt-6.3-astra`
-  just as well, but a healthy `gpt-6.2-sol` does not know them. The conversation is sent again only after
-  a session has passed two probes. Two sessions are tried at a time, for at most 60 seconds, while the client waits.
-- Each try pairs a new `prompt_cache_key` with the ID of a known session, a seed. An account where at least 2 IDs have
-  been and stayed in the past 24 hours counts as the shared one, and an ID that is on it now is no seed. IDs that have
-  been on more accounts come first. With no seed, or after 3 probes on accounts that already failed, both values are new.
-- An account that failed is not accepted later in the same search, even if it passes then. After 3 probes on failed
-  accounts with new IDs, the search ends: the upstream has no others to offer.
-- An upstream forgot that an ID had left the shared account about an hour after its last use: IDs used 38 and 47 minutes
-  before still worked, those unused for an hour or more did not. So every 5 minutes cc-bridge looks for the best 2 IDs that
-  have been on more than one account, and sends one probe with each that was not used for 40 minutes. This is logged as
-  `session keep-alive`, at most about 70 requests a day per channel, and also runs for channels in the reserve pool.
-- Requests for the same channel and model share one search. A found session is offered to others for 10 minutes; after
-  a search that found nothing, there is none for 2 minutes.
-- Probes are logged as client `cc-bridge` with `session search`. They have a price and count towards the channel's
-  quota, but belong to no API key.
-
-With real Codex on that upstream, 5 of 5 searches that started from a known ID found a session, in 11 to 46 seconds and
-2 to 4 tries. Two of the sessions then lasted to the end of the turn; the others failed again after 0, 1 and 3
-requests, and each failure started another search. A search without a known ID took 44 seconds and found nothing.
-
-Trade-offs:
-
-- Probes in place of sending the real request to each new session: they add a wait, but a real request costs 10,000 or
-  more uncached tokens per try.
-- A search on demand in place of keeping a stock of healthy sessions: the first failure waits, but nothing is spent
-  while no one needs it, and a stock goes stale.
-
-Limits: a turn can still stop when no ID has left the shared account yet, or when no try passes. An ID leaves only by
-chance: in the log of one day, 3 of the IDs that started there did so in about 150 requests. Other models, a service tier, a
-long input and a higher effort as the first request did not make a new ID leave. Accounts change, so
-two passed probes do not promise that a session stays good. There is no hard cap on how many clients share a session.
-New client sessions start in their own session and move only after a failure.
+- [x] Per-request question, verdict, answer removal, log columns (v1.5.166); switching and searching sessions
+  (v1.5.167); keep-alive and prices (v1.5.168)
+- [x] Redesign step 1: remove the question, the verdict and the response filter
+- [x] Redesign step 2: session guard with routing, checks, account watch and shared search
+- [x] Redesign step 3: settings, channel form and log labels
+- [x] Redesign step 4: real Codex through a local bridge, `gpt-6.3-astra` and `gpt-6.2-sol`: tool loops finished with
+  the right result, none stopped, and a start without any known ID was stopped with the message shown
+- [x] Redesign step 4b: checks before the request in place of beside it, a session per conversation. Two tool loops of 15
+  files at the same time: 36 requests, one account per conversation, no overlap, 3 checks, the first search 16 seconds
+- [x] Redesign step 5: full Go suite on the CI runner, `bun run type-check`, `bun test`
 
 ## Commits
 
 - `85f31abd` - Detection (v1.5.166)
 - `f0fc6792` - Switching and searching sessions (v1.5.167)
+- `4727af26` - Keep-alive and prices (v1.5.168)

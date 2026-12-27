@@ -6,40 +6,25 @@ import (
 )
 
 func TestShouldCheckDegrade(t *testing.T) {
-	channel := UpstreamConfig{DegradeCheck: &DegradeCheck{Enabled: true, Rules: []DegradeCheckRule{
-		{Model: "gpt-6.3-astra"},
-		{Model: "gpt-6.2-sol", Efforts: []string{"medium", "high"}},
-	}}}
-	tests := []struct {
-		model, effort string
-		want          bool
-	}{
-		{"gpt-6.3-astra", "low", true},
-		{"gpt-6.3-astra", "", true},
-		{"GPT-6.3-astra(high)", "high", true},
-		{"gpt-6.3-astra-mini", "low", false},
-		{"gpt-6.2-sol", "Medium", true},
-		{"gpt-6.2-sol", "low", false},
-		{"gpt-6.2-sol", "", false},
-	}
-	for _, tt := range tests {
-		if got := channel.ShouldCheckDegrade(tt.model, tt.effort); got != tt.want {
-			t.Errorf("%s %q: got %v, want %v", tt.model, tt.effort, got, tt.want)
+	channel := UpstreamConfig{DegradeCheck: &DegradeCheck{Enabled: true, Rules: []DegradeCheckRule{{Model: "gpt-6.3-astra"}, {Model: "gpt-6.2-sol"}}}}
+	for model, want := range map[string]bool{"gpt-6.3-astra": true, "GPT-6.3-astra(high)": true, "gpt-6.2-sol": true, "gpt-6.3-astra-mini": false, "": false} {
+		if got := channel.ShouldCheckDegrade(model); got != want {
+			t.Errorf("%s: got %v, want %v", model, got, want)
 		}
 	}
 	channel.DegradeCheck.Enabled = false
-	if channel.ShouldCheckDegrade("gpt-6.3-astra", "low") || (&UpstreamConfig{}).ShouldCheckDegrade("gpt-6.3-astra", "low") {
+	if channel.ShouldCheckDegrade("gpt-6.3-astra") || (&UpstreamConfig{}).ShouldCheckDegrade("gpt-6.3-astra") {
 		t.Error("checked although switched off")
 	}
 }
 
 func TestNormalizeDegradeCheck(t *testing.T) {
 	setting := func() *DegradeCheck {
-		return &DegradeCheck{Enabled: true, SwitchSession: true, SearchLimit: 99, Rules: []DegradeCheckRule{{Model: " m ", Efforts: []string{"LOW", "low", ""}}, {Model: " "}}}
+		return &DegradeCheck{Enabled: true, CheckMinutes: 99, SearchLimit: 99, Rules: []DegradeCheckRule{{Model: " m "}, {Model: " "}}}
 	}
 	channel := UpstreamConfig{ServiceType: "responses", ContinueThinkingEnabled: true, ResponsesWebSocketEnabled: true, DegradeCheck: setting()}
 	normalizeUpstreamDegradeCheck("responses", &channel)
-	want := &DegradeCheck{Enabled: true, SwitchSession: true, SearchLimit: maxDegradeSearch, Rules: []DegradeCheckRule{{Model: "m", Efforts: []string{"low"}}}}
+	want := &DegradeCheck{Enabled: true, CheckMinutes: maxDegradeCheckMinutes, SearchLimit: maxDegradeSearch, Rules: []DegradeCheckRule{{Model: "m"}}}
 	if !reflect.DeepEqual(channel.DegradeCheck, want) {
 		t.Errorf("got %+v", channel.DegradeCheck)
 	}
@@ -51,6 +36,9 @@ func TestNormalizeDegradeCheck(t *testing.T) {
 	normalizeUpstreamDegradeCheck("responses", &channel)
 	if !channel.ContinueThinkingEnabled {
 		t.Error("a disabled check changed other settings")
+	}
+	if got := channel.DegradeCheck; got.CheckMinutes != defaultDegradeCheckMinutes || got.SearchLimit != defaultDegradeSearch {
+		t.Errorf("defaults %+v", got)
 	}
 	for pool, service := range map[string]string{"messages": "responses", "responses": "openai-oauth"} {
 		channel = UpstreamConfig{ServiceType: service, DegradeCheck: setting()}
@@ -67,8 +55,8 @@ func TestDegradeCheckSurvivesSaveAndLoad(t *testing.T) {
 
 	// The first save inserts the row, the others update it.
 	for _, want := range []*DegradeCheck{
-		{Enabled: true, SwitchSession: true, SearchLimit: 8, Rules: []DegradeCheckRule{{Model: "a"}, {Model: "b", Efforts: []string{"low"}}}},
-		{Enabled: false, Rules: []DegradeCheckRule{{Model: "a"}}},
+		{Enabled: true, CheckMinutes: 5, SearchLimit: 8, Rules: []DegradeCheckRule{{Model: "a"}, {Model: "b"}}},
+		{Enabled: false, CheckMinutes: 30, SearchLimit: 1, Rules: []DegradeCheckRule{{Model: "a"}}},
 		nil,
 	} {
 		cfg.ResponsesUpstream[0].DegradeCheck = want

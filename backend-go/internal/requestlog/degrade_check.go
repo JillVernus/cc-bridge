@@ -2,6 +2,8 @@ package requestlog
 
 import (
 	"cmp"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -9,15 +11,21 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/degradecheck"
 )
 
+// Values of request_logs.degrade_check. Older rows also hold "wrong:<answer>", "none" and "skipped".
 const (
-	// healthySessionStreak is how many checks in a row an upstream session must have passed, up to
-	// its latest one, to be offered to other requests. New sessions share an account that passes
-	// about 4 checks in 10, so a short streak says nothing.
-	healthySessionStreak = 5
-	healthySessionWindow = 24 * time.Hour
-	// busySessionWindow decides which sessions count as using an upstream session now.
-	busySessionWindow  = 10 * time.Minute
-	healthySessionScan = 2000
+	DegradePass         = "pass"         // a check passed
+	DegradeFail         = "fail"         // a check failed
+	DegradeInconclusive = "inconclusive" // a check got no answer
+	DegradeRouted       = "routed"       // a client request sent in a checked session
+	DegradeBlocked      = "blocked"      // a client request stopped because no session passed
+
+	// DegradeCheckClient is the client ID of checks.
+	DegradeCheckClient = "cc-bridge"
+)
+
+const (
+	searchSeedWindow = 24 * time.Hour
+	searchSeedScan   = 2000
 	// sharedAccountIDs is how many other IDs must have settled on an account to call it shared.
 	sharedAccountIDs = 2
 )
@@ -46,91 +54,63 @@ func (m *Manager) SetDegradeCheck(id string, result DegradeResult) error {
 	return nil
 }
 
-// LastPassedSession returns the upstream session in which a client session last passed the check on
-// an upstream, or "". Staying there keeps the prompt cache.
-func (m *Manager) LastPassedSession(upstreamName, model, sessionID string) (string, error) {
+// LastRoutedSession returns the upstream session that requests of a client session were last sent in,
+// or "". Staying there keeps the prompt cache.
+func (m *Manager) LastRoutedSession(upstreamName, model, sessionID string) (string, error) {
 	if sessionID == "" {
 		return "", nil
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	rows, err := m.db.Query(m.convertQuery(`SELECT upstream_session FROM request_logs
-		WHERE session_id = ? AND provider_name = ? AND model = ? AND degrade_check = 'pass' AND upstream_session <> ''
-		ORDER BY initial_time DESC LIMIT 1`), sessionID, upstreamName, model)
-	if err != nil {
+	var session string
+	err := m.db.QueryRow(m.convertQuery(`SELECT upstream_session FROM request_logs
+		WHERE session_id = ? AND provider_name = ? AND model = ? AND degrade_check = ? AND upstream_session <> ''
+		ORDER BY initial_time DESC LIMIT 1`), sessionID, upstreamName, model, DegradeRouted).Scan(&session)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("find upstream session of %s: %w", sessionID, err)
 	}
-	defer rows.Close()
-	var session string
-	if rows.Next() {
-		if err := rows.Scan(&session); err != nil {
-			return "", fmt.Errorf("find upstream session of %s: %w", sessionID, err)
-		}
-	}
-	return session, rows.Err()
+	return session, nil
 }
 
-// HealthySession returns an upstream session that keeps passing the check for a model, or "" when
-// none is known. It prefers the one fewest client sessions are using, then the longest streak.
-func (m *Manager) HealthySession(upstreamName, model string, exclude []string) (string, error) {
+// CheckedSession is an upstream session that passed its latest check.
+type CheckedSession struct {
+	Session   string
+	Account   string
+	CheckedAt time.Time
+}
+
+// CheckedSessions returns the upstream sessions whose latest check since a time passed, latest first.
+// It leaves out accounts that failed any check since then, because they are good only now and then.
+func (m *Manager) CheckedSessions(upstreamName, model string, since time.Time) ([]CheckedSession, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	now := time.Now()
-	rows, err := m.db.Query(m.convertQuery(`SELECT upstream_session, degrade_check, COALESCE(session_id, ''), initial_time FROM request_logs
-		WHERE initial_time >= ? AND provider_name = ? AND model = ? AND upstream_session <> ''
-			AND (degrade_check = 'pass' OR degrade_check = 'none' OR degrade_check LIKE 'wrong:%')
-		ORDER BY initial_time DESC LIMIT ?`), now.Add(-healthySessionWindow), upstreamName, model, healthySessionScan)
+	rows, err := m.db.Query(m.convertQuery(`SELECT upstream_session, COALESCE(upstream_account, ''), degrade_check, initial_time FROM request_logs
+		WHERE initial_time >= ? AND client_id = ? AND provider_name = ? AND model = ? AND upstream_session <> '' AND degrade_check IN (?, ?)
+		ORDER BY initial_time DESC`), since, DegradeCheckClient, upstreamName, model, DegradePass, DegradeFail)
 	if err != nil {
-		return "", fmt.Errorf("find healthy upstream session: %w", err)
+		return nil, fmt.Errorf("find checked upstream sessions: %w", err)
 	}
 	defer rows.Close()
-
-	type candidate struct {
-		streak int // passes up to the latest check
-		ended  bool
-		users  map[string]bool
-	}
-	candidates := make(map[string]*candidate)
-	var order []string // latest use first
+	var sessions []CheckedSession
+	seen, failed := make(map[string]bool), make(map[string]bool)
 	for rows.Next() {
-		var session, result, user string
-		var at time.Time
-		if err := rows.Scan(&session, &result, &user, &at); err != nil {
-			return "", fmt.Errorf("find healthy upstream session: %w", err)
+		var s CheckedSession
+		var label string
+		if err := rows.Scan(&s.Session, &s.Account, &label, &s.CheckedAt); err != nil {
+			return nil, fmt.Errorf("find checked upstream sessions: %w", err)
 		}
-		c := candidates[session]
-		if c == nil {
-			c = &candidate{users: make(map[string]bool)}
-			candidates[session] = c
-			order = append(order, session)
+		if !seen[s.Session] && label == DegradePass {
+			sessions = append(sessions, s)
 		}
-		if result == "pass" {
-			if !c.ended {
-				c.streak++
-			}
-		} else {
-			c.ended = true
-		}
-		if user != "" && now.Sub(at) < busySessionWindow {
-			c.users[user] = true
+		seen[s.Session] = true
+		if label == DegradeFail && s.Account != "" {
+			failed[s.Account] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("find healthy upstream session: %w", err)
+		return nil, fmt.Errorf("find checked upstream sessions: %w", err)
 	}
-
-	best := ""
-	for _, session := range order {
-		c := candidates[session]
-		if c.streak < healthySessionStreak || slices.Contains(exclude, session) {
-			continue
-		}
-		if best == "" || len(c.users) < len(candidates[best].users) ||
-			len(c.users) == len(candidates[best].users) && c.streak > candidates[best].streak {
-			best = session
-		}
-	}
-	return best, nil
+	return slices.DeleteFunc(sessions, func(s CheckedSession) bool { return failed[s.Account] }), nil
 }
 
 // SearchSeed is an upstream session whose ID can open other accounts when paired with a new cache key.
@@ -151,7 +131,7 @@ func (m *Manager) SearchSeeds(upstreamName string) ([]SearchSeed, error) {
 	defer m.mu.RUnlock()
 	rows, err := m.db.Query(m.convertQuery(`SELECT upstream_session, upstream_account, model, initial_time FROM request_logs
 		WHERE initial_time >= ? AND provider_name = ? AND upstream_session <> '' AND upstream_account <> ''
-		ORDER BY initial_time DESC LIMIT ?`), time.Now().Add(-healthySessionWindow), upstreamName, healthySessionScan)
+		ORDER BY initial_time DESC LIMIT ?`), time.Now().Add(-searchSeedWindow), upstreamName, searchSeedScan)
 	if err != nil {
 		return nil, fmt.Errorf("find search seeds: %w", err)
 	}

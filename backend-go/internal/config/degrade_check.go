@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,39 +9,40 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/utils"
 )
 
-// maxDegradeSearch bounds SearchLimit: a request waits while the search runs.
-const maxDegradeSearch = 20
+// The defaults apply to settings without a value. A request may wait while a search runs, and an
+// upstream may forget a session after an hour.
+const (
+	defaultDegradeSearch       = 8
+	maxDegradeSearch           = 20
+	defaultDegradeCheckMinutes = 1
+	maxDegradeCheckMinutes     = 30
+)
 
-// DegradeCheck turns on model degrade detection for a Responses channel. See internal/degradecheck.
+// DegradeCheck turns on model degrade detection for a Responses channel: requests go to upstream
+// sessions whose account passed a check. See internal/degradecheck.
 type DegradeCheck struct {
 	Enabled bool               `json:"enabled"`
 	Rules   []DegradeCheckRule `json:"rules,omitempty"`
-	// SwitchSession retries a degraded request in another upstream session that keeps passing. It
-	// helps on upstreams that pick the account by session.
-	SwitchSession bool `json:"switchSession,omitempty"`
-	// SearchLimit is how many new upstream sessions to try when none is known to be healthy. 0 = do
-	// not search.
+	// CheckMinutes is how old the last check of a session may be before a request waits for a new one.
+	CheckMinutes int `json:"checkMinutes,omitempty"`
+	// SearchLimit is how many new upstream sessions to try when no checked one is known.
 	SearchLimit int `json:"searchLimit,omitempty"`
 }
 
-// DegradeCheckRule selects requests by the model sent upstream, after model mapping, and by
-// reasoning effort. No efforts means every effort.
+// DegradeCheckRule selects requests by the model sent upstream, after model mapping.
 type DegradeCheckRule struct {
-	Model   string   `json:"model"`
-	Efforts []string `json:"efforts,omitempty"`
+	Model string `json:"model"`
 }
 
-// ShouldCheckDegrade reports whether a request to this channel is checked. model is the model sent
-// upstream.
-func (u *UpstreamConfig) ShouldCheckDegrade(model string, effort string) bool {
+// ShouldCheckDegrade reports whether requests for a model use checked sessions. model is the model
+// sent upstream.
+func (u *UpstreamConfig) ShouldCheckDegrade(model string) bool {
 	if !u.degradeCheckActive() {
 		return false
 	}
 	model, _, _ = utils.SplitModelSuffix(strings.TrimSpace(model))
-	effort = utils.NormalizeReasoningEffort(effort)
 	return slices.ContainsFunc(u.DegradeCheck.Rules, func(rule DegradeCheckRule) bool {
-		return strings.EqualFold(rule.Model, model) &&
-			(len(rule.Efforts) == 0 || slices.Contains(rule.Efforts, effort))
+		return strings.EqualFold(rule.Model, model)
 	})
 }
 
@@ -49,7 +51,7 @@ func (u *UpstreamConfig) degradeCheckActive() bool {
 }
 
 // normalizeUpstreamDegradeCheck keeps the setting on API-key Responses channels only. While it is
-// on, the transports that bypass the check are off.
+// on, the transports that cannot change the session are off.
 func normalizeUpstreamDegradeCheck(channelType string, upstream *UpstreamConfig) {
 	if upstream == nil || upstream.DegradeCheck == nil {
 		return
@@ -59,20 +61,15 @@ func normalizeUpstreamDegradeCheck(channelType string, upstream *UpstreamConfig)
 		return
 	}
 
-	check := DegradeCheck{Enabled: upstream.DegradeCheck.Enabled, SwitchSession: upstream.DegradeCheck.SwitchSession,
-		SearchLimit: min(max(upstream.DegradeCheck.SearchLimit, 0), maxDegradeSearch)}
+	check := DegradeCheck{
+		Enabled:      upstream.DegradeCheck.Enabled,
+		CheckMinutes: min(cmp.Or(max(upstream.DegradeCheck.CheckMinutes, 0), defaultDegradeCheckMinutes), maxDegradeCheckMinutes),
+		SearchLimit:  min(cmp.Or(max(upstream.DegradeCheck.SearchLimit, 0), defaultDegradeSearch), maxDegradeSearch),
+	}
 	for _, rule := range upstream.DegradeCheck.Rules {
-		normalized := DegradeCheckRule{Model: strings.TrimSpace(rule.Model)}
-		if normalized.Model == "" {
-			continue
+		if model := strings.TrimSpace(rule.Model); model != "" {
+			check.Rules = append(check.Rules, DegradeCheckRule{Model: model})
 		}
-		for _, effort := range rule.Efforts {
-			effort = utils.NormalizeReasoningEffort(effort)
-			if effort != "" && !slices.Contains(normalized.Efforts, effort) {
-				normalized.Efforts = append(normalized.Efforts, effort)
-			}
-		}
-		check.Rules = append(check.Rules, normalized)
 	}
 	upstream.DegradeCheck = &check
 

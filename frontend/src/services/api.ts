@@ -425,14 +425,13 @@ export interface ContentFilterRule {
 
 export interface DegradeCheckRule {
   model: string
-  efforts?: string[] // Empty means every effort
 }
 
 export interface DegradeCheck {
   enabled: boolean
   rules: DegradeCheckRule[]
-  switchSession?: boolean // Retry in another upstream session that keeps passing
-  searchLimit?: number // New sessions to try when none is known to be healthy; 0 = do not search
+  checkMinutes?: number // Age of the last check at which a request waits for a new one
+  searchLimit?: number // New sessions to try when no checked one is known
 }
 
 export interface Channel {
@@ -2039,7 +2038,7 @@ export interface RequestLog {
   apiKeyId?: number // API key ID for tracking
   error?: string
   upstreamError?: string
-  degradeCheck?: string // Degrade check result: pass, wrong:<answer>, none, inconclusive or skipped
+  degradeCheck?: string // Model degrade detection: pass, fail, inconclusive, routed or blocked; older rows also have others
   upstreamAccount?: string // Upstream account that served a checked request (admins only)
   upstreamSession?: string // Session a checked request was sent in; differs from sessionId after a switch (admins only)
   failoverInfo?: string // Failover handling info (e.g., "429:QUOTA_EXHAUSTED > suspended > next channel")

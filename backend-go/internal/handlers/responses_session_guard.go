@@ -1,0 +1,555 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/degradecheck"
+	"github.com/JillVernus/cc-bridge/internal/providers"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
+	"github.com/JillVernus/cc-bridge/internal/types"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/tidwall/gjson"
+)
+
+const (
+	contextKeySessionGuard = "responses_session_guard"
+
+	// checkedSessionMaxAge is when a check no longer says anything: the upstream may have forgotten
+	// the session. Sessions in use are checked long before.
+	checkedSessionMaxAge = time.Hour
+	// sessionBusyWindow decides which conversations count as using a session now.
+	sessionBusyWindow = 10 * time.Minute
+	// sessionCheckTimeout is short because a request waits for the check.
+	sessionCheckTimeout = 30 * time.Second
+	// sessionRecheckPause is how long a session goes on without a check after one that got no answer.
+	sessionRecheckPause = time.Minute
+
+	// sessionSearchParallel is low because bursts may themselves get a client degraded accounts.
+	sessionSearchParallel = 2
+	// sessionProbePasses is how many probes a new session must pass. Some accounts are good only now
+	// and then: of 21 that passed once, 5 failed later, and 2 of those after a second pass.
+	sessionProbePasses = 2
+	// sessionSearchRepeats is how many probes may land on accounts that already failed before the
+	// upstream is taken to have no others to offer.
+	sessionSearchRepeats = 3
+	// sessionSearchPause is how long requests do without a search after one that found nothing, and
+	// how long an account that failed is not accepted.
+	sessionSearchPause = 2 * time.Minute
+	// sessionSearchDemand is how long after a request was turned away the searches go on by
+	// themselves. An upstream may give out other accounts only by chance.
+	sessionSearchDemand = 30 * time.Minute
+)
+
+// degradeCheckFailureStatus is what channel metrics record for a request that was stopped. The
+// upstream itself reported no error.
+const degradeCheckFailureStatus = http.StatusBadGateway
+
+// sessionGuard sends conversations to upstream sessions whose account passed a check, and checks
+// those again while they are in use. It is a cache of what the request log holds.
+//
+// Requests at the same time in one session may be spread over other accounts and stay there. So a
+// check never overlaps a request of its session, and conversations get a session each if possible.
+type sessionGuard struct {
+	mu    sync.Mutex
+	pools map[string]*sessionPool // by channel, model and API key
+}
+
+type sessionPool struct {
+	sessions map[degradecheck.Session]*checkedSession
+	clients  map[string]*sessionUse // by the client's own session
+	failed   map[string]time.Time   // accounts that failed a check
+	search   *sessionSearch
+	// turnedAway is when a request last found no session.
+	turnedAway time.Time
+}
+
+type checkedSession struct {
+	account   string // that passed the check
+	served    string // the account of the last response since then, if known
+	checkedAt time.Time
+	nextCheck time.Time     // not before this
+	check     chan struct{} // closed when the running check ends, nil without one
+	inFlight  int           // requests being served
+}
+
+// due reports whether the session needs a check before the next request.
+func (s *checkedSession) due(now time.Time, maxAge time.Duration) bool {
+	changed := s.served != "" && s.served != s.account
+	return s.inFlight == 0 && !now.Before(s.nextCheck) && (changed || now.Sub(s.checkedAt) >= maxAge)
+}
+
+type sessionUse struct {
+	session degradecheck.Session
+	at      time.Time
+}
+
+type sessionSearch struct {
+	done  chan struct{}
+	ended time.Time // zero while running
+	// inconclusive: no probe got an answer, so nothing is known about the accounts.
+	inconclusive bool
+}
+
+func newSessionGuard() *sessionGuard { return &sessionGuard{pools: make(map[string]*sessionPool)} }
+
+func (g *sessionGuard) pool(p *sessionProber) *sessionPool {
+	key := strings.Join([]string{p.upstream.ID, p.model, p.apiKey}, "\x00")
+	pool := g.pools[key]
+	if pool == nil {
+		pool = &sessionPool{sessions: make(map[degradecheck.Session]*checkedSession), clients: make(map[string]*sessionUse), failed: make(map[string]time.Time)}
+		g.pools[key] = pool
+	}
+	return pool
+}
+
+// prune forgets what is too old to matter.
+func (pool *sessionPool) prune(now time.Time) {
+	maps.DeleteFunc(pool.sessions, func(_ degradecheck.Session, s *checkedSession) bool {
+		return now.Sub(s.checkedAt) > checkedSessionMaxAge
+	})
+	maps.DeleteFunc(pool.clients, func(_ string, use *sessionUse) bool { return now.Sub(use.at) > checkedSessionMaxAge })
+	maps.DeleteFunc(pool.failed, func(_ string, at time.Time) bool { return now.Sub(at) > sessionSearchPause })
+}
+
+// leastUsed returns the checked session that the fewest conversations use now, then the one checked
+// last, and how many use it.
+func (pool *sessionPool) leastUsed(now time.Time) (best degradecheck.Session, users int) {
+	count := make(map[degradecheck.Session]int)
+	for _, use := range pool.clients {
+		if now.Sub(use.at) < sessionBusyWindow {
+			count[use.session]++
+		}
+	}
+	for session, s := range pool.sessions {
+		if best == (degradecheck.Session{}) || count[session] < count[best] ||
+			count[session] == count[best] && s.checkedAt.After(pool.sessions[best].checkedAt) {
+			best = session
+		}
+	}
+	return best, count[best]
+}
+
+// load adds the checked sessions in the request log, such as those from before a restart and those
+// the keep-alive found.
+func (pool *sessionPool) load(p *sessionProber, now time.Time) {
+	if p.reqLogManager == nil {
+		return
+	}
+	stored, err := p.reqLogManager.CheckedSessions(p.upstream.Name, p.model, now.Add(-checkedSessionMaxAge))
+	if err != nil {
+		log.Printf("⚠️ [Degrade Check] %v", err)
+	}
+	for _, s := range stored {
+		if session := degradecheck.ParseSession(s.Session); pool.sessions[session] == nil {
+			pool.sessions[session] = &checkedSession{account: s.Account, checkedAt: s.CheckedAt}
+		}
+	}
+}
+
+// acquire returns a checked session for a conversation. It waits for a check that is due, and for a
+// search when every known session is in use or none is known. It returns a zero Session and true when
+// the upstream could not be checked at all, and false when no session passed.
+func (g *sessionGuard) acquire(ctx context.Context, p *sessionProber, client string) (degradecheck.Session, bool) {
+	for {
+		session, ok, wait := g.tryAcquire(p, client)
+		if wait == nil {
+			return session, ok
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return degradecheck.Session{}, false
+		}
+	}
+}
+
+// tryAcquire returns what to wait for when there is no answer yet. A session it returns counts as in
+// flight until release.
+func (g *sessionGuard) tryAcquire(p *sessionProber, client string) (session degradecheck.Session, ok bool, wait <-chan struct{}) {
+	now := time.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	pool := g.pool(p)
+	pool.prune(now)
+	if len(pool.sessions) == 0 {
+		pool.load(p, now)
+	}
+
+	use := pool.clients[client]
+	if use != nil {
+		session = use.session
+	} else if client != "" && len(pool.sessions) > 0 && p.reqLogManager != nil {
+		// A conversation from before a restart.
+		stored, err := p.reqLogManager.LastRoutedSession(p.upstream.Name, p.model, client)
+		if err != nil {
+			log.Printf("⚠️ [Degrade Check] %v", err)
+		}
+		session = degradecheck.ParseSession(stored)
+	}
+	if pool.sessions[session] == nil {
+		var users int
+		session, users = pool.leastUsed(now)
+		if none := len(pool.sessions) == 0; none || users > 0 && client != "" {
+			search := g.startSearch(pool, p, now)
+			if search.ended.IsZero() {
+				return degradecheck.Session{}, false, search.done
+			}
+			// It found nothing a moment ago.
+			if none {
+				if !search.inconclusive {
+					pool.turnedAway = now
+				}
+				return degradecheck.Session{}, search.inconclusive, nil
+			}
+		}
+	}
+
+	s := pool.sessions[session]
+	if s.check == nil && s.due(now, time.Duration(p.upstream.DegradeCheck.CheckMinutes)*time.Minute) {
+		g.startCheck(pool, p, session)
+	}
+	if s.check != nil {
+		return degradecheck.Session{}, false, s.check
+	}
+	s.inFlight++
+	if client != "" {
+		pool.clients[client] = &sessionUse{session: session, at: now}
+		if _, users := pool.leastUsed(now); users > 0 && (use == nil || use.session != session) {
+			g.startSearch(pool, p, now) // so that the next conversation need not wait
+		}
+	}
+	return session, true, nil
+}
+
+// release ends what tryAcquire counted as in flight.
+func (g *sessionGuard) release(p *sessionProber, session degradecheck.Session) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if s := g.pool(p).sessions[session]; s != nil && s.inFlight > 0 {
+		s.inFlight--
+	}
+}
+
+// startCheck checks a session again. It outlives the request, since others may wait for it too. The
+// caller holds g.mu.
+func (g *sessionGuard) startCheck(pool *sessionPool, p *sessionProber, session degradecheck.Session) {
+	s := pool.sessions[session]
+	s.check = make(chan struct{})
+	p = p.detach()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), sessionCheckTimeout)
+		defer cancel()
+		result := p.probe(ctx, session, "session check")
+		if result.label == requestlog.DegradeFail {
+			// Even a good account answers wrong now and then.
+			result = p.probe(ctx, session, "session check")
+		}
+
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		switch {
+		case result.label == requestlog.DegradeInconclusive:
+			s.nextCheck = time.Now().Add(sessionRecheckPause)
+		case result.label == requestlog.DegradeFail:
+			log.Printf("🧪 [Degrade Check] channel '%s' model %s: session %s failed its check (account %q)", p.channelName, p.model, session, result.account)
+			delete(pool.sessions, session)
+			pool.failed[result.account] = time.Now()
+		case s.served != "" && s.served != result.account:
+			// The conversation is on an account that the check did not reach.
+			log.Printf("🧪 [Degrade Check] channel '%s' model %s: session %s moved to account %q", p.channelName, p.model, session, s.served)
+			delete(pool.sessions, session)
+		default:
+			s.checkedAt, s.account, s.served = time.Now(), result.account, ""
+		}
+		close(s.check)
+		s.check = nil
+	}()
+}
+
+// startSearch returns the current search, one that found nothing a moment ago, or a new one. The
+// caller holds g.mu.
+func (g *sessionGuard) startSearch(pool *sessionPool, p *sessionProber, now time.Time) *sessionSearch {
+	if search := pool.search; search != nil && (search.ended.IsZero() || now.Sub(search.ended) < sessionSearchPause) {
+		return search
+	}
+	search := &sessionSearch{done: make(chan struct{})}
+	pool.search = search
+	failed := maps.Clone(pool.failed)
+	p = p.detach()
+	// The search outlives the request, since its result is shared.
+	go func() {
+		started := time.Now()
+		found, result, tried, answered := p.search(failed)
+		log.Printf("🧪 [Degrade Check] channel '%s' model %s: session search took %v, tried %d, found %q", p.channelName, p.model, time.Since(started).Round(time.Second), tried, found)
+
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		search.ended, search.inconclusive = time.Now(), !answered
+		if found != (degradecheck.Session{}) {
+			pool.sessions[found] = &checkedSession{account: result.account, checkedAt: time.Now()}
+			pool.search = nil // the pause is for searches that found nothing
+		} else {
+			time.AfterFunc(sessionSearchPause, func() {
+				g.mu.Lock()
+				defer g.mu.Unlock()
+				if now := time.Now(); len(pool.sessions) == 0 && now.Sub(pool.turnedAway) < sessionSearchDemand {
+					g.startSearch(pool, p, now)
+				}
+			})
+		}
+		close(search.done)
+	}()
+	return search
+}
+
+// detach returns a prober that may be used after the request it came from.
+func (p *sessionProber) detach() *sessionProber {
+	detached := *p
+	detached.client = p.client.Clone(context.Background())
+	return &detached
+}
+
+// search tries new upstream sessions until one passes. An ID that has left the account new sessions
+// share reaches another account with each new cache key. Where that keeps reaching failed accounts,
+// or no such ID is known, each probe uses a new ID too. answered reports whether any probe did.
+func (p *sessionProber) search(failed map[string]time.Time) (found degradecheck.Session, result probeResult, tried int, answered bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), sessionProbeTimeout)
+	defer cancel()
+	var seeds []requestlog.SearchSeed
+	if p.reqLogManager != nil {
+		var err error
+		if seeds, err = p.reqLogManager.SearchSeeds(p.upstream.Name); err != nil {
+			log.Printf("⚠️ [Degrade Check] %v", err)
+		}
+	}
+
+	var mu sync.Mutex // guards the rest
+	id, repeats := searchID(seeds, failed), 0
+	next := func() (degradecheck.Session, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if ctx.Err() != nil || tried == p.upstream.DegradeCheck.SearchLimit || repeats >= sessionSearchRepeats {
+			return degradecheck.Session{}, false
+		}
+		tried++
+		candidate := degradecheck.Session{ID: id, CacheKey: uuid.NewString()}
+		if id == "" {
+			candidate.ID = candidate.CacheKey
+		}
+		return candidate, true
+	}
+	// accept judges a probe. An account that has failed is not accepted even when it passes now,
+	// because it is good only now and then.
+	accept := func(result probeResult) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if result.label == requestlog.DegradeInconclusive {
+			return false
+		}
+		answered = true
+		if _, bad := failed[result.account]; bad && result.account != "" {
+			if repeats++; repeats == sessionSearchRepeats && id != "" {
+				id, repeats = "", 0
+			}
+			return false
+		}
+		if result.label == requestlog.DegradeFail {
+			failed[result.account] = time.Now()
+		}
+		return result.label == requestlog.DegradePass
+	}
+
+	var wg sync.WaitGroup
+	for range sessionSearchParallel {
+		wg.Go(func() {
+			for candidate, ok := next(); ok; candidate, ok = next() {
+				var last probeResult
+				passes := 0
+				for passes < sessionProbePasses && ctx.Err() == nil {
+					if last = p.probe(ctx, candidate, "session search"); !accept(last) {
+						break
+					}
+					passes++
+				}
+				if passes == sessionProbePasses {
+					mu.Lock()
+					if found == (degradecheck.Session{}) {
+						found, result = candidate, last
+					}
+					mu.Unlock()
+					cancel()
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return found, result, tried, answered
+}
+
+// searchID picks the ID a search starts from, or "" when none is known. An ID that has been on one
+// account only may be stuck there, so it had better not be one that just failed.
+func searchID(seeds []requestlog.SearchSeed, failed map[string]time.Time) string {
+	if len(seeds) == 0 {
+		return ""
+	}
+	best := seeds[0]
+	if best.Accounts < 2 {
+		for _, seed := range seeds {
+			if _, bad := failed[seed.Account]; !bad {
+				best = seed
+				break
+			}
+		}
+	}
+	return degradecheck.ParseSession(best.Session).ID
+}
+
+// sessionRoute is the checked session one client request is sent in.
+type sessionRoute struct {
+	guard     *sessionGuard
+	prober    *sessionProber
+	session   degradecheck.Session
+	requestID string
+	release   func()
+}
+
+// routeResponsesSession makes the provider send a request in a checked session when the channel asks
+// for it. It returns false when no session passed; the request must not be sent then. The route is
+// nil when the request goes out as it is.
+func routeResponsesSession(c *gin.Context, provider *providers.ResponsesProvider, prober *sessionProber, body []byte, requestID string) (*sessionRoute, bool) {
+	// The provider also serves the channel tried before this one.
+	provider.UpstreamSession = degradecheck.Session{}
+	guard, ok := c.Value(contextKeySessionGuard).(*sessionGuard)
+	if !ok || !prober.upstream.ShouldCheckDegrade(config.RedirectModel(gjson.GetBytes(body, "model").String(), prober.upstream)) {
+		return nil, true
+	}
+	prober.client = c.Request
+	session, ok := guard.acquire(c.Request.Context(), prober, strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String()))
+	if !ok || session == (degradecheck.Session{}) {
+		return nil, ok
+	}
+	provider.UpstreamSession = session
+	route := &sessionRoute{guard: guard, prober: prober.detach(), session: session, requestID: requestID}
+	route.release = sync.OnceFunc(func() { guard.release(route.prober, session) })
+	context.AfterFunc(c.Request.Context(), route.release) // for requests that get no response
+	route.record("")
+	return route, true
+}
+
+func (r *sessionRoute) record(account string) {
+	setDegradeResult(r.prober.reqLogManager, r.requestID, requestlog.DegradeResult{Label: requestlog.DegradeRouted, Account: account, Session: r.session.String()})
+}
+
+func setDegradeResult(logs *requestlog.Manager, requestID string, result requestlog.DegradeResult) {
+	if logs == nil || requestID == "" {
+		return
+	}
+	if err := logs.SetDegradeCheck(requestID, result); err != nil {
+		log.Printf("⚠️ [Degrade Check] %v", err)
+	}
+}
+
+// watch notes the account that serves the response, and when the response ends. The upstream may move
+// a session to another account, which then needs a check of its own.
+func (r *sessionRoute) watch(resp *http.Response) {
+	if r == nil || resp == nil || resp.Body == nil {
+		return
+	}
+	resp.Body = &accountReader{ReadCloser: resp.Body, ended: r.release, found: func(account string) {
+		r.record(account)
+		r.guard.mu.Lock()
+		defer r.guard.mu.Unlock()
+		if s := r.guard.pool(r.prober).sessions[r.session]; s != nil {
+			s.served = account
+		}
+	}}
+}
+
+var accountField = regexp.MustCompile(`"safety_identifier"\s*:\s*"([^"\\]{1,200})"`)
+
+// accountReader passes a response through and reports the account it names, once, and its end. A
+// quote inside model output is escaped, so it cannot look like the field.
+type accountReader struct {
+	io.ReadCloser
+	found func(account string)
+	ended func() // may be called more than once
+	tail  []byte
+}
+
+func (r *accountReader) Close() error {
+	defer r.ended()
+	return r.ReadCloser.Close()
+}
+
+func (r *accountReader) Read(buffer []byte) (int, error) {
+	n, err := r.ReadCloser.Read(buffer)
+	if err != nil {
+		defer r.ended()
+	}
+	if r.found == nil || n == 0 {
+		return n, err
+	}
+	r.tail = append(r.tail, buffer[:n]...)
+	if match := accountField.FindSubmatch(r.tail); match != nil {
+		r.found(string(match[1]))
+		r.found, r.tail = nil, nil
+	} else if keep := 256; len(r.tail) > keep {
+		r.tail = append(r.tail[:0], r.tail[len(r.tail)-keep:]...)
+	}
+	return n, err
+}
+
+// stopDegradedRequest answers a request that was not sent because no session passed. The error code
+// is one that clients do not retry. It returns the status for the channel metrics.
+func stopDegradedRequest(c *gin.Context, logs *requestlog.Manager, upstream *config.UpstreamConfig, request *types.ResponsesRequest, requestID string, started time.Time, channelIndex int, channelName string) int {
+	status := degradeCheckFailureStatus
+	message := fmt.Sprintf("model degrade detected: every upstream session tried for %s answered like a weaker model. Try again in %d minutes.", request.Model, int(sessionSearchPause.Minutes()))
+	if c.Request.Context().Err() != nil {
+		status, message = 499, "client disconnected during the search for an upstream session"
+	}
+	if logs != nil && requestID != "" {
+		now := time.Now()
+		if err := logs.Update(requestID, &requestlog.RequestLog{
+			Status: requestlog.StatusError, CompleteTime: now, DurationMs: durationMsFromStart(started, now), Type: upstream.ServiceType,
+			ProviderName: upstream.Name, HTTPStatus: status, Transport: responsesTransport(request.Stream),
+			ChannelID: channelIndex, ChannelName: channelName, Error: message,
+		}); err != nil {
+			log.Printf("⚠️ [Degrade Check] failed to update request log %s: %v", requestID, err)
+		}
+		setDegradeResult(logs, requestID, requestlog.DegradeResult{Label: requestlog.DegradeBlocked})
+	}
+
+	if !request.Stream {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": message, "type": "invalid_request_error", "code": "model_degraded"}})
+		return status
+	}
+	response := map[string]any{"id": "resp_degrade_check", "object": "response", "model": request.Model, "status": "in_progress", "output": []any{}}
+	var stream bytes.Buffer
+	write := func(eventType string) {
+		data, err := json.Marshal(map[string]any{"type": eventType, "response": response})
+		if err != nil {
+			log.Printf("⚠️ [Degrade Check] encode %s: %v", eventType, err)
+			return
+		}
+		fmt.Fprintf(&stream, "event: %s\ndata: %s\n\n", eventType, data)
+	}
+	write("response.created")
+	response["status"], response["error"] = "failed", map[string]string{"code": "invalid_prompt", "message": message}
+	write("response.failed")
+	c.Header("Cache-Control", "no-cache")
+	c.Data(http.StatusOK, "text/event-stream", stream.Bytes())
+	return status
+}

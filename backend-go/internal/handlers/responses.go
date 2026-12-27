@@ -107,9 +107,9 @@ func ResponsesHandlerWithAPIKey(
 	failoverTracker *config.FailoverTracker,
 	channelRateLimiter *middleware.ChannelRateLimiter,
 ) gin.HandlerFunc {
-	sessionSearch := newSessionSearch()
+	sessions := newSessionGuard()
 	return gin.HandlerFunc(func(c *gin.Context) {
-		c.Set(contextKeySessionSearch, sessionSearch)
+		c.Set(contextKeySessionGuard, sessions)
 		if _, exists := c.Get(middleware.ContextKeyAPIKeyID); !exists {
 			middleware.ProxyAuthMiddlewareWithAPIKey(envCfg, apiKeyManager)(c)
 			if c.IsAborted() {
@@ -958,12 +958,6 @@ func tryResponsesChannelWithAllKeys(
 			effectiveBodyBytes = ensureContinueThinkingInclude(effectiveBodyBytes)
 		}
 
-		degradeCheck, questionedBodyBytes := newResponsesDegradeCheck(responsesDegradeCheck{
-			c: c, envCfg: envCfg, cfgManager: cfgManager, reqLogManager: reqLogManager, usageManager: usageManager,
-			provider: provider, responsesReq: responsesReq, channelIndex: logChannelIndex, channelName: logChannelName,
-		}, upstream, effectiveBodyBytes)
-		effectiveBodyBytes = questionedBodyBytes
-
 		c.Request.Body = io.NopCloser(bytes.NewReader(effectiveBodyBytes))
 
 		var apiKey string
@@ -984,6 +978,19 @@ func tryResponsesChannelWithAllKeys(
 
 		if envCfg.ShouldLog("info") {
 			log.Printf("🔑 [Responses] using API key: %s (text %d/%d)", maskAPIKey(apiKey), attempt, maxRetries)
+		}
+
+		route, routed := routeResponsesSession(c, provider, &sessionProber{
+			envCfg: envCfg, cfgManager: cfgManager, reqLogManager: reqLogManager, usageManager: usageManager,
+			upstream: upstream, apiKey: apiKey, model: responsesReq.Model, channelIndex: logChannelIndex, channelName: logChannelName,
+		}, effectiveBodyBytes, currentRequestLogID)
+		if !routed {
+			status := stopDegradedRequest(c, reqLogManager, upstream, &responsesReq, currentRequestLogID, currentStartTime, logChannelIndex, logChannelName)
+			return true, &struct {
+				Status       int
+				Body         []byte
+				FailoverInfo string
+			}{Status: status}, currentRequestLogID
 		}
 
 		providerReq, _, err := provider.ConvertToProviderRequest(c, upstream, apiKey)
@@ -1060,15 +1067,7 @@ func tryResponsesChannelWithAllKeys(
 									upstream.Name, served, modelCheck.SentModel)
 								return false, responsesModelMismatchFailover(compatResp.StatusCode, served), currentRequestLogID
 							}
-							if degradeCheck != nil {
-								if compatResp = degradeCheck.verify(compatResp, &compatUpstream, apiKey, sanitizedBodyBytes, &currentRequestLogID, &currentStartTime); compatResp == nil {
-									return true, &struct {
-										Status       int
-										Body         []byte
-										FailoverInfo string
-									}{Status: degradeCheckFailureStatus}, currentRequestLogID
-								}
-							}
+							route.watch(compatResp)
 							if failoverTracker != nil {
 								failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
 							}
@@ -1522,15 +1521,7 @@ func tryResponsesChannelWithAllKeys(
 			return false, responsesModelMismatchFailover(resp.StatusCode, served), currentRequestLogID
 		}
 
-		if degradeCheck != nil {
-			if resp = degradeCheck.verify(resp, upstream, apiKey, effectiveBodyBytes, &currentRequestLogID, &currentStartTime); resp == nil {
-				return true, &struct {
-					Status       int
-					Body         []byte
-					FailoverInfo string
-				}{Status: degradeCheckFailureStatus}, currentRequestLogID
-			}
-		}
+		route.watch(resp)
 
 		handleResponsesSuccess(c, resp, provider, upstream, envCfg, cfgManager, sessionManager, currentStartTime, &responsesReq, effectiveBodyBytes, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, ctOpener)
 		return true, nil, currentRequestLogID
@@ -2267,12 +2258,6 @@ func handleSingleChannelResponses(
 			effectiveBodyBytes = ensureContinueThinkingInclude(effectiveBodyBytes)
 		}
 
-		degradeCheck, questionedBodyBytes := newResponsesDegradeCheck(responsesDegradeCheck{
-			c: c, envCfg: envCfg, cfgManager: cfgManager, reqLogManager: reqLogManager, usageManager: usageManager,
-			provider: provider, responsesReq: responsesReq, channelIndex: logChannelIndex, channelName: logChannelName,
-		}, upstream, effectiveBodyBytes)
-		effectiveBodyBytes = questionedBodyBytes
-
 		c.Request.Body = io.NopCloser(bytes.NewReader(effectiveBodyBytes))
 
 		var apiKey string
@@ -2295,6 +2280,16 @@ func handleSingleChannelResponses(
 		if envCfg.ShouldLog("info") {
 			log.Printf("🎯 using Responses upstream: %s - %s (text %d/%d)", upstream.Name, upstream.BaseURL, attempt, maxRetries)
 			log.Printf("🔑 using API key: %s", maskAPIKey(apiKey))
+		}
+
+		route, routed := routeResponsesSession(c, provider, &sessionProber{
+			envCfg: envCfg, cfgManager: cfgManager, reqLogManager: reqLogManager, usageManager: usageManager,
+			upstream: upstream, apiKey: apiKey, model: responsesReq.Model, channelIndex: logChannelIndex, channelName: logChannelName,
+		}, effectiveBodyBytes, currentRequestLogID)
+		if !routed {
+			status := stopDegradedRequest(c, reqLogManager, upstream, &responsesReq, currentRequestLogID, currentStartTime, logChannelIndex, logChannelName)
+			recordSingleFailure(status)
+			return
 		}
 
 		providerReq, originalBodyBytes, err := provider.ConvertToProviderRequest(c, upstream, apiKey)
@@ -2392,12 +2387,7 @@ func handleSingleChannelResponses(
 							if failoverTracker != nil {
 								failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
 							}
-							if degradeCheck != nil {
-								if compatResp = degradeCheck.verify(compatResp, &compatUpstream, apiKey, sanitizedBodyBytes, &currentRequestLogID, &currentStartTime); compatResp == nil {
-									recordSingleFailure(degradeCheckFailureStatus)
-									return
-								}
-							}
+							route.watch(compatResp)
 							recordSingleSuccess(compatResp.StatusCode)
 							handleResponsesSuccess(c, compatResp, provider, upstream, envCfg, cfgManager, sessionManager, currentStartTime, &responsesReq, sanitizedBodyBytes, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, maybeContinueThinkingOpener(upstream, &ctRequestContext{c: c, cfgManager: cfgManager, upstream: upstream, envCfg: envCfg, responsesReq: responsesReq}))
 							return
@@ -2864,12 +2854,7 @@ func handleSingleChannelResponses(
 			failoverTracker.ResetOnSuccess(upstream.Index, apiKey)
 		}
 
-		if degradeCheck != nil {
-			if resp = degradeCheck.verify(resp, upstream, apiKey, effectiveBodyBytes, &currentRequestLogID, &currentStartTime); resp == nil {
-				recordSingleFailure(degradeCheckFailureStatus)
-				return
-			}
-		}
+		route.watch(resp)
 
 		recordSingleSuccess(resp.StatusCode)
 		handleResponsesSuccess(c, resp, provider, upstream, envCfg, cfgManager, sessionManager, currentStartTime, &responsesReq, effectiveBodyBytes, reqLogManager, currentRequestLogID, usageManager, logChannelIndex, logChannelName, effectiveIsFastMode, serviceTierOverridden, maybeContinueThinkingOpener(upstream, &ctRequestContext{c: c, cfgManager: cfgManager, upstream: upstream, envCfg: envCfg, responsesReq: responsesReq, provider: provider, apiKey: apiKey}))
