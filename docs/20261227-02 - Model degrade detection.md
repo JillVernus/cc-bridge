@@ -124,6 +124,7 @@ request log, while other errors are reduced to a code for them.
   leave them out. The credit history shows them as `System check` with the amount only, because the balances would not add
   up without them. So the cost in a user's statistics is a little lower than what was debited.
 - In the admin's request log, probes have a blue bar at the left edge and `Check`, `Search` or `Keep-alive` as client.
+  Requests sent in a checked session have no mark; the tooltip of the client says so.
 
 ### Status in the request log
 
@@ -200,3 +201,4 @@ Because good accounts stay good, a check every few minutes is enough and none of
 - `4727af26` - Keep-alive and prices (v1.5.168)
 - `c2894b9b` - Separate checks and a session per conversation (v1.5.169)
 - `2e39fa0d` - Naming request, charges and visibility of checks (v1.5.170)
+- `2b8405a6` - Marker, countdown and list of healthy accounts (v1.5.171)

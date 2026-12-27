@@ -1763,7 +1763,7 @@
                     {{ getContinueThinkingIcon(item) }}
                   </v-icon>
                   <v-icon
-                    v-if="getDegradeCheckView(item)"
+                    v-if="getDegradeCheckView(item)?.icon"
                     class="transport-icon"
                     :color="getDegradeCheckView(item)?.color"
                     size="13"
@@ -1861,7 +1861,7 @@
                   {{ getContinueThinkingIcon(item) }}
                 </v-icon>
                 <v-icon
-                  v-if="getDegradeCheckView(item)"
+                  v-if="getDegradeCheckView(item)?.icon"
                   class="transport-icon"
                   :color="getDegradeCheckView(item)?.color"
                   size="13"
@@ -4516,7 +4516,8 @@ const getDegradeCheckView = (item: RequestLog) => {
   const result = item.degradeCheck
   if (!result) return null
   if (result === 'pass') return { icon: 'mdi-shield-check', color: 'success', label: t('requestLog.degradePass') }
-  if (result === 'routed') return { icon: 'mdi-shield-check', color: 'success', label: t('requestLog.degradeRouted') }
+  // No icon: every request of a channel with detection has this, and it would look like a check.
+  if (result === 'routed') return { icon: '', color: '', label: t('requestLog.degradeRouted') }
   if (result === 'fail') return { icon: 'mdi-shield-alert', color: 'error', label: t('requestLog.degradeFail') }
   if (result === 'blocked') return { icon: 'mdi-shield-alert', color: 'error', label: t('requestLog.degradeBlocked') }
   if (result === 'none') return { icon: 'mdi-shield-alert', color: 'error', label: t('requestLog.degradeNoAnswer') }

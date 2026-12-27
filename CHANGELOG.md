@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v1.5.172
+
+- fix: The request log no longer shows a shield on every request of a channel with model degrade detection, only on the checks themselves and on stopped requests. The tooltip of the client still says `sent in a checked session`.
+
 ## v1.5.171
 
 - feat: Show administrators the state of model degrade detection above the request log: a countdown to the next check for each channel, and on click the healthy accounts with their last and next check and how long each stays usable.
