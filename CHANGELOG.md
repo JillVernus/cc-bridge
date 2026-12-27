@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v1.5.165
+
+- feat: Show the request log's Time column in 24-hour format and narrow its default width from 140px to 90px. A saved width of 140px moves to the new default; other saved widths are kept.
+
 ## v1.5.164
 
 - fix(config): Wait for a reload in progress when the config manager closes, so it no longer writes files afterwards.

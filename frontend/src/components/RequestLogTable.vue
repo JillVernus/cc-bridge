@@ -3701,7 +3701,7 @@ const {
 // Column widths with defaults
 const defaultColumnWidths: Record<string, number> = {
   status: 70,
-  initialTime: 140,
+  initialTime: 90,
   firstTokenDurationMs: 156,
   providerName: 220,
   model: 200,
@@ -3963,6 +3963,10 @@ const loadColumnWidths = () => {
         )
         delete parsed.durationMs
         delete parsed.tps
+      }
+      // Migration: 140 was the default when the time column still showed AM/PM
+      if (parsed.initialTime === 140) {
+        delete parsed.initialTime
       }
       columnWidths.value = { ...defaultColumnWidths, ...parsed }
       // Save migrated data
@@ -4305,7 +4309,8 @@ const formatTime = (time: string) => {
   return d.toLocaleString('en', {
     hour: '2-digit',
     minute: '2-digit',
-    second: '2-digit'
+    second: '2-digit',
+    hourCycle: 'h23'
   })
 }
 
