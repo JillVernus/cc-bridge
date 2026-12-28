@@ -33,13 +33,20 @@ func ProbeRequest(model string) ([]byte, error) {
 	for i, fact := range probeFacts {
 		fmt.Fprintf(&text, "\n%d. %s", i+1, fact.question)
 	}
-	message := map[string]any{"type": "message", "role": "user", "content": []any{map[string]string{"type": "input_text", "text": text.String()}}}
+	return smallRequest(model, text.String())
+}
+
+// AccountRequest is the smallest request whose response still names the account.
+func AccountRequest(model string) ([]byte, error) { return smallRequest(model, "Say hi.") }
+
+func smallRequest(model, text string) ([]byte, error) {
+	message := map[string]any{"type": "message", "role": "user", "content": []any{map[string]string{"type": "input_text", "text": text}}}
 	body, err := json.Marshal(map[string]any{
 		"model": model, "input": []any{message}, "instructions": "You are a helpful assistant.",
 		"reasoning": map[string]string{"effort": "low"}, "stream": true, "store": false,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("encode probe: %w", err)
+		return nil, fmt.Errorf("encode check request: %w", err)
 	}
 	return body, nil
 }

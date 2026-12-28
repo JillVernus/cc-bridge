@@ -21,8 +21,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const sessionProbeTimeout = 60 * time.Second
-
 // sessionProber checks upstream sessions of one channel with small requests of its own.
 type sessionProber struct {
 	envCfg        *config.EnvConfig
@@ -34,21 +32,37 @@ type sessionProber struct {
 	model         string // as the client named it
 	channelIndex  int
 	channelName   string
-	// apiKeyID is the API key whose request needed the check, nil for the keep-alive. Its user pays.
+	// apiKeyID is the API key whose request needed the check, nil for a keep-alive. Its user pays.
 	apiKeyID *int64
 	// client is the request whose headers a probe copies. It must not be in use elsewhere.
 	client *http.Request
 }
 
 type probeResult struct {
-	label   string // DegradePass, DegradeFail or DegradeInconclusive
+	label   string // DegradePass, DegradeFail or DegradeInconclusive; empty when only the account was asked for
 	account string
 }
 
 // probe checks a session and logs the request. purpose is shown in the log.
 func (p *sessionProber) probe(ctx context.Context, session degradecheck.Session, purpose string) probeResult {
+	return p.ask(ctx, session, purpose, true)
+}
+
+// with returns a prober that sends another model.
+func (p *sessionProber) with(model string) *sessionProber {
+	other := *p
+	other.model = model
+	return &other
+}
+
+// ask sends a probe, or without judge a smaller request that only shows the account.
+func (p *sessionProber) ask(ctx context.Context, session degradecheck.Session, purpose string, judge bool) probeResult {
+	request := degradecheck.ProbeRequest
+	if !judge {
+		request = degradecheck.AccountRequest
+	}
 	started := time.Now()
-	reply, err := p.send(ctx, session)
+	reply, err := p.send(ctx, session, request)
 	if err != nil && ctx.Err() == context.Canceled {
 		return probeResult{label: requestlog.DegradeInconclusive} // the result is no longer wanted
 	}
@@ -61,6 +75,8 @@ func (p *sessionProber) probe(ctx context.Context, session degradecheck.Session,
 	}
 	if err != nil {
 		record.Status, record.Error, result.label = requestlog.StatusError, err.Error(), requestlog.DegradeInconclusive
+	} else if !judge {
+		result.label = ""
 	} else if reply.passed {
 		result.label = requestlog.DegradePass
 	}
@@ -91,10 +107,10 @@ type probeReply struct {
 	body    []byte
 }
 
-func (p *sessionProber) send(ctx context.Context, session degradecheck.Session) (probeReply, error) {
+func (p *sessionProber) send(ctx context.Context, session degradecheck.Session, request func(model string) ([]byte, error)) (probeReply, error) {
 	c := &gin.Context{Request: p.client.Clone(ctx)}
 	reply := probeReply{context: c}
-	body, err := degradecheck.ProbeRequest(p.model)
+	body, err := request(p.model)
 	if err != nil {
 		return reply, err
 	}

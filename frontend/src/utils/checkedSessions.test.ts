@@ -34,8 +34,13 @@ describe('nextSessionCheck', () => {
     expect(nextSessionCheck({ searching: true, sessions })).toEqual({ state: 'countdown', seconds: 90 })
   })
 
-  test('is due when the time is over', () => {
-    const sessions = advanceSessions([session()], 240)
+  test('a session that is due does not hide the countdown of the others', () => {
+    const sessions = [session({ nextCheckIn: 0 }), session({ nextCheckIn: 90 })]
+    expect(nextSessionCheck({ searching: false, sessions })).toEqual({ state: 'countdown', seconds: 90 })
+  })
+
+  test('is due when the time of every session in use is over', () => {
+    const sessions = [...advanceSessions([session()], 240), session({ conversations: 0 })]
     expect(nextSessionCheck({ searching: false, sessions })).toEqual({ state: 'due' })
   })
 

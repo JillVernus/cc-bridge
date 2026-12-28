@@ -23,14 +23,16 @@ export const advanceSessions = (sessions: CheckedSession[], elapsed: number): Ch
 
 export type NextCheck = { state: 'checking' | 'searching' | 'none' | 'due' } | { state: 'countdown'; seconds: number }
 
-// The earliest next check of a channel. Sessions in use decide; spares only when none is in use.
+// The earliest next check of a channel. Sessions in use decide; spares only when none is in use. One
+// that is due waits for a request, perhaps for long, so it must not hide the countdown of the others.
 export const nextSessionCheck = (channel: Pick<CheckedSessionsChannel, 'searching' | 'sessions'>): NextCheck => {
   const { sessions } = channel
   if (sessions.some(session => session.checking)) return { state: 'checking' }
   if (!sessions.length) return { state: channel.searching ? 'searching' : 'none' }
   const inUse = sessions.filter(session => session.conversations > 0)
-  const seconds = Math.min(...(inUse.length ? inUse : sessions).map(session => session.nextCheckIn))
-  return seconds > 0 ? { state: 'countdown', seconds } : { state: 'due' }
+  const waiting = (inUse.length ? inUse : sessions).filter(session => session.nextCheckIn > 0)
+  if (!waiting.length) return { state: 'due' }
+  return { state: 'countdown', seconds: Math.min(...waiting.map(session => session.nextCheckIn)) }
 }
 
 export const formatClock = (totalSeconds: number): string => {

@@ -22,6 +22,10 @@ const (
 	// DegradeCheckClient is the client ID of checks. Normal users do not see requests with it.
 	DegradeCheckClient = "cc-bridge"
 
+	// DegradeSearchFor starts the purpose of search requests that do not show whether a session is good
+	// enough to use.
+	DegradeSearchFor = "session search for "
+
 	// DegradeStopMessage is the error of a request that was stopped. It is the only error text that
 	// normal users see in full: it is written here and says nothing about the upstream.
 	DegradeStopMessage = "model degrade detected, request abort"
@@ -90,7 +94,8 @@ func (m *Manager) CheckedSessions(upstreamName, model string, since time.Time) (
 	defer m.mu.RUnlock()
 	rows, err := m.db.Query(m.convertQuery(`SELECT upstream_session, COALESCE(upstream_account, ''), degrade_check, initial_time FROM request_logs
 		WHERE initial_time >= ? AND client_id = ? AND provider_name = ? AND model = ? AND upstream_session <> '' AND degrade_check IN (?, ?)
-		ORDER BY initial_time DESC`), since, DegradeCheckClient, upstreamName, model, DegradePass, DegradeFail)
+			AND COALESCE(failover_info, '') NOT LIKE ?
+		ORDER BY initial_time DESC`), since, DegradeCheckClient, upstreamName, model, DegradePass, DegradeFail, DegradeSearchFor+"%")
 	if err != nil {
 		return nil, fmt.Errorf("find checked upstream sessions: %w", err)
 	}

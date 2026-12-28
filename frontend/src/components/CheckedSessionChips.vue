@@ -101,7 +101,10 @@ const channels = computed(() => {
     const sessions = advanceSessions(channel.sessions, elapsed)
     const next = nextSessionCheck({ searching: channel.searching, sessions })
     const time = next.state === 'countdown' ? formatClock(next.seconds) : ''
-    return { ...channel, sessions, ...chipStyles[next.state], label: t(`checkedSessions.chip.${next.state}`, { time }) }
+    const count = sessions.filter(session => session.conversations > 0).length
+    const inUse = count ? `${t('checkedSessions.chip.inUse', { count })} · ` : ''
+    const label = inUse + t(`checkedSessions.chip.${next.state}`, { time })
+    return { ...channel, sessions, ...chipStyles[next.state], label }
   })
 })
 

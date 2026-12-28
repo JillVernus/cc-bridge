@@ -1,11 +1,14 @@
 package handlers
 
 import (
-	"strings"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/degradecheck"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/gin-gonic/gin"
 )
@@ -13,51 +16,82 @@ import (
 func TestSessionKeepAlive(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setProbeTestPricing(t)
-	u := newSessionUpstream(t, func(id, key string) (bool, string) { return true, id + key })
-	upstream := func(id, name string, check config.DegradeCheck) config.UpstreamConfig {
-		check.Rules = []config.DegradeCheckRule{{Model: "gpt-6.3-astra"}}
-		return config.UpstreamConfig{ID: id, Name: name, BaseURL: u.URL, ServiceType: "responses", Status: "active", APIKeys: []string{"sk"}, DegradeCheck: &check}
+	session := func(name string) degradecheck.Session { return degradecheck.Session{ID: "id", CacheKey: name} }
+	tests := []struct {
+		name    string
+		change  func(upstream *config.UpstreamConfig, pool *sessionPool)
+		healthy bool
+		probes  []string
+		left    int // sessions after it
+	}{
+		{"checks the two used last", nil, true, []string{"id/spare", "id/used"}, 3},
+		{"drops a session that fails twice", nil, false, []string{"id/spare", "id/spare", "id/used", "id/used"}, 1},
+		{"waits for 30 minutes", func(_ *config.UpstreamConfig, pool *sessionPool) {
+			pool.sessions[session("used")].checkedAt = time.Now().Add(-28 * time.Minute)
+		}, true, []string{"id/spare"}, 3},
+		{"leaves a session with a running request alone", func(_ *config.UpstreamConfig, pool *sessionPool) {
+			pool.sessions[session("used")].inFlight = 1
+		}, true, []string{"id/spare"}, 3},
+		{"stops 3 hours after the last request", func(_ *config.UpstreamConfig, pool *sessionPool) { pool.usedAt = time.Now().Add(-181 * time.Minute) }, true, nil, 3},
+		{"stops with the detection", func(u *config.UpstreamConfig, _ *sessionPool) { u.DegradeCheck.Enabled = false }, true, nil, 3},
+		{"stops when the model is no longer checked", func(u *config.UpstreamConfig, _ *sessionPool) { u.DegradeCheck.Rules[0].Model = "other" }, true, nil, 3},
+		{"stops when the key is gone", func(u *config.UpstreamConfig, _ *sessionPool) { u.APIKeys = []string{"new"} }, true, nil, 3},
 	}
-	logs := newTestRequestLogManager(t)
-	k := &SessionKeepAlive{EnvCfg: &config.EnvConfig{RequestTimeout: 30000}, ReqLogManager: logs, CfgManager: newTestConfigManagerWithConfig(t, config.Config{ResponsesUpstream: []config.UpstreamConfig{
-		upstream("a", "on", config.DegradeCheck{Enabled: true}),
-		upstream("b", "off", config.DegradeCheck{}),
-	}})}
-	now := time.Now()
-	add := func(channel, session, account string, age time.Duration) {
-		t.Helper()
-		row := &requestlog.RequestLog{InitialTime: now.Add(-age), Type: "responses", ProviderName: channel, Model: "gpt-6.3-astra", Endpoint: "/v1/responses", ChannelName: channel}
-		if err := logs.Add(row); err != nil {
-			t.Fatal(err)
-		}
-		if err := logs.SetDegradeCheck(row.ID, requestlog.DegradeResult{Label: "pass", Account: account, Session: session}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, channel := range []string{"on", "off"} {
-		add(channel, "old", "shared", 3*time.Hour)
-		add(channel, "old", "pool-1", 45*time.Minute)
-	}
-	add("on", "single", "pool-2", 45*time.Minute)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := newSessionUpstream(t, func(_, key string) (bool, string) { return tt.healthy, key })
+			upstream := config.UpstreamConfig{ID: "a", Name: "on", BaseURL: u.URL, ServiceType: "responses", Status: "active", APIKeys: []string{"sk"},
+				DegradeCheck: &config.DegradeCheck{Enabled: true, CheckMinutes: 5, SearchLimit: 8, Rules: []config.DegradeCheckRule{{Model: "gpt-6.3-astra"}}}}
+			logs := newTestRequestLogManager(t)
+			guard, now := NewSessionGuard(), time.Now()
+			prober := &sessionProber{envCfg: &config.EnvConfig{RequestTimeout: 30000}, cfgManager: newTestConfigManagerWithConfig(t, config.Config{}), reqLogManager: logs,
+				upstream: &upstream, apiKey: "sk", model: "gpt-6.3-astra", client: httptest.NewRequest(http.MethodPost, "/v1/responses", nil)}
+			pool := guard.pool(prober)
+			pool.prober, pool.usedAt = prober, now.Add(-35*time.Minute)
+			for name, age := range map[string]time.Duration{"used": 40 * time.Minute, "spare": 31 * time.Minute, "other": 45 * time.Minute} {
+				pool.sessions[session(name)] = &checkedSession{account: name, checkedAt: now.Add(-age)}
+			}
+			pool.clients["one"] = &sessionUse{session: session("used"), at: now.Add(-35 * time.Minute)}
+			if tt.change != nil {
+				tt.change(&upstream, pool)
+			}
 
-	k.refresh(t.Context(), now)
-	if probes := u.sent(true); len(probes) != 1 || !strings.HasPrefix(probes[0], "old/") || probes[0] == "old/old" {
-		t.Fatalf("probed %q, want the known ID with a new cache key", probes)
-	}
-	recent, err := logs.GetRecent(&requestlog.RequestLogFilter{Limit: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row := recent.Requests[0]; row.ClientID != "cc-bridge" || row.FailoverInfo != "session keep-alive" || row.Price == 0 || row.ChannelName != "on" || row.APIKeyID != nil {
-		t.Errorf("logged %+v", row)
-	}
-
-	k.refresh(t.Context(), now.Add(30*time.Minute))
-	if len(u.sent(true)) != 1 {
-		t.Errorf("used again after 30 minutes")
-	}
-	k.refresh(t.Context(), now.Add(41*time.Minute))
-	if len(u.sent(true)) != 2 {
-		t.Errorf("%d probes after 41 minutes, want 2", len(u.sent(true)))
+			guard.checkIdle([]config.UpstreamConfig{upstream}, now)
+			eventually(t, "the checks to end", func() bool {
+				guard.mu.Lock()
+				defer guard.mu.Unlock()
+				for _, s := range pool.sessions {
+					if s.check != nil {
+						return false
+					}
+				}
+				return true
+			})
+			probes := u.sent(true)
+			slices.Sort(probes)
+			if !slices.Equal(probes, tt.probes) && len(probes)+len(tt.probes) > 0 {
+				t.Errorf("probed %q, want %q", probes, tt.probes)
+			}
+			if len(pool.sessions) != tt.left {
+				t.Errorf("%d sessions left, want %d", len(pool.sessions), tt.left)
+			}
+			recent, err := logs.GetRecent(&requestlog.RequestLogFilter{Limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range recent.Requests {
+				if row.ClientID != "cc-bridge" || row.FailoverInfo != "session keep-alive" || row.Price == 0 || row.ChannelName != "on" || row.APIKeyID != nil {
+					t.Errorf("logged %+v", row)
+				}
+			}
+			if !tt.healthy {
+				return // the third session takes the place of a dropped one
+			}
+			guard.checkIdle([]config.UpstreamConfig{upstream}, now.Add(time.Minute))
+			time.Sleep(20 * time.Millisecond)
+			if again := u.sent(true); len(again) != len(probes) {
+				t.Errorf("checked again after a minute: %q", again)
+			}
+		})
 	}
 }

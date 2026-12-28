@@ -39,9 +39,12 @@ Measured on 2026-12-27. The feature only helps on upstreams that pick the accoun
 |---|---|
 | New sessions | They land on one shared account, which answered well in 13 of 44 requests, at random |
 | What decides the account | `session-id` and `prompt_cache_key` together. `thread-id`, `x-client-request-id` and the metadata have no effect |
-| Which IDs reach other accounts | Only a `session-id` that has left the shared account once: 12 of 12 new cache keys then reached other accounts. For other IDs 12 of 12 stayed |
-| How an ID leaves | By chance: 3 of the IDs in about 150 requests of one day. Other models, a service tier, a long input and a higher effort did not cause it |
-| How long that lasts | About an hour after the last use. 38 and 47 minutes worked, an hour or more did not |
+| Which IDs reach other accounts | Only a `session-id` that is not on the shared account: 12 of 12 new cache keys then reached other accounts. For other IDs 12 of 12 stayed |
+| How an ID gets off the shared account | It is a new ID while that account is at its limit of 20 requests a minute. Of 142 new IDs sent without a pause, exactly 20 in each minute landed on the shared account and all others, 61, elsewhere. 32 of those answered well. The limit seems to count the requests of everybody who uses that account |
+| Whether the model matters | No. The limit counts all models together, and an ID that `gpt-6-luna` got off the shared account stayed off for `gpt-6.3-astra`. In 9 sessions `gpt-6.2-sol` and `gpt-6.3-astra`, asked twice each in turn, always reached the same account and agreed on it (7 good with 6 of 6 facts, 2 degraded with none) |
+| How long that lasts | About an hour after the last use, and about 7 hours in all for the one ID that was in use throughout |
+| How long an idle session stays on its account | 60 minutes: 3 of 3 stayed. 75 and 90 minutes: 0 of 6, they were on other pool accounts |
+| Whether small requests keep it there | Every 30 or 45 minutes kept 9 of 9 for 90 minutes. Then their ID fell back to the shared account, and all of them with it |
 | How many other accounts are good | 16 of 36 (44%) passed 4 of 4 probes. Of 21 that passed once, 5 failed later, 2 of those after a second pass |
 | Whether a good account stays good | Yes. Of pairs of checks on one account where the first passed, the second passed in 636 of 641 within 5 minutes and in 194 of 194 later than that |
 | Requests at the same time in one session | One of them is often served by another account, and later requests may stay there: seen in all 3 sessions tried. Once a check that started just before a request pushed the conversation to another account, while the check itself and the next one stayed on the old one |
@@ -90,20 +93,30 @@ the session ID and `prompt_cache_key` sent upstream.
 
 ### Searching
 
-- Two sessions are tried at a time, up to `searchLimit` and for at most 60 seconds. A session must pass two probes.
-- Each try pairs a new `prompt_cache_key` with the ID of a known session, a seed. An account where at least 2 IDs have
-  been and stayed in the past 24 hours counts as the shared one, and an ID that is on it now is no seed. IDs that have
-  been on more accounts come first.
-- An account that failed is not accepted for 2 minutes, even if it passes then. With no seed, or after 3 probes on such
-  accounts, both values are new. After 3 more, the search ends: the upstream has no others to offer.
+A search takes up to 90 seconds and tries two sessions at a time. A session must pass two probes: the first with
+`gpt-6.2-sol`, which costs a quarter, the second with the model of the conversation. If the upstream does not answer the
+first, the model of the conversation does both. An account that failed is not accepted for 2 minutes, even if it passes
+then. The steps are:
+
+1. The ID of a session used in the past hour, a seed, with new `prompt_cache_key`s. An account where at least 2 IDs have
+   been and stayed in the past 24 hours counts as the shared one, and an ID that is on it now is no seed. IDs that have
+   been on more accounts come first. After 3 probes on failed accounts the ID is given up.
+2. New IDs. When two of them reach the same failed account, that is the shared one. Steps 1 and 2 together try at most
+   `searchLimit` sessions.
+3. Up to 40 requests to `gpt-6-luna` that only say hi, each with a new ID, until one is served by another account. That
+   uses up what the shared account serves in a minute. This took about 25 seconds. That ID is then tried like a seed,
+   again up to `searchLimit` sessions. When no ID gets off the account, this step is left out for 10 minutes.
+
 - Requests for the same channel, model and key share one search. After one that found nothing there is none for 2
   minutes; then, for 30 minutes after a request was turned away, searches go on by themselves.
 - If no probe gets any answer, the request is sent as usual, so normal errors and failover apply.
 
 ### Keep-alive
 
-Every 5 minutes cc-bridge looks for the best 2 IDs that have been on more than one account, and sends one probe with
-each that was not used for 40 minutes. That is at most about 70 requests a day per channel.
+Every 5 minutes cc-bridge looks at the 2 sessions used last of each channel, model and API key, and checks those whose
+last check is 30 minutes old. This keeps them on their account during a break, unless the upstream drops the ID. A
+session that fails twice is dropped, and none is searched until a request needs it. This ends 3 hours after the last
+request, so at most about 12 requests go into a break. It starts with the first request after a restart.
 
 ### Stopping
 
@@ -116,8 +129,9 @@ request log, while other errors are reduced to a code for them.
 
 - `degrade_check`: `routed` or `blocked` for client requests, `pass`, `fail` or `inconclusive` for probes. Rows of older
   versions keep their labels. `upstream_account` and `upstream_session` are visible to admins only.
-- Probes are logged as client `cc-bridge` with `session check`, `session search` or `session keep-alive`, and have a debug
-  log like other requests. They have a price and count towards the channel's quota.
+- Probes are logged as client `cc-bridge` with `session check`, `session search`, `session search for <a new ID or the
+  model>` or `session keep-alive`, and have a debug log like other requests. They have a price and count towards the
+  channel's quota.
 - A check or search is charged to the API key whose request started it, so its user pays, also when other users then share
   the session. The keep-alive belongs to no key.
 - Only admins see probes. For normal users the request log, its statistics, active sessions, debug logs and live events
@@ -128,10 +142,11 @@ request log, while other errors are reduced to a code for them.
 
 ### Status in the request log
 
-The bar above the request log has one chip per channel with detection, for admins only. It counts down to the earliest
-check of a session in use; when the time is over it says `Check on next request`, because nothing runs on a timer. A
-click lists the healthy accounts: how many conversations use each, its last and next check, and how long it stays usable
-(an hour after its last passed check).
+The bar above the request log has one chip per channel with detection, for admins only. It shows how many sessions are
+in use and counts down to their earliest check. A session whose time is over is left out, because it may wait long for
+its next request; when that holds for all, the chip says `Check on next request`. A click lists the healthy accounts:
+how many conversations use each, its last and next check, and how long it stays usable (an hour after its last passed
+check).
 
 `GET /api/responses/checked-sessions` returns this from memory, with times in seconds from now, so the clock of the
 browser does not matter. After a restart the list is empty until the first request reads the sessions from the log.
@@ -161,19 +176,20 @@ Because good accounts stay good, a check every few minutes is enough and none of
 | The request waits for the check | Check beside it | Overlapping requests change accounts, so such a check may move the conversation to an unchecked account and report on the old one. The price is about 7 seconds per check, a tenth of the time of a busy conversation at the default |
 | Check only when a request arrives | A timer | Nothing is spent while the channel is idle |
 | A session per conversation, with a spare | Share sessions | The same reason. The price is about 5 more probes per new conversation |
-| Search before the first request | Send it and search beside it | New sessions are mostly degraded, so the first answer would be too. The price is a wait of up to 60 seconds |
+| Search before the first request | Send it and search beside it | New sessions are mostly degraded, so the first answer would be too. The price is a wait of up to 90 seconds |
+| Get a new ID when it is needed | Look for spare IDs all day | It takes about 25 seconds and costs nothing while the channel is idle |
 | Stop, no channel failover | Try the next channel | The owner wants to be told; failover can be added later |
 | Two passes for a new session, two failures to drop one | One each | One probe misjudges accounts that are good only now and then |
 | Models only | Models and efforts | The probe is a request of its own, so the effort of the conversation no longer matters |
 | Sessions in memory, results in the log | A table for sessions | The log already holds them |
-| Facts and threshold as constants | Admin settings | Any change needs recalibration anyway |
+| Facts, threshold and the cheap models as constants | Admin settings | Any change needs recalibration anyway |
 | API-key `responses` channels only | Also `openai-oauth` | Official accounts passed every serial test |
 
 ## Limits
 
 - On an upstream that does not pick the account by session, only the account watch and the periodic checks remain, and
   a new session may be served by any account. If the response names no account, only the checks remain.
-- A turn can still stop when no ID has left the shared account yet, or when no try passes.
+- A turn can still stop when no try passes.
 - Conversations share a session when no other is found, and one conversation can send requests at the same time. The
   account watch then starts a check once nothing is in flight.
 - A model that is not degraded but does not know the facts fails every check. Try a new model on a healthy account
@@ -193,6 +209,9 @@ Because good accounts stay good, a check every few minutes is enough and none of
   files at the same time: 36 requests, one account per conversation, no overlap, 3 checks, the first search 16 seconds
 - [x] Redesign step 5: full Go suite on the CI runner, `bun run type-check`, `bun test`
 - [x] Marker for probes, countdown and list of healthy accounts in the request log
+- [x] New IDs on demand, and a keep-alive for the sessions themselves. From nothing, a local bridge on the real upstream
+  found a session in 37 seconds and a spare in 16 more, for $0.028 in all. Two sessions idle for 33 minutes passed their
+  keep-alive on the same account
 
 ## Commits
 
@@ -202,3 +221,4 @@ Because good accounts stay good, a check every few minutes is enough and none of
 - `c2894b9b` - Separate checks and a session per conversation (v1.5.169)
 - `2e39fa0d` - Naming request, charges and visibility of checks (v1.5.170)
 - `2b8405a6` - Marker, countdown and list of healthy accounts (v1.5.171)
+- `b70f06ba` - No mark on ordinary requests (v1.5.172)

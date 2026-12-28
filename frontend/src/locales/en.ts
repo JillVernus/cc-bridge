@@ -442,12 +442,13 @@ export default {
       'When the last test of its session is older than this, a request first waits for a new one, usually 5 to 10 seconds. 1 to 30.',
     searchLimit: 'New sessions to try',
     searchLimitHint:
-      'When no session has passed, the request waits up to 60 seconds while tests look for one, 2 at a time. If none passes, the request is stopped. 1 to 20.',
+      'When no session has passed, the request waits up to 90 seconds while tests look for one, 2 at a time. If none passes, the request is stopped. 1 to 20.',
     transportNote:
-      'The tests are separate requests of about 250 tokens, logged as client cc-bridge. A small one about every 40 minutes keeps known sessions usable. Saving with detection on turns off Responses WebSocket and Continue Thinking for this channel.'
+      'The tests are separate requests of about 250 tokens, logged as client cc-bridge. The 2 sessions used last are also tested every 30 minutes while idle, for up to 3 hours, to keep them usable. When new sessions share a failing account, up to 40 smaller requests get one off it. Saving with detection on turns off Responses WebSocket and Continue Thinking for this channel.'
   },
   checkedSessions: {
     chip: {
+      inUse: '{count} in use',
       countdown: 'Next check {time}',
       due: 'Check on next request',
       checking: 'Checking...',
@@ -472,7 +473,7 @@ export default {
     empty:
       'None is known right now. The next request looks one up in the request log or searches for one, and waits meanwhile.',
     emptySearching: 'None is known yet. A search is running.',
-    hint: 'When the countdown is over, the check runs with the next request, not by itself. Each passed check makes the account usable for another hour. An account that fails twice in a row is dropped.'
+    hint: 'When the countdown is over, the check runs with the next request, not by itself. Each passed check makes the account usable for another hour; the 2 used last are also checked every 30 minutes while idle, for up to 3 hours. An account that fails twice in a row is dropped.'
   },
   responsesComposite: {
     title: 'Model Routing Rules',
@@ -665,7 +666,7 @@ export default {
     sessionCheckHint: {
       check: 'Sent by cc-bridge to check a known account for model degrade',
       search: 'Sent by cc-bridge to find a healthy account',
-      keepAlive: 'Sent by cc-bridge to keep a session usable for searches'
+      keepAlive: 'Sent by cc-bridge to keep a healthy account usable while idle'
     },
     degradePass: 'passed',
     degradeFail: 'failed',

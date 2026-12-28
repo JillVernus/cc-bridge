@@ -1,97 +1,76 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
-	"log"
-	"net/http"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/degradecheck"
-	"github.com/JillVernus/cc-bridge/internal/quota"
-	"github.com/JillVernus/cc-bridge/internal/requestlog"
-	"github.com/google/uuid"
 )
 
-// An upstream forgets that an ID has left the shared account about an hour after its last use, and a
-// new ID leaves only by chance. So the best known IDs are used once in a while when no client does.
+// An upstream forgets on which account a session is about an hour after its last use. So the sessions
+// used last are checked once in a while when no client does it.
 const (
-	sessionKeepAliveAfter = 40 * time.Minute
+	sessionKeepAliveAfter = 30 * time.Minute
 	sessionKeepAliveCheck = 5 * time.Minute
-	sessionKeepAliveIDs   = 2 // one more than a search needs
+	sessionKeepAliveCount = 2 // one in use and a spare
+	// sessionKeepAliveFor is how long after the last request this goes on. It covers a meal or a
+	// meeting; after a night a search costs less than keeping the sessions.
+	sessionKeepAliveFor = 3 * time.Hour
 )
 
-// SessionKeepAlive keeps the IDs that session searches start from usable.
-type SessionKeepAlive struct {
-	EnvCfg        *config.EnvConfig
-	CfgManager    *config.ConfigManager
-	ReqLogManager *requestlog.Manager
-	UsageManager  *quota.UsageManager
-}
-
-// Run works until ctx ends.
-func (k *SessionKeepAlive) Run(ctx context.Context) {
+// KeepAlive checks idle sessions until ctx ends.
+func (g *SessionGuard) KeepAlive(ctx context.Context, cfgManager *config.ConfigManager) {
 	ticker := time.NewTicker(sessionKeepAliveCheck)
 	defer ticker.Stop()
 	for {
-		k.refresh(ctx, time.Now())
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case now := <-ticker.C:
+			g.checkIdle(cfgManager.GetConfig().ResponsesUpstream, now)
 		}
 	}
 }
 
-// refresh includes channels in the reserve pool, because composite channels use them.
-func (k *SessionKeepAlive) refresh(ctx context.Context, now time.Time) {
-	upstreams := k.CfgManager.GetConfig().ResponsesUpstream
-	for i := range upstreams {
-		upstream := &upstreams[i]
-		check := upstream.DegradeCheck
-		if check == nil || !check.Enabled {
+// checkIdle starts the checks that are due. A session that fails is dropped, and none is searched
+// until a client needs it.
+func (g *SessionGuard) checkIdle(upstreams []config.UpstreamConfig, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, pool := range g.pools {
+		i := slices.IndexFunc(upstreams, func(u config.UpstreamConfig) bool { return u.ID == pool.channelID })
+		// The channel may have changed since the pool was used.
+		if i < 0 || pool.prober == nil || now.Sub(pool.usedAt) > sessionKeepAliveFor || !slices.Contains(upstreams[i].APIKeys, pool.prober.apiKey) ||
+			!upstreams[i].ShouldCheckDegrade(config.RedirectModel(pool.model, &upstreams[i])) {
 			continue
 		}
-		seeds, err := k.ReqLogManager.SearchSeeds(upstream.Name)
-		if err != nil {
-			log.Printf("⚠️ [Degrade Check] %v", err)
-			continue
-		}
-		kept := 0
-		for _, seed := range seeds {
-			// An ID seen on one account only has not shown that it opens others.
-			if kept == sessionKeepAliveIDs || ctx.Err() != nil {
-				break
-			}
-			if seed.Accounts < 2 {
+		pool.prune(now)
+		for _, session := range pool.usedLast(sessionKeepAliveCount) {
+			s := pool.sessions[session]
+			if s.check != nil || s.inFlight > 0 || now.Before(s.nextCheck) || now.Sub(s.checkedAt) < sessionKeepAliveAfter {
 				continue
 			}
-			kept++
-			if now.Sub(seed.LastUsed) < sessionKeepAliveAfter {
-				continue
-			}
-			k.use(ctx, upstream, i, seed)
+			p := pool.prober.detach()
+			p.upstream, p.channelIndex, p.channelName = &upstreams[i], i, upstreams[i].Name
+			g.startCheck(pool, p, session, "session keep-alive")
 		}
 	}
 }
 
-func (k *SessionKeepAlive) use(ctx context.Context, upstream *config.UpstreamConfig, index int, seed requestlog.SearchSeed) {
-	apiKey, err := k.CfgManager.GetNextResponsesAPIKey(upstream, nil)
-	if err != nil {
-		log.Printf("⚠️ [Degrade Check] channel '%s': session keep-alive: %v", upstream.Name, err)
-		return
+// usedLast returns up to n sessions, those that conversations used last first.
+func (pool *sessionPool) usedLast(n int) []degradecheck.Session {
+	used := make(map[degradecheck.Session]time.Time)
+	for _, use := range pool.clients {
+		if use.at.After(used[use.session]) {
+			used[use.session] = use.at
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, sessionProbeTimeout)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", http.NoBody)
-	if err != nil {
-		log.Printf("⚠️ [Degrade Check] session keep-alive: %v", err)
-		return
-	}
-	prober := &sessionProber{
-		envCfg: k.EnvCfg, cfgManager: k.CfgManager, reqLogManager: k.ReqLogManager, usageManager: k.UsageManager,
-		upstream: upstream, apiKey: apiKey, model: seed.Model, channelIndex: index, channelName: upstream.Name, client: request,
-	}
-	session := degradecheck.Session{ID: degradecheck.ParseSession(seed.Session).ID, CacheKey: uuid.NewString()}
-	prober.probe(ctx, session, "session keep-alive")
+	sessions := slices.SortedFunc(maps.Keys(pool.sessions), func(a, b degradecheck.Session) int {
+		return cmp.Or(used[b].Compare(used[a]), pool.sessions[b].checkedAt.Compare(pool.sessions[a].checkedAt))
+	})
+	return sessions[:min(n, len(sessions))]
 }

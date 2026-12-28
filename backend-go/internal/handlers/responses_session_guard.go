@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,12 +41,25 @@ const (
 
 	// sessionSearchParallel is low because bursts may themselves get a client degraded accounts.
 	sessionSearchParallel = 2
+	// sessionSearchTimeout limits a whole search. Requests wait for it.
+	sessionSearchTimeout = 90 * time.Second
 	// sessionProbePasses is how many probes a new session must pass. Some accounts are good only now
 	// and then: of 21 that passed once, 5 failed later, and 2 of those after a second pass.
 	sessionProbePasses = 2
-	// sessionSearchRepeats is how many probes may land on accounts that already failed before the
-	// upstream is taken to have no others to offer.
+	// sessionSearchModel does the first of these probes, because it costs a quarter of gpt-6.3-astra.
+	// Both models reached the same account in a session and agreed on it, 9 sessions of 9.
+	sessionSearchModel = "gpt-6.2-sol"
+	// sessionSearchRepeats is how many probes with one ID may land on accounts that already failed
+	// before the ID is given up.
 	sessionSearchRepeats = 3
+	// sessionOpenRequests is how many small requests may go into getting an ID off the account that new
+	// sessions share. One upstream moves new IDs on once that account has had 20 requests in a minute;
+	// more than 20 are needed when that minute ends in between.
+	sessionOpenRequests = 40
+	// sessionOpenModel sends them. The limit counts all models together, so the cheapest one will do.
+	sessionOpenModel = "gpt-6-luna"
+	// sessionOpenPause is how long no such attempt is made after one without success.
+	sessionOpenPause = 10 * time.Minute
 	// sessionSearchPause is how long requests do without a search after one that found nothing, and
 	// how long an account that failed is not accepted.
 	sessionSearchPause = 2 * time.Minute
@@ -76,6 +90,9 @@ type sessionPool struct {
 	search           *sessionSearch
 	// turnedAway is when a request last found no session.
 	turnedAway time.Time
+	usedAt     time.Time      // last request
+	openFailed time.Time      // see sessionOpenPause
+	prober     *sessionProber // of an earlier request, for the keep-alive
 }
 
 type checkedSession struct {
@@ -198,6 +215,11 @@ func (g *SessionGuard) tryAcquire(p *sessionProber, client string) (session degr
 	if len(pool.sessions) == 0 {
 		pool.load(p, now)
 	}
+	pool.usedAt = now
+	if pool.prober == nil {
+		pool.prober = p.detach()
+		pool.prober.apiKeyID = nil
+	}
 
 	use := pool.clients[client]
 	if use != nil {
@@ -230,7 +252,7 @@ func (g *SessionGuard) tryAcquire(p *sessionProber, client string) (session degr
 
 	s := pool.sessions[session]
 	if s.check == nil && s.due(now, time.Duration(p.upstream.DegradeCheck.CheckMinutes)*time.Minute) {
-		g.startCheck(pool, p, session)
+		g.startCheck(pool, p.detach(), session, "session check")
 	}
 	if s.check != nil {
 		return degradecheck.Session{}, false, s.check
@@ -254,19 +276,18 @@ func (g *SessionGuard) release(p *sessionProber, session degradecheck.Session) {
 	}
 }
 
-// startCheck checks a session again. It outlives the request, since others may wait for it too. The
-// caller holds g.mu.
-func (g *SessionGuard) startCheck(pool *sessionPool, p *sessionProber, session degradecheck.Session) {
+// startCheck checks a session again. It outlives the request, since others may wait for it too, so p
+// must be detached. The caller holds g.mu.
+func (g *SessionGuard) startCheck(pool *sessionPool, p *sessionProber, session degradecheck.Session, purpose string) {
 	s := pool.sessions[session]
 	s.check = make(chan struct{})
-	p = p.detach()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), sessionCheckTimeout)
 		defer cancel()
-		result := p.probe(ctx, session, "session check")
+		result := p.probe(ctx, session, purpose)
 		if result.label == requestlog.DegradeFail {
 			// Even a good account answers wrong now and then.
-			result = p.probe(ctx, session, "session check")
+			result = p.probe(ctx, session, purpose)
 		}
 
 		g.mu.Lock()
@@ -298,26 +319,28 @@ func (g *SessionGuard) startSearch(pool *sessionPool, p *sessionProber, now time
 	}
 	search := &sessionSearch{done: make(chan struct{})}
 	pool.search = search
-	failed := maps.Clone(pool.failed)
-	p = p.detach()
+	hunt := &sessionHunt{prober: p.detach(), failed: maps.Clone(pool.failed), mayOpen: now.Sub(pool.openFailed) >= sessionOpenPause}
 	// The search outlives the request, since its result is shared.
 	go func() {
 		started := time.Now()
-		found, result, tried, answered := p.search(failed)
-		log.Printf("🧪 [Degrade Check] channel '%s' model %s: session search took %v, tried %d, found %q", p.channelName, p.model, time.Since(started).Round(time.Second), tried, found)
+		hunt.run()
+		log.Printf("🧪 [Degrade Check] channel '%s' model %s: session search took %v, tried %d, found %q", p.channelName, p.model, time.Since(started).Round(time.Second), hunt.tried, hunt.found)
 
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		search.ended, search.inconclusive = time.Now(), !answered
-		if found != (degradecheck.Session{}) {
-			pool.sessions[found] = &checkedSession{account: result.account, checkedAt: time.Now()}
+		search.ended, search.inconclusive = time.Now(), !hunt.answered
+		if hunt.openFailed {
+			pool.openFailed = time.Now()
+		}
+		if hunt.found != (degradecheck.Session{}) {
+			pool.sessions[hunt.found] = &checkedSession{account: hunt.account, checkedAt: time.Now()}
 			pool.search = nil // the pause is for searches that found nothing
 		} else {
 			time.AfterFunc(sessionSearchPause, func() {
 				g.mu.Lock()
 				defer g.mu.Unlock()
 				if now := time.Now(); len(pool.sessions) == 0 && now.Sub(pool.turnedAway) < sessionSearchDemand {
-					g.startSearch(pool, p, now)
+					g.startSearch(pool, hunt.prober, now)
 				}
 			})
 		}
@@ -333,29 +356,68 @@ func (p *sessionProber) detach() *sessionProber {
 	return &detached
 }
 
-// search tries new upstream sessions until one passes. An ID that has left the account new sessions
-// share reaches another account with each new cache key. Where that keeps reaching failed accounts,
-// or no such ID is known, each probe uses a new ID too. answered reports whether any probe did.
-func (p *sessionProber) search(failed map[string]time.Time) (found degradecheck.Session, result probeResult, tried int, answered bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), sessionProbeTimeout)
+// sessionHunt is the work of one search. An ID that has left the account new sessions share reaches
+// another account with each new cache key, so what matters is to have such an ID.
+type sessionHunt struct {
+	prober  *sessionProber
+	mayOpen bool
+
+	mu         sync.Mutex           // guards the rest while try runs
+	failed     map[string]time.Time // accounts
+	tried      int
+	answered   bool // whether any probe was
+	shared     string
+	found      degradecheck.Session
+	account    string // of found
+	openFailed bool
+	noCheap    bool // the upstream did not answer sessionSearchModel
+}
+
+// run tries a known ID, then new ones. When those share an account that fails, it gets an ID off that
+// account and tries it.
+func (h *sessionHunt) run() {
+	ctx, cancel := context.WithTimeout(context.Background(), sessionSearchTimeout)
 	defer cancel()
-	var seeds []requestlog.SearchSeed
+	p := h.prober
+	limit := p.upstream.DegradeCheck.SearchLimit
 	if p.reqLogManager != nil {
-		var err error
-		if seeds, err = p.reqLogManager.SearchSeeds(p.upstream.Name); err != nil {
+		seeds, err := p.reqLogManager.SearchSeeds(p.upstream.Name)
+		if err != nil {
 			log.Printf("⚠️ [Degrade Check] %v", err)
 		}
+		if id := searchID(seeds, h.failed, time.Now()); id != "" {
+			h.try(ctx, id, limit)
+		}
 	}
+	if h.found == (degradecheck.Session{}) {
+		h.try(ctx, "", limit)
+	}
+	if h.found != (degradecheck.Session{}) || h.shared == "" || !h.mayOpen {
+		return
+	}
+	if id := p.openID(ctx, h.shared); id != "" {
+		h.try(ctx, id, h.tried+limit)
+	} else {
+		h.openFailed = true
+	}
+}
 
-	var mu sync.Mutex // guards the rest
-	id, repeats := searchID(seeds, failed), 0
+// try probes sessions with an ID, or with a new ID each when it is empty, until one passes, limit
+// sessions have been tried in all, or they keep reaching failed accounts.
+func (h *sessionHunt) try(ctx context.Context, id string, limit int) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	allowed, repeats := sessionSearchRepeats, 0
+	if id == "" {
+		allowed = 1 // two new IDs on one failed account: it is the shared one
+	}
 	next := func() (degradecheck.Session, bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		if ctx.Err() != nil || tried == p.upstream.DegradeCheck.SearchLimit || repeats >= sessionSearchRepeats {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if ctx.Err() != nil || h.tried >= limit || repeats >= allowed {
 			return degradecheck.Session{}, false
 		}
-		tried++
+		h.tried++
 		candidate := degradecheck.Session{ID: id, CacheKey: uuid.NewString()}
 		if id == "" {
 			candidate.ID = candidate.CacheKey
@@ -365,20 +427,21 @@ func (p *sessionProber) search(failed map[string]time.Time) (found degradecheck.
 	// accept judges a probe. An account that has failed is not accepted even when it passes now,
 	// because it is good only now and then.
 	accept := func(result probeResult) bool {
-		mu.Lock()
-		defer mu.Unlock()
+		h.mu.Lock()
+		defer h.mu.Unlock()
 		if result.label == requestlog.DegradeInconclusive {
 			return false
 		}
-		answered = true
-		if _, bad := failed[result.account]; bad && result.account != "" {
-			if repeats++; repeats == sessionSearchRepeats && id != "" {
-				id, repeats = "", 0
+		h.answered = true
+		if _, bad := h.failed[result.account]; bad && result.account != "" {
+			repeats++
+			if id == "" {
+				h.shared = result.account
 			}
 			return false
 		}
 		if result.label == requestlog.DegradeFail {
-			failed[result.account] = time.Now()
+			h.failed[result.account] = time.Now()
 		}
 		return result.label == requestlog.DegradePass
 	}
@@ -390,29 +453,91 @@ func (p *sessionProber) search(failed map[string]time.Time) (found degradecheck.
 				var last probeResult
 				passes := 0
 				for passes < sessionProbePasses && ctx.Err() == nil {
-					if last = p.probe(ctx, candidate, "session search"); !accept(last) {
+					if last = h.probe(ctx, candidate, passes); !accept(last) {
 						break
 					}
 					passes++
 				}
 				if passes == sessionProbePasses {
-					mu.Lock()
-					if found == (degradecheck.Session{}) {
-						found, result = candidate, last
+					h.mu.Lock()
+					if h.found == (degradecheck.Session{}) {
+						h.found, h.account = candidate, last.account
 					}
-					mu.Unlock()
+					h.mu.Unlock()
 					cancel()
 				}
 			}
 		})
 	}
 	wg.Wait()
-	return found, result, tried, answered
 }
 
-// searchID picks the ID a search starts from, or "" when none is known. An ID that has been on one
-// account only may be stuck there, so it had better not be one that just failed.
-func searchID(seeds []requestlog.SearchSeed, failed map[string]time.Time) string {
+// probe checks a candidate that has passed some probes: first with the cheap model, then with the one
+// that the conversation uses, which also stands in when the upstream does not offer the cheap one.
+func (h *sessionHunt) probe(ctx context.Context, candidate degradecheck.Session, passes int) probeResult {
+	h.mu.Lock()
+	cheap := passes == 0 && !h.noCheap && h.prober.model != sessionSearchModel
+	h.mu.Unlock()
+	if cheap {
+		// The purpose keeps these out of requestlog.CheckedSessions: one probe is not enough.
+		result := h.prober.with(sessionSearchModel).probe(ctx, candidate, requestlog.DegradeSearchFor+h.prober.model)
+		if result.label != requestlog.DegradeInconclusive || ctx.Err() != nil {
+			return result
+		}
+		h.mu.Lock()
+		h.noCheap = true
+		h.mu.Unlock()
+	}
+	return h.prober.probe(ctx, candidate, "session search")
+}
+
+// openID returns a new ID that the upstream did not put on the shared account, or "". It uses up what
+// that account serves in a minute, after which the upstream sends new IDs elsewhere and keeps them there.
+func (p *sessionProber) openID(ctx context.Context, shared string) string {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		mu     sync.Mutex // guards the rest
+		sender = p.with(sessionOpenModel)
+		opened string
+		sent   int
+		errs   int
+	)
+	next := func() *sessionProber {
+		mu.Lock()
+		defer mu.Unlock()
+		if sent++; ctx.Err() != nil || sent > sessionOpenRequests || errs >= sessionSearchRepeats {
+			return nil
+		}
+		return sender
+	}
+	var wg sync.WaitGroup
+	for range sessionSearchParallel {
+		wg.Go(func() {
+			for with := next(); with != nil; with = next() {
+				id := uuid.NewString()
+				result := with.ask(ctx, degradecheck.Session{ID: id, CacheKey: id}, requestlog.DegradeSearchFor+"a new ID", false)
+				mu.Lock()
+				if result.account == "" {
+					errs++
+					sender = p // the upstream may not offer the cheap model
+				} else if result.account != shared && opened == "" {
+					opened = id
+					cancel()
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return opened
+}
+
+// searchID picks the ID a search starts from, or "" when none is known that the upstream can still
+// remember. An ID that has been on one account only may be stuck there, so it had better not be one
+// that just failed.
+func searchID(seeds []requestlog.SearchSeed, failed map[string]time.Time, now time.Time) string {
+	seeds = slices.DeleteFunc(seeds, func(seed requestlog.SearchSeed) bool { return now.Sub(seed.LastUsed) > checkedSessionMaxAge })
 	if len(seeds) == 0 {
 		return ""
 	}

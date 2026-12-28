@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
+	"github.com/JillVernus/cc-bridge/internal/degradecheck"
 	"github.com/JillVernus/cc-bridge/internal/metrics"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/pricing"
@@ -28,7 +29,9 @@ func setProbeTestPricing(t *testing.T) {
 	pm := pricing.GetManager()
 	before := pm.GetConfig()
 	t.Cleanup(func() { pm.UpdateConfigFromDB(before) })
-	pm.UpdateConfigFromDB(pricing.PricingConfig{Models: map[string]pricing.ModelPricing{"gpt-6.3-astra": {InputPrice: 2, OutputPrice: 10}}})
+	pm.UpdateConfigFromDB(pricing.PricingConfig{Models: map[string]pricing.ModelPricing{
+		"gpt-6.3-astra": {InputPrice: 2, OutputPrice: 10}, sessionSearchModel: {InputPrice: 1, OutputPrice: 5}, sessionOpenModel: {InputPrice: 0.1, OutputPrice: 0.5},
+	}})
 }
 
 // sessionUpstream answers by session, like an upstream that picks the account by it.
@@ -40,6 +43,8 @@ type sessionUpstream struct {
 	delay    time.Duration
 	running  map[string]int // requests by session
 	overlaps int
+	openings int    // requests that only show the account
+	only     string // the one model it offers, if set
 	requests []sessionRequest
 }
 
@@ -67,7 +72,11 @@ func newSessionUpstream(t *testing.T, behave func(id, key string) (bool, string)
 			t.Error("the probe carries the client's turn metadata")
 		}
 		u.mu.Lock()
-		u.requests = append(u.requests, sessionRequest{probe, id + "/" + key, string(body)})
+		if strings.Contains(string(body), "Say hi.") {
+			u.openings++
+		} else {
+			u.requests = append(u.requests, sessionRequest{probe, id + "/" + key, string(body)})
+		}
 		healthy, account := u.behave(id, key)
 		broken := u.broken
 		if u.running[key]++; u.running[key] > 1 {
@@ -76,7 +85,7 @@ func newSessionUpstream(t *testing.T, behave func(id, key string) (bool, string)
 		u.mu.Unlock()
 		time.Sleep(u.delay)
 		u.set(func() { u.running[key]-- })
-		if probe && broken {
+		if probe && broken || u.only != "" && gjson.GetBytes(body, "model").String() != u.only {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -276,8 +285,42 @@ func TestSessionGuard(t *testing.T) {
 			u := newSessionUpstream(t, nil)
 			u.behave = func(string, string) (bool, string) { answers++; return answers > 2, "shared" }
 			b := restart(t, u, newTestRequestLogManager(t), channels, 20)
-			if body := b.post("one"); !stopped(body) || len(u.sent(true)) > 6 {
-				t.Errorf("%d probes, got %q", len(u.sent(true)), body)
+			if body := b.post("one"); !stopped(body) || len(u.sent(true)) > 6 || u.openings != sessionOpenRequests {
+				t.Errorf("%d probes and %d openings, got %q", len(u.sent(true)), u.openings, body)
+			}
+		})
+
+		run("gets an ID off a busy shared account", func(t *testing.T) {
+			// Like an upstream whose shared account serves 20 requests a minute: later IDs go elsewhere.
+			served, moved, fresh := 0, map[string]bool{}, 0
+			u := newSessionUpstream(t, nil)
+			u.behave = func(id, key string) (bool, string) {
+				if !moved[id] {
+					if served++; served <= 20 {
+						return false, "shared"
+					}
+					moved[id] = true
+				}
+				if id != key {
+					fresh++
+				}
+				return fresh > 1, "pool-" + key // the first one is bad
+			}
+			b := restart(t, u, newTestRequestLogManager(t), channels, 3)
+			if body := b.post("one"); stopped(body) {
+				t.Fatalf("got %q", body)
+			}
+			id, key, _ := strings.Cut(u.sent(false)[0], "/")
+			if !moved[id] || id == key || u.openings > 21 {
+				t.Errorf("sent in %q after %d openings", u.sent(false), u.openings)
+			}
+			for _, row := range rows(t, b.logs, true) {
+				if strings.HasSuffix(row.FailoverInfo, "new ID") != (row.Model == sessionOpenModel) {
+					t.Errorf("sent %s for %q", row.Model, row.FailoverInfo)
+				}
+				if strings.HasSuffix(row.FailoverInfo, "new ID") && (row.DegradeCheck != "" || row.UpstreamAccount == "" || row.Price == 0 || row.APIKeyID == nil) {
+					t.Errorf("row %+v", row)
+				}
 			}
 		})
 
@@ -430,6 +473,32 @@ func TestSessionGuard(t *testing.T) {
 			}
 		})
 
+		run("tries the cheap model first, then the one in use", func(t *testing.T) {
+			for _, only := range []string{"", "gpt-6.3-astra"} {
+				u := newSessionUpstream(t, own(true))
+				u.only = only
+				b := restart(t, u, newTestRequestLogManager(t), channels, 8)
+				b.post("one")
+				session, passed := u.sent(false)[0], []string{}
+				for _, row := range rows(t, b.logs, true) {
+					if s := degradecheck.ParseSession(row.UpstreamSession); s.ID+"/"+s.CacheKey == session && row.DegradeCheck == "pass" {
+						passed = append(passed, row.Model)
+					}
+				}
+				want := []string{sessionSearchModel, "gpt-6.3-astra"}
+				if only != "" {
+					want[0] = only
+				}
+				if !slices.Equal(passed, want) {
+					t.Errorf("only %q: passed with %q, want %q", only, passed, want)
+				}
+				// One probe with the other model does not make a session ready for it.
+				if stored, err := b.logs.CheckedSessions("channel-0", sessionSearchModel, time.Now().Add(-time.Hour)); err != nil || len(stored) != 0 {
+					t.Errorf("sessions for the cheap model: %+v, %v", stored, err)
+				}
+			}
+		})
+
 		run("searches from an ID that left the shared account", func(t *testing.T) {
 			u, logs := newSessionUpstream(t, nil), newTestRequestLogManager(t)
 			u.behave = func(id, key string) (bool, string) {
@@ -438,11 +507,20 @@ func TestSessionGuard(t *testing.T) {
 				}
 				return false, "shared"
 			}
+			checked(t, logs, "old", "shared", 5*time.Hour)
+			checked(t, logs, "old/j", "pool-1", 4*time.Hour)
+			checked(t, logs, "old/k", "pool-2", 2*time.Hour) // forgotten by now
 			checked(t, logs, "moved", "shared", 3*time.Hour)
-			checked(t, logs, "moved/k", "pool", 2*time.Hour)
+			checked(t, logs, "moved/k", "pool", 59*time.Minute)
+			if err := logs.SetDegradeCheck(rows(t, logs, true)[4].ID, requestlog.DegradeResult{Label: requestlog.DegradeFail}); err != nil {
+				t.Fatal(err) // no session to use, but the ID is good
+			}
 			b := restart(t, u, logs, channels, 8)
 			if body := b.post("one"); stopped(body) {
 				t.Errorf("got %q", body)
+			}
+			if probes := u.sent(true); slices.ContainsFunc(probes, func(s string) bool { return !strings.HasPrefix(s, "moved/") }) || u.openings != 0 {
+				t.Errorf("probed %q with %d openings", probes, u.openings)
 			}
 			if sent := u.sent(false); len(sent) != 1 || !strings.HasPrefix(sent[0], "moved/") || sent[0] == "moved/k" {
 				t.Errorf("sent in %q", sent)

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v1.5.173
+
+- feat: When model degrade detection knows no usable session, it now gets a new one on demand. Upstreams that keep new sessions on one shared account move them on once that account reaches its limit per minute, so a search sends up to 40 small requests to `gpt-6-luna` to reach it. Before, this happened only by chance, and requests could be stopped for a long time. A search may now take 90 seconds instead of 60.
+- feat: The 2 healthy sessions used last are checked every 30 minutes while idle, for up to 3 hours, so that they are still there after a break. This replaces the requests that kept only their IDs usable (`session keep-alive` in the request log).
+- feat: The first of the two tests of a new session goes to `gpt-6.2-sol`, which costs a quarter of `gpt-6.3-astra` and gave the same verdict. The second still uses the model of the conversation.
+- feat: The countdown of model degrade detection also shows how many upstream sessions are in use, and a session that waits for its next request no longer hides the countdown of the others.
+
 ## v1.5.172
 
 - fix: The request log no longer shows a shield on every request of a channel with model degrade detection, only on the checks themselves and on stopped requests. The tooltip of the client still says `sent in a checked session`.
