@@ -215,3 +215,12 @@ test('moves an existing key at once, only in pools that support it', async () =>
   await reopen(channel({}))
   expect(() => button('mdi-arrow-up-bold')).toThrow()
 })
+
+test('leaves out a price multiplier that was typed and cleared again', async () => {
+  const { fill, button, save } = await open('messages', channel({}))
+  await fill('addChannel.modelNameDefault', 'opus')
+  await fill('addChannel.inputMultiplier', 2)
+  await fill('addChannel.outputMultiplier', '')
+  await button('Add', 1).click()
+  expect((await save()).channel.priceMultipliers).toEqual({ opus: { inputMultiplier: 2 } })
+})

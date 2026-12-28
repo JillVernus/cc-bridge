@@ -3,8 +3,8 @@ import type { TokenPriceMultipliers } from '../services/api'
 
 const KINDS = ['inputMultiplier', 'outputMultiplier', 'cacheCreationMultiplier', 'cacheReadMultiplier'] as const
 
-// 1 is the normal price
-const isSet = (multiplier?: number) => multiplier !== undefined && multiplier !== 1
+// 1 is the normal price. An input that was emptied holds '' instead of a number.
+const isSet = (multiplier?: number) => typeof multiplier === 'number' && multiplier !== 1
 export const hasPriceMultiplier = (multipliers: TokenPriceMultipliers) => KINDS.some(kind => isSet(multipliers[kind]))
 
 // The price multipliers in the channel form, and the inputs for a new one.
