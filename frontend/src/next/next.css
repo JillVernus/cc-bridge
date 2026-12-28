@@ -34,6 +34,13 @@
   --run-ink: #c9ccff;
   --run-soft: #c3cbe2;
   --run-edge: var(--brand);
+  --effort-low: #5fd08c;
+  --effort-medium: #6cbcfa;
+  --effort-high: #ffb74d;
+  --effort-xhigh: #ff9191;
+  --effort-max: #ff8fc0;
+  --effort-ultra: #d9a5e6;
+  --effort-persistent: #55cabd;
   --ui: 'Instrument Sans', system-ui, sans-serif;
   --mono: 'Sometype Mono', ui-monospace, monospace;
   color-scheme: dark;
@@ -61,6 +68,13 @@
   --run-ink: var(--brand);
   --run-soft: #4a5777;
   --run-edge: transparent;
+  --effort-low: #226427;
+  --effort-medium: #015f97;
+  --effort-high: #855000;
+  --effort-xhigh: #b32020;
+  --effort-max: #a01350;
+  --effort-ultra: #6a1b9a;
+  --effort-persistent: #00594e;
   color-scheme: light;
 }
 

@@ -18,7 +18,7 @@
       <template v-else-if="id === 'model'">
         <b :title="modelTitle">{{ displayModel(item) || '–' }}</b>
         <v-icon v-if="hasModelMapping(item)" size="13" class="soft" :title="modelTitle">mdi-swap-horizontal</v-icon>
-        <span v-if="item.reasoningEffort" class="soft">{{ effortLabel(item.reasoningEffort) }}</span>
+        <LogEffortBadge v-if="item.reasoningEffort" class="effort" :effort="item.reasoningEffort" />
         <v-icon v-for="mark in modelMarks" :key="mark.icon" size="14" :color="mark.color" :title="mark.label">
           {{ mark.icon }}
         </v-icon>
@@ -78,6 +78,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import LogEffortBadge from '../../components/requestLog/LogEffortBadge.vue'
 import LogTokensCell from '../../components/requestLog/LogTokensCell.vue'
 import type { RequestLog } from '../../services/api'
 import { sessionCheckKind } from '../../utils/checkedSessions'
@@ -86,7 +87,6 @@ import {
   continueThinkingMark,
   degradeCheckMark,
   displayModel,
-  effortLabel,
   formatLogTime,
   groupName,
   hasModelMapping,
@@ -235,6 +235,41 @@ td:last-child {
 .model .v-icon {
   margin-left: 6px;
   font-size: 12px;
+}
+
+/* The badge of the classic UI, in colors that are readable in both themes. */
+.model .effort.effort {
+  border-radius: 3px;
+  background: none;
+  color: var(--soft);
+}
+
+.model .effort.effort-low {
+  color: var(--effort-low);
+}
+
+.model .effort.effort-medium {
+  color: var(--effort-medium);
+}
+
+.model .effort.effort-high {
+  color: var(--effort-high);
+}
+
+.model .effort.effort-xhigh {
+  color: var(--effort-xhigh);
+}
+
+.model .effort.effort-max {
+  color: var(--effort-max);
+}
+
+.model .effort.effort-ultra {
+  color: var(--effort-ultra);
+}
+
+.model .effort.effort-persistent {
+  color: var(--effort-persistent);
 }
 
 .with-icon {
