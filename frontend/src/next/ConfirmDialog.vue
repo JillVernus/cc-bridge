@@ -1,17 +1,18 @@
 <template>
-  <v-dialog v-model="open" max-width="440">
-    <div class="ask" role="alertdialog" :aria-labelledby="id">
+  <v-dialog v-model="open" max-width="440" :persistent="persistent">
+    <form class="ask" role="alertdialog" :aria-labelledby="id" @submit.prevent="emit('confirm')">
       <h2 :id="id">{{ title }}</h2>
       <p>{{ text }}</p>
+      <slot />
       <div class="actions">
         <button type="button" class="button" :disabled="busy" @click="open = false">
           {{ cancel ?? t('common.cancel') }}
         </button>
-        <button type="button" class="button primary" :class="{ danger }" :disabled="busy" @click="emit('confirm')">
+        <button type="submit" class="button primary" :class="{ danger }" :disabled="busy || incomplete">
           {{ action }}
         </button>
       </div>
-    </div>
+    </form>
   </v-dialog>
 </template>
 
@@ -19,7 +20,16 @@
 import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-defineProps<{ title: string; text: string; action: string; cancel?: string; danger?: boolean; busy?: boolean }>()
+defineProps<{
+  title: string
+  text: string
+  action: string
+  cancel?: string
+  danger?: boolean
+  busy?: boolean
+  incomplete?: boolean // the inputs in the slot do not make sense yet
+  persistent?: boolean // a click outside does not close it
+}>()
 const emit = defineEmits<{ confirm: [] }>()
 const open = defineModel<boolean>({ required: true })
 

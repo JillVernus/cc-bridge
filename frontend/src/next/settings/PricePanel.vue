@@ -1,103 +1,94 @@
 <template>
-  <SidePanel :open="open" :title="title" @close="close">
-    <form :id="formId" @submit.prevent="save">
-      <FormField :label="t('nextSettings.prices.model')">
-        <input
-          v-model="draft.name"
-          class="input mono"
-          :disabled="!!model"
-          :aria-label="t('nextSettings.prices.model')"
-          spellcheck="false"
-        />
-      </FormField>
-      <FormField :label="t('nextSettings.prices.description')">
-        <input v-model="draft.description" class="input" :aria-label="t('nextSettings.prices.description')" />
-      </FormField>
-      <FormField :label="t('nextSettings.prices.listed')" :hint="t('nextSettings.prices.listedHint')">
-        <ToggleSwitch v-model="draft.isListed" :label="t('nextSettings.prices.listedOn')" />
-      </FormField>
-      <FormField
-        v-for="group in GROUPS"
-        :key="group"
-        wide
-        :label="t(`nextSettings.prices.groups.${group}.name`)"
-        :hint="t(`nextSettings.prices.groups.${group}.hint`)"
-      >
+  <EditPanel
+    :open="open"
+    :title="title"
+    :action="model ? t('nextForm.save') : t('nextSettings.prices.add')"
+    :draft="draft"
+    :problem="problem && t(`nextSettings.prices.problems.${problem}`)"
+    :busy="busy"
+    @close="emit('close')"
+    @save="emit('save', draft.name.trim(), toPrice(draft))"
+  >
+    <FormField :label="t('nextSettings.prices.model')">
+      <input
+        v-model="draft.name"
+        class="input mono"
+        :disabled="!!model"
+        :aria-label="t('nextSettings.prices.model')"
+        spellcheck="false"
+      />
+    </FormField>
+    <FormField :label="t('nextSettings.prices.description')">
+      <input v-model="draft.description" class="input" :aria-label="t('nextSettings.prices.description')" />
+    </FormField>
+    <FormField :label="t('nextSettings.prices.listed')" :hint="t('nextSettings.prices.listedHint')">
+      <ToggleSwitch v-model="draft.isListed" :label="t('nextSettings.prices.listedOn')" />
+    </FormField>
+    <FormField
+      v-for="group in GROUPS"
+      :key="group"
+      wide
+      :label="t(`nextSettings.prices.groups.${group}.name`)"
+      :hint="t(`nextSettings.prices.groups.${group}.hint`)"
+    >
+      <div class="rates">
+        <label v-for="rate in RATES" :key="rate">
+          {{ t(`nextSettings.prices.rates.${rate}`) }}
+          <input
+            v-model.number="draft.groups[group][rate]"
+            class="input number"
+            type="number"
+            min="0"
+            step="any"
+            :placeholder="placeholder(group, rate)"
+          />
+        </label>
+      </div>
+      <div v-for="(tier, index) in draft.groups[group].tiers" :key="index" class="tier">
+        <div class="above">
+          <label>
+            {{ t('nextSettings.prices.above') }}
+            <input v-model.number="tier.aboveInputTokens" class="input number" type="number" min="1" />
+            {{ t('nextSettings.prices.inputTokens') }}
+          </label>
+          <button
+            type="button"
+            class="icon-button"
+            :title="t('nextSettings.prices.removeTier')"
+            :aria-label="t('nextSettings.prices.removeTier')"
+            @click="draft.groups[group].tiers.splice(index, 1)"
+          >
+            <v-icon size="16">mdi-close</v-icon>
+          </button>
+        </div>
         <div class="rates">
           <label v-for="rate in RATES" :key="rate">
             {{ t(`nextSettings.prices.rates.${rate}`) }}
             <input
-              v-model.number="draft.groups[group][rate]"
+              v-model.number="tier[rate]"
               class="input number"
               type="number"
               min="0"
               step="any"
-              :placeholder="placeholder(group, rate)"
+              :placeholder="t('nextSettings.prices.same')"
             />
           </label>
         </div>
-        <div v-for="(tier, index) in draft.groups[group].tiers" :key="index" class="tier">
-          <div class="above">
-            <label>
-              {{ t('nextSettings.prices.above') }}
-              <input v-model.number="tier.aboveInputTokens" class="input number" type="number" min="1" />
-              {{ t('nextSettings.prices.inputTokens') }}
-            </label>
-            <button
-              type="button"
-              class="icon-button"
-              :title="t('nextSettings.prices.removeTier')"
-              :aria-label="t('nextSettings.prices.removeTier')"
-              @click="draft.groups[group].tiers.splice(index, 1)"
-            >
-              <v-icon size="16">mdi-close</v-icon>
-            </button>
-          </div>
-          <div class="rates">
-            <label v-for="rate in RATES" :key="rate">
-              {{ t(`nextSettings.prices.rates.${rate}`) }}
-              <input
-                v-model.number="tier[rate]"
-                class="input number"
-                type="number"
-                min="0"
-                step="any"
-                :placeholder="t('nextSettings.prices.same')"
-              />
-            </label>
-          </div>
-        </div>
-        <button type="button" class="link-button" @click="addTier(group)">
-          <v-icon size="16">mdi-plus</v-icon>{{ t('nextSettings.prices.addTier') }}
-        </button>
-      </FormField>
-    </form>
-    <template #footer>
-      <span v-if="problem" class="problem">{{ t(`nextSettings.prices.problems.${problem}`) }}</span>
-      <button type="button" class="button" @click="close">{{ t('common.cancel') }}</button>
-      <button type="submit" :form="formId" class="button primary" :disabled="busy || !!problem">
-        {{ model ? t('nextForm.save') : t('nextSettings.prices.add') }}
+      </div>
+      <button type="button" class="link-button" @click="addTier(group)">
+        <v-icon size="16">mdi-plus</v-icon>{{ t('nextSettings.prices.addTier') }}
       </button>
-    </template>
-  </SidePanel>
-  <ConfirmDialog
-    v-model="asksDiscard"
-    :title="t('nextForm.discardTitle')"
-    :text="t('nextForm.discardText')"
-    :action="t('nextForm.discard')"
-    :cancel="t('nextForm.keepEditing')"
-    @confirm="discard"
-  />
+    </FormField>
+  </EditPanel>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ModelPricing } from '../../services/api'
-import ConfirmDialog from '../ConfirmDialog.vue'
+import EditPanel from '../EditPanel.vue'
 import FormField from '../form/FormField.vue'
 import ToggleSwitch from '../form/ToggleSwitch.vue'
-import SidePanel from '../SidePanel.vue'
 import { GROUPS, RATES, priceProblem, toPrice, toPriceDraft, type RateDraft, type RateGroup } from './priceForm'
 
 const props = defineProps<{
@@ -110,17 +101,14 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; save: [name: string, price: ModelPricing] }>()
 
 const { t } = useI18n()
-const formId = useId()
 
 const draft = ref(toPriceDraft(''))
-let initial = ''
 watch(
   () => props.open,
   open => {
     if (!open) return
     const { model, copied, models } = props
     draft.value = toPriceDraft(model ?? (copied ? `${copied}-copy` : ''), models[model ?? copied ?? ''])
-    initial = JSON.stringify(draft.value)
   },
   { immediate: true }
 )
@@ -145,19 +133,6 @@ const addTier = (group: RateGroup) => {
     cacheCreationPrice: '',
     cacheReadPrice: ''
   })
-}
-
-const save = () => {
-  if (!props.busy && !problem.value) emit('save', draft.value.name.trim(), toPrice(draft.value))
-}
-const asksDiscard = ref(false)
-const close = () => {
-  if (JSON.stringify(draft.value) !== initial) asksDiscard.value = true
-  else emit('close')
-}
-const discard = () => {
-  asksDiscard.value = false
-  emit('close')
 }
 </script>
 
@@ -195,10 +170,6 @@ label {
 
 .above .input.number {
   width: 110px;
-}
-
-.problem {
-  flex: 1;
 }
 
 @media (max-width: 560px) {

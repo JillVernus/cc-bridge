@@ -314,25 +314,10 @@ td {
   text-decoration: underline;
 }
 
-small {
-  display: block;
-  color: var(--soft);
-  font-size: 12px;
-}
-
 .derived {
   color: var(--faint);
 }
 
-.buttons {
-  text-align: right;
-}
-
-.buttons .icon-button {
-  vertical-align: middle;
-}
-
-.empty,
 .pages {
   color: var(--soft);
 }

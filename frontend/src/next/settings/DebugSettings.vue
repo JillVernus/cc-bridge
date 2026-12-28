@@ -48,25 +48,11 @@
       </FormField>
       <template v-if="info?.archiveConfigured || draft.archiveUserIds.length || draft.archiveKeyIds.length">
         <FormField :label="t('nextSettings.debug.users')" :hint="t('nextSettings.debug.usersHint')">
-          <span v-for="id in draft.archiveUserIds" :key="id" class="chip">
-            {{ userName(id) }}
-            <button
-              type="button"
-              :aria-label="t('nextForm.remove', { name: userName(id) })"
-              @click="draft.archiveUserIds = draft.archiveUserIds.filter(other => other !== id)"
-            >
-              <v-icon size="14">mdi-close</v-icon>
-            </button>
-          </span>
-          <select
-            class="select"
-            value=""
-            :aria-label="t('nextSettings.debug.addUser')"
-            @change="addUser($event.target as HTMLSelectElement)"
-          >
-            <option value="">{{ t('nextSettings.debug.addUser') }}</option>
-            <option v-for="user in otherUsers" :key="user.id" :value="user.id">{{ user.username }}</option>
-          </select>
+          <PickList
+            v-model="draft.archiveUserIds"
+            :label="t('nextSettings.debug.addUser')"
+            :options="users.map(({ id, username }) => ({ value: id, label: username }))"
+          />
         </FormField>
         <FormField :label="t('nextSettings.debug.keys')" :hint="t('nextSettings.debug.keysHint')">
           <ChipsInput
@@ -125,6 +111,7 @@ import {
 import ConfirmDialog from '../ConfirmDialog.vue'
 import ChipsInput from '../form/ChipsInput.vue'
 import FormField from '../form/FormField.vue'
+import PickList from '../form/PickList.vue'
 import ToggleSwitch from '../form/ToggleSwitch.vue'
 import { dateTime } from '../time'
 import DurationInput from './DurationInput.vue'
@@ -239,12 +226,6 @@ const archive = computed(() => {
   return { tone: 'good', text: t('nextSettings.debug.connected') }
 })
 
-const userName = (id: string) => users.value.find(user => user.id === id)?.username ?? id
-const otherUsers = computed(() => users.value.filter(user => !draft.value?.archiveUserIds.includes(user.id)))
-const addUser = (select: HTMLSelectElement) => {
-  if (select.value) draft.value!.archiveUserIds.push(select.value)
-  select.value = ''
-}
 const keyNames = computed(() =>
   (draft.value?.archiveKeyIds ?? [])
     .flatMap(id => {
@@ -286,24 +267,6 @@ dt {
 
 dd {
   margin: 0;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 32px;
-  padding: 0 4px 0 10px;
-  border-radius: 3px;
-  background: var(--raise);
-}
-
-.chip button {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  color: var(--soft);
 }
 
 .unit {

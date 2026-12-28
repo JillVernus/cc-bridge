@@ -33,14 +33,10 @@
           :is-signed-in="isSignedIn"
           @error="reportError"
         />
+        <AccessPage v-else-if="section.id === 'users'" :current-user-id="user.id" />
         <template v-else-if="section.id !== 'settings'">
           <PageHeader :title="title" />
           <ReportView v-if="section.id === 'report'" :current-user-role="user.role" />
-          <APIKeyManagement
-            v-else-if="section.id === 'users'"
-            :current-user-role="user.role"
-            :current-user-id="user.id"
-          />
           <CreditHistory v-else-if="section.id === 'credits'" :current-user="user" />
           <ModelCatalog v-else-if="section.id === 'models'" />
           <ForwardProxyDiscoveryView v-else-if="section.id === 'discovery'" />
@@ -58,7 +54,6 @@
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTheme } from 'vuetify'
-import APIKeyManagement from '../components/APIKeyManagement.vue'
 import CreditHistory from '../components/CreditHistory.vue'
 import ForwardProxyDiscoveryView from '../components/ForwardProxyDiscoveryView.vue'
 import LoginDialog from '../components/LoginDialog.vue'
@@ -68,6 +63,7 @@ import { usePortalSession } from '../composables/usePortalSession'
 import { useToasts } from '../composables/useToasts'
 import type { NewUiTheme } from '../composables/useUiVersion'
 import type { PortalDataScope } from '../services/api'
+import AccessPage from './AccessPage.vue'
 import ChannelsPage from './ChannelsPage.vue'
 import LogsPage from './LogsPage.vue'
 import { menuOpenKey } from './menu'

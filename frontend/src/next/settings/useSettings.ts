@@ -1,6 +1,7 @@
 import { computed, inject, onActivated, reactive, ref, type InjectionKey, type Ref } from 'vue'
 import { showToast } from '../../composables/useToasts'
 import i18n from '../../plugins/i18n'
+import { errorText, useAction } from '../useAction'
 import type { SettingsPart } from './settingsGroups'
 
 export interface SettingsState {
@@ -16,8 +17,6 @@ export interface SettingsState {
 // How a part tells the page about its unsaved changes. The page has one bar to save them.
 export const settingsStateKey: InjectionKey<(part: SettingsPart, state: SettingsState) => void> = Symbol('settings')
 
-export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 interface UseSettingsOptions<T> {
   load: () => Promise<T>
   save?: (draft: T) => Promise<T> // answers with what the server stored
@@ -30,7 +29,7 @@ export const useSettings = <T>(part: SettingsPart, { load, save, problem }: UseS
   const draft = ref(null) as Ref<T | null>
   const stored = ref('')
   const loadError = ref('')
-  const isBusy = ref(false)
+  const { isBusy, run } = useAction()
 
   const keep = (value: T) => {
     stored.value = JSON.stringify(value)
@@ -46,22 +45,6 @@ export const useSettings = <T>(part: SettingsPart, { load, save, problem }: UseS
     } catch (error) {
       if (draft.value === null) loadError.value = errorText(error)
       else showToast(errorText(error), 'error')
-    }
-  }
-
-  // Runs an action that applies at once, with the same message and lock for all of them.
-  const run = async (action: () => Promise<string | void>) => {
-    if (isBusy.value) return false
-    isBusy.value = true
-    try {
-      const done = await action()
-      if (done) showToast(done, 'success')
-      return true
-    } catch (error) {
-      showToast(errorText(error), 'error')
-      return false
-    } finally {
-      isBusy.value = false
     }
   }
 

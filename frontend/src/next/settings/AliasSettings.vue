@@ -120,8 +120,4 @@ td .input {
 td:last-child {
   width: 52px;
 }
-
-.empty {
-  color: var(--soft);
-}
 </style>

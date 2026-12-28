@@ -1,32 +1,13 @@
 import { computed, ref, type Ref } from 'vue'
 import i18n from '../plugins/i18n'
 import { api, isFullChannelPool, type Channel, type ChannelPool, type MaskedKey } from '../services/api'
+import { copyText } from '../utils/clipboard'
 
 const COPIED_MS = 2000
 
 const moved = <T>(items: T[], from: number, to: 'top' | 'bottom'): T[] => {
   const others = items.filter((_, index) => index !== from)
   return to === 'top' ? [items[from], ...others] : [...others, items[from]]
-}
-
-const copyText = async (text: string) => {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch (error) {
-    // Without HTTPS a page has no clipboard.
-    console.error('failed to copy key:', error)
-    const input = document.createElement('textarea')
-    input.value = text
-    Object.assign(input.style, { position: 'fixed', left: '-999999px', top: '-999999px' })
-    document.body.appendChild(input)
-    input.focus()
-    input.select()
-    try {
-      document.execCommand('copy')
-    } finally {
-      input.remove()
-    }
-  }
 }
 
 interface UseChannelKeysOptions {

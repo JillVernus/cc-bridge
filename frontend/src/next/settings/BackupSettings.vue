@@ -103,17 +103,4 @@ const confirm = async () => {
 .tools {
   margin-bottom: 12px;
 }
-
-.buttons {
-  text-align: right;
-  white-space: nowrap;
-}
-
-.buttons > * {
-  vertical-align: middle;
-}
-
-.empty {
-  color: var(--soft);
-}
 </style>

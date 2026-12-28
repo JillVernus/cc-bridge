@@ -44,41 +44,6 @@
   background: var(--warn);
 }
 
-.table-box {
-  position: relative;
-  overflow-x: auto;
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-th {
-  height: 34px;
-  padding: 0 10px;
-  color: var(--soft);
-  font-size: 13px;
-  font-weight: 500;
-  text-align: left;
-  white-space: nowrap;
-}
-
-td {
-  height: 42px;
-  padding: 3px 10px;
-  border-top: 1px solid var(--line);
-}
-
-:is(th, td).right {
-  text-align: right;
-}
-
-td.right {
-  font-family: var(--mono);
-  font-size: 13px;
-}
-
 @media (max-width: 760px) {
   .fields {
     padding: 0 12px;

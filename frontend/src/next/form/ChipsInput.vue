@@ -60,28 +60,7 @@ const remove = (index: number) => {
 }
 
 .chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  height: 32px;
-  padding: 0 4px 0 10px;
-  border-radius: 3px;
-  background: var(--raise);
   font: 13px var(--mono);
-}
-
-button {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  color: var(--soft);
-}
-
-button:hover {
-  color: var(--text);
 }
 
 .input {

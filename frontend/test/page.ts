@@ -12,6 +12,7 @@ export class PageNode {
   value: unknown = ''
   options: never[] = []
   addEventListener() {}
+  scrollIntoView() {}
   getRootNode() {
     return {}
   }
@@ -23,7 +24,9 @@ export class PageNode {
   // The shown text, with the white space of a browser.
   get text(): string {
     const parts = (node: PageNode): string => node.ownText + node.children.map(parts).join(' ')
-    return parts(this).replace(/[ \n]+/g, ' ').trim()
+    return parts(this)
+      .replace(/[ \n]+/g, ' ')
+      .trim()
   }
 
   // Elements by 'tag', '.class' or 'tag.class'.
@@ -42,6 +45,14 @@ export class PageNode {
     return found
   }
 
+  // The form of a submit button is named by its `form` attribute or is around it.
+  private submit(event: unknown) {
+    let node: PageNode = this
+    while (node.parent && node.tag !== 'form') node = node.parent
+    const form = this.props.form ? node.all('form').find(({ props }) => props.id === this.props.form) : node
+    form?.call('onSubmit', event)
+  }
+
   // Calls the listeners of this element and, as a browser does, of the elements around it.
   async click() {
     let stopped = false
@@ -52,6 +63,7 @@ export class PageNode {
       preventDefault() {}
     }
     for (let node: PageNode | null = this; node && !stopped; node = node.parent) node.call('onClick', event)
+    if (this.tag === 'button' && this.props.type === 'submit') this.submit(event)
     await nextTick()
   }
   async emit(event: string, value: unknown) {
@@ -113,7 +125,11 @@ const vuetifyComponent = (tag: string): Component => ({
     if (tag === 'v-form') expose({ validate: async () => ({ valid: true }) })
     return () => {
       if (tag === 'v-dialog' && !(attrs.modelValue ?? attrs['model-value'])) return null
-      return h(tag, attrs, tag === 'v-data-table' ? tableNodes(slots, attrs) : slotNodes(slots, { props: {}, item: { raw: {} } }))
+      return h(
+        tag,
+        attrs,
+        tag === 'v-data-table' ? tableNodes(slots, attrs) : slotNodes(slots, { props: {}, item: { raw: {} } })
+      )
     }
   }
 })
