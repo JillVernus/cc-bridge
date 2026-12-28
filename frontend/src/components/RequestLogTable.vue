@@ -96,15 +96,7 @@
                     </div>
                     <span v-else class="id-tooltip">{{ String(key) }}</span>
                   </v-tooltip>
-                  <span
-                    v-else
-                    :class="{ 'clickable-id': canManageLogAdminSettings && summaryGroupBy === 'client' }"
-                    @click.stop="
-                      canManageLogAdminSettings && summaryGroupBy === 'client' && openAliasDialog(String(key))
-                    "
-                  >
-                    {{ formatSummaryKey(String(key)) }}
-                  </span>
+                  <span v-else>{{ formatSummaryKey(String(key)) }}</span>
                   <v-chip size="small" variant="tonal" class="mobile-chip">
                     {{ data.count }} {{ t('requestLog.requests') }}
                   </v-chip>
