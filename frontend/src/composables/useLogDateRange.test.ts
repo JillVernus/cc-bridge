@@ -7,7 +7,7 @@ afterEach(() => setSystemTime())
 const open = async (today: string, unit: DateUnit) => {
   setSystemTime(new Date(`${today}T12:00:00`))
   const dates = useLogDateRange()
-  dates.unit.value = unit
+  dates.setUnit(unit)
   await nextTick()
   const shown = () => `${dates.range.value.from.slice(0, 10)} ${dates.range.value.to.slice(0, 10)} ${dates.days.value}`
   return { dates, shown }
@@ -46,7 +46,7 @@ test('months have their own length', async () => {
 test('another unit starts at today again', async () => {
   const { dates, shown } = await open('2026-12-28', 'day')
   dates.previous()
-  dates.unit.value = 'month'
+  dates.setUnit('month')
   await nextTick()
   expect(shown()).toBe('2026-12-01 2026-12-31 01-31')
 })

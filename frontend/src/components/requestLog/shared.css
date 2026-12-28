@@ -43,3 +43,76 @@
   white-space: nowrap;
   color: #fff;
 }
+
+.summary-card {
+  border: 2px solid rgb(var(--v-theme-on-surface));
+  box-shadow: 4px 4px 0 0 rgb(var(--v-theme-on-surface));
+  border-radius: 0 !important;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.v-theme--dark .summary-card {
+  border-color: rgba(255, 255, 255, 0.7);
+  box-shadow: 4px 4px 0 0 rgba(255, 255, 255, 0.7);
+}
+
+.resize-handle {
+  position: absolute;
+  top: -8px;
+  right: -12px;
+  bottom: -8px;
+  width: 24px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  z-index: 200;
+  background: transparent;
+  transition: all 0.2s ease;
+}
+
+.resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 0;
+  background: rgb(var(--v-theme-primary));
+  border-radius: 2px;
+  transition: height 0.2s ease;
+}
+
+.resize-handle:hover {
+  background: rgba(var(--v-theme-primary), 0.2);
+  width: 24px;
+  right: -12px;
+}
+
+.resize-handle:hover::before {
+  height: 24px;
+}
+
+/* Clickable ID style */
+.clickable-id {
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.clickable-id:hover {
+  color: rgb(var(--v-theme-primary));
+  text-decoration: underline;
+}
+
+/* Alias tooltip labels */
+.alias-label,
+.id-label {
+  color: rgba(255, 255, 255, 0.7);
+  margin-right: 4px;
+}
+
+.alias-tooltip-row {
+  margin-bottom: 4px;
+}

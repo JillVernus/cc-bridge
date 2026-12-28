@@ -38,7 +38,12 @@ export class PageNode {
   // Calls the listeners of this element and, as a browser does, of the elements around it.
   async click() {
     let stopped = false
-    const event = { stopPropagation: () => (stopped = true), preventDefault() {} }
+    const event = {
+      stopPropagation: () => {
+        stopped = true
+      },
+      preventDefault() {}
+    }
     for (let node: PageNode | null = this; node && !stopped; node = node.parent) node.call('onClick', event)
     await nextTick()
   }

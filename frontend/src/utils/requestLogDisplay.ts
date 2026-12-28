@@ -4,6 +4,7 @@ import type { RequestLog } from '../services/api'
 import { displaySubscriptionAccount, getForwardProxyDomainAlias } from '../composables/useSubscriptionAccounts'
 import { isForwardProxyLogItem, resolveRequestLogChannelDisplayName } from './channelDisplay'
 import { stripModelEffortSuffix } from './requestLogModel'
+import { UNKNOWN_GROUP, type SummaryGroupBy } from './requestLogSummary'
 
 const { t } = i18n.global
 
@@ -11,6 +12,12 @@ export interface LogMark {
   icon: string
   color: string
   label: string
+}
+
+// Names given to IDs. The API key with ID 0 is the master key.
+export interface LogNames {
+  clients: Record<string, string>
+  apiKeys: Record<string, string>
 }
 
 export const formatLogTime = (time: string) =>
@@ -35,6 +42,23 @@ export const shortenId = (value?: string) => {
 }
 export const plainUserId = (userId?: string) => (userId ?? '').trim().replace(/^user_/, '')
 export const shortenUserId = (userId?: string) => shortenId(plainUserId(userId))
+
+// The name of one group of the summary.
+export const groupName = (groupBy: SummaryGroupBy, id: string, { clients, apiKeys }: LogNames) => {
+  if (id === UNKNOWN_GROUP) return id
+  switch (groupBy) {
+    case 'provider':
+      return getForwardProxyDomainAlias(id) || displaySubscriptionAccount(id)
+    case 'client':
+      return clients[id] || shortenUserId(id)
+    case 'session':
+      return shortenId(id)
+    case 'apiKey':
+      return apiKeys[id] || id
+    default:
+      return id
+  }
+}
 
 const STATUS_COLORS: Record<string, string> = {
   pending: 'warning',

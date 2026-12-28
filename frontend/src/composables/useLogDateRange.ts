@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { computed, readonly, ref, type UnwrapNestedRefs } from 'vue'
 
 export type DateUnit = 'day' | 'week' | 'month'
 
@@ -24,9 +24,10 @@ const firstAndLastDay = (date: Date, unit: DateUnit): [Date, Date] => {
 export const useLogDateRange = () => {
   const unit = ref<DateUnit>('day')
   const date = ref(new Date())
-  watch(unit, () => {
+  const setUnit = (newUnit: DateUnit) => {
+    unit.value = newUnit
     date.value = new Date()
-  })
+  }
 
   const days = computed(() => firstAndLastDay(date.value, unit.value))
   const range = computed(() => ({
@@ -46,7 +47,8 @@ export const useLogDateRange = () => {
   }
 
   return {
-    unit,
+    unit: readonly(unit),
+    setUnit,
     range,
     isCurrent,
     year: computed(() => String(date.value.getFullYear())),
@@ -61,3 +63,5 @@ export const useLogDateRange = () => {
     }
   }
 }
+
+export type LogDateRange = UnwrapNestedRefs<ReturnType<typeof useLogDateRange>>

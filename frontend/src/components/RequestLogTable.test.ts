@@ -13,19 +13,6 @@ const expectSourceOrder = (source: string, markers: string[]) => {
   }
 }
 
-describe('RequestLogTable top panels', () => {
-  test('hides the active session card while keeping the date filter resize splitter', async () => {
-    const source = await readRequestLogTableSource()
-    const dateFilterIndex = source.indexOf('class="panel-wrapper date-filter-panel"')
-    expect(dateFilterIndex).toBeGreaterThan(0)
-
-    const topPanelTemplate = source.slice(0, dateFilterIndex)
-
-    expect(topPanelTemplate).not.toContain("t('requestLog.activeSessions')")
-    expect(topPanelTemplate).toContain(`@pointerdown="startPanelResize"`)
-  })
-})
-
 describe('RequestLogTable channel filter', () => {
   test('renders the channel filter from the Channel column header', async () => {
     const source = await readRequestLogTableSource()
@@ -52,8 +39,6 @@ describe('RequestLogTable log admin controls', () => {
 
     expect(source).toContain("const canManageLogAdminSettings = computed(() => props.currentUserRole === 'admin')")
 
-    expect(source).toContain("canManageLogAdminSettings && summaryGroupBy === 'client' && openAliasDialog(String(key))")
-    expect(source).toContain(":class=\"{ 'clickable-id': canManageLogAdminSettings && summaryGroupBy === 'client' }\"")
     expect(source).toContain('canManageLogAdminSettings && openAliasDialog(item.clientId)')
     expect(source).not.toContain('class="text-caption mono-text id-cell clickable-id"')
   })
@@ -74,14 +59,9 @@ describe('RequestLogTable log admin controls', () => {
 })
 
 describe('RequestLogTable user log scope', () => {
-  test('defaults regular users away from channel summary and hides channel-only controls', async () => {
+  test('hides the channel filter from regular users', async () => {
     const source = await readRequestLogTableSource()
 
-    expect(source).toContain(
-      "const summaryGroupBy = ref<SummaryGroupBy>(canManageLogAdminSettings.value ? 'provider' : 'apiKey')"
-    )
-    expect(source).toContain("if (!isAdmin && summaryGroupBy.value === 'provider') summaryGroupBy.value = 'apiKey'")
-    expect(source).toContain('<v-tooltip v-if="canManageLogAdminSettings" :text="t(\'requestLog.groupByProvider\')"')
     expect(source).toContain("column.key === 'providerName' && canManageLogAdminSettings")
   })
 
@@ -93,67 +73,6 @@ describe('RequestLogTable user log scope', () => {
     expect(source).toContain('type PortalDataScope')
     expect(source).toContain("get: () => props.adminScope || 'all'")
     expect(source).toContain('(canManageLogAdminSettings.value ? selectedAdminScope.value : undefined)')
-  })
-})
-
-describe('RequestLogTable summary Avg TPS', () => {
-  test('renders Avg TPS as a sortable summary column', async () => {
-    const source = await readRequestLogTableSource()
-
-    expect(source).toContain("avgTps: t('requestLog.tps')")
-    expect(source).toContain("toggleSummarySort('avgTps')")
-    expect(source).toContain('summaryColumnWidths.avgTps')
-    expect(source).toContain('{{ formatRequestLogTps(data.avgTps) }}')
-    expect(source).toContain('{{ formatRequestLogTps(currentTotals.avgTps) }}')
-  })
-
-  test('places Avg TPS between cache hit rate and cost in summary views', async () => {
-    const source = await readRequestLogTableSource()
-
-    const mobileRows = source.slice(source.indexOf('<!-- Metrics -->'), source.indexOf('<!-- Mobile Total Card -->'))
-    expectSourceOrder(mobileRows, [
-      "{{ t('requestLog.cacheHitRate') }}: {{ cacheHitRate(data) }}%",
-      "{{ t('requestLog.tps') }}: {{ formatRequestLogTps(data.avgTps) }}",
-      '{{ formatPriceSummary(data.cost) }}'
-    ])
-
-    const mobileTotal = source.slice(
-      source.indexOf('<!-- Mobile Total Card -->'),
-      source.indexOf('<!-- Desktop Summary Table -->')
-    )
-    expectSourceOrder(mobileTotal, [
-      "{{ t('requestLog.cacheHitRate') }}: {{ cacheHitRate(currentTotals) }}%",
-      "{{ t('requestLog.tps') }}: {{ formatRequestLogTps(currentTotals.avgTps) }}",
-      '{{ formatPriceSummary(currentTotals.cost) }}'
-    ])
-
-    const desktopHeader = source.slice(
-      source.indexOf('<!-- Header table -->'),
-      source.indexOf('<!-- Body table (scrollable) -->')
-    )
-    expectSourceOrder(desktopHeader, [
-      "toggleSummarySort('cacheHitRate')",
-      "toggleSummarySort('avgTps')",
-      "toggleSummarySort('cost')"
-    ])
-
-    const desktopBody = source.slice(
-      source.indexOf('<!-- Body table (scrollable) -->'),
-      source.indexOf('<!-- Footer table -->')
-    )
-    expectSourceOrder(desktopBody, [
-      '{{ cacheHitRate(data) }}%',
-      '{{ formatRequestLogTps(data.avgTps) }}',
-      '{{ formatPriceSummary(data.cost) }}'
-    ])
-
-    const desktopFooterStart = source.indexOf('<!-- Footer table -->')
-    const desktopFooter = source.slice(desktopFooterStart, source.indexOf('</tbody>', desktopFooterStart))
-    expectSourceOrder(desktopFooter, [
-      '{{ cacheHitRate(currentTotals) }}%',
-      '{{ formatRequestLogTps(currentTotals.avgTps) }}',
-      '{{ formatPriceSummary(currentTotals.cost) }}'
-    ])
   })
 })
 

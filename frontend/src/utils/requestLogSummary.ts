@@ -8,6 +8,8 @@ export type SummarySortColumn =
 export type SortDirection = 'asc' | 'desc'
 export type ChangedGroups = Record<SummaryGroupBy, Set<string>>
 
+export const UNKNOWN_GROUP = '<unknown>'
+
 const GROUP_FIELDS = {
   model: 'byModel',
   provider: 'byProvider',

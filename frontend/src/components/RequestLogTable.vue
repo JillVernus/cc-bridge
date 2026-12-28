@@ -7,503 +7,16 @@
       </v-btn-toggle>
     </div>
 
-    <div class="top-panels-container mb-4" ref="topPanelsContainer">
-      <div class="panel-wrapper" :style="{ width: mainSummaryPanelWidth + '%' }">
-        <v-card class="summary-card" density="compact">
-          <!-- Group by selector header -->
-          <div class="summary-header d-flex align-center px-2 py-1">
-            <v-btn-toggle v-model="summaryGroupBy" mandatory density="compact" class="group-by-toggle">
-              <v-tooltip v-if="canManageLogAdminSettings" :text="t('requestLog.groupByProvider')" location="top">
-                <template v-slot:activator="{ props }">
-                  <v-btn v-bind="props" value="provider" size="x-small">
-                    <v-icon size="18">mdi-cloud-outline</v-icon>
-                  </v-btn>
-                </template>
-              </v-tooltip>
-              <v-tooltip :text="t('requestLog.groupByModel')" location="top">
-                <template v-slot:activator="{ props }">
-                  <v-btn v-bind="props" value="model" size="x-small">
-                    <v-icon size="18">mdi-head-snowflake-outline</v-icon>
-                  </v-btn>
-                </template>
-              </v-tooltip>
-              <v-tooltip :text="t('requestLog.groupByClient')" location="top">
-                <template v-slot:activator="{ props }">
-                  <v-btn v-bind="props" value="client" size="x-small">
-                    <v-icon size="18">mdi-laptop</v-icon>
-                  </v-btn>
-                </template>
-              </v-tooltip>
-              <v-tooltip :text="t('requestLog.groupBySession')" location="top">
-                <template v-slot:activator="{ props }">
-                  <v-btn v-bind="props" value="session" size="x-small">
-                    <v-icon size="18">mdi-chat-processing-outline</v-icon>
-                  </v-btn>
-                </template>
-              </v-tooltip>
-              <v-tooltip :text="t('requestLog.groupByApiKey')" location="top">
-                <template v-slot:activator="{ props }">
-                  <v-btn v-bind="props" value="apiKey" size="x-small">
-                    <v-icon size="18">mdi-key-outline</v-icon>
-                  </v-btn>
-                </template>
-              </v-tooltip>
-            </v-btn-toggle>
-          </div>
-
-          <!-- Mobile Summary Cards -->
-          <div v-if="isMobile" class="mobile-summary-list pa-2">
-            <v-card
-              v-for="[key, data] in currentSortedData"
-              :key="key"
-              role="region"
-              :aria-label="`${formatSummaryKey(String(key))}: ${data.count} requests, cost ${formatPriceSummary(data.cost)}`"
-              variant="outlined"
-              class="mobile-summary-card mb-2"
-              :class="{ 'summary-row-flash': currentUpdatedSet.has(String(key)) }"
-            >
-              <div class="pa-2">
-                <!-- Name/Title -->
-                <div class="text-subtitle-2 mb-1 d-flex align-center justify-space-between">
-                  <v-tooltip
-                    v-if="
-                      (summaryGroupBy === 'client' || summaryGroupBy === 'session') &&
-                      String(key) &&
-                      String(key) !== '<unknown>'
-                    "
-                    location="top"
-                    max-width="600"
-                  >
-                    <template v-slot:activator="{ props }">
-                      <span
-                        v-bind="props"
-                        :class="{ 'clickable-id': canManageLogAdminSettings && summaryGroupBy === 'client' }"
-                        @click.stop="
-                          canManageLogAdminSettings && summaryGroupBy === 'client' && openAliasDialog(String(key))
-                        "
-                      >
-                        {{ formatSummaryKey(String(key)) }}
-                      </span>
-                    </template>
-                    <div v-if="summaryGroupBy === 'client'" class="id-tooltip">
-                      <div v-if="getUserAlias(String(key))" class="alias-tooltip-row">
-                        <span class="alias-label">{{ t('requestLog.alias') }}:</span> {{ getUserAlias(String(key)) }}
-                      </div>
-                      <div>
-                        <span class="id-label">{{ t('requestLog.clientId') }}:</span>
-                        {{ normalizeUserId(String(key)) }}
-                      </div>
-                    </div>
-                    <span v-else class="id-tooltip">{{ String(key) }}</span>
-                  </v-tooltip>
-                  <span v-else>{{ formatSummaryKey(String(key)) }}</span>
-                  <v-chip size="small" variant="tonal" class="mobile-chip">
-                    {{ data.count }} {{ t('requestLog.requests') }}
-                  </v-chip>
-                </div>
-
-                <!-- Metrics -->
-                <div class="text-caption text-grey">
-                  <div class="d-flex justify-space-between mb-1">
-                    <span>
-                      <v-icon size="12" class="mr-1">mdi-arrow-down</v-icon>
-                      {{ t('requestLog.input') }}: {{ formatNumber(data.inputTokens) }}
-                    </span>
-                    <span>
-                      <v-icon size="12" class="mr-1">mdi-arrow-up</v-icon>
-                      {{ t('requestLog.output') }}: {{ formatNumber(data.outputTokens) }}
-                    </span>
-                  </div>
-                  <div class="d-flex justify-space-between">
-                    <span class="text-success">
-                      <v-icon size="12" class="mr-1">mdi-database-plus</v-icon>
-                      {{ t('requestLog.cacheCreation') }}: {{ formatNumber(data.cacheCreationInputTokens) }}
-                    </span>
-                    <span class="text-warning">
-                      <v-icon size="12" class="mr-1">mdi-database-check</v-icon>
-                      {{ t('requestLog.cacheHit') }}: {{ formatNumber(data.cacheReadInputTokens) }}
-                    </span>
-                  </div>
-                  <div class="d-flex justify-space-between mt-1">
-                    <span>{{ t('requestLog.cacheHitRate') }}: {{ cacheHitRate(data) }}%</span>
-                    <span>{{ t('requestLog.tps') }}: {{ formatRequestLogTps(data.avgTps) }}</span>
-                    <span class="font-weight-bold">{{ formatPriceSummary(data.cost) }}</span>
-                  </div>
-                </div>
-              </div>
-            </v-card>
-
-            <!-- Mobile Total Card -->
-            <v-card variant="flat" class="mobile-summary-total mt-2 pa-2" color="primary">
-              <div class="text-subtitle-2 mb-1 d-flex align-center justify-space-between">
-                <span>Total</span>
-                <v-chip size="small" variant="flat" color="white" class="mobile-chip">
-                  {{ currentTotals.count }} {{ t('requestLog.requests') }}
-                </v-chip>
-              </div>
-              <div class="text-caption">
-                <div class="d-flex justify-space-between mb-1">
-                  <span>{{ t('requestLog.input') }}: {{ formatNumber(currentTotals.inputTokens) }}</span>
-                  <span>{{ t('requestLog.output') }}: {{ formatNumber(currentTotals.outputTokens) }}</span>
-                </div>
-                <div class="d-flex justify-space-between mb-1">
-                  <span
-                    >{{ t('requestLog.cacheCreation') }}:
-                    {{ formatNumber(currentTotals.cacheCreationInputTokens) }}</span
-                  >
-                  <span>{{ t('requestLog.cacheHit') }}: {{ formatNumber(currentTotals.cacheReadInputTokens) }}</span>
-                </div>
-                <div class="d-flex justify-space-between">
-                  <span>{{ t('requestLog.cacheHitRate') }}: {{ cacheHitRate(currentTotals) }}%</span>
-                  <span>{{ t('requestLog.tps') }}: {{ formatRequestLogTps(currentTotals.avgTps) }}</span>
-                  <span class="font-weight-bold">{{ formatPriceSummary(currentTotals.cost) }}</span>
-                </div>
-              </div>
-            </v-card>
-
-            <div v-if="currentSortedData.length === 0" class="text-center text-caption text-grey pa-4">
-              {{ t('common.noData') }}
-            </div>
-          </div>
-
-          <!-- Desktop Summary Table -->
-          <div v-else>
-            <!-- Header table -->
-            <div class="summary-table-header-wrapper">
-              <table class="summary-table-custom resizable-summary-table" :style="{ width: summaryTableWidth + 'px' }">
-                <thead>
-                  <tr>
-                    <th
-                      class="resizable-summary-header sortable-header"
-                      :style="{ width: summaryColumnWidths.name + 'px' }"
-                      @click="toggleSummarySort('name')"
-                    >
-                      <span class="header-content">
-                        {{ summaryNameHeaderTitle }}
-                        <v-icon v-if="summarySortColumn === 'name'" size="14" class="sort-icon">{{
-                          summarySortDirection === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'
-                        }}</v-icon>
-                      </span>
-                      <div class="resize-handle" @pointerdown.stop="startSummaryResize($event, 'name')"></div>
-                    </th>
-                    <th
-                      class="text-end resizable-summary-header sortable-header"
-                      :style="{ width: summaryColumnWidths.requests + 'px' }"
-                      @click="toggleSummarySort('requests')"
-                    >
-                      <span class="header-content">
-                        {{ t('requestLog.requests') }}
-                        <v-icon v-if="summarySortColumn === 'requests'" size="14" class="sort-icon">{{
-                          summarySortDirection === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'
-                        }}</v-icon>
-                      </span>
-                      <div class="resize-handle" @pointerdown.stop="startSummaryResize($event, 'requests')"></div>
-                    </th>
-                    <th
-                      class="text-end resizable-summary-header sortable-header"
-                      :style="{ width: summaryColumnWidths.input + 'px' }"
-                      @click="toggleSummarySort('input')"
-                    >
-                      <span class="header-content">
-                        {{ t('requestLog.input') }}
-                        <v-icon v-if="summarySortColumn === 'input'" size="14" class="sort-icon">{{
-                          summarySortDirection === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'
-                        }}</v-icon>
-                      </span>
-                      <div class="resize-handle" @pointerdown.stop="startSummaryResize($event, 'input')"></div>
-                    </th>
-                    <th
-                      class="text-end resizable-summary-header sortable-header"
-                      :style="{ width: summaryColumnWidths.output + 'px' }"
-                      @click="toggleSummarySort('output')"
-                    >
-                      <span class="header-content">
-                        {{ t('requestLog.output') }}
-                        <v-icon v-if="summarySortColumn === 'output'" size="14" class="sort-icon">{{
-                          summarySortDirection === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'
-                        }}</v-icon>
-                      </span>
-                      <div class="resize-handle" @pointerdown.stop="startSummaryResize($event, 'output')"></div>
-                    </th>
-                    <th
-                      class="text-end resizable-summary-header sortable-header"
-                      :style="{ width: summaryColumnWidths.cacheCreation + 'px' }"
-                      @click="toggleSummarySort('cacheCreation')"
-                    >
-                      <span class="header-content">
-                        {{ t('requestLog.cacheCreation') }}
-                        <v-icon v-if="summarySortColumn === 'cacheCreation'" size="14" class="sort-icon">{{
-                          summarySortDirection === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'
-                        }}</v-icon>
-                      </span>
-                      <div class="resize-handle" @pointerdown.stop="startSummaryResize($event, 'cacheCreation')"></div>
-                    </th>
-                    <th
-                      class="text-end resizable-summary-header sortable-header"
-                      :style="{ width: summaryColumnWidths.cacheHit + 'px' }"
-                      @click="toggleSummarySort('cacheHit')"
-                    >
-                      <span class="header-content">
-                        {{ t('requestLog.cacheHit') }}
-                        <v-icon v-if="summarySortColumn === 'cacheHit'" size="14" class="sort-icon">{{
-                          summarySortDirection === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'
-                        }}</v-icon>
-                      </span>
-                      <div class="resize-handle" @pointerdown.stop="startSummaryResize($event, 'cacheHit')"></div>
-                    </th>
-                    <th
-                      class="text-end resizable-summary-header sortable-header"
-                      :style="{ width: summaryColumnWidths.cacheHitRate + 'px' }"
-                      @click="toggleSummarySort('cacheHitRate')"
-                    >
-                      <span class="header-content">
-                        {{ t('requestLog.cacheHitRate') }}
-                        <v-icon v-if="summarySortColumn === 'cacheHitRate'" size="14" class="sort-icon">{{
-                          summarySortDirection === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'
-                        }}</v-icon>
-                      </span>
-                      <div class="resize-handle" @pointerdown.stop="startSummaryResize($event, 'cacheHitRate')"></div>
-                    </th>
-                    <th
-                      class="text-end resizable-summary-header sortable-header"
-                      :style="{ width: summaryColumnWidths.avgTps + 'px' }"
-                      @click="toggleSummarySort('avgTps')"
-                    >
-                      <span class="header-content">
-                        {{ summaryColumnLabels.avgTps }}
-                        <v-icon v-if="summarySortColumn === 'avgTps'" size="14" class="sort-icon">{{
-                          summarySortDirection === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'
-                        }}</v-icon>
-                      </span>
-                      <div class="resize-handle" @pointerdown.stop="startSummaryResize($event, 'avgTps')"></div>
-                    </th>
-                    <th
-                      class="text-end resizable-summary-header sortable-header"
-                      :style="{ width: summaryColumnWidths.cost + 'px' }"
-                      @click="toggleSummarySort('cost')"
-                    >
-                      <span class="header-content">
-                        {{ t('requestLog.cost') }}
-                        <v-icon v-if="summarySortColumn === 'cost'" size="14" class="sort-icon">{{
-                          summarySortDirection === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'
-                        }}</v-icon>
-                      </span>
-                      <div class="resize-handle" @pointerdown.stop="startSummaryResize($event, 'cost')"></div>
-                    </th>
-                  </tr>
-                </thead>
-              </table>
-            </div>
-            <!-- Body table (scrollable) -->
-            <div class="summary-table-body-wrapper">
-              <table class="summary-table-custom" :style="{ width: summaryTableWidth + 'px' }">
-                <tbody>
-                  <tr
-                    v-for="[key, data] in currentSortedData"
-                    :key="key"
-                    :class="{ 'summary-row-flash': currentUpdatedSet.has(String(key)) }"
-                  >
-                    <td
-                      class="text-caption font-weight-bold summary-name-cell"
-                      :style="{ width: summaryColumnWidths.name + 'px', maxWidth: summaryColumnWidths.name + 'px' }"
-                    >
-                      <v-tooltip
-                        v-if="
-                          (summaryGroupBy === 'client' || summaryGroupBy === 'session') &&
-                          String(key) &&
-                          String(key) !== '<unknown>'
-                        "
-                        location="top"
-                        max-width="600"
-                      >
-                        <template v-slot:activator="{ props }">
-                          <span
-                            v-bind="props"
-                            :class="{ 'clickable-id': canManageLogAdminSettings && summaryGroupBy === 'client' }"
-                            @click.stop="
-                              canManageLogAdminSettings && summaryGroupBy === 'client' && openAliasDialog(String(key))
-                            "
-                          >
-                            {{ formatSummaryKey(String(key)) }}
-                          </span>
-                        </template>
-                        <div v-if="summaryGroupBy === 'client'" class="id-tooltip">
-                          <div v-if="getUserAlias(String(key))" class="alias-tooltip-row">
-                            <span class="alias-label">{{ t('requestLog.alias') }}:</span>
-                            {{ getUserAlias(String(key)) }}
-                          </div>
-                          <div>
-                            <span class="id-label">{{ t('requestLog.clientId') }}:</span>
-                            {{ normalizeUserId(String(key)) }}
-                          </div>
-                        </div>
-                        <span v-else class="id-tooltip">{{ String(key) }}</span>
-                      </v-tooltip>
-                      <span v-else>{{ formatSummaryKey(String(key)) }}</span>
-                    </td>
-                    <td class="text-end text-caption" :style="{ width: summaryColumnWidths.requests + 'px' }">
-                      {{ data.count }}
-                    </td>
-                    <td class="text-end text-caption" :style="{ width: summaryColumnWidths.input + 'px' }">
-                      {{ formatNumber(data.inputTokens) }}
-                    </td>
-                    <td class="text-end text-caption" :style="{ width: summaryColumnWidths.output + 'px' }">
-                      {{ formatNumber(data.outputTokens) }}
-                    </td>
-                    <td
-                      class="text-end text-caption text-success"
-                      :style="{ width: summaryColumnWidths.cacheCreation + 'px' }"
-                    >
-                      {{ formatNumber(data.cacheCreationInputTokens) }}
-                    </td>
-                    <td
-                      class="text-end text-caption text-warning"
-                      :style="{ width: summaryColumnWidths.cacheHit + 'px' }"
-                    >
-                      {{ formatNumber(data.cacheReadInputTokens) }}
-                    </td>
-                    <td class="text-end text-caption" :style="{ width: summaryColumnWidths.cacheHitRate + 'px' }">
-                      <v-tooltip :text="t('requestLog.cacheHitRateTooltip')" location="top">
-                        <template #activator="{ props }">
-                          <span v-bind="props" class="hit-rate-value">{{ cacheHitRate(data) }}%</span>
-                        </template>
-                      </v-tooltip>
-                    </td>
-                    <td class="text-end text-caption" :style="{ width: summaryColumnWidths.avgTps + 'px' }">
-                      {{ formatRequestLogTps(data.avgTps) }}
-                    </td>
-                    <td class="text-end text-caption cost-cell" :style="{ width: summaryColumnWidths.cost + 'px' }">
-                      {{ formatPriceSummary(data.cost) }}
-                    </td>
-                  </tr>
-                  <tr v-if="currentSortedData.length === 0">
-                    <td colspan="9" class="text-center text-caption text-grey">{{ t('common.noData') }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <!-- Footer table -->
-            <div class="summary-table-footer-fixed">
-              <table class="summary-table-custom" :style="{ width: summaryTableWidth + 'px' }">
-                <tbody>
-                  <tr class="total-row">
-                    <td class="text-caption font-weight-bold" :style="{ width: summaryColumnWidths.name + 'px' }">
-                      Total
-                    </td>
-                    <td
-                      class="text-end text-caption font-weight-bold"
-                      :style="{ width: summaryColumnWidths.requests + 'px' }"
-                    >
-                      {{ currentTotals.count }}
-                    </td>
-                    <td
-                      class="text-end text-caption font-weight-bold"
-                      :style="{ width: summaryColumnWidths.input + 'px' }"
-                    >
-                      {{ formatNumber(currentTotals.inputTokens) }}
-                    </td>
-                    <td
-                      class="text-end text-caption font-weight-bold"
-                      :style="{ width: summaryColumnWidths.output + 'px' }"
-                    >
-                      {{ formatNumber(currentTotals.outputTokens) }}
-                    </td>
-                    <td
-                      class="text-end text-caption font-weight-bold text-success"
-                      :style="{ width: summaryColumnWidths.cacheCreation + 'px' }"
-                    >
-                      {{ formatNumber(currentTotals.cacheCreationInputTokens) }}
-                    </td>
-                    <td
-                      class="text-end text-caption font-weight-bold text-warning"
-                      :style="{ width: summaryColumnWidths.cacheHit + 'px' }"
-                    >
-                      {{ formatNumber(currentTotals.cacheReadInputTokens) }}
-                    </td>
-                    <td
-                      class="text-end text-caption font-weight-bold"
-                      :style="{ width: summaryColumnWidths.cacheHitRate + 'px' }"
-                    >
-                      <v-tooltip :text="t('requestLog.cacheHitRateTooltip')" location="top">
-                        <template #activator="{ props }">
-                          <span v-bind="props" class="hit-rate-value">{{ cacheHitRate(currentTotals) }}%</span>
-                        </template>
-                      </v-tooltip>
-                    </td>
-                    <td
-                      class="text-end text-caption font-weight-bold"
-                      :style="{ width: summaryColumnWidths.avgTps + 'px' }"
-                    >
-                      {{ formatRequestLogTps(currentTotals.avgTps) }}
-                    </td>
-                    <td
-                      class="text-end text-caption font-weight-bold cost-cell"
-                      :style="{ width: summaryColumnWidths.cost + 'px' }"
-                    >
-                      {{ formatPriceSummary(currentTotals.cost) }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-          <!-- End Desktop Summary Table -->
-        </v-card>
-      </div>
-
-      <!-- Date filter splitter -->
-      <div v-if="!isDateFilterCollapsed" class="panel-splitter" @pointerdown="startPanelResize">
-        <div class="splitter-handle"></div>
-      </div>
-      <!-- Spacer when collapsed -->
-      <div v-else class="panel-splitter-spacer"></div>
-
-      <div
-        class="panel-wrapper date-filter-panel"
-        :class="{ collapsed: isDateFilterCollapsed }"
-        :style="{ width: dateFilterWidth + '%' }"
-      >
-        <v-card class="summary-card date-filter-card" density="compact">
-          <!-- Collapsed state: just the expand button -->
-          <div v-if="isDateFilterCollapsed" class="date-filter-collapsed d-flex align-center justify-center">
-            <v-btn icon variant="text" size="small" class="collapse-toggle-btn" @click="toggleDateFilterCollapsed">
-              <v-icon size="20">mdi-chevron-double-left</v-icon>
-            </v-btn>
-          </div>
-          <!-- Expanded state: full date filter -->
-          <div v-else class="date-filter d-flex flex-column align-center justify-center pa-2">
-            <!-- Collapse button -->
-            <v-btn
-              icon
-              variant="text"
-              size="x-small"
-              class="collapse-toggle-btn date-filter-collapse-btn"
-              @click="toggleDateFilterCollapsed"
-            >
-              <v-icon size="18">mdi-chevron-double-right</v-icon>
-            </v-btn>
-            <!-- Unit selector -->
-            <v-btn-toggle v-model="dateUnit" mandatory density="compact" class="unit-toggle mb-2">
-              <v-btn value="day" size="x-small">{{ t('requestLog.unitDay') }}</v-btn>
-              <v-btn value="week" size="x-small">{{ t('requestLog.unitWeek') }}</v-btn>
-              <v-btn value="month" size="x-small">{{ t('requestLog.unitMonth') }}</v-btn>
-            </v-btn-toggle>
-            <!-- Date display: 3 lines -->
-            <div class="date-year">{{ displayYear }}</div>
-            <div class="date-nav d-flex align-center">
-              <v-btn icon variant="text" size="small" class="neo-btn" @click="prevPeriod">
-                <v-icon size="20">mdi-chevron-left</v-icon>
-              </v-btn>
-              <div class="date-month mx-2">{{ displayMonth }}</div>
-              <v-btn icon variant="text" size="small" class="neo-btn" @click="nextPeriod" :disabled="isCurrentPeriod">
-                <v-icon size="20">mdi-chevron-right</v-icon>
-              </v-btn>
-            </div>
-            <div class="date-days">{{ displayDays }}</div>
-          </div>
-        </v-card>
-      </div>
-    </div>
+    <LogTopPanels :period="period">
+      <LogSummary
+        :stats="stats"
+        :changed-groups="updatedGroups"
+        :names="names"
+        :is-admin="canManageLogAdminSettings"
+        :is-mobile="isMobile"
+        @edit-alias="openAliasDialog"
+      />
+    </LogTopPanels>
 
     <LogSettingsDialog
       v-model="showSettings"
@@ -1488,15 +1001,12 @@ import { useDisplay } from 'vuetify'
 import {
   api,
   type RequestLog,
-  type APIKey,
   type PortalDataScope
 } from '../services/api'
 import { useLogColumns } from '../composables/useLogColumns'
-import { useColumnWidths } from '../composables/useColumnWidths'
 import { useLogDateRange } from '../composables/useLogDateRange'
 import { useRequestLogs } from '../composables/useRequestLogs'
 import { useSubscriptionQuota } from '../composables/useSubscriptionQuota'
-import { useLogPanels } from '../composables/useLogPanels'
 import { useUserAliases } from '../composables/useUserAliases'
 import RequestDebugModal from './RequestDebugModal.vue'
 import CheckedSessionChips from './CheckedSessionChips.vue'
@@ -1504,16 +1014,9 @@ import ConcurrencyChips from './requestLog/ConcurrencyChips.vue'
 import LogActionBar from './requestLog/LogActionBar.vue'
 import LogAliasDialog from './requestLog/LogAliasDialog.vue'
 import LogSettingsDialog from './requestLog/LogSettingsDialog.vue'
+import LogSummary from './requestLog/LogSummary.vue'
+import LogTopPanels from './requestLog/LogTopPanels.vue'
 import SubscriptionUsage from './requestLog/SubscriptionUsage.vue'
-import {
-  cacheHitRate,
-  groupsOf,
-  sortGroups,
-  totalOfGroups,
-  type SortDirection,
-  type SummaryGroupBy,
-  type SummarySortColumn
-} from '../utils/requestLogSummary'
 import {
   calculateRequestLogStreamingDurationMs,
   calculateRequestLogTps,
@@ -1530,6 +1033,7 @@ import {
 import { canShowSubscriptionUsage } from '../utils/subscriptionAccounts'
 import { isForwardProxyLogItem, resolveRequestLogChannelDisplayName } from '../utils/channelDisplay'
 import { formatNumber } from '../utils/format'
+import type { LogNames } from '../utils/requestLogDisplay'
 
 // i18n
 const { t } = useI18n()
@@ -1563,16 +1067,8 @@ const selectedAdminScope = computed({
 
 const logScope = computed(() => (canManageLogAdminSettings.value ? selectedAdminScope.value : undefined))
 
-const {
-  unit: dateUnit,
-  range: dateRange,
-  isCurrent: isCurrentPeriod,
-  year: displayYear,
-  month: displayMonth,
-  days: displayDays,
-  previous: prevPeriod,
-  next: nextPeriod
-} = useLogDateRange()
+const period = reactive(useLogDateRange())
+const dateRange = computed(() => period.range)
 
 const {
   accounts: quotaAccounts,
@@ -1629,15 +1125,9 @@ const showDebugModal = ref(false)
 const selectedRequestId = ref<string | null>(null)
 const selectedLogItem = ref<RequestLog | null>(null)
 
-// API keys state (for displaying key names by ID)
-const apiKeys = ref<APIKey[]>([])
-const apiKeyMap = computed(() => {
-  const map = new Map<number, string>()
-  for (const key of apiKeys.value) {
-    map.set(key.id, key.name)
-  }
-  return map
-})
+// The master key has no entry of its own.
+const apiKeyNames = ref<Record<string, string>>({ 0: 'master' })
+const names = computed<LogNames>(() => ({ clients: aliases.names, apiKeys: apiKeyNames.value }))
 
 // Channel filter state
 const channelFilterMenuOpen = ref(false)
@@ -1653,75 +1143,18 @@ const onChannelFilterChange = (channel: string | null) => {
   filterByChannel(channel)
 }
 
-// Summary table group by state
-const summaryGroupBy = ref<SummaryGroupBy>(canManageLogAdminSettings.value ? 'provider' : 'apiKey')
-watch(canManageLogAdminSettings, isAdmin => {
-  if (!isAdmin && summaryGroupBy.value === 'provider') summaryGroupBy.value = 'apiKey'
-})
-
-const summaryColumnLabels = computed(() => ({
-  avgTps: t('requestLog.tps')
-}))
-
-const summaryNameHeaderTitle = computed(() => {
-  switch (summaryGroupBy.value) {
-    case 'model':
-      return t('requestLog.model')
-    case 'provider':
-      return t('requestLog.channel')
-    case 'client':
-      return t('requestLog.clientId')
-    case 'session':
-      return t('requestLog.sessionId')
-    case 'apiKey':
-      return t('requestLog.apiKey')
-    default:
-      return t('requestLog.model')
-  }
-})
-
-// Summary table sorting state
-const summarySortColumn = ref<SummarySortColumn>('cost')
-const summarySortDirection = ref<SortDirection>('desc')
-
-// Toggle sort when clicking header
-const toggleSummarySort = (column: SummarySortColumn) => {
-  if (summarySortColumn.value === column) {
-    // Toggle direction
-    summarySortDirection.value = summarySortDirection.value === 'asc' ? 'desc' : 'asc'
-  } else {
-    // New column, default to desc
-    summarySortColumn.value = column
-    summarySortDirection.value = 'desc'
-  }
-}
-
 const showSettings = ref(false)
-
-const currentGroups = computed(() => groupsOf(stats.value, summaryGroupBy.value))
-const currentSortedData = computed(() =>
-  sortGroups(currentGroups.value, summarySortColumn.value, summarySortDirection.value)
-)
-const currentTotals = computed(() => totalOfGroups(currentGroups.value))
-const currentUpdatedSet = computed(() => updatedGroups.value[summaryGroupBy.value])
 
 // Load API keys for displaying names
 const loadAPIKeys = async () => {
   try {
-    const response = await api.getAPIKeys()
-    apiKeys.value = response.keys || []
+    const { keys } = await api.getAPIKeys()
+    for (const { id, name } of keys ?? []) apiKeyNames.value[id] = name
   } catch (e) {
     console.error('Failed to load API keys:', e)
   }
 }
-
-// Get API key name by ID
-const getAPIKeyName = (apiKeyId?: number): string | null => {
-  if (apiKeyId === undefined || apiKeyId === null) return null
-  // apiKeyId = 0 means master key (bootstrap admin from .env)
-  if (apiKeyId === 0) return 'master'
-  return apiKeyMap.value.get(apiKeyId) || null
-}
+const getAPIKeyName = (id: number) => apiKeyNames.value[id]
 
 const getDisplayUserId = (userId: string): string => {
   const alias = getUserAlias(userId)
@@ -1757,38 +1190,6 @@ const getServiceTierOverrideLabel = (item: RequestLog): string => {
   }
   return t('requestLog.serviceTierOverridden')
 }
-
-const {
-  widths: summaryColumnWidths,
-  startResize: startSummaryResize
-} = useColumnWidths({
-  storageKey: 'requestlog-summary-column-widths',
-  defaults: {
-    name: 200,
-    requests: 70,
-    input: 80,
-    output: 80,
-    cacheCreation: 80,
-    cacheHit: 80,
-    cacheHitRate: 60,
-    avgTps: 70,
-    cost: 80
-  },
-  minWidth: 50,
-  maxWidth: 400
-})
-const summaryTableWidth = computed(() =>
-  Object.values(summaryColumnWidths.value).reduce((sum, width) => sum + width, 0)
-)
-
-const topPanelsContainer = ref<HTMLElement | null>(null)
-const {
-  summaryWidth: mainSummaryPanelWidth,
-  dateFilterWidth,
-  collapsed: isDateFilterCollapsed,
-  toggleCollapsed: toggleDateFilterCollapsed,
-  startResize: startPanelResize
-} = useLogPanels(topPanelsContainer)
 
 const columns = reactive(useLogColumns({ showChannel: canManageLogAdminSettings, viewportWidth }))
 
@@ -2021,12 +1422,6 @@ const formatPriceDetailed = (price: number) => {
   return '$' + price.toFixed(6)
 }
 
-// Format price with 2 decimal places for summary tables
-const formatPriceSummary = (price: number) => {
-  if (!price || price === 0) return '$0.00'
-  return '$' + price.toFixed(2)
-}
-
 // Check if a request log has cost breakdown details
 const hasCostBreakdown = (item: RequestLog) => {
   return (
@@ -2055,28 +1450,6 @@ const formatUserId = (userID?: string) => {
   const normalized = normalizeUserId(userID)
   if (!normalized) return '—'
   return formatId(normalized)
-}
-
-const formatSummaryKey = (key: string) => {
-  if (key === '<unknown>') return key
-  switch (summaryGroupBy.value) {
-    case 'provider':
-      return getForwardProxyDomainAlias(key) || displaySubscriptionAccount(key)
-    case 'client':
-      return getUserAlias(key) || formatUserId(key)
-    case 'session':
-      return formatId(key)
-    case 'apiKey':
-      // key is 'master' or numeric ID string
-      if (key === 'master') return 'master'
-      const numId = parseInt(key, 10)
-      if (!isNaN(numId)) {
-        return apiKeyMap.value.get(numId) || key
-      }
-      return key
-    default:
-      return key
-  }
 }
 
 const getDurationColor = (ms: number) => {
@@ -2180,77 +1553,7 @@ onMounted(loadAPIKeys)
   padding: 0;
 }
 
-/* Top panels container with flex layout */
-.top-panels-container {
-  display: flex;
-  align-items: stretch;
-  gap: 0;
-  width: 100%;
-}
-
-.panel-wrapper {
-  flex-shrink: 1;
-  min-width: 0;
-}
-
-.panel-wrapper .summary-card {
-  height: 100%;
-}
-
-/* Panel splitter */
-.panel-splitter {
-  width: 24px;
-  flex-shrink: 0;
-  cursor: col-resize;
-  touch-action: none;
-  user-select: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  z-index: 10;
-}
-
-.panel-splitter-spacer {
-  width: 24px;
-  flex-shrink: 0;
-}
-
-.panel-splitter:hover .splitter-handle,
-.panel-splitter:active .splitter-handle {
-  background: rgb(var(--v-theme-primary));
-  opacity: 1;
-}
-
-.splitter-handle {
-  width: 4px;
-  height: 40px;
-  background: rgb(var(--v-theme-on-surface));
-  opacity: 0.3;
-  border-radius: 2px;
-  transition: all 0.2s ease;
-}
-
-.v-theme--dark .splitter-handle {
-  background: rgba(255, 255, 255, 0.5);
-}
-
 /* Mobile: stack panels vertically */
-@media (max-width: 960px) {
-  .top-panels-container {
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .panel-wrapper {
-    width: 100% !important;
-  }
-
-  .panel-splitter {
-    display: none;
-  }
-}
-
 .subscription-channel .subscription-channel-label {
   min-width: 0;
   white-space: normal;
@@ -2329,241 +1632,6 @@ onMounted(loadAPIKeys)
   inset: 0;
   background: linear-gradient(90deg, transparent 0%, rgba(var(--v-theme-on-surface), 0.15) 50%, transparent 100%);
   animation: shimmer 1.4s ease-in-out infinite;
-}
-
-.summary-card {
-  border: 2px solid rgb(var(--v-theme-on-surface));
-  box-shadow: 4px 4px 0 0 rgb(var(--v-theme-on-surface));
-  border-radius: 0 !important;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.v-theme--dark .summary-card {
-  border-color: rgba(255, 255, 255, 0.7);
-  box-shadow: 4px 4px 0 0 rgba(255, 255, 255, 0.7);
-}
-
-/* Fixed footer outside table */
-.summary-table-footer-fixed {
-  border-top: 2px solid rgb(var(--v-theme-on-surface));
-  background: rgba(var(--v-theme-surface-variant), 0.3);
-}
-
-.v-theme--dark .summary-table-footer-fixed {
-  border-top-color: rgba(255, 255, 255, 0.5);
-}
-
-.summary-table-footer-fixed .total-row td {
-  padding: 6px 8px;
-  font-family: 'Courier New', monospace;
-}
-
-/* Summary table header wrapper */
-.summary-table-header-wrapper {
-  overflow: hidden;
-}
-
-/* Summary table body wrapper (scrollable) */
-.summary-table-body-wrapper {
-  max-height: 110px; /* 4 rows (4 × 26px) + 6px buffer */
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-/* Custom summary table (replaces v-table) */
-.summary-table-custom {
-  border-collapse: collapse;
-  font-size: 0.75rem;
-  font-family: 'Courier New', monospace;
-}
-
-.summary-table-custom th {
-  font-size: 0.75rem !important;
-  font-weight: 700 !important;
-  font-family: 'Courier New', monospace !important;
-  padding: 6px 8px !important;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  position: relative;
-}
-
-.summary-table-custom td {
-  padding: 4px 8px !important;
-  font-family: 'Courier New', monospace !important;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Name cell with proper ellipsis */
-.summary-name-cell {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Resizable summary headers */
-.resizable-summary-header {
-  position: relative;
-}
-
-/* Sortable header styles */
-.sortable-header {
-  cursor: pointer;
-  user-select: none;
-}
-
-.sortable-header:hover {
-  background: rgba(var(--v-theme-primary), 0.08);
-}
-
-.sortable-header .header-content {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-/* Hit rate value with tooltip indicator */
-.hit-rate-value {
-  cursor: help;
-  border-bottom: 1px dotted currentColor;
-}
-
-.sortable-header .sort-icon {
-  opacity: 0.7;
-}
-
-.resizable-summary-table .resize-handle {
-  position: absolute;
-  top: 0;
-  right: -12px;
-  bottom: 0;
-  width: 24px;
-  cursor: col-resize;
-  touch-action: none;
-  user-select: none;
-  z-index: 100;
-  background: transparent;
-  transition: all 0.2s ease;
-}
-
-.resizable-summary-table .resize-handle::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 2px;
-  height: 0;
-  background: rgb(var(--v-theme-primary));
-  border-radius: 2px;
-  transition: height 0.2s ease;
-}
-
-.resizable-summary-table .resize-handle:hover {
-  background: rgba(var(--v-theme-primary), 0.2);
-  width: 24px;
-  right: -12px;
-}
-
-.resizable-summary-table .resize-handle:hover::before {
-  height: 18px;
-}
-
-.total-row td {
-  padding: 6px 8px !important;
-}
-
-.date-filter-card {
-  display: flex;
-  flex-direction: column;
-}
-
-.date-filter {
-  flex: 1;
-  position: relative;
-}
-
-/* Date filter panel collapse/expand */
-.date-filter-panel {
-  transition: width 0.2s ease-out;
-}
-
-.date-filter-panel.collapsed {
-  flex-shrink: 0;
-  min-width: 40px;
-}
-
-.date-filter-collapsed {
-  flex: 1;
-  height: 100%;
-}
-
-.date-filter-collapse-btn {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  opacity: 0.5;
-  z-index: 1;
-}
-
-.date-filter-collapse-btn:hover {
-  opacity: 1;
-}
-
-.collapse-toggle-btn {
-  opacity: 0.6;
-}
-
-.collapse-toggle-btn:hover {
-  opacity: 1;
-  background: rgba(var(--v-theme-primary), 0.1);
-}
-
-.unit-toggle {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.2) !important;
-  border-radius: 4px !important;
-}
-
-.unit-toggle .v-btn {
-  font-size: 0.7rem !important;
-  min-width: 40px !important;
-  padding: 0 8px !important;
-  text-transform: none !important;
-  letter-spacing: normal !important;
-}
-
-.date-year {
-  font-size: 1.1rem;
-  font-weight: 700;
-  font-family: 'Courier New', monospace;
-  color: rgba(var(--v-theme-on-surface), 0.6);
-  margin-bottom: 2px;
-}
-
-.date-nav {
-  display: flex;
-  align-items: center;
-}
-
-.date-month {
-  font-size: 1.5rem;
-  font-weight: 700;
-  font-family: 'Courier New', monospace;
-  min-width: 36px;
-  text-align: center;
-}
-
-.date-days {
-  font-size: 1.25rem;
-  font-weight: 700;
-  font-family: 'Courier New', monospace;
-  color: rgb(var(--v-theme-primary));
-  margin-top: 2px;
 }
 
 .log-table-card {
@@ -2691,54 +1759,12 @@ onMounted(loadAPIKeys)
   flex-shrink: 0;
 }
 
-/* Summary table row flash animation */
-.summary-table-custom tr.summary-row-flash {
-  animation: row-flash 1s ease-out;
-}
-
 /* Resize handle styles */
 .resizable-header,
 .resizable-header-last {
   position: relative;
   display: block;
   width: 100%;
-}
-
-.resize-handle {
-  position: absolute;
-  top: -8px;
-  right: -12px;
-  bottom: -8px;
-  width: 24px;
-  cursor: col-resize;
-  touch-action: none;
-  user-select: none;
-  z-index: 200;
-  background: transparent;
-  transition: all 0.2s ease;
-}
-
-.resize-handle::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 2px;
-  height: 0;
-  background: rgb(var(--v-theme-primary));
-  border-radius: 2px;
-  transition: height 0.2s ease;
-}
-
-.resize-handle:hover {
-  background: rgba(var(--v-theme-primary), 0.2);
-  width: 24px;
-  right: -12px;
-}
-
-.resize-handle:hover::before {
-  height: 24px;
 }
 
 .resizable-table :deep(thead th) {
@@ -3011,17 +2037,6 @@ onMounted(loadAPIKeys)
   color: #81c784;
 }
 
-/* Cost cell in summary tables */
-.cost-cell {
-  font-family: 'Courier New', monospace;
-  font-weight: 600;
-  color: #4caf50 !important;
-}
-
-.v-theme--dark .cost-cell {
-  color: #81c784 !important;
-}
-
 /* Model mapping tooltip styles */
 .model-with-mapping,
 .model-with-effort {
@@ -3172,33 +2187,6 @@ onMounted(loadAPIKeys)
    Mobile Responsive Styles (≤600px)
    ========================================= */
 @media (max-width: 600px) {
-  /* Date filter - compact layout on mobile */
-  .date-filter-card {
-    min-height: auto !important;
-  }
-
-  .date-filter {
-    padding: 8px !important;
-  }
-
-  .unit-toggle .v-btn {
-    font-size: 0.6rem !important;
-    min-width: 32px !important;
-    padding: 0 6px !important;
-  }
-
-  .date-year {
-    font-size: 0.9rem;
-  }
-
-  .date-month {
-    font-size: 1.2rem;
-  }
-
-  .date-days {
-    font-size: 1rem;
-  }
-
   /* Log table - horizontal scroll */
   .log-table-card {
     overflow-x: auto;
@@ -3207,30 +2195,6 @@ onMounted(loadAPIKeys)
   .log-table {
     min-width: 800px;
   }
-}
-
-/* =========================================
-   Global Tooltip Theme Styles
-   Note: Tooltip styles are in src/assets/style.css
-   because tooltips are teleported to body.
-   ========================================= */
-/* Summary header alignment - ensure consistent height across all panels */
-.summary-header {
-  height: 36px;
-  min-height: 36px;
-  max-height: 36px;
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-  box-sizing: border-box;
-}
-
-/* Group by toggle styling */
-.group-by-toggle {
-  height: 28px;
-}
-
-.group-by-toggle .v-btn {
-  height: 28px !important;
-  min-width: 36px !important;
 }
 
 /* Duration column - right alignment and color coding */
@@ -3277,28 +2241,6 @@ onMounted(loadAPIKeys)
 
 .duration-error {
   color: rgb(var(--v-theme-error));
-}
-
-/* Clickable ID style */
-.clickable-id {
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.clickable-id:hover {
-  color: rgb(var(--v-theme-primary));
-  text-decoration: underline;
-}
-
-/* Alias tooltip labels */
-.alias-label,
-.id-label {
-  color: rgba(255, 255, 255, 0.7);
-  margin-right: 4px;
-}
-
-.alias-tooltip-row {
-  margin-bottom: 4px;
 }
 
 /* =========================================
@@ -3438,41 +2380,6 @@ onMounted(loadAPIKeys)
 
 .mobile-pagination {
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-}
-
-/* Mobile Summary Cards */
-.mobile-summary-list {
-  max-height: 400px;
-  overflow-y: auto;
-}
-
-.mobile-summary-card {
-  border: 2px solid rgb(var(--v-theme-on-surface));
-  box-shadow: 2px 2px 0 0 rgb(var(--v-theme-on-surface));
-  border-radius: 0 !important;
-  transition: all 0.2s ease;
-}
-
-.v-theme--dark .mobile-summary-card {
-  border-color: rgba(255, 255, 255, 0.7);
-  box-shadow: 2px 2px 0 0 rgba(255, 255, 255, 0.7);
-}
-
-.mobile-summary-total {
-  border: 2px solid rgb(var(--v-theme-primary));
-  box-shadow: 3px 3px 0 0 rgb(var(--v-theme-primary));
-  border-radius: 0 !important;
-}
-
-.v-theme--dark .mobile-summary-total {
-  border-color: rgb(var(--v-theme-primary));
-  box-shadow: 3px 3px 0 0 rgb(var(--v-theme-primary));
-}
-
-/* Mobile chip - better touch targets */
-.mobile-chip {
-  min-height: 28px;
-  padding: 0 12px;
 }
 
 /* Hide table on mobile - ensure data table is hidden */
