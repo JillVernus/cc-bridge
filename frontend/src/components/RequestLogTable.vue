@@ -825,277 +825,29 @@
       </v-card>
     </v-dialog>
 
-    <section
+    <SubscriptionUsage
       v-if="showSubscriptionUsage"
-      class="subscription-usage mb-3"
-      :aria-label="t('forwardProxy.subscriptionUsageSection')"
-    >
-      <div class="d-flex align-center flex-wrap ga-2 mb-2">
-        <button
-          type="button"
-          class="d-flex align-center ga-1 text-body-2 font-weight-medium"
-          :aria-expanded="!quotaCompact"
-          @click="toggleQuotaLayout"
-        >
-          {{ t('forwardProxy.subscriptionUsageSection') }}
-          <v-icon size="18">{{ quotaCompact ? 'mdi-chevron-down' : 'mdi-chevron-up' }}</v-icon>
-        </button>
-        <span class="text-caption quota-secondary">{{ t('forwardProxy.quotaRemaining') }}</span>
-        <v-spacer />
-        <v-btn
-          size="x-small"
-          variant="text"
-          prepend-icon="mdi-crosshairs-gps"
-          :disabled="!isSSEConnected"
-          @click="subscriptionAccountDialog?.identify()"
-          >{{ t('forwardProxy.identifyAccount') }}</v-btn
-        >
-        <span v-if="!isSSEConnected" class="text-caption text-medium-emphasis">{{
-          t('forwardProxy.identifyNeedsLive')
-        }}</span>
-      </div>
-      <div class="quota-grid" :class="{ compact: quotaCompact, 'show-reset-time': showResetTime }">
-        <div v-for="account in quotaRows" :key="account.key" class="quota-account">
-          <v-tooltip location="top" max-width="520" :open-on-click="!quotaCompact" :open-delay="350">
-            <template v-slot:activator="{ props }">
-              <div class="quota-body">
-                <button
-                  type="button"
-                  v-bind="props"
-                  class="quota-identity"
-                  @click="quotaCompact && toggleQuotaLayout()"
-                >
-                  <v-icon :icon="`custom:${account.provider}`" size="18" />
-                  <span class="text-truncate font-weight-medium">{{ account.name }}</span>
-                  <span v-if="account.plan" class="quota-plan">{{ account.plan }}</span>
-                </button>
-                <span v-for="window in account.windows" :key="window.key" class="quota-window">
-                  <span>{{ window.duration }}</span>
-                  <v-progress-linear
-                    :model-value="window.remaining"
-                    :aria-label="`${window.duration} ${window.available}`"
-                    :color="window.severity"
-                    bg-color="on-surface"
-                    :bg-opacity="0.09"
-                    height="5"
-                    rounded
-                  />
-                  <strong>{{ window.percent }}%</strong>
-                  <button
-                    v-if="quotaCompact && window.untilReset"
-                    type="button"
-                    class="quota-reset quota-secondary"
-                    :aria-label="`${account.name} · ${window.duration} · ${showResetTime ? window.reset : window.untilReset}`"
-                    :aria-pressed="showResetTime"
-                    :title="t(showResetTime ? 'forwardProxy.showCountdown' : 'forwardProxy.showResetTime')"
-                    @click="showResetTime = !showResetTime"
-                  >
-                    <v-icon size="13">mdi-clock-outline</v-icon>
-                    {{ showResetTime ? window.resetTarget : window.timeLeft }}
-                  </button>
-                  <span
-                    v-else-if="!quotaCompact"
-                    class="quota-reset quota-secondary"
-                    :aria-hidden="!window.untilReset || undefined"
-                  >
-                    {{ window.untilReset }}
-                  </span>
-                </span>
-                <span v-if="!quotaCompact" class="quota-footer quota-secondary">
-                  <span v-if="account.bankedResets" :class="{ 'text-warning': account.bankedResets.expiringSoon }">
-                    {{ t('forwardProxy.codexUsageBankedResets') }} · {{ account.bankedResets.value }}
-                    <template v-if="account.bankedResets.expiringSoon">{{ account.bankedResets.countdown }}</template>
-                  </span>
-                  <span class="ml-auto">{{ account.observedAge }}</span>
-                </span>
-              </div>
-            </template>
-            <div class="forward-proxy-override-tooltip codex-usage-tooltip">
-              <div>
-                {{ t(account.provider === 'codex' ? 'forwardProxy.codexUsageChipTooltip' : 'forwardProxy.claudeUsageChipTooltip') }}
-              </div>
-              <div class="forward-proxy-override-tooltip-list">
-                <div class="forward-proxy-override-tooltip-row">
-                  <span class="forward-proxy-override-tooltip-domain codex-usage-tooltip-account">{{
-                    account.title
-                  }}</span>
-                  <span class="forward-proxy-override-tooltip-value">{{ account.observedAge }}</span>
-                </div>
-                <div v-for="window in account.windows" :key="window.key" class="forward-proxy-override-tooltip-row">
-                  <span class="forward-proxy-override-tooltip-domain">{{ window.label }}</span>
-                  <span class="forward-proxy-override-tooltip-value">
-                    <span class="codex-usage-tooltip-available" :class="`is-${window.severity}`">{{
-                      window.available
-                    }}</span>
-                    <template v-if="window.reset">
-                      <span class="codex-usage-tooltip-sep">·</span>
-                      <span class="codex-usage-tooltip-reset">{{ window.reset }}</span>
-                      <span v-if="window.countdown" class="codex-usage-tooltip-countdown">{{ window.countdown }}</span>
-                    </template>
-                  </span>
-                </div>
-                <div v-if="account.bankedResets" class="forward-proxy-override-tooltip-row">
-                  <span class="forward-proxy-override-tooltip-domain">
-                    {{ t('forwardProxy.codexUsageBankedResets') }}
-                  </span>
-                  <span class="forward-proxy-override-tooltip-value">
-                    <span>{{ account.bankedResets.value }}</span>
-                    <template v-if="account.bankedResets.expiry">
-                      <span class="codex-usage-tooltip-sep">·</span>
-                      <span
-                        class="codex-usage-tooltip-reset"
-                        :class="{ 'codex-usage-tooltip-expiring': account.bankedResets.expiringSoon }"
-                        >{{ account.bankedResets.expiry }}</span
-                      >
-                      <span v-if="account.bankedResets.countdown" class="codex-usage-tooltip-countdown">{{
-                        account.bankedResets.countdown
-                      }}</span>
-                    </template>
-                  </span>
-                </div>
-                <div
-                  v-for="expiry in account.creditsExpiryRows"
-                  :key="expiry.key"
-                  class="forward-proxy-override-tooltip-row"
-                >
-                  <span class="forward-proxy-override-tooltip-domain">
-                    {{ t('forwardProxy.codexUsageBankedResetsExpiryRow') }}
-                  </span>
-                  <span class="forward-proxy-override-tooltip-value">
-                    <span
-                      class="codex-usage-tooltip-reset"
-                      :class="{ 'codex-usage-tooltip-expiring': expiry.expiringSoon }"
-                      >{{ expiry.value }}</span
-                    >
-                    <span v-if="expiry.countdown" class="codex-usage-tooltip-countdown">{{ expiry.countdown }}</span>
-                  </span>
-                </div>
-              </div>
-            </div>
-          </v-tooltip>
-          <v-menu location="bottom end">
-            <template #activator="{ props }">
-              <v-btn
-                v-bind="props"
-                class="quota-menu"
-                variant="text"
-                size="small"
-                icon="mdi-dots-horizontal"
-                :aria-label="t('forwardProxy.quotaActions', { account: account.title })"
-                :loading="hidingQuotaAccounts.has(account.key)"
-              />
-            </template>
-            <v-list density="compact">
-              <v-list-item
-                prepend-icon="mdi-pencil-outline"
-                :title="t('forwardProxy.renameAccount')"
-                @click="subscriptionAccountDialog?.rename(account.key)"
-              />
-              <v-list-item
-                prepend-icon="mdi-eye-off-outline"
-                :title="t('forwardProxy.hideAccount')"
-                :subtitle="t('forwardProxy.hideQuotaAccountHint')"
-                @click="hideQuotaAccount(account.provider, account.accountId)"
-              />
-            </v-list>
-          </v-menu>
-        </div>
-      </div>
-    </section>
-
-    <SubscriptionAccountDialog
-      v-if="showSubscriptionUsage"
-      ref="subscriptionAccountDialog"
-      :connected="isSSEConnected"
+      ref="subscriptionUsage"
+      :accounts="quotaAccounts"
+      :hiding="hidingQuotaAccounts"
+      :connected="isLive"
+      @hide="hideQuotaAccount"
     />
 
-    <div class="action-bar mb-4">
-      <!-- Live indicator (clickable to toggle SSE) -->
-      <v-tooltip
-        :text="sseEnabled ? t('requestLog.clickToDisableSSE') : t('requestLog.clickToEnableSSE')"
-        location="top"
-      >
-        <template v-slot:activator="{ props }">
-          <v-chip
-            v-if="sseEnabled && isSSEConnected"
-            v-bind="props"
-            color="success"
-            size="small"
-            variant="flat"
-            class="mr-2 live-indicator clickable-chip"
-            @click="toggleSSEEnabled"
-          >
-            <v-icon size="12" class="mr-1 pulse-icon">mdi-circle</v-icon>
-            Live
-          </v-chip>
-          <v-chip
-            v-else-if="sseEnabled && sseConnectionState === 'connecting'"
-            v-bind="props"
-            color="warning"
-            size="small"
-            variant="tonal"
-            class="mr-2 clickable-chip"
-            @click="toggleSSEEnabled"
-          >
-            <v-icon size="14" class="mr-1 spin">mdi-loading</v-icon>
-            Connecting...
-          </v-chip>
-          <v-chip
-            v-else
-            v-bind="props"
-            color="grey"
-            size="small"
-            variant="tonal"
-            class="mr-2 clickable-chip"
-            @click="toggleSSEEnabled"
-          >
-            <v-icon size="12" class="mr-1">mdi-circle-outline</v-icon>
-            {{ t('requestLog.polling') }}
-          </v-chip>
-        </template>
-      </v-tooltip>
-      <!-- Auto-refresh toggle: same small clickable chip as the live indicator, so the state reads
-           as one icon and the wording moves into the tooltip -->
-      <v-tooltip
-        :text="autoRefreshEnabled ? t('requestLog.autoRefreshing') : t('requestLog.autoRefreshOff')"
-        location="top"
-      >
-        <template v-slot:activator="{ props }">
-          <v-chip
-            v-bind="props"
-            :color="autoRefreshEnabled ? 'info' : 'grey'"
-            size="small"
-            :variant="autoRefreshEnabled ? 'flat' : 'tonal'"
-            class="mr-2 clickable-chip auto-refresh-chip"
-            :aria-label="autoRefreshEnabled ? t('requestLog.autoRefreshing') : t('requestLog.autoRefreshOff')"
-            @click="toggleAutoRefresh"
-          >
-            <v-icon size="14" :class="{ spin: autoRefreshEnabled && !isSSEConnected }">{{
-              autoRefreshEnabled ? 'mdi-sync' : 'mdi-sync-off'
-            }}</v-icon>
-          </v-chip>
-        </template>
-      </v-tooltip>
-      <v-spacer />
-      <CheckedSessionChips v-if="canManageLogAdminSettings" />
-      <!-- One chip per concurrency-limited channel: slots in use and requests waiting (admin only) -->
-      <v-tooltip v-for="channel in concurrencyChips" :key="channel.key" location="top">
-        <template v-slot:activator="{ props }">
-          <v-chip v-bind="props" class="mr-2" size="small" variant="tonal" :color="channel.color">
-            <v-icon size="14" class="mr-1">mdi-traffic-light</v-icon>
-            {{ channel.label }}
-          </v-chip>
-        </template>
-        <div>{{ channel.tooltip }}</div>
-        <div>{{ channel.queueLine }}</div>
-      </v-tooltip>
-      <v-chip class="mr-2" size="small" variant="tonal">
-        {{ t('requestLog.totalRecords', { count: total }) }}
-      </v-chip>
-      <v-btn icon variant="text" size="small" class="neo-btn" @click="showSettings = true">
-        <v-icon size="20">mdi-cog</v-icon>
-      </v-btn>
-    </div>
+    <LogActionBar
+      :stream-enabled="streamEnabled"
+      :stream-state="streamState"
+      :polling-enabled="pollingEnabled"
+      :total="total"
+      @toggle-stream="toggleStream"
+      @toggle-polling="togglePolling"
+      @open-settings="showSettings = true"
+    >
+      <template v-if="canManageLogAdminSettings">
+        <CheckedSessionChips />
+        <ConcurrencyChips />
+      </template>
+    </LogActionBar>
 
     <v-alert v-if="hideQuotaError" type="error" closable class="mb-2" @click:close="hideQuotaError = false">
       {{ t('forwardProxy.hideQuotaAccountFailed') }}
@@ -2038,15 +1790,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, reactive, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDisplay } from 'vuetify'
 import {
   api,
   type RequestLog,
   type APIKey,
-  type PortalDataScope,
-  type ChannelConcurrencyEntry
+  type PortalDataScope
 } from '../services/api'
 import { useLogColumns } from '../composables/useLogColumns'
 import { useColumnWidths } from '../composables/useColumnWidths'
@@ -2056,7 +1807,9 @@ import { useSubscriptionQuota } from '../composables/useSubscriptionQuota'
 import { useLogPanels } from '../composables/useLogPanels'
 import RequestDebugModal from './RequestDebugModal.vue'
 import CheckedSessionChips from './CheckedSessionChips.vue'
-import SubscriptionAccountDialog from './SubscriptionAccountDialog.vue'
+import ConcurrencyChips from './requestLog/ConcurrencyChips.vue'
+import LogActionBar from './requestLog/LogActionBar.vue'
+import SubscriptionUsage from './requestLog/SubscriptionUsage.vue'
 import {
   cacheHitRate,
   groupsOf,
@@ -2081,18 +1834,6 @@ import {
 } from '../composables/useSubscriptionAccounts'
 import { canShowSubscriptionUsage } from '../utils/subscriptionAccounts'
 import { isForwardProxyLogItem, resolveRequestLogChannelDisplayName } from '../utils/channelDisplay'
-import {
-  codexUsageColor,
-  formatCodexExpiry,
-  formatCodexObservedAge,
-  formatCodexPercent,
-  formatCodexResetCountdown,
-  formatCodexResetTarget,
-  formatCodexWindowDuration,
-  isCodexCreditExpiringSoon,
-  summarizeCodexResetCredits,
-  summarizeCodexUsage
-} from '../utils/codexQuotaDisplay'
 import { formatNumber } from '../utils/format'
 
 // i18n
@@ -2146,7 +1887,7 @@ const {
   refresh: refreshSubscriptionQuota,
   hide: hideQuotaAccount
 } = useSubscriptionQuota(canManageLogAdminSettings)
-const subscriptionAccountDialog = ref<InstanceType<typeof SubscriptionAccountDialog> | null>(null)
+const subscriptionUsage = ref<InstanceType<typeof SubscriptionUsage> | null>(null)
 
 const {
   logs,
@@ -2166,20 +1907,20 @@ const {
   previousPage: prevPage,
   nextPage,
   filterByChannel,
-  streamEnabled: sseEnabled,
-  streamState: sseConnectionState,
-  isLive: isSSEConnected,
-  pollingEnabled: autoRefreshEnabled,
+  streamEnabled,
+  streamState,
+  isLive,
+  pollingEnabled,
   pollingInterval: autoRefreshInterval,
-  toggleStream: toggleSSEEnabled,
-  togglePolling: toggleAutoRefresh,
+  toggleStream,
+  togglePolling,
   setPollingInterval
 } = useRequestLogs({
   scope: logScope,
   range: dateRange,
   refreshQuota: refreshSubscriptionQuota,
   onSubscriptionQuota: receiveSubscriptionQuota,
-  onLogEvent: (kind, payload) => subscriptionAccountDialog.value?.observe(kind, payload),
+  onLogEvent: (kind, payload) => subscriptionUsage.value?.observe(kind, payload),
   beforeRowInsert: () => trackRowShift()
 })
 
@@ -2197,44 +1938,6 @@ const selectedLogItem = ref<RequestLog | null>(null)
 
 // API keys state (for displaying key names by ID)
 const apiKeys = ref<APIKey[]>([])
-// Concurrency-limited channels, polled while the page is visible. Admin only, like the
-// endpoint: the chips name channels, which normal users never see.
-const CONCURRENCY_REFRESH_INTERVAL = 3000
-const channelConcurrency = ref<ChannelConcurrencyEntry[]>([])
-let concurrencyRefreshTimer: ReturnType<typeof setInterval> | null = null
-
-const refreshChannelConcurrency = async () => {
-  if (!canManageLogAdminSettings.value || document.visibilityState === 'hidden') return
-  try {
-    channelConcurrency.value = (await api.getChannelConcurrency()).channels
-  } catch (error) {
-    console.error('Failed to load channel concurrency:', error)
-  }
-}
-
-const concurrencyChips = computed(() =>
-  channelConcurrency.value.map(channel => {
-    const queued = channel.queued > 0 ? ` · ${channel.queued}` : ''
-    let color: string | undefined
-    if (channel.queued > 0) color = 'warning'
-    else if (channel.inFlight >= channel.limit) color = 'info'
-    return {
-      key: `${channel.pool}:${channel.channelId}`,
-      label: `${channel.name} ${channel.inFlight}/${channel.limit}${queued}`,
-      color,
-      tooltip: t('channelConcurrency.chipTooltip', {
-        pool: t(`channelConcurrency.pools.${channel.pool}`),
-        inFlight: channel.inFlight,
-        limit: channel.limit
-      }),
-      queueLine: channel.queueEnabled
-        ? t('channelConcurrency.chipQueued', { count: channel.queued })
-        : t('channelConcurrency.chipNoQueue')
-    }
-  })
-)
-const overrideClockNow = ref(Date.now())
-let overrideClockTimer: ReturnType<typeof setInterval> | null = null
 const apiKeyMap = computed(() => {
   const map = new Map<number, string>()
   for (const key of apiKeys.value) {
@@ -2507,99 +2210,8 @@ const getLegacyProviderName = (item: RequestLog): string => {
   return providerName
 }
 
-const showResetTime = ref(false)
-const quotaLayoutKey = 'requestlog-subscription-compact'
-const quotaCompact = ref(localStorage.getItem(quotaLayoutKey) === 'true')
-const toggleQuotaLayout = () => {
-  quotaCompact.value = !quotaCompact.value
-  localStorage.setItem(quotaLayoutKey, String(quotaCompact.value))
-}
-
-const quotaRows = computed(() => {
-  return quotaAccounts.value
-    .map(account => {
-      const name = displaySubscriptionAccount(account.key, account.provider === 'claude')
-      const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
-      const windowRow = (key: 'primary' | 'secondary', labelKey: string) => {
-        const window = summary[key]
-        const label = t(labelKey)
-        const duration = formatCodexWindowDuration(window.windowMinutes)
-        const percent = formatCodexPercent(window.availablePercent)
-        const countdown = formatCodexResetCountdown(window.resetAt, overrideClockNow.value)
-        const resetTarget = formatCodexResetTarget(window.resetAt, overrideClockNow.value)
-        return {
-          key: `${account.accountId}-${key}`,
-          label: duration ? t('forwardProxy.codexUsageWindowLabel', { label, window: duration }) : label,
-          duration: duration || (key === 'primary' ? '5h' : '7d'),
-          remaining: window.availablePercent,
-          percent,
-          available: t('forwardProxy.codexUsageAvailablePercent', { percent }),
-          resetTarget,
-          timeLeft: countdown,
-          untilReset: countdown ? t('forwardProxy.quotaResetsIn', { countdown }) : '',
-          severity: codexUsageColor(window.usedPercent),
-          reset: resetTarget ? t('forwardProxy.codexUsageResetsAt', { time: resetTarget }) : '',
-          countdown: resetTarget && countdown ? t('forwardProxy.codexUsageResetCountdown', { countdown }) : ''
-        }
-      }
-
-      const maskedID = account.maskedAccountId || account.accountId
-      // Banked resets only exist once a usage endpoint has been observed, so the row is omitted
-      // rather than shown as zero when nothing has reported them.
-      const credits = summarizeCodexResetCredits(account.quota)
-      // How long a credit has left, not only the date it lapses: a banked reset is
-      // use-it-or-lose-it, and "Oct 4" answers a different question than "in 15d" does.
-      const expiryCountdown = (expiresAt?: string) => {
-        const countdown = formatCodexResetCountdown(expiresAt, overrideClockNow.value)
-        return countdown ? t('forwardProxy.codexUsageResetCountdown', { countdown }) : ''
-      }
-      // ChatGPT dates each credit separately, so the remaining expiries get their own rows rather
-      // than being collapsed into the soonest one.
-      const creditsExpiryRows = (credits?.expiries ?? []).slice(1).map((expiry, index) => ({
-        key: `${account.accountId}-expiry-${index}`,
-        value: formatCodexExpiry(expiry),
-        countdown: expiryCountdown(expiry),
-        expiringSoon: isCodexCreditExpiringSoon(expiry, overrideClockNow.value)
-      }))
-      // Kept as fields rather than one joined string, for the same reason the window rows were
-      // split in v1.5.97: the count, the date it lapses and the time left are three facts of
-      // unequal weight, and joined they all arrive in the same grey.
-      const bankedResets = credits
-        ? {
-            value: t('forwardProxy.codexUsageBankedResetsValue', {
-              available: credits.availableCount,
-              total: credits.totalEarnedCount
-            }),
-            expiry: credits.expiresAt
-              ? t('forwardProxy.codexUsageBankedResetsExpiry', { time: formatCodexExpiry(credits.expiresAt) })
-              : '',
-            countdown: expiryCountdown(credits.expiresAt),
-            expiringSoon: isCodexCreditExpiringSoon(credits.expiresAt, overrideClockNow.value)
-          }
-        : null
-
-      return {
-        accountId: account.accountId,
-        key: account.key,
-        provider: account.provider,
-        name,
-        plan: account.plan,
-        bankedResets,
-        creditsExpiryRows,
-        title: `${name}${account.plan ? ` [${account.plan}]` : ''} · ${maskedID}`,
-        observedAge: t('forwardProxy.codexUsageObservedAge', {
-          age: formatCodexObservedAge(account.updatedAt, overrideClockNow.value)
-        }),
-        windows: [
-          windowRow('primary', 'forwardProxy.codexUsagePrimaryWindow'),
-          windowRow('secondary', 'forwardProxy.codexUsageSecondaryWindow')
-        ]
-      }
-    })
-})
-
 const showSubscriptionUsage = computed(() =>
-  canShowSubscriptionUsage(forwardProxyConfig.value, canManageLogAdminSettings.value, quotaRows.value.length)
+  canShowSubscriptionUsage(forwardProxyConfig.value, canManageLogAdminSettings.value, quotaAccounts.value.length)
 )
 
 // The parent follows the shown period and the polling, for example for its charts.
@@ -2611,7 +2223,7 @@ watch(dateRange, (range, _previous, onCleanup) => {
   }, 100)
   onCleanup(() => clearTimeout(timer))
 })
-watch(autoRefreshEnabled, enabled => emit('pollingEnabledChange', enabled), { immediate: true })
+watch(pollingEnabled, enabled => emit('pollingEnabledChange', enabled), { immediate: true })
 
 const formatTime = (time: string) => {
   const d = new Date(time)
@@ -3044,26 +2656,10 @@ onMounted(() => {
     loadUserAliases()
   }
   loadAPIKeys()
-  overrideClockTimer = setInterval(() => {
-    overrideClockNow.value = Date.now()
-  }, 1000)
-  if (canManageLogAdminSettings.value) {
-    refreshChannelConcurrency()
-    concurrencyRefreshTimer = setInterval(refreshChannelConcurrency, CONCURRENCY_REFRESH_INTERVAL)
-  }
-})
-
-onUnmounted(() => {
-  if (overrideClockTimer) {
-    clearInterval(overrideClockTimer)
-    overrideClockTimer = null
-  }
-  if (concurrencyRefreshTimer) {
-    clearInterval(concurrencyRefreshTimer)
-    concurrencyRefreshTimer = null
-  }
 })
 </script>
+
+<style scoped src="./requestLog/shared.css"></style>
 
 <style scoped>
 .request-log-container {
@@ -3093,39 +2689,6 @@ onUnmounted(() => {
 .modal-action-btn {
   width: 36px;
   height: 36px;
-}
-
-/* Live indicator pulse animation */
-.live-indicator {
-  font-weight: 600;
-}
-
-.clickable-chip {
-  cursor: pointer;
-  transition: opacity 0.2s;
-}
-
-.clickable-chip:hover {
-  opacity: 0.8;
-}
-
-/* Icon-only chip: the default chip padding is sized for a label */
-.auto-refresh-chip {
-  padding-inline: 6px;
-}
-
-.pulse-icon {
-  animation: pulse 1.5s ease-in-out infinite;
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.4;
-  }
 }
 
 /* Top panels container with flex layout */
@@ -3199,181 +2762,6 @@ onUnmounted(() => {
   }
 }
 
-/* Provider chip with custom icon */
-.quota-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-  gap: 10px;
-  container-type: inline-size;
-  font-size: 13px;
-  font-family: var(--v-font-family, system-ui, sans-serif);
-  font-variant-numeric: tabular-nums;
-}
-
-.quota-account {
-  position: relative;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
-  background: rgb(var(--v-theme-surface));
-  min-width: 0;
-}
-
-.quota-body {
-  display: grid;
-  width: 100%;
-  padding: 12px 14px 9px;
-  gap: 9px;
-  text-align: left;
-  border-radius: inherit;
-}
-
-/* Keep the whole card clickable, with the reset buttons above its hit area. */
-.quota-identity::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-}
-
-.quota-menu {
-  position: absolute;
-  top: 4px;
-  right: 5px;
-}
-
-.quota-identity,
-.quota-footer {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  min-width: 0;
-}
-
-.quota-identity {
-  padding-right: 30px;
-  font-size: 14px;
-}
-
-.quota-plan {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  border-radius: 5px;
-  padding: 1px 6px;
-  font-size: 11px;
-  text-transform: capitalize;
-}
-
-.quota-window {
-  display: grid;
-  align-items: center;
-  grid-template-columns: 2em minmax(0, 1fr) 4.5em;
-  column-gap: 5px;
-}
-
-.quota-window :deep(.v-progress-linear) {
-  pointer-events: none;
-}
-
-.quota-window strong {
-  text-align: right;
-  font-weight: 600;
-}
-
-.quota-secondary {
-  color: rgba(var(--v-theme-on-surface), 0.73);
-}
-
-.quota-reset {
-  grid-column: 2 / -1;
-  font-size: 12px;
-  line-height: 1.5;
-  min-height: 1.5em;
-}
-
-.quota-footer {
-  flex-wrap: wrap;
-  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  padding-top: 7px;
-  font-size: 12px;
-}
-
-.quota-grid.compact {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 650px), 1fr));
-  row-gap: 0;
-}
-
-.compact .quota-account {
-  container-type: inline-size;
-  border-width: 0 0 1px;
-  border-radius: 0;
-  background: transparent;
-}
-
-.compact .quota-body {
-  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 32%));
-  padding: 8px 48px 8px 8px;
-  gap: 16px;
-}
-
-.compact .quota-identity {
-  padding-right: 0;
-}
-
-.compact .quota-window {
-  align-content: start;
-}
-
-button.quota-reset {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 26px;
-  text-align: left;
-}
-
-button.quota-reset:hover,
-button.quota-reset:focus-visible {
-  color: rgb(var(--v-theme-primary));
-  text-decoration: underline;
-}
-
-@container (min-width: 980px) {
-  .compact .quota-window {
-    align-content: center;
-    grid-template-columns: 2em minmax(0, 1fr) 4em var(--quota-reset-width, 6.5em);
-  }
-
-  .compact.show-reset-time .quota-window {
-    --quota-reset-width: 13em;
-  }
-
-  button.quota-reset {
-    grid-column: 4;
-    margin-left: 6px;
-  }
-}
-
-@container (max-width: 650px) {
-  .compact .quota-body {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 14px;
-    padding-right: 8px;
-  }
-
-  .compact .quota-identity {
-    grid-column: 1 / -1;
-    padding-right: 32px;
-  }
-
-  button.quota-reset {
-    grid-column: 1 / -1;
-  }
-
-  .compact .quota-window {
-    font-size: 12px;
-    grid-template-columns: 1.6em minmax(0, 1fr) auto;
-  }
-}
-
 .subscription-channel .subscription-channel-label {
   min-width: 0;
   white-space: normal;
@@ -3412,110 +2800,6 @@ button.quota-reset:focus-visible {
   color: #fff;
 }
 
-.forward-proxy-override-tooltip {
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.forward-proxy-override-tooltip-list {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.18);
-}
-
-.forward-proxy-override-tooltip-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.forward-proxy-override-tooltip-row + .forward-proxy-override-tooltip-row {
-  margin-top: 4px;
-}
-
-.forward-proxy-override-tooltip-domain {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.forward-proxy-override-tooltip-value {
-  flex-shrink: 0;
-  color: rgba(255, 255, 255, 0.72);
-  white-space: nowrap;
-}
-
-.codex-usage-tooltip {
-  max-width: calc(100vw - 56px);
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 560px) {
-  .codex-usage-tooltip .forward-proxy-override-tooltip-row {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-  }
-
-  .codex-usage-tooltip .forward-proxy-override-tooltip-row .forward-proxy-override-tooltip-value {
-    text-align: left;
-  }
-}
-
-.codex-usage-tooltip .forward-proxy-override-tooltip-domain {
-  overflow: visible;
-  white-space: normal;
-  color: rgba(255, 255, 255, 0.6);
-}
-
-/* Except the first row, which is not a label but the tooltip's header: which subscription all of
-   this is about. Two accounts commonly share one proxy, so it stays legible at a glance. */
-.codex-usage-tooltip .codex-usage-tooltip-account {
-  color: rgba(255, 255, 255, 0.95);
-  font-weight: 500;
-}
-
-/* The reading is now long enough that "when it resets" can wrap rather than push the row wide,
-   and the wrapped remainder still belongs to the right-hand column. */
-.codex-usage-tooltip .forward-proxy-override-tooltip-value {
-  flex-shrink: 1;
-  white-space: normal;
-  text-align: right;
-}
-
-.codex-usage-tooltip .codex-usage-tooltip-reset {
-  color: rgba(255, 255, 255, 0.98);
-  font-weight: 500;
-}
-
-.codex-usage-tooltip .codex-usage-tooltip-available.is-success {
-  color: #4caf50;
-}
-
-.codex-usage-tooltip .codex-usage-tooltip-available.is-warning {
-  color: #ffb74d;
-}
-
-.codex-usage-tooltip .codex-usage-tooltip-available.is-error {
-  color: #ef5350;
-}
-
-.codex-usage-tooltip .codex-usage-tooltip-countdown {
-  color: rgba(255, 255, 255, 0.55);
-  margin-left: 4px;
-}
-
-.codex-usage-tooltip .codex-usage-tooltip-sep {
-  color: rgba(255, 255, 255, 0.38);
-  margin: 0 4px;
-}
-
-.codex-usage-tooltip .codex-usage-tooltip-expiring {
-  color: #ffb74d;
-}
-
 .id-cell {
   display: inline-block;
   max-width: 220px;
@@ -3542,25 +2826,12 @@ button.quota-reset:focus-visible {
   opacity: 0.9;
 }
 
-/* Spinning animation for sync icon */
-.spin {
-  animation: spin 1.5s linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* Skeleton shimmer for pending rows */
 @keyframes shimmer {
   0% {
     transform: translateX(-100%);
   }
+
   100% {
     transform: translateX(100%);
   }
@@ -3817,20 +3088,6 @@ button.quota-reset:focus-visible {
   margin-top: 2px;
 }
 
-.action-bar {
-  display: flex;
-  align-items: center;
-  padding: 12px 16px;
-  background: rgb(var(--v-theme-surface));
-  border: 2px solid rgb(var(--v-theme-on-surface));
-  box-shadow: 4px 4px 0 0 rgb(var(--v-theme-on-surface));
-}
-
-.v-theme--dark .action-bar {
-  border-color: rgba(255, 255, 255, 0.7);
-  box-shadow: 4px 4px 0 0 rgba(255, 255, 255, 0.7);
-}
-
 .log-table-card {
   border: 2px solid rgb(var(--v-theme-on-surface)) !important;
   box-shadow: 4px 4px 0 0 rgb(var(--v-theme-on-surface)) !important;
@@ -3891,9 +3148,11 @@ button.quota-reset:focus-visible {
   0% {
     background-color: rgba(76, 175, 80, 0.4);
   }
+
   50% {
     background-color: rgba(76, 175, 80, 0.2);
   }
+
   100% {
     background-color: transparent;
   }
@@ -3910,13 +3169,16 @@ button.quota-reset:focus-visible {
     transform: translateY(-20px);
     opacity: 0;
   }
+
   30% {
     transform: translateY(0);
     opacity: 1;
   }
+
   50% {
     background-color: rgba(76, 175, 80, 0.2);
   }
+
   100% {
     background-color: transparent;
     transform: translateY(0);
@@ -3954,33 +3216,6 @@ button.quota-reset:focus-visible {
 /* Summary table row flash animation */
 .summary-table-custom tr.summary-row-flash {
   animation: row-flash 1s ease-out;
-}
-
-/* Neo-brutalist button style */
-.neo-btn {
-  border: 2px solid rgb(var(--v-theme-on-surface)) !important;
-  box-shadow: 2px 2px 0 0 rgb(var(--v-theme-on-surface)) !important;
-  transition: all 0.1s ease !important;
-}
-
-.v-theme--dark .neo-btn {
-  border-color: rgba(255, 255, 255, 0.6) !important;
-  box-shadow: 2px 2px 0 0 rgba(255, 255, 255, 0.6) !important;
-}
-
-.neo-btn:hover {
-  background: rgba(var(--v-theme-primary), 0.1);
-  transform: translate(-1px, -1px);
-  box-shadow: 3px 3px 0 0 rgb(var(--v-theme-on-surface)) !important;
-}
-
-.neo-btn:active {
-  transform: translate(2px, 2px) !important;
-  box-shadow: none !important;
-}
-
-.neo-btn:disabled {
-  opacity: 0.5;
 }
 
 /* Resize handle styles */
@@ -4491,19 +3726,6 @@ button.quota-reset:focus-visible {
     font-size: 1rem;
   }
 
-  /* Action bar - stack elements */
-  .action-bar {
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 8px !important;
-  }
-
-  /* Touch-friendly buttons - minimum 44x44px */
-  .neo-btn {
-    min-width: 44px !important;
-    min-height: 44px !important;
-  }
-
   /* Log table - horizontal scroll */
   .log-table-card {
     overflow-x: auto;
@@ -4519,7 +3741,6 @@ button.quota-reset:focus-visible {
    Note: Tooltip styles are in src/assets/style.css
    because tooltips are teleported to body.
    ========================================= */
-
 /* Summary header alignment - ensure consistent height across all panels */
 .summary-header {
   height: 36px;
@@ -4661,7 +3882,6 @@ button.quota-reset:focus-visible {
 /* =========================================
    Stacked Column Styles
    ========================================= */
-
 /* Stacked column cells */
 .stacked-cell {
   display: flex;
@@ -4782,14 +4002,17 @@ button.quota-reset:focus-visible {
     opacity: 0;
     margin-bottom: -80px;
   }
+
   30% {
     transform: translateY(0);
     margin-bottom: 12px;
     opacity: 1;
   }
+
   50% {
     background-color: rgba(76, 175, 80, 0.2);
   }
+
   100% {
     background-color: transparent;
     transform: translateY(0);
@@ -4807,9 +4030,11 @@ button.quota-reset:focus-visible {
   0% {
     background-color: rgba(255, 193, 7, 0.3);
   }
+
   50% {
     background-color: rgba(255, 193, 7, 0.15);
   }
+
   100% {
     background-color: transparent;
   }
