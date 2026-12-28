@@ -1269,6 +1269,8 @@ const fetchUsageQuotas = async () => {
       usageQuotas.value = await api.getAllChannelUsageQuotas()
     } else if (props.channelType === 'responses') {
       usageQuotas.value = await api.getAllResponsesChannelUsageQuotas()
+    } else if (props.channelType === 'chat') {
+      usageQuotas.value = {} // the server keeps no quota usage for the Chat pool
     } else {
       usageQuotas.value = await api.getAllGeminiChannelUsageQuotas()
     }
@@ -1284,7 +1286,7 @@ const resetUsageQuota = async (channelIndex: number) => {
       await api.resetChannelUsageQuota(channelIndex)
     } else if (props.channelType === 'responses') {
       await api.resetResponsesChannelUsageQuota(channelIndex)
-    } else {
+    } else if (props.channelType === 'gemini') {
       await api.resetGeminiChannelUsageQuota(channelIndex)
     }
     await fetchUsageQuotas()

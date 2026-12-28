@@ -1348,7 +1348,7 @@
                           <div class="d-flex align-center ga-1">
                             <!-- Move to top (only show for last key when multiple keys exist) -->
                             <v-tooltip
-                              v-if="displayIndex === existingMaskedKeys.length - 1 && existingMaskedKeys.length > 1"
+                              v-if="canMoveExistingKeys && displayIndex === existingMaskedKeys.length - 1 && existingMaskedKeys.length > 1"
                               :text="t('addChannel.moveToTop')"
                               location="top"
                               :open-delay="150"
@@ -1372,7 +1372,7 @@
                             </v-tooltip>
                             <!-- Move to bottom (only show for first key when multiple keys exist) -->
                             <v-tooltip
-                              v-if="displayIndex === 0 && existingMaskedKeys.length > 1"
+                              v-if="canMoveExistingKeys && displayIndex === 0 && existingMaskedKeys.length > 1"
                               :text="t('addChannel.moveToBottom')"
                               location="top"
                               :open-delay="150"
@@ -3002,6 +3002,9 @@ const deleteExistingKey = (keyIndex: number) => {
   existingMaskedKeys.value = existingMaskedKeys.value.filter(k => k.index !== keyIndex)
   existingKeyCount.value = existingMaskedKeys.value.length
 }
+
+// The Gemini and Chat pools have no endpoint for changing the order of keys.
+const canMoveExistingKeys = computed(() => props.channelType === 'messages' || props.channelType === 'responses')
 
 // Move an existing key to top
 const moveExistingKeyToTop = async (keyIndex: number) => {
