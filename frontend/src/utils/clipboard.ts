@@ -1,3 +1,4 @@
+// Throws when the browser does not allow it.
 export const copyText = async (text: string) => {
   try {
     await navigator.clipboard.writeText(text)
@@ -11,7 +12,7 @@ export const copyText = async (text: string) => {
     input.focus()
     input.select()
     try {
-      document.execCommand('copy')
+      if (!document.execCommand('copy')) throw new Error('The browser did not copy the text')
     } finally {
       input.remove()
     }

@@ -78,6 +78,7 @@ import {
   channelDisplayName,
   continueThinkingMark,
   degradeCheckMark,
+  formatLogTime,
   formatRequestPrice,
   hasModelMapping,
   isAccelerated,
@@ -91,6 +92,7 @@ import {
   type LogNames
 } from '../../utils/requestLogDisplay'
 import { calculateRequestLogStreamingDurationMs } from '../../utils/requestLogTps'
+import { dayOf } from '../time'
 import { formatSeconds } from './format'
 
 const props = defineProps<{ item: RequestLog; columnCount: number; names: LogNames }>()
@@ -155,6 +157,11 @@ const facts = computed(() => {
     },
     { label: 'X-Initiator', value: xInitiatorMark(item)?.label },
     { label: t('nextReport.endpoint'), value: item.endpoint },
+    {
+      label: t('nextLogs.finished'),
+      value: item.durationMs > 0 && `${dayOf(item.completeTime)}, ${formatLogTime(item.completeTime)}`
+    },
+    { label: t('debugModal.stream'), value: t(item.stream ? 'common.yes' : 'common.no') },
     { label: t('nextCredits.requestId'), value: item.id }
   ].filter(({ value }) => value)
 })

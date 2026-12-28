@@ -8,6 +8,8 @@ let browser: ReturnType<typeof installBrowser>
 let page: Awaited<ReturnType<typeof showPage>>
 let server: ReturnType<typeof fakeApi>
 let calls: unknown[][]
+let users: { id: string }[]
+let answers: Record<string, unknown> // tests can replace them
 
 const user = (id: string, extra = {}) => ({
   id,
@@ -62,7 +64,15 @@ beforeEach(async () => {
     setUserPermissions: {},
     setUserBillingProfile: {}
   }
-  server = fakeApi({ ...reads, ...writes }, Object.keys(writes))
+  users = reads.listUsers
+  answers = { ...reads, ...writes, listUsers: () => users }
+  const ask =
+    (name: string) =>
+    (...args: never[]) => {
+      const answer = answers[name]
+      return typeof answer === 'function' ? answer(...args) : structuredClone(answer)
+    }
+  server = fakeApi(Object.fromEntries(Object.keys(answers).map(name => [name, ask(name)])), Object.keys(writes))
   calls = server.calls
   page = await showPage(AccessPage, { currentUserId: 'admin' })
   await settle()
@@ -180,5 +190,39 @@ test('a renamed key keeps its access', async () => {
     .find(node => node.props['aria-label'] === 'Name')!
     .emit('update:modelValue', 'Resting')
   await click(page.find('button', 'Save changes'))
-  expect(calls).toMatchObject([['updateAPIKey', 4, { name: 'Resting', allowedModels: ['a', 'b'] }]])
+  expect(calls).toEqual([['updateAPIKey', 4, { name: 'Resting' }]])
+})
+
+test('credit is not added twice while the lists load again', async () => {
+  let arrive = () => {}
+  answers.listUsers = () => new Promise(resolve => (arrive = () => resolve(users)))
+  await choose(0, 'bob', 'Add credit')
+  await typeIn('Credits', 5)
+  await typeIn('Remark', 'January')
+  await click(dialog().find('button.primary'))
+  expect(page.has('v-dialog')).toBe(false)
+  arrive()
+  await settle()
+  expect(calls).toHaveLength(1)
+})
+
+test('a part that was saved before an error can be changed back', async () => {
+  answers.setUserPermissions = (_id: string, access: object) => {
+    users = users.map(item => (item.id === 'bob' ? { ...item, ...access } : item))
+  }
+  answers.setUserBillingProfile = () => {
+    throw new Error('Too long')
+  }
+  await click(table(0).find('.name', 'bob'))
+  const chosen = () => page.all('input').find(node => node.props.value === 'responses')!
+  const company = page.all('input').find(node => node.props['aria-label'] === 'Company name')!
+  await chosen().emit('update:modelValue', [])
+  await company.emit('update:modelValue', 'Bob and Co')
+  await click(page.find('button', 'Save changes'))
+  await chosen().emit('update:modelValue', ['responses'])
+  await click(page.find('button', 'Save changes'))
+  expect(calls.filter(([name]) => name === 'setUserPermissions').map(call => call[2])).toEqual([
+    { allowedEndpoints: [], allowedModels: [] },
+    { allowedEndpoints: ['responses'], allowedModels: [] }
+  ])
 })

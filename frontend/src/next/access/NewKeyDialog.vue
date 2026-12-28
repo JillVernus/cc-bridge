@@ -15,17 +15,13 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { showToast } from '../../composables/useToasts'
-import { copyText } from '../../utils/clipboard'
 import ConfirmDialog from '../ConfirmDialog.vue'
+import { copyWithMessage } from '../useAction'
 
 const newKey = defineModel<string | null>({ required: true })
 
 const { t } = useI18n()
-const copy = async () => {
-  await copyText(newKey.value ?? '')
-  showToast(t('nextAccess.keys.copied'), 'success')
-}
+const copy = () => copyWithMessage(newKey.value ?? '', t('nextAccess.keys.copied'))
 </script>
 
 <style scoped>

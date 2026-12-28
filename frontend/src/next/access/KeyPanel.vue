@@ -35,7 +35,7 @@
       />
       <span class="unit">{{ t('nextAccess.keys.limitUnit') }}</span>
     </FormField>
-    <FormField :label="t('nextAccess.endpointsTitle')" :hint="t('nextAccess.endpointsHint')">
+    <FormField :label="t('nextAccess.endpointsTitle')" :hint="t('nextAccess.keys.endpointsHint')">
       <EndpointChoice v-model="draft.endpoints" :endpoints="[...POOLS, CURRENT_CHANNEL]" />
     </FormField>
     <FormField :label="t('nextAccess.models')" :hint="t('nextAccess.modelsHint')">
@@ -160,7 +160,7 @@ const targets = ({ pool, channelId }: ModelAssignment) => {
 }
 
 const save = () => {
-  if (props.apiKey) emit('update', toKeyUpdate(draft.value))
+  if (props.apiKey) emit('update', toKeyUpdate(draft.value, props.apiKey))
   else emit('create', toKeyCreate(draft.value))
 }
 </script>

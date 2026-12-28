@@ -43,9 +43,11 @@ const added = spent('t2', {
 })
 
 let issue: () => unknown
+let rate: () => string
 beforeEach(async () => {
   browser = installBrowser()
   Object.assign(globalThis, { getSelection: () => null })
+  rate = () => '1.35'
   issue = () => ({ invoice: { invoiceNumber: 'INV-13' } })
   server = fakeApi(
     {
@@ -54,9 +56,9 @@ beforeEach(async () => {
         { id: 'u1', username: 'bob', role: 'user', status: 'active' },
         { id: 'u2', username: 'zoe', role: 'user', status: 'disabled' }
       ],
-      listInvoices: {
+      listInvoices: () => ({
         currency: 'SGD',
-        currencyPerCredit: '1.35',
+        currencyPerCredit: rate(),
         invoices: Array.from({ length: 12 }, (_, i) => ({
           invoiceNumber: `INV-${12 - i}`,
           userId: 'u1',
@@ -66,10 +68,11 @@ beforeEach(async () => {
           currency: 'SGD',
           issuedAt: '2026-12-01T00:00:00Z'
         }))
-      },
+      }),
       listCreditTransactions: ({ offset }: { offset: number }) => ({
         transactions: offset ? [added, spent('t3')] : [spent('t1'), added],
-        total: 3
+        total: 3,
+        hasMore: !offset
       }),
       issueInvoice: () => issue()
     },
@@ -159,4 +162,14 @@ test('a refused invoice stays open and says why', async () => {
   await click(form.find('button.primary'))
   expect(page.has('v-dialog')).toBe(true)
   expect(useToasts().toasts.value.map(({ message }) => message)).toContain('The user was deleted')
+})
+
+test('no invoice is issued at a rate that is not shown', async () => {
+  rate = () => {
+    throw new Error('Offline')
+  }
+  const form = await invoiceForm()
+  await form.find('input').emit('update:modelValue', 1)
+  await form.find('select').emit('update:modelValue', 'u1')
+  expect(form.find('button.primary').props.disabled).toBe(true)
 })

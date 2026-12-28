@@ -5,7 +5,7 @@
     :text="t('nextCredits.issueText', { rate: rateText })"
     :action="t('nextCredits.issue')"
     :busy="isBusy"
-    :incomplete="!userId || !total?.ok"
+    :incomplete="!isCurrent || !userId || !total?.ok"
     @confirm="issue"
   >
     <div class="dialog-fields">
@@ -47,8 +47,14 @@ import {
 import ConfirmDialog from '../ConfirmDialog.vue'
 import { useAction } from '../useAction'
 
-const props = defineProps<{ users: PortalUser[]; suggested: string; currency?: string; rate?: string }>()
-const emit = defineEmits<{ refresh: []; issued: [] }>()
+const props = defineProps<{
+  users: PortalUser[]
+  suggested: string
+  currency?: string
+  rate?: string
+  refresh: () => Promise<boolean> // the rate and the users can have changed
+}>()
+const emit = defineEmits<{ issued: [] }>()
 const open = defineModel<boolean>({ required: true })
 
 const { t } = useI18n()
@@ -73,12 +79,18 @@ const nameOf = ({ username, billingCompanyName, status }: PortalUser) =>
 
 const userId = ref('')
 const credits = ref<number | ''>('')
+// The server uses its own rate, so an invoice waits until the shown total has that rate too.
+const isCurrent = ref(false)
+const update = async () => {
+  isCurrent.value = false
+  isCurrent.value = await props.refresh()
+}
 watch(open, isOpen => {
   if (!isOpen) return
   const [first, second] = customers.value
   userId.value = customers.value.find(({ id }) => id === props.suggested)?.id ?? (second ? '' : (first?.id ?? ''))
   credits.value = ''
-  emit('refresh')
+  void update()
 })
 const total = computed(() =>
   credits.value === '' ? null : calculateInvoiceTotal(String(credits.value), activeRate.value)
@@ -92,7 +104,7 @@ const issue = async () => {
   if (isDone) {
     open.value = false
     emit('issued')
-  } else emit('refresh') // the rate or the user can be the reason
+  } else void update() // the rate or the user can be the reason
 }
 </script>
 

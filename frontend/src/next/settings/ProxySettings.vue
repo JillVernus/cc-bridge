@@ -154,7 +154,10 @@ import {
 import { maskSubscriptionAccountID } from '../../utils/subscriptionAccounts'
 import FormField from '../form/FormField.vue'
 import ToggleSwitch from '../form/ToggleSwitch.vue'
+import { domainNames, mergedDomains, type ProxyDomain } from './proxyDomains'
 import { useSettings } from './useSettings'
+
+type ForwardProxyConfigUpdate = Parameters<typeof api.updateForwardProxyConfig>[0]
 
 const CERTIFICATE_FILE = 'ccbridge-ca.pem'
 const MODES = ['fixed_window', 'relative_countdown', 'windowed_quota', 'windowed_cost'] as const
@@ -163,7 +166,7 @@ interface ProxyDraft {
   proxy: {
     enabled: boolean
     forwardingEnabled: boolean
-    domains: { domain: string; alias: string }[]
+    domains: ProxyDomain[]
     override: XInitiatorOverrideConfig
   }
   aliases: Record<string, string> // 'codex:id' or 'claude:id'
@@ -185,14 +188,13 @@ const accountKeys = () =>
   ].sort((a, b) => b.localeCompare(a)) // Codex first
 
 const toDraft = (config: ForwardProxyConfig): ProxyDraft => {
-  const names = new Map<string, string>()
-  for (const domain of config.interceptDomains ?? []) names.set(domain, '')
-  for (const [domain, alias] of Object.entries(config.domainAliases ?? {})) names.set(domain, alias)
   return {
     proxy: {
       enabled: config.enabled,
       forwardingEnabled: config.forwardingEnabled,
-      domains: [...names].sort(([a], [b]) => a.localeCompare(b)).map(([domain, alias]) => ({ domain, alias })),
+      domains: [...domainNames(config)]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([domain, alias]) => ({ domain, alias })),
       override: config.xInitiatorOverride
     },
     aliases: Object.fromEntries(accountKeys().map(key => [key, subscriptionAliases.value[key] ?? '']))
@@ -217,26 +219,25 @@ const { draft, isBusy, run } = useSettings<ProxyDraft>('proxy', {
     info.value = config
     return toDraft(config)
   },
-  save: async ({ proxy, aliases }) => {
-    const stored = toDraft(info.value!)
-    if (JSON.stringify(proxy) !== JSON.stringify(stored.proxy)) {
-      const rows = proxy.domains
-        .map(({ domain, alias }) => ({ domain: domain.trim().toLowerCase(), alias: alias.trim() }))
-        .filter(({ domain }) => domain)
-      const saved = await api.updateForwardProxyConfig({
-        enabled: proxy.enabled,
-        forwardingEnabled: proxy.forwardingEnabled,
-        interceptDomains: [...new Set(rows.map(({ domain }) => domain))].sort((a, b) => a.localeCompare(b)),
-        domainAliases: Object.fromEntries(
-          rows.filter(({ alias }) => alias).map(({ domain, alias }) => [domain, alias])
-        ),
-        xInitiatorOverride: proxy.override
-      })
-      info.value = saved
-      applyForwardProxyConfig(saved)
+  // Domains and names can also be changed in Proxy discovery and in the logs. Only what was changed here is sent.
+  save: async ({ proxy, aliases }, before) => {
+    const isChanged = (field: keyof ProxyDraft['proxy']) =>
+      JSON.stringify(proxy[field]) !== JSON.stringify(before.proxy[field])
+    const change: ForwardProxyConfigUpdate = {}
+    if (isChanged('enabled')) change.enabled = proxy.enabled
+    if (isChanged('forwardingEnabled')) change.forwardingEnabled = proxy.forwardingEnabled
+    if (isChanged('override')) change.xInitiatorOverride = proxy.override
+    if (isChanged('domains')) {
+      const names = mergedDomains(before.proxy.domains, proxy.domains, domainNames(await api.getForwardProxyConfig()))
+      change.interceptDomains = [...names.keys()].sort((a, b) => a.localeCompare(b))
+      change.domainAliases = Object.fromEntries([...names].filter(([, alias]) => alias))
+    }
+    if (Object.keys(change).length > 0) {
+      info.value = await api.updateForwardProxyConfig(change)
+      applyForwardProxyConfig(info.value)
     }
     for (const [key, alias] of Object.entries(aliases)) {
-      if (alias.trim() === stored.aliases[key]) continue
+      if (alias.trim() === before.aliases[key]) continue
       const [provider, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]
       const result = await api.setForwardProxySubscriptionAlias(provider as 'codex' | 'claude', id, alias.trim())
       applySubscriptionAliases(result.aliases)

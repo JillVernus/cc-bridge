@@ -36,9 +36,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ParsedBody from '../../components/ParsedBody.vue'
-import { showToast } from '../../composables/useToasts'
 import { api, type DebugLogEntry, type RequestLog } from '../../services/api'
-import { copyText } from '../../utils/clipboard'
 import { isRetryableDebugLogError } from '../../utils/debugLogRetry'
 import { formatFileSize } from '../../utils/format'
 import { displayModel, formatLogTime } from '../../utils/requestLogDisplay'
@@ -46,7 +44,7 @@ import HeaderList from '../HeaderList.vue'
 import SegmentedButtons from '../SegmentedButtons.vue'
 import SidePanel from '../SidePanel.vue'
 import TabList from '../TabList.vue'
-import { errorText } from '../useAction'
+import { copyWithMessage, errorText } from '../useAction'
 
 const MAX_RETRIES = 5
 const RETRY_DELAY_MS = 400
@@ -119,10 +117,7 @@ const bodyText = computed(() => {
     return body.value
   }
 })
-const copy = async () => {
-  await copyText(body.value)
-  showToast(t('common.copied'), 'success')
-}
+const copy = () => copyWithMessage(body.value, t('common.copied'))
 </script>
 
 <style scoped>

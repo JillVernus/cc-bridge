@@ -48,15 +48,17 @@ export const sortRows = (rows: BreakdownRow[], column: BreakdownColumn | 'name',
   })
 
 // All numbers are written in full, so that a spreadsheet can add them up.
-export const toCsv = (rows: BreakdownRow[], titles: Record<BreakdownColumn | 'name', string>) =>
+export const toCsv = (rows: BreakdownRow[], titles: Record<BreakdownColumn | 'name' | 'failed', string>) =>
   [
-    [titles.name, ...BREAKDOWN_COLUMN_IDS.map(id => titles[id])],
+    [titles.name, 'ID', ...BREAKDOWN_COLUMN_IDS.map(id => titles[id]), titles.failed],
     ...rows.map(row => [
       row.name,
+      row.id, // a shortened name can stand for several
       ...BREAKDOWN_COLUMN_IDS.map(id => {
         const { value, digits }: Column = BREAKDOWN_COLUMNS[id]
         return digits === undefined ? String(value(row)) : value(row).toFixed(digits)
-      })
+      }),
+      String(row.failure)
     ])
   ]
     .map(formatCSVRow)

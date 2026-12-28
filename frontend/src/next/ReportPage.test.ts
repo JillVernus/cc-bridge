@@ -85,6 +85,12 @@ test('starts with the last seven days in Singapore, days without requests includ
   expect(labels.slice(4)).toEqual(['Dec 26: $0.00', 'Dec 27: $4.00', 'Dec 28: $0.00'])
 })
 
+test('the period moves on at midnight', async () => {
+  setSystemTime(new Date('2026-12-28T16:01:00Z'))
+  await click(page.all('button').find(({ props }) => props['aria-label'] === 'Refresh')!)
+  expect(server.calls.at(-1)!.slice(1, 3)).toEqual(['2026-12-23T00:00:00+08:00', '2026-12-29T23:59:59.999+08:00'])
+})
+
 test('one day has no bars per day', async () => {
   await page.find('select').emit('update:modelValue', 'yesterday')
   await settle()
@@ -124,6 +130,7 @@ test('keys and clients have their names', async () => {
 test('the exported file has full numbers', () => {
   const titles = {
     name: 'Channel',
+    failed: 'Failed',
     requests: 'Requests',
     succeeded: 'Succeeded',
     input: 'Input',
@@ -138,7 +145,7 @@ test('the exported file has full numbers', () => {
   }
   const rows = [{ ...group({ inputTokens: 1234567 }), id: 'a', name: 'Relay "A", new' }]
   expect(toCsv(rows, titles).split('\n')[1]).toBe(
-    '"Relay ""A"", new","10","90.0","1234567","500","0","3000","0","50.0","2000","0.100000","1.0000"'
+    '"Relay ""A"", new","a","10","90.0","1234567","500","0","3000","0","50.0","2000","0.100000","1.0000","1"'
   )
 })
 

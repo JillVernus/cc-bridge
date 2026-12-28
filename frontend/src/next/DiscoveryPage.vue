@@ -3,7 +3,12 @@
     <button type="button" class="button" :disabled="isLoading" @click="load">
       <v-icon size="16">mdi-refresh</v-icon>{{ t('common.refresh') }}
     </button>
-    <button type="button" class="button" :disabled="isBusy || !entries.length || !isOn" @click="asksClear = true">
+    <button
+      type="button"
+      class="button"
+      :disabled="isBusy || isLoading || !entries.length || !isOn"
+      @click="asksClear = true"
+    >
       {{ t('nextDiscovery.clear') }}
     </button>
   </PageHeader>
@@ -12,7 +17,7 @@
     <ToggleSwitch
       :model-value="isOn"
       :label="t('nextDiscovery.record')"
-      :disabled="isBusy || !config?.running"
+      :disabled="isBusy || isLoading || !config?.running"
       @update:model-value="setOn"
     />
     <p>{{ t(config && !config.running ? 'forwardProxy.notRunning' : 'nextDiscovery.hint') }}</p>
@@ -70,12 +75,16 @@
               <template v-else-if="!entry.lastMethod && !entry.lastPath">–</template>
             </td>
             <td :title="t('forwardProxy.discoveryCapturedTooltip')">
-              {{ t(entry.lastCaptured ? 'common.yes' : 'common.no') }}
+              {{
+                t(entry.lastCaptured ? 'common.yes' : entry.intercepted ? 'nextDiscovery.onlyIntercepted' : 'common.no')
+              }}
             </td>
             <td>{{ dateTime(entry.firstSeenAt) }}</td>
             <td>{{ dateTime(entry.lastSeenAt) }}</td>
             <td class="buttons">
-              <span v-if="isIntercepted(entry.host)" class="done">{{ t('nextDiscovery.intercepted') }}</span>
+              <span v-if="isIntercepted(entry.host)" class="done">{{
+                t(config?.enabled ? 'nextDiscovery.intercepted' : 'nextDiscovery.interceptOff')
+              }}</span>
               <button v-else type="button" class="button" :disabled="isBusy" @click="intercept(entry.host)">
                 {{ t('nextDiscovery.intercept') }}
               </button>

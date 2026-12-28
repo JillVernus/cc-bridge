@@ -19,7 +19,7 @@ export const settingsStateKey: InjectionKey<(part: SettingsPart, state: Settings
 
 interface UseSettingsOptions<T> {
   load: () => Promise<T>
-  save?: (draft: T) => Promise<T> // answers with what the server stored
+  save?: (draft: T, before: T) => Promise<T> // answers with what the server stored
   problem?: (draft: T) => string
 }
 
@@ -56,7 +56,7 @@ export const useSettings = <T>(part: SettingsPart, { load, save, problem }: UseS
     load: reload,
     save: async () => {
       await run(async () => {
-        keep(await save!(JSON.parse(JSON.stringify(draft.value))))
+        keep(await save!(JSON.parse(JSON.stringify(draft.value)), JSON.parse(stored.value)))
         return t('nextSettings.saved', { name: t(`nextSettings.parts.${part}.name`) })
       })
     },

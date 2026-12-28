@@ -536,13 +536,11 @@ const presets = computed(() => [
 ])
 
 const getDateRange = () =>
-  rangeOfDays(
-    selectedPreset.value === 'custom'
-      ? { first: customFrom.value, last: customTo.value }
-      : presetDays(selectedPreset.value)
-  )
+  rangeOfDays(selectedPreset.value === 'custom' ? customDays : presetDays(selectedPreset.value))
 
+let customDays = presetDays('7d') // as they were confirmed
 function applyCustomRange() {
+  customDays = { first: customFrom.value, last: customTo.value }
   selectedPreset.value = 'custom'
   fetchData()
 }

@@ -106,6 +106,7 @@ import {
   type LogNames
 } from '../../utils/requestLogDisplay'
 import { calculateRequestLogTps } from '../../utils/requestLogTps'
+import { formatPeriodTime } from '../../utils/trafficBars'
 import type { LogColumn } from './columns'
 import { formatCost, formatSeconds } from './format'
 import RunningTime from './RunningTime.vue'
@@ -123,9 +124,7 @@ const { t } = useI18n()
 
 const isRunning = computed(() => props.item.status === 'pending')
 const time = computed(() => formatLogTime(props.item.initialTime))
-const date = computed(() =>
-  new Date(props.item.initialTime).toLocaleDateString('en', { month: 'short', day: 'numeric' })
-)
+const date = computed(() => formatPeriodTime(Date.parse(props.item.initialTime), { month: 'short', day: 'numeric' }))
 const speed = computed(() => calculateRequestLogTps(props.item)?.toFixed(1) ?? '')
 
 const isMark = (mark: LogMark | null | false): mark is LogMark => !!mark && !!mark.icon

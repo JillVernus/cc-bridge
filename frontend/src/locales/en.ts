@@ -145,6 +145,7 @@ export default {
     toFirstToken: 'Waiting for the first token',
     streaming: 'Streaming',
     openRequest: 'Open headers and body',
+    finished: 'Finished',
     notRecorded: 'Headers and body were not recorded. The debug log was off, or they are older than it keeps them.',
     bodyView: 'Show the body as',
     bodyText: 'Text',
@@ -566,7 +567,6 @@ export default {
     name: 'Name',
     access: 'Access',
     everything: 'Everything',
-    noEndpoint: 'No endpoint',
     modelCount: 'none | {count} model rule | {count} model rules',
     channelCount: 'none | {count} channel | {count} channels',
     routeCount: 'none | {count} preferred channel | {count} preferred channels',
@@ -577,7 +577,6 @@ export default {
     moreFor: 'More for {name}',
     savedOf: '{name} saved',
     endpointsTitle: 'Endpoints',
-    endpointsHint: 'Choose none to allow all of them.',
     endpoints: {
       responses: { name: 'Codex', path: '/v1/responses' },
       messages: { name: 'Claude', path: '/v1/messages' },
@@ -632,6 +631,8 @@ export default {
       }
     },
     keys: {
+      endpointsHint:
+        'Choose none to allow the first four. A key without admin rights sees the current channel only if chosen.',
       title: 'API keys',
       add: 'Add key',
       editTitle: 'Key {name}',
@@ -794,7 +795,9 @@ export default {
     last: 'Last seen',
     intercept: 'Intercept',
     intercepted: 'Intercepted',
-    interceptDone: '{host} is intercepted now',
+    onlyIntercepted: 'Only intercepted',
+    interceptOff: 'Listed, interception is off',
+    interceptDone: '{host} added to the intercepted domains',
     none: 'No hosts yet. Turn recording on and send a request through the proxy.',
     noMatch: 'No host matches.',
     clear: 'Clear list',

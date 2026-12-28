@@ -36,7 +36,7 @@ export const toKeyDraft = (key?: APIKey, ownerUserId = ''): KeyDraft => ({
 
 const isEmpty = ({ model, channelId }: ModelAssignment) => !model.trim() && !channelId
 
-export const toKeyUpdate = (draft: KeyDraft): UpdateAPIKeyRequest => ({
+const toRequest = (draft: KeyDraft): UpdateAPIKeyRequest => ({
   name: draft.name.trim(),
   description: draft.description.trim(),
   rateLimitRpm: Number(draft.rateLimitRpm) || 0,
@@ -46,9 +46,18 @@ export const toKeyUpdate = (draft: KeyDraft): UpdateAPIKeyRequest => ({
   modelAssignments: draft.assignments.filter(assignment => !isEmpty(assignment))
 })
 
+// Only what was changed: the key can have been changed elsewhere since the list was loaded.
+export const toKeyUpdate = (draft: KeyDraft, key: APIKey): UpdateAPIKeyRequest => {
+  const before = Object.entries(toRequest(toKeyDraft(key)))
+  const same = new Map(before.map(([field, value]) => [field, JSON.stringify(value)]))
+  return Object.fromEntries(
+    Object.entries(toRequest(draft)).filter(([field, value]) => JSON.stringify(value) !== same.get(field))
+  )
+}
+
 export const toKeyCreate = (draft: KeyDraft) =>
   ({
-    ...toKeyUpdate(draft),
+    ...toRequest(draft),
     isAdmin: draft.isAdmin,
     ownerUserId: draft.ownerUserId || undefined
   }) as CreateAPIKeyRequest
@@ -70,6 +79,7 @@ export const usablePools = (endpoints: string[]) =>
 export const accessOf = (key: Partial<Omit<APIKey, 'id'>>) => ({
   pools: (key.allowedEndpoints ?? []).filter(endpoint => endpoint !== CURRENT_CHANNEL) as Pool[],
   isLimited: !!key.allowedEndpoints?.length,
+  seesCurrentChannel: !!key.allowedEndpoints?.includes(CURRENT_CHANNEL),
   models: key.allowedModels?.length ?? 0,
   channels: POOLS.reduce((sum, pool) => sum + (key[CHANNEL_FIELDS[pool]]?.length ?? 0), 0),
   assignments: key.modelAssignments?.length ?? 0

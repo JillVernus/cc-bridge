@@ -42,7 +42,7 @@
           </td>
         </tr>
         <tr v-if="!invoices.length">
-          <td colspan="6" class="empty">{{ t(isLoaded ? 'nextCredits.noInvoices' : 'common.loading') }}</td>
+          <td colspan="6" class="empty">{{ t(rate === undefined ? 'common.loading' : 'nextCredits.noInvoices') }}</td>
         </tr>
       </tbody>
     </table>
@@ -113,17 +113,17 @@
           </tr>
         </template>
         <tr v-if="!transactions.length">
-          <td colspan="6" class="empty">{{ t(isLoaded ? 'nextCredits.noHistory' : 'common.loading') }}</td>
+          <td colspan="6" class="empty">{{ t(isLoading ? 'common.loading' : 'nextCredits.noHistory') }}</td>
         </tr>
       </tbody>
     </table>
   </div>
   <button
-    v-if="transactions.length < total && transactions.length"
+    v-if="next !== null"
     type="button"
     class="link-button more"
     :disabled="isLoading"
-    @click="loadMore"
+    @click="loadTransactions(next)"
   >
     {{ t('nextCredits.showMore', { shown: transactions.length, total: total.toLocaleString('en') }) }}
   </button>
@@ -134,8 +134,8 @@
     :suggested="userId"
     :currency="currency"
     :rate="rate"
-    @refresh="refreshInvoicing"
-    @issued="loadInvoices"
+    :refresh="refreshInvoicing"
+    @issued="refreshInvoicing"
   />
 </template>
 
@@ -164,7 +164,6 @@ const KINDS = ['all', 'grant', 'debit'] as const
 const { t } = useI18n()
 
 const users = ref<PortalUser[]>([])
-const isLoaded = ref(false)
 const isLoading = ref(false)
 const loadError = ref('')
 
@@ -185,12 +184,13 @@ const loadInvoices = async () => {
   currency.value = list.currency
   rate.value = list.currencyPerCredit
 }
-// The rate and the users can have changed since the page was opened.
 const refreshInvoicing = async () => {
   try {
     await Promise.all([loadUsers(), loadInvoices()])
+    return true
   } catch (error) {
     showToast(errorText(error), 'error')
+    return false
   }
 }
 
@@ -199,38 +199,42 @@ const kind = ref<TransactionTypeFilter>('all')
 const userId = ref('all')
 const transactions = ref<CreditTransaction[]>([])
 const total = ref(0)
+const next = ref<number | null>(null) // where the next part begins
 let request = 0
 const loadTransactions = async (offset = 0) => {
   const current = ++request
+  const isCurrent = () => current === request // no other filter was chosen in the meantime
   const filter = buildCreditTransactionFilter({
     isAdminUser: true,
     selectedType: kind.value,
     selectedUserId: userId.value
   })
-  const list = await api.listCreditTransactions({ ...filter, offset })
-  if (current !== request) return // the filter changed in the meantime
-  // New entries move the older ones down, so the next part can begin with some that are already shown.
-  const shown = offset ? transactions.value : []
-  const known = new Set(shown.map(({ id }) => id))
-  transactions.value = [...shown, ...(list.transactions ?? []).filter(({ id }) => !known.has(id))]
-  total.value = list.total ?? transactions.value.length
-}
-
-const run = async (action: () => Promise<unknown>) => {
   isLoading.value = true
   try {
-    await action()
+    const { transactions: part = [], ...list } = await api.listCreditTransactions({ ...filter, offset })
+    if (!isCurrent()) return
+    // New entries move the older ones down, so a part can begin with some that are already shown.
+    const shown = offset ? transactions.value : []
+    const known = new Set(shown.map(({ id }) => id))
+    transactions.value = [...shown, ...part.filter(({ id }) => !known.has(id))]
+    total.value = list.total ?? transactions.value.length
+    next.value = list.hasMore ? offset + part.length : null
     loadError.value = ''
-    isLoaded.value = true
   } catch (error) {
-    loadError.value = errorText(error)
+    if (isCurrent()) loadError.value = errorText(error)
   } finally {
-    isLoading.value = false
+    if (isCurrent()) isLoading.value = false
   }
 }
-const load = () => run(() => Promise.all([loadUsers(), loadInvoices(), loadTransactions()]))
-const loadMore = () => run(() => loadTransactions(transactions.value.length))
-watch([kind, userId], () => run(loadTransactions))
+const load = () => {
+  void refreshInvoicing()
+  void loadTransactions()
+}
+watch([kind, userId], () => {
+  transactions.value = [] // those of the filter before
+  next.value = null
+  void loadTransactions()
+})
 onMounted(load)
 
 const openId = ref<string | null>(null)

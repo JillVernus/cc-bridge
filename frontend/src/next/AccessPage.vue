@@ -220,6 +220,7 @@
 import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useClock } from '../composables/useClock'
+import { showToast } from '../composables/useToasts'
 import {
   api,
   type APIKey,
@@ -229,7 +230,7 @@ import {
   type PortalUser,
   type UpdateAPIKeyRequest
 } from '../services/api'
-import { POOLS, type Pool } from './access/endpoints'
+import { CURRENT_CHANNEL, POOLS, type Pool } from './access/endpoints'
 import { accessOf } from './access/keyForm'
 import KeyPanel from './access/KeyPanel.vue'
 import NewKeyDialog from './access/NewKeyDialog.vue'
@@ -269,15 +270,11 @@ const load = async () => {
   }
 }
 // Only for the choices in the panels.
-const loadChoices = async () => {
-  try {
-    const [catalog, ...lists] = await Promise.all([api.getModelCatalog(), ...POOLS.map(pool => api.getChannels(pool))])
-    models.value = catalog.models.map(({ id }) => id)
-    POOLS.forEach((pool, i) => (channels.value[pool] = lists[i].channels ?? []))
-  } catch (error) {
-    console.warn('Failed to load channels and models:', error)
-  }
-}
+const loadChoices = () =>
+  Promise.all([
+    ...POOLS.map(async pool => (channels.value[pool] = (await api.getChannels(pool)).channels ?? [])),
+    api.getModelCatalog().then(catalog => (models.value = catalog.models.map(({ id }) => id)))
+  ]).catch(error => showToast(errorText(error), 'error'))
 onMounted(() => {
   void load()
   void loadChoices()
@@ -288,7 +285,7 @@ const act = async (action: () => Promise<unknown>, done: string) => {
     await action()
     return done
   })
-  if (isDone) await load()
+  void load() // also after an error: a part can have been saved
   return isDone
 }
 
@@ -296,9 +293,12 @@ const act = async (action: () => Promise<unknown>, done: string) => {
 const creditFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 2 })
 const creditText = (credit: number) => creditFormat.format(credit)
 const accessText = (item: APIKey | PortalUser) => {
-  const { pools, isLimited, models: patterns, channels: count, assignments } = accessOf(item)
+  const { pools, isLimited, seesCurrentChannel, models: patterns, channels: count, assignments } = accessOf(item)
   const parts = [
-    isLimited && (pools.map(pool => t(`nextAccess.endpoints.${pool}.name`)).join(', ') || t('nextAccess.noEndpoint')),
+    isLimited &&
+      [...pools, ...(seesCurrentChannel ? [CURRENT_CHANNEL] : [])]
+        .map(id => t(`nextAccess.endpoints.${id}.name`))
+        .join(', '),
     patterns && t('nextAccess.modelCount', { count: patterns }, patterns),
     count && t('nextAccess.channelCount', { count }, count),
     assignments && t('nextAccess.routeCount', { count: assignments }, assignments)
@@ -320,9 +320,10 @@ const keyCounts = computed(() => {
   return counts
 })
 const isEditingUser = ref(false)
-const editedUser = ref<PortalUser | null>(null)
+const editedUserId = ref('')
+const editedUser = computed(() => users.value.find(({ id }) => id === editedUserId.value) ?? null)
 const editUser = (user: PortalUser) => {
-  editedUser.value = user
+  editedUserId.value = user.id
   isEditingUser.value = true
 }
 const saveUser = async ({ access, billing }: UserChanges) => {

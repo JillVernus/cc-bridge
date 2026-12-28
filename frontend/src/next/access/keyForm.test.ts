@@ -20,29 +20,30 @@ const key: APIKey = {
   modelAssignments: [{ pool: 'responses', model: 'gpt-6', channelId: 'r1' }]
 }
 
-test('a key that was only looked at keeps its access', () => {
-  expect(toKeyUpdate(toKeyDraft(key))).toEqual({
-    name: 'Laptop',
-    description: 'Mine',
-    rateLimitRpm: 30,
-    allowedEndpoints: ['responses', 'messages_current_channel'],
-    allowedChannelsMsg: ['m1'],
-    allowedChannelsResp: ['r1', 'r2'],
-    allowedChannelsGemini: [],
-    allowedChannelsChat: [],
-    allowedModels: ['gpt-*'],
-    modelAssignments: [{ pool: 'responses', model: 'gpt-6', channelId: 'r1' }]
-  })
+test('only what was changed is sent, also when a list is cleared', () => {
+  expect(toKeyUpdate(toKeyDraft(key), key)).toEqual({})
+  const draft = toKeyDraft(key)
+  draft.name = ' Desk '
+  draft.models = []
+  draft.channels.responses = ['r1']
+  expect(toKeyUpdate(draft, key)).toEqual({ name: 'Desk', allowedModels: [], allowedChannelsResp: ['r1'] })
 })
 
-test('the owner and the admin right are only sent for a new key', () => {
-  expect(toKeyCreate({ ...toKeyDraft(undefined, 'bob'), name: ' New ' })).toMatchObject({
+test('a new key has an owner and all its limits', () => {
+  expect(toKeyCreate({ ...toKeyDraft(undefined, 'bob'), name: ' New ', endpoints: ['chat'] })).toEqual({
     name: 'New',
+    description: '',
+    rateLimitRpm: 0,
     ownerUserId: 'bob',
-    isAdmin: false
+    isAdmin: false,
+    allowedEndpoints: ['chat'],
+    allowedChannelsMsg: [],
+    allowedChannelsResp: [],
+    allowedChannelsGemini: [],
+    allowedChannelsChat: [],
+    allowedModels: [],
+    modelAssignments: []
   })
-  expect(toKeyUpdate(toKeyDraft(key))).not.toHaveProperty('isAdmin')
-  expect(toKeyUpdate(toKeyDraft(key))).not.toHaveProperty('ownerUserId')
 })
 
 test('names what is wrong', () => {
@@ -57,12 +58,26 @@ test('names what is wrong', () => {
   // A new row that was left empty does not count.
   const withEmpty = { ...draft, assignments: [route, { ...route, model: '', channelId: '' }] }
   expect(keyProblem(withEmpty)).toBeNull()
-  expect(toKeyUpdate(withEmpty).modelAssignments).toEqual([route])
+  expect(toKeyUpdate(withEmpty, key)).toEqual({})
 })
 
 test('no endpoint means all of them', () => {
   expect(usablePools([])).toHaveLength(4)
   expect(usablePools(['chat'])).toEqual(['chat'])
-  expect(accessOf({})).toEqual({ pools: [], isLimited: false, models: 0, channels: 0, assignments: 0 })
-  expect(accessOf(key)).toEqual({ pools: ['responses'], isLimited: true, models: 1, channels: 3, assignments: 1 })
+  expect(accessOf({})).toEqual({
+    pools: [],
+    isLimited: false,
+    seesCurrentChannel: false,
+    models: 0,
+    channels: 0,
+    assignments: 0
+  })
+  expect(accessOf(key)).toEqual({
+    pools: ['responses'],
+    isLimited: true,
+    seesCurrentChannel: true,
+    models: 1,
+    channels: 3,
+    assignments: 1
+  })
 })

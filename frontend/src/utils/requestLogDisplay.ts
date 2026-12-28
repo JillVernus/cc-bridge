@@ -4,6 +4,7 @@ import type { RequestLog } from '../services/api'
 import { displaySubscriptionAccount, getForwardProxyDomainAlias } from '../composables/useSubscriptionAccounts'
 import { isForwardProxyLogItem, resolveRequestLogChannelDisplayName } from './channelDisplay'
 import { stripModelEffortSuffix } from './requestLogModel'
+import { formatPeriodTime } from './trafficBars'
 import { UNKNOWN_GROUP, type SummaryGroupBy } from './requestLogSummary'
 import {
   calculateRequestLogStreamingDurationMs,
@@ -27,7 +28,7 @@ export interface LogNames {
 }
 
 export const formatLogTime = (time: string) =>
-  new Date(time).toLocaleString('en', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+  formatPeriodTime(Date.parse(time), { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
 export const formatTimings = (item: RequestLog) => ({
   firstToken: item.firstTokenTime ? formatRequestLogDurationCompact(item.firstTokenDurationMs ?? 0) : '-',

@@ -60,7 +60,7 @@
 
     <div class="tools">
       <SegmentedButtons v-model="groupBy" class="groups" :label="t('nextLogs.groupBy')" :options="groupings" />
-      <button type="button" class="button export" :disabled="!rows.length" @click="exportCsv">
+      <button type="button" class="button export" :disabled="!rows.length || !loadedDays" @click="exportCsv">
         <v-icon size="16">mdi-download</v-icon>{{ t('nextReport.export') }}
       </button>
     </div>
@@ -149,15 +149,18 @@ watch(period, (now, before) => {
 })
 const endpoint = ref('')
 const scope = ref<PortalDataScope>('all')
-const chosenDays = computed<Days>(() => (period.value === 'custom' ? { ...custom } : presetDays(period.value)))
+// Asked for at every load, because "today" changes.
+const chosenDays = (): Days => (period.value === 'custom' ? { ...custom } : presetDays(period.value))
 
 const stats = ref<RequestLogStats | null>(null)
 const days = ref<(Partial<DailyStatsDataPoint> & { date: string })[]>([])
+const loadedDays = ref<Days | null>(null) // none while the numbers do not belong to the chosen filter
 const isLoading = ref(false)
 const error = ref('')
 let request = 0
 const load = async () => {
-  const chosen = chosenDays.value
+  const chosen = chosenDays()
+  loadedDays.value = null
   if (!chosen.first || !chosen.last || chosen.first > chosen.last) return // a date is being typed
   const current = ++request
   const { from, to } = rangeOfDays(chosen)
@@ -170,6 +173,7 @@ const load = async () => {
     // The server leaves out days without requests.
     const points = new Map((daily.dataPoints ?? []).map(point => [point.date, point]))
     days.value = listDays(chosen).map(date => points.get(date) ?? { date })
+    loadedDays.value = chosen
     error.value = ''
   } catch (e) {
     if (current === request) error.value = errorText(e)
@@ -177,7 +181,7 @@ const load = async () => {
     if (current === request) isLoading.value = false
   }
 }
-watch([chosenDays, endpoint, scope], load)
+watch([period, custom, endpoint, scope], load)
 onMounted(load)
 
 // The whole period
@@ -282,8 +286,12 @@ const rows = computed(() =>
 const shareOf = ({ cost }: BreakdownRow) => (stats.value?.totalCost ? (cost / stats.value.totalCost) * 100 : 0)
 
 const exportCsv = () => {
-  const { first, last } = chosenDays.value
-  const url = URL.createObjectURL(new Blob([toCsv(rows.value, columnTitles.value)], { type: 'text/csv;charset=utf-8' }))
+  const { first, last } = loadedDays.value!
+  const url = URL.createObjectURL(
+    new Blob([toCsv(rows.value, { ...columnTitles.value, failed: t('nextLogs.columns.failed') })], {
+      type: 'text/csv;charset=utf-8'
+    })
+  )
   const link = document.createElement('a')
   link.href = url
   link.download = `report-${groupBy.value}-${first}-${last}.csv`.toLowerCase()
