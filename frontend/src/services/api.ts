@@ -43,6 +43,7 @@ import type {
   CheckedSessionsChannel,
   CompositeRoutingPreview,
   FullChannelPool,
+  ChannelSuspension,
   ModelCooldownEntry,
   QuotaChannelPool,
   RecentCallStat
@@ -638,6 +639,15 @@ class ApiService {
   // Live slot usage of every channel with a concurrency limit, across all pools (admin only)
   async getChannelConcurrency(): Promise<{ channels: ChannelConcurrencyEntry[] }> {
     return this.request('/channels/concurrency')
+  }
+
+  // Channels of every pool that a failover rule paused for a while (admin only)
+  async getChannelSuspensions(): Promise<{ suspensions: ChannelSuspension[] }> {
+    return this.request('/channels/suspensions')
+  }
+
+  async clearChannelSuspension(pool: ChannelPool, index: number): Promise<{ cleared: boolean }> {
+    return this.request(`/channels/suspensions?type=${pool}&index=${index}`, { method: 'DELETE' })
   }
 
   // Upstream sessions that passed a model degrade check, for channels with detection (admin only)

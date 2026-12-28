@@ -8,6 +8,13 @@ export class PageNode {
   props: Props = {}
   children: PageNode[] = []
   parent: PageNode | null = null
+  // What `v-model` needs of inputs and selects. Tests emit 'update:modelValue' instead of typing.
+  value: unknown = ''
+  options: never[] = []
+  addEventListener() {}
+  getRootNode() {
+    return {}
+  }
   constructor(
     readonly tag: string,
     public ownText = ''

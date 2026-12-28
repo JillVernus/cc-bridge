@@ -173,14 +173,332 @@ export default {
     clientName: 'Client name',
     setName: 'Set name',
     noAliases: 'No client has a name yet.',
-    aliasHint: 'To name a client, open one of its requests, or use the breakdown by client. Names are stored on the server.',
+    aliasHint:
+      'To name a client, open one of its requests, or use the breakdown by client. Names are stored on the server.',
     accountCheck: 'Account check',
     serviceTier: 'Service tier'
   },
 
   // Confirmation dialogs
+  nextForm: {
+    save: 'Save changes',
+    remove: 'Remove {name}',
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    seconds: 'seconds',
+    minutes: 'minutes',
+    discardTitle: 'Discard your changes?',
+    discardText: 'What you changed here has not been saved.',
+    discard: 'Discard changes',
+    keepEditing: 'Keep editing'
+  },
+  nextTime: {
+    justNow: 'just now',
+    minutesAgo: '{count} min ago',
+    hoursAgo: '{count} h ago'
+  },
+  nextChannels: {
+    inUse: 'In use',
+    hints: {
+      failover: 'Tried from top to bottom. When one fails, the next takes over.',
+      single: 'With one active channel, a failure has nothing to fall back to.',
+      roundRobin: 'Requests go to each channel in turn, in this order.',
+      random: 'Each request goes to a channel picked at random.'
+    },
+    noneInUse: 'No channel is in use, so requests to this endpoint fail. Enable one from the reserve below.',
+    noChannels: 'There are no channels yet, so requests to this endpoint fail. Add the first one.',
+    reserve: 'Reserve',
+    reserveHint: 'Not used until you enable them',
+    reserveEmpty: 'Every channel is in use.',
+    searchReserve: 'Search reserve channels',
+    noMatch: 'No reserve channel matches.',
+    allTypes: 'All',
+    sortBy: 'Sort by',
+    sorts: { name: 'Name', recent: 'Last used', oldest: 'Unused longest' },
+    lastUsed: 'Last used {time}',
+    enable: 'Enable',
+    enableName: 'Enable {name}',
+    avoiding:
+      'Avoiding a channel that answered with the wrong model | Avoiding a channel that answered with the wrong model | Avoiding {count} channels that answered with the wrong model',
+    avoidingHint:
+      'Requests for these models go to a backup until the time is up. Resume a channel early if you know it has recovered.',
+
+    // One channel
+    drag: 'Drag to change the order',
+    websiteOf: 'Website of {name}',
+    rules: 'no rules | {count} rule | {count} rules',
+    keys: 'no keys | {count} key | {count} keys',
+    types: {
+      claude: 'Claude',
+      openai: 'OpenAI',
+      openai_chat: 'OpenAI Chat',
+      openaiold: 'OpenAI legacy',
+      gemini: 'Gemini',
+      responses: 'Responses',
+      'openai-oauth': 'OpenAI account',
+      composite: 'Composite'
+    },
+    paused: 'Paused',
+    until: 'until {time}',
+    pausedByRule: 'A failover rule paused it: {reason}',
+    triedFirst: 'Tried first',
+    recentCalls: '{count} of the last {total} requests succeeded',
+    noCalls: 'No recent requests',
+    callSucceeded: 'Succeeded',
+    callFailed: 'Failed',
+    callFailedWith: 'Failed with {status}',
+    openAccount: 'Open the account status',
+    leftOf: '{left} of {limit}',
+    renewsOn: '{left}, renews {day}',
+    renewsAt: 'Renews {time}',
+    countsOnly: 'Counts only {models}',
+    runningNow: '{count} of {limit} running now',
+    waiting: '{count} waiting',
+    trafficOf: 'Traffic of {name}',
+    moreFor: 'More for {name}',
+    boost: 'Try first for 5 minutes',
+    accountStatus: 'Account status',
+    useResetCredit: 'Use a reset credit ({count} left)',
+    resetUsage: 'Reset quota usage',
+    deleteLast: 'Delete (last active channel)',
+    questions: {
+      delete: {
+        title: 'Delete {name}?',
+        text: 'Its keys and settings are removed. This cannot be undone. Past requests stay in the logs.',
+        action: 'Delete channel'
+      },
+      resetAccount: {
+        title: 'Use a reset credit of {name}?',
+        text: 'This empties the usage windows of the account and uses up one of its {count} reset credits.',
+        action: 'Use a credit'
+      },
+      resetUsage: {
+        title: 'Reset the quota usage of {name}?',
+        text: 'It is counted from zero again.',
+        action: 'Reset usage'
+      }
+    },
+
+    // Its traffic
+    last24Hours: 'Requests, last 24 hours',
+    requestsTitle: 'Requests',
+    succeeded: 'Succeeded',
+    periods: { 1: 'Last hour', 6: 'Last 6 hours', 24: 'Last 24 hours' },
+    tokensIn: 'Input tokens',
+    tokensOut: 'Output tokens',
+    lastSuccess: 'Last success',
+    lastFailure: 'Last failure',
+    failuresInARow: 'Failures in a row',
+
+    // Its OpenAI account
+    accountOf: 'Account of {name}',
+    signIn: { valid: 'Signed in', expiring_soon: 'The sign-in ends soon', expired: 'The sign-in has ended' },
+    signInRenews: 'Access is valid for another {time}',
+    allRequests: 'All requests',
+    resetCreditsLeft: 'None left | {count} left | {count} left',
+    useOne: 'Use one',
+    activeLimit: 'Active limit',
+    credits: 'Credits',
+    unlimited: 'Unlimited',
+    available: 'Available',
+    quotaRead: 'Quota last read',
+    details: 'Account',
+    plan: 'Plan',
+    accountId: 'Account ID',
+    paidUntil: 'Subscription until',
+    accessUntil: 'Access until',
+    accessRenewed: 'Access renewed',
+
+    // The form
+    addTitle: 'Add channel',
+    editTitle: 'Edit {name}',
+    tabs: {
+      connection: 'Connection',
+      routing: 'Routing',
+      models: 'Models',
+      limits: 'Limits',
+      advanced: 'Advanced'
+    },
+    problems: {
+      name: 'Enter a name',
+      login: 'Paste the auth.json of the account',
+      url: 'Enter the base URL, starting with https://',
+      key: 'Add at least one API key',
+      website: 'The website is not a complete URL',
+      rename: 'A rename needs both model names',
+      renameTwice: 'A model is renamed twice',
+      price: 'A price multiplier needs a model name',
+      priceTwice: 'A model has two price multipliers',
+      check: 'Add at least one model to check'
+    },
+    quickFill: 'Quick fill',
+    quickFillHint: 'Paste a URL and keys together. The fields below fill in.',
+    quickFound: '{url}, {keys}',
+    noUrl: 'No URL found',
+    name: 'Name',
+    type: 'Type',
+    typeHint: 'The API format the upstream speaks. Requests are converted when it differs.',
+    account: 'Account',
+    accountHint: 'From the official Codex CLI, at ~/.codex/auth.json. Access then renews by itself.',
+    signedIn: 'Signed in',
+    pasteLogin: 'Paste the content of auth.json',
+    replaceLogin: 'Paste a new auth.json to replace the account',
+    copyFrom: 'Copy from a Codex channel',
+    copyFromHint: 'Takes over its base URL and API keys once, when you save.',
+    copyFromNone: 'No, enter them here',
+    copiedOnSave: 'Copied from the chosen channel when you save.',
+    url: 'Base URL',
+    apiKeys: 'API keys',
+    apiKeysHint: 'Saved keys cannot be read back.',
+    useFirst: 'Use first',
+    removeKey: 'Remove key',
+    removedOnSave:
+      '{count} key is removed when you save. | {count} key is removed when you save. | {count} keys are removed when you save.',
+    newKeys: 'New keys',
+    newKeysHint: 'Paste one or more keys, one per line',
+    keyOrder: 'Order of the keys',
+    sameAsChannels: 'Same as the strategy of the pool',
+    firstKeyFirst: 'First key first',
+    website: 'Website',
+    websiteHint: 'Optional link to the console of the provider.',
+    description: 'Description',
+    descriptionHint: 'Optional. Every admin sees it, so do not put keys here.',
+    afterAdding: 'After adding',
+    putFirst: 'Put it first',
+    putFirstAndBoost: 'Put it first and try it first for 5 minutes',
+
+    renames: 'Rename models',
+    renamesHint: 'Send a different model name to this upstream.',
+    requested: 'Requested model',
+    sentAs: 'Sent as',
+    effort: 'Reasoning effort',
+    anyEffort: 'Any effort',
+    addRename: 'Add a rename',
+    fetchModels: 'Load model names from the upstream',
+    fetched: '{count} model names are suggested now.',
+    prices: 'Price multiplier',
+    pricesHint: '0.8 charges 80% of the list price. A model name also covers every model that starts with it.',
+    model: 'Model',
+    allModels: 'All models',
+    priceKinds: {
+      inputMultiplier: 'Input',
+      outputMultiplier: 'Output',
+      cacheCreationMultiplier: 'Cache write',
+      cacheReadMultiplier: 'Cache read'
+    },
+    addAllModels: 'Add all models',
+    addModel: 'Add a model',
+
+    rpm: 'Requests per minute',
+    rpmHint: 'Protects an upstream that limits its rate.',
+    zeroNoLimit: '0 means no limit',
+    rpmQueue: 'Queue extra requests instead of rejecting them',
+    waitUpTo: 'Wait up to',
+    atOnce: 'Requests at once',
+    atOnceHint: 'A full channel is skipped for the next one, or its requests wait.',
+    atOnceQueue: 'Wait for a free place instead of moving on',
+    quota: 'Quota',
+    quotaHint: 'Only counted and shown. A channel keeps working when its quota is used up.',
+    quotaLimit: 'Limit',
+    quotaTypes: { none: 'No quota', requests: 'Requests', credit: 'Dollars' },
+    requests: 'requests',
+    renews: 'Renews',
+    every: 'Every',
+    unit: 'Unit',
+    resetUnits: { hours: 'hours', days: 'days', weeks: 'weeks', months: 'months' },
+    resetMode: 'When it renews',
+    resetModes: {
+      fixed: 'at fixed times',
+      rolling: 'after the first use',
+      fixedHint: 'Counted from the first renewal below.',
+      rollingHint: 'The time starts with the first request after a renewal.'
+    },
+    firstReset: 'First renewal',
+    countOnly: 'Count only these models',
+    countOnlyHint: 'A part of the name is enough. Leave empty to count every model.',
+    typeAndEnter: 'Type a model and press Enter',
+
+    timeout: 'Wait for an answer',
+    timeoutHint: 'How long the upstream may take to start its answer, 10 to 300 seconds. 0 means 120.',
+    tls: 'Accept invalid certificates',
+    tlsHint: 'Only for an upstream with a self-signed certificate.',
+    streamUsage: 'Token counts',
+    streamUsageHint: 'Turn it on only if streaming fails because of stream_options. Costs are then a rough estimate.',
+    streamUsageRejected: 'The upstream rejects requests for token counts',
+    tier: 'Service tier',
+    tiers: {
+      off: 'As the client asks',
+      fast: 'Always fast',
+      ultrafast: 'Always ultrafast',
+      default: 'Always default'
+    },
+    standardPrices: 'Charge standard prices',
+    standardPricesHint: 'When off, fast requests cost the priority price of the model, if it has one.',
+    reasoning: 'Encrypted reasoning',
+    reasoningHint: 'Keep Auto unless the upstream rejects the field.',
+    reasoningModes: { auto: 'Auto', always: 'Always ask for it', off: 'Never ask for it' },
+    webSocketHint: 'For upstreams that support the Responses API over WebSocket.',
+    webSocket: 'Use WebSocket',
+    webSocketNewAccount: 'Always on for a new account. You can turn it off afterwards.',
+    keyRotation: 'Use another key for each connection',
+    keyRotationHint: 'For upstreams that limit running requests per key. Needs two or more keys.',
+    continueThinking: 'Cut-off reasoning',
+    continueThinkingHint: 'Asks again when Codex stops reasoning at its token limit. Every extra round costs tokens.',
+    joinRounds: 'Continue it and join the rounds',
+    check: 'Degraded accounts',
+    checkHint: 'Uses only upstream accounts that answer a short knowledge test like the real model.',
+    checkOn: 'Check the accounts',
+    checkedModels: 'Models to check',
+    checkedModelsHint: 'Test a new model on a healthy account first. One that cannot pass is always blocked.',
+    checkAgain: 'Check again after',
+    searchLimit: 'New sessions to try',
+    filter: 'Errors sent as success',
+    filterHint: 'Some upstreams answer with status 200 and put the error in the text.',
+    filterOn: 'Look for error texts',
+    filterText: 'Text in the answer',
+    countsAs: 'counts as',
+    status: 'Status code',
+    addFilterText: 'Add a text',
+    filterOrder:
+      'The first text that matches decides, in any letter case. Streamed answers arrive only when they are complete, because the whole text is checked first.',
+
+    routing: {
+      messagesIntro: 'Each kind of model goes to its first channel. If that fails, the next ones are tried in order.',
+      modelsWith: 'Models with “{pattern}” in the name',
+      pools: { messages: 'Claude channels', responses: 'Codex channels' },
+      twoNeeded: 'Needs a channel and at least one backup',
+      intro:
+        'Each model goes to one channel. If that fails, its backups are tried in order. An exact name comes first, then the longest beginning.',
+      model: 'Model',
+      match: 'How the model is compared',
+      contains: 'contains',
+      is: 'is',
+      startsWith: 'starts with',
+      anyOther: 'is any other',
+      sendTo: 'Send to',
+      then: 'then',
+      channel: 'Channel',
+      backup: 'Backup',
+      choose: 'Choose a channel',
+      sameModel: 'Same model',
+      addBackup: 'Add a backup',
+      removeChannel: 'Remove channel',
+      accept: 'Accept',
+      acceptLabel: 'Models that may answer',
+      anyAnswer: 'An answer from any model',
+      acceptHint: 'An answer from another model counts as a failure. The beginning of a name is enough.',
+      addRule: 'Add a rule',
+      othersRefused: 'Models without a rule are refused.',
+      test: 'Test a model',
+      testModel: 'Model to test',
+      runTest: 'Test',
+      saveFirst: 'Save your changes first',
+      savedRules: 'Uses the saved rules',
+      answer: 'Goes to {channel} as {model}'
+    }
+  },
   confirm: {
-    deleteChannel: 'Delete Channel',
+    deleteChannel: 'Delete Channel'
   },
 
   // App
@@ -212,7 +530,7 @@ export default {
     roleAdmin: 'Admin',
     roleUser: 'User',
     scopeAdmin: 'Admin keys',
-    scopeAll: 'All logs',
+    scopeAll: 'All logs'
   },
 
   // Stats
@@ -220,7 +538,7 @@ export default {
     totalChannels: 'Total Channels',
     configuredChannels: 'Configured API channels',
     activeChannels: 'Active Channels',
-    failoverScheduling: 'In failover scheduling',
+    failoverScheduling: 'In failover scheduling'
   },
 
   // Actions
@@ -264,7 +582,7 @@ export default {
     deleteSuccess: 'Channel deleted successfully',
     deleteConfirm: 'Are you sure you want to delete this channel?',
     changedElsewhere: 'Channel configuration changed. Refreshed latest channel state; please retry.',
-    prioritySet: 'Channel {name} set to highest priority for 5 minutes',
+    prioritySet: 'Channel {name} set to highest priority for 5 minutes'
   },
 
   // Channel Orchestration
@@ -318,7 +636,7 @@ export default {
     noMetrics: 'No metrics data',
     justNow: 'Just now',
     minutesAgo: '{count} min ago',
-    hoursAgo: '{count} hours ago',
+    hoursAgo: '{count} hours ago'
   },
 
   // Add Channel Modal
@@ -679,7 +997,7 @@ export default {
     statusCode: 'Error Status Code (Legacy)',
     behaviorTitle: 'Behavior',
     behaviorDesc:
-      "When a rule is matched, the response is converted to that rule's HTTP status code and handled by configured failover rules.",
+      "When a rule is matched, the response is converted to that rule's HTTP status code and handled by configured failover rules."
   },
 
   // Request Log
@@ -975,7 +1293,7 @@ export default {
     loadFailed: 'Failed to load rate limit configuration',
     saveFailed: 'Failed to save rate limit configuration',
     resetFailed: 'Failed to reset rate limit configuration',
-    thresholdOrderError: 'Thresholds must be in ascending order by failure count',
+    thresholdOrderError: 'Thresholds must be in ascending order by failure count'
   },
 
   // Charts
@@ -1133,7 +1451,7 @@ export default {
     allowedChannelsGemini: 'Allowed Channels (Gemini)',
     allowedChannelsGeminiHint: 'Select channels this key can use for Gemini API',
     allowedChannelsChat: 'Allowed Channels (Chat)',
-    allowedChannelsChatHint: 'Select channels this key can use for Chat Completions API',
+    allowedChannelsChatHint: 'Select channels this key can use for Chat Completions API'
   },
 
   users: {

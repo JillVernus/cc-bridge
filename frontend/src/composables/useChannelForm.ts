@@ -125,6 +125,7 @@ export const useChannelForm = ({ pool, channel, messagesChannels, responsesChann
     isComposite,
     importsKeys,
     isValid,
+    compositeError: computed(() => compositeError()),
     keys: reactive(keys),
     mapping: reactive(mapping),
     multipliers,

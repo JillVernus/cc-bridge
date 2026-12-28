@@ -138,6 +138,7 @@ export interface Channel {
   priority?: number
   metrics?: ChannelMetrics
   suspendReason?: string
+  promotionUntil?: string // Tried before the others until then
   priceMultipliers?: Record<string, TokenPriceMultipliers>
   // OAuth tokens for openai-oauth service type
   oauthTokens?: OAuthTokens
@@ -260,6 +261,15 @@ export interface TokenPriceMultipliers {
 }
 
 // One channel/model pair currently routed around after a substituted model.
+// A pause that a failover rule started. The status of the channel stays "active".
+export interface ChannelSuspension {
+  channelId: number // its index
+  channelType: ChannelPool
+  suspendedAt: string
+  suspendedUntil: string
+  reason: string
+}
+
 export interface ModelCooldownEntry {
   channelId: string
   model: string

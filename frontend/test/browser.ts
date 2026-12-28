@@ -44,7 +44,9 @@ export const installBrowser = () => {
       setItem: (key: string, value: string) => storage.set(key, value),
       removeItem: (key: string) => storage.delete(key)
     },
-    EventSource: FakeEventSource
+    EventSource: FakeEventSource,
+    Document: class {}, // `v-model` asks for them
+    ShadowRoot: class {}
   })
   const silenced = (['log', 'warn', 'error'] as const).map(level => spyOn(console, level).mockImplementation(() => {}))
   return {

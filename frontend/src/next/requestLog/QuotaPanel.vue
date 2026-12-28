@@ -47,9 +47,7 @@
             </div>
           </td>
           <td v-for="window in account.windows" :key="window.key" :class="window.level">
-            <span class="blocks" aria-hidden="true">
-              <i v-for="block in 10" :key="block" :class="{ on: block <= Math.ceil(window.remaining / 10) }" />
-            </span>
+            <MeterBlocks class="blocks" :percent="window.remaining" />
             <span class="percent">{{ window.percent }}%</span>
             <button
               v-if="window.timeLeft"
@@ -105,6 +103,7 @@ import type { SubscriptionQuotaAccount } from '../../composables/useSubscription
 import { formatCodexObservedAge } from '../../utils/codexQuotaDisplay'
 import type { SubscriptionRequestEvent } from '../../utils/subscriptionIdentification'
 import { describeSubscriptionUsage } from '../../utils/subscriptionUsage'
+import MeterBlocks from '../MeterBlocks.vue'
 
 const LOW_PERCENT = 25
 const OLD_MS = 24 * 3_600_000
@@ -248,24 +247,11 @@ small,
 }
 
 .blocks {
-  display: inline-flex;
-  gap: 2px;
   margin-right: 7px;
-  vertical-align: middle;
 }
 
-.blocks i {
-  width: 5px;
-  height: 11px;
-  background: var(--off);
-}
-
-.blocks .on {
-  background: var(--soft);
-}
-
-.low .on {
-  background: var(--warn);
+.low {
+  --meter: var(--warn);
 }
 
 .percent {

@@ -71,9 +71,19 @@
   word-spacing: 0.08em;
 }
 
+[data-theme='new'] .v-overlay-container {
+  font: 14px/1.4 var(--ui);
+  word-spacing: 0.08em;
+}
+
 [data-theme='new'] :focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+
+/* An open dialog has the focus itself, not something in it. */
+[data-theme='new'] .v-overlay__content:focus-visible {
+  outline: 0;
 }
 
 /* Controls */
@@ -155,13 +165,157 @@
   transform: translate(2px, 2px);
 }
 
+[data-theme='new'] .button.primary:disabled {
+  filter: grayscale(0.7);
+  box-shadow: none;
+  cursor: default;
+  opacity: 0.5;
+  transform: none;
+}
+
+[data-theme='new'] .button:not(.primary):disabled {
+  background: none;
+  color: var(--faint);
+  cursor: default;
+  opacity: 0.6;
+}
+
+[data-theme='new'] .button.danger {
+  color: var(--bad);
+}
+
+[data-theme='new'] .button.primary.danger {
+  background: var(--bad);
+  color: var(--bg);
+}
+
 [data-theme='new'] .select {
   height: 32px;
+  max-width: 100%;
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 3px;
   background: var(--panel);
   color: var(--text);
+}
+
+[data-theme='new'] .input {
+  width: 100%;
+  max-width: 420px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+[data-theme='new'] textarea.input {
+  height: auto;
+  max-width: none;
+  padding: 7px 10px;
+  resize: vertical;
+}
+
+[data-theme='new'] .input:is(.mono, .number) {
+  font: 13px var(--mono);
+}
+
+[data-theme='new'] .input.number {
+  width: 88px;
+  text-align: right;
+}
+
+[data-theme='new'] .input:focus {
+  border-color: var(--brand);
+  outline: 0;
+}
+
+[data-theme='new'] .input::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+[data-theme='new'] .input[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+
+[data-theme='new'] :is(.input, .select):disabled {
+  opacity: 0.55;
+}
+
+[data-theme='new'] .unit {
+  color: var(--soft);
+}
+
+[data-theme='new'] .problem {
+  color: var(--bad);
+  font-size: 13px;
+}
+
+/* A search field with an icon */
+[data-theme='new'] .search-field {
+  display: flex;
+  flex: 0 1 260px;
+  align-items: center;
+  gap: 7px;
+  min-width: 130px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--faint);
+}
+
+[data-theme='new'] .search-field:focus-within {
+  border-color: var(--brand);
+}
+
+[data-theme='new'] .search-field input {
+  width: 100%;
+  min-width: 0;
+  outline: 0;
+  color: var(--text);
+}
+
+[data-theme='new'] .search-field input::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+/* The title of a part of a page, with a line of explanation */
+[data-theme='new'] .heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  margin: 22px 0 8px;
+  color: var(--soft);
+}
+
+[data-theme='new'] .page-header + * > .heading {
+  margin-top: 4px;
+}
+
+[data-theme='new'] .heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+[data-theme='new'] .heading .count {
+  margin-left: 6px;
+  color: var(--soft);
+  font: 14px var(--mono);
+}
+
+/* A frame around settings or a table */
+[data-theme='new'] .box {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
 }
 
 @media (max-width: 1100px) {
@@ -170,9 +324,13 @@
     height: 40px;
   }
 
-  [data-theme='new'] .button,
-  [data-theme='new'] .select {
+  [data-theme='new'] :is(.button, .button.primary, .select, .search-field, input.input) {
     height: 40px;
+  }
+
+  /* Smaller text makes iPhones zoom in. */
+  [data-theme='new'] :is(.input, .select, .search-field input) {
+    font-size: 16px;
   }
 }
 
@@ -221,14 +379,28 @@
 }
 
 /* Classic pages that are not redesigned yet: calm the borders and shadows they bring along. */
-:root[data-theme='new'] .shell :is(.neo-btn, .channel-row, .inactive-channel-row, .inactive-pool) {
+:root[data-theme='new'] .shell .neo-btn {
   border: 1px solid var(--line) !important;
   border-radius: 4px !important;
   box-shadow: none !important;
 }
 
-:root[data-theme='new'] .shell .channel-orchestration {
-  border: 0;
-  background: transparent;
-  box-shadow: none !important;
+/* Next to the page instead of in the middle: long forms and details */
+[data-theme='new'] .v-dialog > .v-overlay__content.side-panel {
+  width: min(720px, 100vw);
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  right: 0;
+  margin: 0;
+}
+
+.side-panel-enter-active,
+.side-panel-leave-active {
+  transition: transform 0.22s cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+
+.side-panel-enter-from,
+.side-panel-leave-to {
+  transform: translateX(100%);
 }

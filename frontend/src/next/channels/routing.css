@@ -1,0 +1,91 @@
+.intro {
+  margin: 12px 0;
+  color: var(--soft);
+}
+
+.rule {
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  background: var(--bg);
+}
+
+.rule :deep(.input),
+.rule .select {
+  background: var(--panel);
+}
+
+h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 38px;
+}
+
+.step > span:first-child {
+  flex: none;
+  width: 62px;
+  color: var(--soft);
+}
+
+.step .select {
+  width: 220px;
+}
+
+.step .icon-button {
+  margin-left: -4px;
+}
+
+.step :deep(.input) {
+  flex: 1 1 160px;
+  width: auto;
+  max-width: 260px;
+}
+
+.wide > .chips {
+  flex: 1 1 240px;
+  width: auto;
+}
+
+.note {
+  margin: 0 0 0 70px;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.space {
+  flex: 1;
+}
+
+.test {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 760px) {
+  .rule {
+    padding: 10px;
+  }
+
+  .step .select {
+    flex: 1 1 130px;
+    min-width: 0;
+    width: auto;
+  }
+
+  .step :deep(.input) {
+    flex: 1 1 140px;
+    max-width: none;
+  }
+
+  .note {
+    margin-left: 0;
+  }
+}
