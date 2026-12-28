@@ -102,12 +102,13 @@ const tableNodes = (slots: Slots, attrs: Props) => {
 
 const vuetifyComponent = (tag: string): Component => ({
   inheritAttrs: false,
-  setup:
-    (_props, { attrs, slots }) =>
-    () => {
+  setup: (_props, { attrs, slots, expose }) => {
+    if (tag === 'v-form') expose({ validate: async () => ({ valid: true }) })
+    return () => {
       if (tag === 'v-dialog' && !(attrs.modelValue ?? attrs['model-value'])) return null
-      return h(tag, attrs, tag === 'v-data-table' ? tableNodes(slots, attrs) : slotNodes(slots, { props: {} }))
+      return h(tag, attrs, tag === 'v-data-table' ? tableNodes(slots, attrs) : slotNodes(slots, { props: {}, item: { raw: {} } }))
     }
+  }
 })
 const vuetifyComponents = new Map<string, Component>()
 const findVuetifyComponent = (tag: string) => {
@@ -123,6 +124,7 @@ export const showPage = async (component: Component, props: Props = {}, slots: R
   })
   app.use(i18n)
   app.provide(Symbol.for('vuetify:display'), { width: ref(1440) })
+  app.provide(Symbol.for('vuetify:theme'), { global: { current: ref({ dark: false }) } })
   app._context.components = new Proxy(app._context.components, {
     get: (known, name) =>
       typeof name === 'string' && name.startsWith('v-') ? findVuetifyComponent(name) : Reflect.get(known, name)

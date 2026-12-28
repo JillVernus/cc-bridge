@@ -2712,10 +2712,7 @@ const resetForm = () => {
 }
 
 const loadChannelData = (channel: Channel) => {
-  // Clear upstream models state (channel-specific, must not persist across channels)
-  upstreamModels.value = []
-  upstreamModelsLoading.value = false
-  upstreamModelsError.value = ''
+  resetForm() // also what was typed for the channel before
 
   form.name = channel.name
   form.serviceType = channel.serviceType
