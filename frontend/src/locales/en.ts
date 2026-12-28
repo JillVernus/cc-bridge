@@ -43,6 +43,8 @@ export default {
   next: {
     mainNavigation: 'Main',
     openMenu: 'Open menu',
+    collapse: 'Collapse sidebar',
+    expand: 'Expand sidebar',
     logOut: 'Log out',
     monitor: 'Monitor',
     logs: 'Logs',

@@ -1,30 +1,49 @@
 <template>
-  <nav ref="sidebar" class="sidebar" :class="{ open: menuOpen }" :aria-label="t('next.mainNavigation')">
-    <a class="brand" href="#logs" @click="menuOpen = false">
-      <svg viewBox="0 0 15 9" aria-hidden="true">
-        <path
-          d="M2 0h2v9H2zM11 0h2v9h-2zM0 5h15v2H0zM4 2h1v1H4zM5 3h1v1H5zM6 4h3v1H6zM9 3h1v1H9zM10 2h1v1h-1zM1 2h1v1H1zM0 3h1v1H0zM13 2h1v1h-1zM14 3h1v1h-1z"
-        />
-      </svg>
-      CC-Bridge
-    </a>
+  <nav
+    ref="sidebar"
+    class="sidebar"
+    :class="{ open: menuOpen, collapsed: isCollapsed }"
+    :aria-label="t('next.mainNavigation')"
+  >
+    <div class="top">
+      <a class="brand" href="#logs" aria-label="CC-Bridge" @click="menuOpen = false">
+        <svg viewBox="0 0 15 9" aria-hidden="true">
+          <path
+            d="M2 0h2v9H2zM11 0h2v9h-2zM0 5h15v2H0zM4 2h1v1H4zM5 3h1v1H5zM6 4h3v1H6zM9 3h1v1H9zM10 2h1v1h-1zM1 2h1v1H1zM0 3h1v1H0zM13 2h1v1h-1zM14 3h1v1h-1z"
+          />
+        </svg>
+        <span class="text">CC-Bridge</span>
+      </a>
+      <button
+        type="button"
+        class="icon-button sidebar-toggle"
+        :title="t(isCollapsed ? 'next.expand' : 'next.collapse')"
+        :aria-label="t(isCollapsed ? 'next.expand' : 'next.collapse')"
+        @click="toggleCollapsed"
+      >
+        <v-icon size="18">{{ isCollapsed ? 'mdi-chevron-double-right' : 'mdi-chevron-double-left' }}</v-icon>
+      </button>
+    </div>
     <template v-for="group in sectionGroups" :key="group.id">
-      <h2>{{ t(`next.${group.id}`) }}</h2>
+      <h2>
+        <span class="text">{{ t(`next.${group.id}`) }}</span>
+      </h2>
       <a
         v-for="section in group.sections"
         :key="section.id"
         class="link"
         :href="`#${section.id}`"
+        :title="isCollapsed ? t(`next.${section.id}`) : undefined"
         :aria-current="section.id === current ? 'page' : undefined"
         @click="menuOpen = false"
       >
         <v-icon size="18" :icon="section.icon" />
-        {{ t(`next.${section.id}`) }}
+        <span class="text">{{ t(`next.${section.id}`) }}</span>
       </a>
     </template>
     <div class="foot">
       <div class="account">
-        <span class="name">{{ username }}</span>
+        <span class="name text">{{ username }}</span>
         <ThemeMenu :theme="theme" @update:theme="emit('update:theme', $event)" @classic="emit('classic')" />
         <button
           type="button"
@@ -36,7 +55,7 @@
           <v-icon size="18">mdi-logout</v-icon>
         </button>
       </div>
-      {{ version }}
+      <span class="text">{{ version }}</span>
     </div>
   </nav>
   <div v-if="menuOpen" class="scrim" @click="menuOpen = false" />
@@ -46,6 +65,7 @@
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { NewUiTheme } from '../composables/useUiVersion'
+import { loadStored, saveStored } from '../utils/storage'
 import { sectionGroups, type SectionId } from './sections'
 import ThemeMenu from './ThemeMenu.vue'
 
@@ -54,6 +74,14 @@ const emit = defineEmits<{ 'update:theme': [theme: NewUiTheme]; classic: []; log
 const menuOpen = defineModel<boolean>('menuOpen', { required: true })
 
 const { t } = useI18n()
+
+// Only the icons, in wide windows. Narrow ones have the menu, which is always whole.
+const COLLAPSED_KEY = 'newUiSidebarCollapsed'
+const isCollapsed = ref(loadStored<boolean>(COLLAPSED_KEY) === true)
+const toggleCollapsed = () => {
+  isCollapsed.value = !isCollapsed.value
+  saveStored(COLLAPSED_KEY, isCollapsed.value)
+}
 
 // On narrow screens the keyboard follows the menu, and returns to where it was.
 const sidebar = ref<HTMLElement | null>(null)
@@ -78,6 +106,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   top: 0;
   display: flex;
   flex-direction: column;
+  width: 200px;
   height: 100vh;
   height: 100dvh;
   padding: 16px 12px;
@@ -85,11 +114,18 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   border-right: 1px solid var(--line);
 }
 
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 8px 14px;
+  padding-left: 8px;
   font-size: 16px;
   font-weight: 650;
 }
@@ -152,7 +188,53 @@ h2 {
   text-overflow: ellipsis;
 }
 
+@media (min-width: 1101px) {
+  .collapsed {
+    width: 57px;
+    scrollbar-width: none;
+  }
+
+  /* Screen readers still read it. */
+  .collapsed .text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .collapsed .top,
+  .collapsed .account {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .collapsed .brand {
+    padding: 0;
+  }
+
+  .collapsed h2 {
+    flex: none;
+    height: 1px;
+    margin: 8px 4px;
+    background: var(--line);
+  }
+
+  .collapsed .link {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .collapsed .foot {
+    padding: 14px 0 0;
+  }
+}
+
 @media (max-width: 1100px) {
+  .sidebar-toggle {
+    display: none;
+  }
+
   .sidebar {
     position: fixed;
     left: 0;

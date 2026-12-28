@@ -195,13 +195,13 @@ th:last-child {
 }
 
 /* A narrow table leaves out the less important columns. */
-@container log (max-width: 1330px) {
+@container log (max-width: 1380px) {
   :deep(.session) {
     display: none;
   }
 }
 
-@container log (max-width: 1210px) {
+@container log (max-width: 1260px) {
   :deep(.apiKey) {
     display: none;
   }
@@ -213,13 +213,13 @@ th:last-child {
   }
 }
 
-@container log (max-width: 960px) {
+@container log (max-width: 990px) {
   :deep(.speed) {
     display: none;
   }
 }
 
-@container log (max-width: 860px) {
+@container log (max-width: 900px) {
   :deep(.firstToken) {
     display: none;
   }

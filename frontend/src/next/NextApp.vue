@@ -120,7 +120,7 @@ const logScope = ref<PortalDataScope>('all')
 <style scoped>
 .shell {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   min-height: 100vh;
 }
 
