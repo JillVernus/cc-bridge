@@ -4,8 +4,16 @@ import type { NewChannel, SaveChannelOptions, useChannels } from './useChannels'
 
 interface UseChannelDialogsOptions {
   currentPool: Ref<ChannelPool>
-  channels: Pick<ReturnType<typeof useChannels>, 'ensureResponsesLoaded' | 'save' | 'remove'>
+  channels: Pick<ReturnType<typeof useChannels>, 'ensureLoaded' | 'save' | 'remove'>
   isSignedIn: Ref<boolean>
+}
+
+// The other pool whose channels the form shows. A Claude channel can import from a Codex channel, and the rules of a Codex
+// composite from before the match types can send to Claude channels.
+const referredPool = (pool: ChannelPool, channel: Channel | null): ChannelPool | null => {
+  if (pool === 'messages') return 'responses'
+  const isOldComposite = channel?.compositeMappings?.some(({ matchType }) => !matchType)
+  return pool === 'responses' && isOldComposite ? 'messages' : null
 }
 
 // The channel form and the question before a channel is deleted.
@@ -15,8 +23,9 @@ export const useChannelDialogs = ({ currentPool, channels, isSignedIn }: UseChan
 
   const openForm = async (channel: Channel | null) => {
     editing.value = channel
-    if (currentPool.value === 'messages') {
-      await channels.ensureResponsesLoaded()
+    const otherPool = referredPool(currentPool.value, channel)
+    if (otherPool) {
+      await channels.ensureLoaded(otherPool)
       if (!isSignedIn.value) return // the session ended meanwhile
     }
     showForm.value = true

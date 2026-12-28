@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { ref } from 'vue'
 import { ApiError, type Channel, type ChannelPool } from '../services/api'
+import { channelToForm, formToChannel } from '../utils/channelForm'
 import { useChannels, type NewChannel, type SaveChannelOptions } from './useChannels'
 
 const originalFetch = globalThis.fetch
@@ -75,7 +76,11 @@ describe('useChannels', () => {
   })
 
   test('loads only the open pool, and nothing on other pages', async () => {
-    const { pool, requests, channels } = setup('chat', [stored(0), stored(1, { status: 'suspended' }), stored(2, { status: 'disabled' })])
+    const { pool, requests, channels } = setup('chat', [
+      stored(0),
+      stored(1, { status: 'suspended' }),
+      stored(2, { status: 'disabled' })
+    ])
     await channels.refresh()
     expect(channels.channelsByPool.chat.channels).toHaveLength(3)
     expect(channels.channelsByPool.messages.channels).toHaveLength(0)
@@ -115,7 +120,7 @@ describe('useChannels', () => {
 
     expect(saved).toBe(true)
     expect(requests).toEqual([
-      'PUT /responses/channels/3?channelId=id-3 {"name":"New","serviceType":"claude","baseUrl":"https://upstream.example"}',
+      'PUT /responses/channels/3?channelId=id-3 {"name":"New"}',
       'POST /responses/channels/3/keys {"apiKey":"new-key"}',
       'DELETE /responses/channels/3/keys/index/2',
       'DELETE /responses/channels/3/keys/index/0',
@@ -176,7 +181,8 @@ describe('useChannels', () => {
       requested.resolve()
       return list.promise
     }
-    const answer = () => list.resolve(new Response(JSON.stringify({ channels: [stored(7)], current: -1, loadBalance: '' })))
+    const answer = () =>
+      list.resolve(new Response(JSON.stringify({ channels: [stored(7)], current: -1, loadBalance: '' })))
     return { ...context, requested: requested.promise, answer }
   }
 
@@ -216,6 +222,31 @@ describe('useChannels', () => {
     expect(await channels.save(form({ apiKeys: ['k'] }), stored(3))).toBe(true)
     expect(toasts).toEqual(['success: Channel updated successfully', 'warning: API key already exists'])
     expect(errors).toEqual([])
+  })
+
+  test('the old keys stay when a new one is refused', async () => {
+    const { requests, toasts, answers, channels } = setup('messages')
+    answers['POST /channels/3/keys'] = () => refuse(400, 'API key already exists')
+    await channels.save(form({ apiKeys: ['k'] }), stored(3), { removeExistingKeys: [masked(0)] })
+    expect(requests.filter(request => request.startsWith('DELETE'))).toEqual([])
+    expect(toasts.at(-1)).toBe('warning: The old keys were kept, because a new one was refused: API key already exists')
+  })
+
+  test('sends only what was changed in the form, so a change made elsewhere in the meantime stays', async () => {
+    const oauthTokens = { access_token: 'old', account_id: 'a', id_token: 'i', refresh_token: 'r' }
+    const opened = stored(3, {
+      serviceType: 'openai-oauth',
+      modelMapping: { a: 'b' },
+      oauthTokens,
+      quotaType: 'requests',
+      quotaLimit: 5,
+      quotaResetAt: '2026-12-28T16:00:39Z',
+      quotaResetInterval: 1
+    })
+    const { requests, channels } = setup('responses')
+    const edited = { ...formToChannel(channelToForm(opened), 'responses'), description: 'Note' }
+    await channels.save(edited, opened)
+    expect(requests[0]).toBe('PUT /responses/channels/3?channelId=id-3 {"description":"Note"}')
   })
 
   test('a new channel is saved without changing the order', async () => {
@@ -321,8 +352,8 @@ describe('useChannels', () => {
 
   test('the Responses channels for the import picker are loaded once', async () => {
     const { requests, channels } = setup('messages', [stored(0)])
-    await channels.ensureResponsesLoaded()
-    await channels.ensureResponsesLoaded()
+    await channels.ensureLoaded('responses')
+    await channels.ensureLoaded('responses')
     expect(requests).toEqual(['GET /responses/channels'])
   })
 })

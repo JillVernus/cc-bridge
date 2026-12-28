@@ -245,9 +245,16 @@ describe('what is typed in the form', () => {
     expect(rules?.map(rule => rule.statusCode)).toEqual([429, 400, 599, 429, 429])
   })
 
-  test('the time of a quota reset is local time', () => {
-    const { quotaResetAt } = channelToForm(channel({ quotaResetAt: '2026-12-28T01:02:00Z' }))
-    expect(new Date(quotaResetAt as string).toISOString()).toBe('2026-12-28T01:02:00.000Z')
+  test('the time of a quota reset is Singapore time', () => {
+    const { quotaResetAt } = channelToForm(channel({ quotaResetAt: '2026-12-28T16:02:39Z' }))
+    expect(quotaResetAt).toBe('2026-12-29T00:02')
+    const quota = { quotaType: 'requests', quotaResetInterval: 2 }
+    expect(saved({ ...quota, quotaResetAt })).toMatchObject({
+      quotaResetAt: '2026-12-28T16:02:00.000Z',
+      quotaResetInterval: 2
+    })
+    // The server keeps the time that is left out, so the interval turns the renewal off.
+    expect(saved({ ...quota, quotaResetAt: '' })).toMatchObject({ quotaResetAt: undefined, quotaResetInterval: 0 })
   })
 
   test('new keys are sent only where the channel uses keys', () => {

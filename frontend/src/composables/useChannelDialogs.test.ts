@@ -17,8 +17,8 @@ const open = (pool: ChannelPool) => {
     currentPool,
     isSignedIn,
     channels: {
-      ensureResponsesLoaded: () => {
-        calls.push('load responses')
+      ensureLoaded: (needed: ChannelPool) => {
+        calls.push(`load ${needed}`)
         return loaded
       },
       save: async (_channel: NewChannel, existing: Channel | null, options?: SaveChannelOptions) => {
@@ -54,6 +54,14 @@ test('only the form of a Claude channel needs the Codex channels, and it does no
   answer()
   await opening
   expect(claude.showForm.value).toBe(false)
+})
+
+test('the rules of an old Codex composite need the Claude channels', async () => {
+  const codex = open('responses')
+  await codex.openForm({ ...one, compositeMappings: [{ matchType: 'exact', pattern: 'a', targetChannelId: 'x' }] })
+  expect(codex.calls).toEqual([])
+  await codex.openForm({ ...one, compositeMappings: [{ pattern: 'a', targetChannelId: 'x' }] })
+  expect(codex.calls).toEqual(['load messages'])
 })
 
 test('a finished save closes its own form, but not the one opened after it', async () => {

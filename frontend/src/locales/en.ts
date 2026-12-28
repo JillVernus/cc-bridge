@@ -137,6 +137,10 @@ export default {
     loading: 'Loading requests',
     noMatch: 'No requests match.',
     noRequests: 'No requests in this period.',
+    loadFailed: 'The requests could not be loaded.',
+    afterwards: 'Afterwards',
+    sameChannel: 'Tried again on the same channel',
+    nextChannel: 'Went on to the next key or channel',
     clearFilters: 'Clear filters',
     shownOf: '{first} to {last} of {total} requests',
     whatHappened: 'What happened',
@@ -553,7 +557,8 @@ export default {
       none: 'There are no backups yet.',
       restore: 'Restore',
       restoreTitle: 'Restore the backup from {time}?',
-      restoreText: 'Current channels, settings, prices and model suggestions are replaced.',
+      restoreText:
+        'Current channels, settings, prices and model suggestions are replaced. Unsaved changes in the settings are lost.',
       restoreAction: 'Restore backup',
       restoreDone: 'Backup restored',
       deleteTitle: 'Delete the backup from {time}?',
@@ -960,6 +965,9 @@ export default {
       renameTwice: 'A model is renamed twice',
       price: 'A price multiplier needs a model name',
       priceTwice: 'A model has two price multipliers',
+      negative: 'A price multiplier cannot be negative',
+      limit: 'The usage limit cannot be negative',
+      timeout: 'The wait for an answer must be 10 to 300 seconds',
       check: 'Add at least one model to check'
     },
     quickFill: 'Quick fill',
@@ -1008,7 +1016,8 @@ export default {
     fetchModels: 'Load model names from the upstream',
     fetched: '{count} model names are suggested now.',
     prices: 'Price multiplier',
-    pricesHint: '0.8 charges 80% of the list price. A model name also covers every model that starts with it.',
+    pricesHint:
+      '0.8 charges 80% of the list price. A model name also covers every model that starts with it. Empty or 0 is the list price.',
     model: 'Model',
     allModels: 'All models',
     priceKinds: {
@@ -1045,6 +1054,7 @@ export default {
       rollingHint: 'The time starts with the first request after a renewal.'
     },
     firstReset: 'First renewal',
+    firstResetHint: 'In Singapore time. Without it the limit never renews.',
     countOnly: 'Count only these models',
     countOnlyHint: 'A part of the name is enough. Leave empty to count every model.',
     typeAndEnter: 'Type a model and press Enter',
@@ -1209,6 +1219,8 @@ export default {
     noChannels: 'No Channels Configured',
     noChannelsDesc: 'No API channels configured yet, add your first channel to start using the proxy service',
     updateSuccess: 'Channel updated successfully',
+    oldKeysKept: 'The old keys were kept, because a new one was refused: {error}',
+    gone: 'The channel no longer exists.',
     addSuccess: 'Channel added successfully',
     deleteSuccess: 'Channel deleted successfully',
     deleteConfirm: 'Are you sure you want to delete this channel?',

@@ -36,7 +36,7 @@ export const emptyChannelForm = () => ({
   compositeMappings: [] as NonNullable<Channel['compositeMappings']>,
   quotaType: '' as NonNullable<Channel['quotaType']>,
   quotaLimit: undefined as NumberInput,
-  quotaResetAt: undefined as string | undefined, // local time, as the input wants it
+  quotaResetAt: undefined as string | undefined, // Singapore time, as the input wants it
   quotaResetInterval: undefined as NumberInput,
   quotaResetUnit: 'days' as NonNullable<Channel['quotaResetUnit']>,
   quotaModels: [] as string[],
@@ -95,12 +95,10 @@ const loadFilterRules = ({ rules, keywords, statusCode }: Partial<ContentFilter>
   return loaded.length ? loaded : [emptyFilterRule()]
 }
 
-const twoDigits = (value: number) => String(value).padStart(2, '0')
-const toLocalInput = (iso: string) => {
-  const date = new Date(iso)
-  const day = `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`
-  return `${day}T${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`
-}
+// The time in Singapore, as an input for a date and time wants it.
+const SINGAPORE_MS = 8 * 3_600_000
+const toTimeInput = (iso: string) => new Date(Date.parse(iso) + SINGAPORE_MS).toISOString().slice(0, 16)
+const fromTimeInput = (text: string) => new Date(`${text}+08:00`).toISOString()
 
 export const channelToForm = (channel: Channel): ChannelForm => {
   const empty = emptyChannelForm()
@@ -133,7 +131,7 @@ export const channelToForm = (channel: Channel): ChannelForm => {
     compositeMappings: normalizeCompositeMappings(channel.compositeMappings ?? []),
     quotaType: channel.quotaType || '',
     quotaLimit: channel.quotaLimit,
-    quotaResetAt: channel.quotaResetAt ? toLocalInput(channel.quotaResetAt) : undefined,
+    quotaResetAt: channel.quotaResetAt ? toTimeInput(channel.quotaResetAt) : undefined,
     quotaResetInterval: channel.quotaResetInterval,
     quotaResetUnit: channel.quotaResetUnit || empty.quotaResetUnit,
     quotaModels: [...(channel.quotaModels ?? [])],
@@ -158,8 +156,7 @@ const limitWithQueue = (limit: NumberInput, queued: boolean, seconds: NumberInpu
   return {
     limit: isLimited ? Math.floor(limit) : 0,
     queued: isLimited ? queued : undefined,
-    seconds:
-      isLimited && queued ? (isNumber(seconds) && seconds > 0 ? Math.floor(seconds) : defaultSeconds) : undefined
+    seconds: isLimited && queued ? (isNumber(seconds) && seconds > 0 ? Math.floor(seconds) : defaultSeconds) : undefined
   }
 }
 
@@ -168,8 +165,9 @@ const quotaFields = (form: ChannelForm): Partial<Channel> => {
   return {
     quotaType: form.quotaType,
     quotaLimit: isNumber(form.quotaLimit) ? form.quotaLimit : 0,
-    quotaResetAt: form.quotaResetAt ? new Date(form.quotaResetAt).toISOString() : undefined,
-    quotaResetInterval: isNumber(form.quotaResetInterval) ? form.quotaResetInterval : 0,
+    quotaResetAt: form.quotaResetAt ? fromTimeInput(form.quotaResetAt) : undefined,
+    // Without a first time nothing renews. The server cannot forget the time, but an interval of 0 turns it off.
+    quotaResetInterval: form.quotaResetAt && isNumber(form.quotaResetInterval) ? form.quotaResetInterval : 0,
     quotaResetUnit: form.quotaResetUnit,
     quotaModels: form.quotaModels,
     quotaResetMode: form.quotaResetMode
@@ -245,4 +243,15 @@ export const formToChannel = (form: ChannelForm, pool: ChannelPool): NewChannel 
     keyLoadBalance: form.keyLoadBalance,
     contentFilter: contentFilter(form)
   }
+}
+
+// What was changed since the form was opened. Only that is sent, so that a save does not undo what happened to the
+// channel in the meantime: a change in another tab, a renewed login or quota.
+export const changedFields = (opened: Channel, pool: ChannelPool, edited: Partial<NewChannel>): Partial<NewChannel> => {
+  const before: Partial<NewChannel> = formToChannel(channelToForm(opened), pool)
+  return Object.fromEntries(
+    Object.entries(edited).filter(
+      ([field, value]) => JSON.stringify(value) !== JSON.stringify(before[field as keyof NewChannel])
+    )
+  )
 }

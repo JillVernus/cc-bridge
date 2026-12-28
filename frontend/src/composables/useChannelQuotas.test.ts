@@ -109,3 +109,17 @@ test('refreshes an account once at a time', async () => {
   refresh.mockRestore()
   app.unmount()
 })
+
+test('resets the usage of the chosen channel, also when its number changed since', async () => {
+  const reset = spyOn(api, 'resetChannelUsageQuota').mockImplementation(async () => ({}) as never)
+  const { app, channels, resetUsageQuota } = use()
+  channels.value = [{ ...relay, index: 0 }]
+  await resetUsageQuota(relay)
+  expect(reset.mock.calls).toEqual([['responses', 0]])
+  channels.value = [account]
+  await resetUsageQuota(relay)
+  expect(reset).toHaveBeenCalledTimes(1)
+  expect(messages).toEqual(['error: The channel no longer exists.'])
+  reset.mockRestore()
+  app.unmount()
+})

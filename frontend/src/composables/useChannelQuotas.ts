@@ -122,9 +122,12 @@ export const useChannelQuotas = ({ pool, channels, notify }: UseChannelQuotasOpt
     }
   }
   const usageQuotaOf = ({ index }: Channel): ChannelUsageStatus | undefined => usageQuotas.value[index]
-  const resetUsageQuota = async ({ index }: Channel) => {
+  const resetUsageQuota = async (channel: Channel) => {
     if (pool.value === 'chat') return
+    // The server only takes the number, and that can have changed since the question was asked.
+    const index = channel.id ? channels.value.find(({ id }) => id === channel.id)?.index : channel.index
     try {
+      if (index === undefined) throw new Error(t('channel.gone'))
       await api.resetChannelUsageQuota(pool.value, index)
       await loadUsageQuotas()
     } catch (error) {

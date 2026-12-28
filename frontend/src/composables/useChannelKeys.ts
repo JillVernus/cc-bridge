@@ -2,6 +2,7 @@ import { computed, ref, type Ref } from 'vue'
 import i18n from '../plugins/i18n'
 import { api, isFullChannelPool, type Channel, type ChannelPool, type MaskedKey } from '../services/api'
 import { copyText } from '../utils/clipboard'
+import { showToast } from './useToasts'
 
 const COPIED_MS = 2000
 
@@ -93,7 +94,7 @@ export const useChannelKeys = ({ pool, channel, newKeys }: UseChannelKeysOptions
       if (startedAt !== loads) return
       existingKeys.value = moved(existingKeys.value, position, to).map((key, i) => ({ ...key, index: i }))
     } catch (error) {
-      console.error(`Failed to move key to ${to}:`, error)
+      showToast(error instanceof Error ? error.message : String(error), 'error')
     } finally {
       if (startedAt === loads) movingIndex.value = null
     }

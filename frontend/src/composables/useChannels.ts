@@ -10,6 +10,7 @@ import {
   type ChannelsResponse,
   type MaskedKey
 } from '../services/api'
+import { changedFields } from '../utils/channelForm'
 
 export type NewChannel = Omit<Channel, 'index' | 'latency' | 'status'>
 
@@ -75,13 +76,13 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     if (pool.value) await load(pool.value)
   }
 
-  // The form of a Messages channel can import from a Responses channel.
-  const ensureResponsesLoaded = async () => {
-    if (channelsByPool.responses.channels.length > 0) return
+  // The form of a channel can refer to channels of another pool.
+  const ensureLoaded = async (neededPool: ChannelPool) => {
+    if (channelsByPool[neededPool].channels.length > 0) return
     try {
-      channelsByPool.responses = await api.getChannels('responses')
+      channelsByPool[neededPool] = await api.getChannels(neededPool)
     } catch (error) {
-      console.warn('Failed to preload Responses channels for import picker:', error)
+      console.warn(`Failed to preload the ${neededPool} channels:`, error)
     }
   }
 
@@ -112,13 +113,14 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
   const update = async (
     savedPool: ChannelPool,
     existing: Channel,
-    { apiKeys, ...changes }: NewChannel,
+    { apiKeys, ...edited }: NewChannel,
     removeExistingKeys: MaskedKey[]
   ) => {
     const removeIndexes = positionsOf(savedPool, existing, removeExistingKeys)
     const listEtag = removeExistingKeys.length ? channelsByPool[savedPool].etag : undefined
     const identity = { id: existing.id, index: existing.index }
     // The number can have changed since the form was opened, and the requests for keys only take the number.
+    const changes = changedFields(existing, savedPool, edited)
     const { index = existing.index } = await api.updateChannel(savedPool, identity, changes, listEtag)
 
     // Keys are added before old ones are removed, so the channel is never without a key.
@@ -134,7 +136,8 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
 
     // From the last key to the first, because removing one moves those after it.
     const removeErrors: string[] = []
-    for (const keyIndex of removeIndexes.sort((a, b) => b - a)) {
+    const removesKeys = addErrors.length === 0 // the old keys can be the only ones that work
+    for (const keyIndex of removesKeys ? removeIndexes.sort((a, b) => b - a) : []) {
       try {
         await api.removeApiKey(savedPool, index, keyIndex)
       } catch (error) {
@@ -144,7 +147,9 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
 
     notify(t('channel.updateSuccess'), 'success')
     const firstError = addErrors[0] ?? removeErrors[0]
-    if (firstError !== undefined) notify(firstError, 'warning')
+    if (firstError === undefined) return
+    const keepsKeys = !removesKeys && removeIndexes.length > 0
+    notify(keepsKeys ? t('channel.oldKeysKept', { error: firstError }) : firstError, 'warning')
   }
 
   const moveToFront = async (savedPool: ChannelPool, channel: Channel) => {
@@ -230,7 +235,7 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     isSaving,
     reset,
     refresh,
-    ensureResponsesLoaded,
+    ensureLoaded,
     save,
     remove,
     setLoadBalance
