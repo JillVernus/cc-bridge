@@ -18,6 +18,8 @@ const GROUP_FIELDS = {
   apiKey: 'byApiKey'
 } as const
 const GROUP_KINDS = Object.keys(GROUP_FIELDS) as SummaryGroupBy[]
+export const mapGroupKinds = <T>(valueOf: (kind: SummaryGroupBy) => T) =>
+  Object.fromEntries(GROUP_KINDS.map(kind => [kind, valueOf(kind)])) as Record<SummaryGroupBy, T>
 
 const EMPTY_GROUP: GroupStats = {
   count: 0,
@@ -88,25 +90,20 @@ export const totalOfGroups = (groups: SummaryGroups): GroupStats => {
 const tokenSum = (data: GroupStats) =>
   data.inputTokens + data.outputTokens + data.cacheCreationInputTokens + data.cacheReadInputTokens
 
-export const changedGroups = (before: RequestLogStats | null, after: RequestLogStats): ChangedGroups => {
-  const changed = {} as ChangedGroups
-  for (const kind of GROUP_KINDS) {
+export const changedGroups = (before: RequestLogStats | null, after: RequestLogStats): ChangedGroups =>
+  mapGroupKinds(kind => {
     const old = groupsOf(before, kind)
-    const names = Object.entries(groupsOf(after, kind))
-      .filter(([name, data]) => {
-        const previous = old[name]
-        return (
-          !previous ||
-          previous.count !== data.count ||
-          previous.cost !== data.cost ||
-          tokenSum(previous) !== tokenSum(data)
-        )
-      })
-      .map(([name]) => name)
-    changed[kind] = new Set(names)
-  }
-  return changed
-}
+    const changed = Object.entries(groupsOf(after, kind)).filter(([name, data]) => {
+      const previous = old[name]
+      return (
+        !previous ||
+        previous.count !== data.count ||
+        previous.cost !== data.cost ||
+        tokenSum(previous) !== tokenSum(data)
+      )
+    })
+    return new Set(changed.map(([name]) => name))
+  })
 
 const addToGroup = (group: GroupStats | undefined, request: RequestLog): GroupStats => {
   const next = { ...(group ?? EMPTY_GROUP) }

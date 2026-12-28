@@ -2,7 +2,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch, type Ref, type U
 import { api, type PortalDataScope, type RequestLog, type RequestLogStats } from '../services/api'
 import { resolveProviderGroupKey, isForwardProxyLogItem } from '../utils/channelDisplay'
 import { createdLogRow, updatedLogRow } from '../utils/requestLogEvents'
-import { addRequestToStats, changedGroups, countsInStats, type ChangedGroups } from '../utils/requestLogSummary'
+import { addRequestToStats, changedGroups, countsInStats, mapGroupKinds } from '../utils/requestLogSummary'
 import { matchesChannelFilter } from '../utils/subscriptionAccounts'
 import type { LogCreatedPayload, LogDebugDataPayload, LogUpdatedPayload, SubscriptionQuotaPayload } from './useLogStream'
 import { useLogUpdates } from './useLogUpdates'
@@ -10,13 +10,6 @@ import { captureSubscriptionMetadata, receiveForwardProxyConfig } from './useSub
 
 const PAGE_SIZE = 50
 const FLASH_MS = 1000
-const NO_GROUPS: ChangedGroups = {
-  model: new Set(),
-  provider: new Set(),
-  client: new Set(),
-  session: new Set(),
-  apiKey: new Set()
-}
 
 interface UseRequestLogsOptions {
   scope: Ref<PortalDataScope | undefined> // undefined for users who only see their own requests
@@ -28,14 +21,20 @@ interface UseRequestLogsOptions {
   beforeRowInsert: () => (() => void) | undefined // what it returns runs when the new row is on screen
 }
 
-// Shows a mark for a moment, for example on rows that just changed.
-const useFlash = <T>(none: T) => {
-  const marked = shallowRef(none)
-  const flash = (value: T) => {
-    marked.value = value
-    setTimeout(() => {
-      marked.value = none
-    }, FLASH_MS)
+// Marks things that just changed. Every mark lasts equally long, also when others are added in between.
+const useFlash = () => {
+  const marked = shallowRef(new Set<string>())
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  const flash = (ids: Iterable<string>) => {
+    for (const id of ids) {
+      clearTimeout(timers.get(id))
+      const end = () => {
+        timers.delete(id)
+        marked.value = new Set(timers.keys())
+      }
+      timers.set(id, setTimeout(end, FLASH_MS))
+    }
+    marked.value = new Set(timers.keys())
   }
   return [marked, flash] as const
 }
@@ -57,9 +56,10 @@ export const useRequestLogs = ({
   const hasMore = ref(false)
   const offset = ref(0)
   const channelFilter = ref<string | null>(null)
-  const [newIds, flashNew] = useFlash(new Set<string>())
-  const [updatedIds, flashUpdated] = useFlash(new Set<string>())
-  const [updatedGroups, flashGroups] = useFlash(NO_GROUPS)
+  const [newIds, flashNew] = useFlash()
+  const [updatedIds, flashUpdated] = useFlash()
+  const groupFlashes = mapGroupKinds(useFlash)
+  const updatedGroups = computed(() => mapGroupKinds(kind => groupFlashes[kind][0].value))
   let openedViews = 0
 
   // Answers for a page, filter or scope that is no longer shown are dropped.
@@ -107,14 +107,14 @@ export const useRequestLogs = ({
 
   const flashChangedGroups = (nextStats: RequestLogStats) => {
     const changed = changedGroups(stats.value, nextStats)
-    if (Object.values(changed).some(names => names.size > 0)) flashGroups(changed)
+    mapGroupKinds(kind => groupFlashes[kind][1](changed[kind]))
   }
   const flashChangedRows = (rows: RequestLog[]) => {
     const shown = new Map(logs.value.map(row => [row.id, row]))
     const added = rows.filter(row => !shown.has(row.id))
     const changed = rows.filter(row => shown.has(row.id) && shown.get(row.id)?.status !== row.status)
-    if (added.length) flashNew(new Set(added.map(row => row.id)))
-    if (changed.length) flashUpdated(new Set(changed.map(row => row.id)))
+    flashNew(added.map(row => row.id))
+    flashUpdated(changed.map(row => row.id))
   }
 
   const refresh = async () => {
@@ -168,7 +168,7 @@ export const useRequestLogs = ({
     const afterInsert = beforeRowInsert()
     logs.value = [row, ...logs.value.slice(0, PAGE_SIZE - 1)]
     if (afterInsert) nextTick(afterInsert)
-    flashNew(new Set([row.id]))
+    flashNew([row.id])
   }
 
   const replaceRow = (row: RequestLog) => {
@@ -185,7 +185,7 @@ export const useRequestLogs = ({
     }
     const row = updatedLogRow(before, payload)
     replaceRow(row)
-    flashUpdated(new Set([row.id]))
+    flashUpdated([row.id])
     if (!countsInStats(before) && countsInStats(row) && stats.value) {
       const nextStats = addRequestToStats(stats.value, row)
       flashChangedGroups(nextStats)

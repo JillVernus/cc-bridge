@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import { nextTick, ref, type App } from 'vue'
 import { FakeEventSource, installBrowser, mountComposable } from '../../test/browser'
 import { api, type GroupStats, type PortalDataScope, type RequestLog, type RequestLogStats } from '../services/api'
@@ -306,6 +306,20 @@ describe('useRequestLogs', () => {
     expect(page.updatedIds.value).toEqual(new Set(['n']))
     expect(page.updatedGroups.value.model).toEqual(new Set(['x']))
     expect(page.loading.value).toBe(false)
+  })
+
+  test('marks every change equally long', async () => {
+    const { page } = await setup()
+    jest.useFakeTimers()
+    emit('log:updated', log('a', { price: 1 }))
+    jest.advanceTimersByTime(600)
+    emit('log:updated', log('b', { price: 1 }))
+    expect(page.updatedIds.value).toEqual(new Set(['a', 'b']))
+    jest.advanceTimersByTime(600)
+    expect(page.updatedIds.value).toEqual(new Set(['b']))
+    jest.advanceTimersByTime(600)
+    expect(page.updatedIds.value.size).toBe(0)
+    jest.useRealTimers()
   })
 
   test('shows when debug data of a row arrives, and passes on quota events', async () => {
