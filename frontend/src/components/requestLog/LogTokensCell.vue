@@ -28,7 +28,11 @@ import { useI18n } from 'vue-i18n'
 import type { RequestLog } from '../../services/api'
 import { formatNumber } from '../../utils/format'
 
-const props = defineProps<{ item: RequestLog }>()
+const props = defineProps<{
+  item: Pick<RequestLog, 'inputTokens' | 'outputTokens' | 'cacheCreationInputTokens' | 'cacheReadInputTokens'> & {
+    status?: RequestLog['status']
+  }
+}>()
 
 const { t } = useI18n()
 

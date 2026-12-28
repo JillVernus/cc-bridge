@@ -1,7 +1,13 @@
 import { ref } from 'vue'
 import { showToast } from '../composables/useToasts'
+import { ApiError } from '../services/api'
 
-export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
+// The server often sends a general `error` ("Bad Request") and a `message` that says what is wrong.
+export const errorText = (error: unknown) => {
+  const message = error instanceof ApiError && (error.payload as { message?: unknown } | null)?.message
+  if (typeof message === 'string' && message.trim()) return message
+  return error instanceof Error ? error.message : String(error)
+}
 
 // Runs one action at a time. Its answer is shown as a message, and so is an error.
 export const useAction = () => {

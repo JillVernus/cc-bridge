@@ -100,12 +100,7 @@
     @show-waiting="showWaiting"
   />
 
-  <RequestDebugModal
-    v-model="showRequest"
-    :request-id="openedRequest?.id ?? null"
-    :log-item="openedRequest"
-    current-user-role="admin"
-  />
+  <RequestPanel v-model="showRequest" :item="openedRequest" />
   <LogSettingsDialog
     v-model="showSettings"
     is-admin
@@ -122,10 +117,10 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CheckedSessionChips from '../components/CheckedSessionChips.vue'
-import RequestDebugModal from '../components/RequestDebugModal.vue'
 import ConcurrencyChips from '../components/requestLog/ConcurrencyChips.vue'
 import LogAliasDialog from '../components/requestLog/LogAliasDialog.vue'
 import LogSettingsDialog from '../components/requestLog/LogSettingsDialog.vue'
+import { useApiKeyNames } from '../composables/useApiKeyNames'
 import { useLogDateRange } from '../composables/useLogDateRange'
 import { useRequestLogs } from '../composables/useRequestLogs'
 import { forwardProxyConfig } from '../composables/useSubscriptionAccounts'
@@ -133,7 +128,7 @@ import { useSubscriptionQuota } from '../composables/useSubscriptionQuota'
 import { useToasts } from '../composables/useToasts'
 import { useTrafficBars } from '../composables/useTrafficBars'
 import { useUserAliases } from '../composables/useUserAliases'
-import { api, type PortalDataScope, type RequestLog } from '../services/api'
+import { type PortalDataScope, type RequestLog } from '../services/api'
 import type { LogNames } from '../utils/requestLogDisplay'
 import { loadStored, saveStored } from '../utils/storage'
 import { canShowSubscriptionUsage } from '../utils/subscriptionAccounts'
@@ -143,6 +138,7 @@ import { useShownColumns } from './requestLog/columns'
 import LogFilterBar from './requestLog/LogFilterBar.vue'
 import LogTable from './requestLog/LogTable.vue'
 import QuotaPanel from './requestLog/QuotaPanel.vue'
+import RequestPanel from './requestLog/RequestPanel.vue'
 import TrafficPanel from './requestLog/TrafficPanel.vue'
 import PageHeader from './PageHeader.vue'
 import SegmentedButtons from './SegmentedButtons.vue'
@@ -251,15 +247,7 @@ const aliases = reactive(useUserAliases(isAdmin))
 const aliasDialog = ref<InstanceType<typeof LogAliasDialog> | null>(null)
 const editAlias = (userId: string) => aliasDialog.value?.open(userId)
 
-const apiKeyNames = ref<Record<string, string>>({ 0: 'master' })
-onMounted(async () => {
-  try {
-    const { keys } = await api.getAPIKeys()
-    for (const { id, name } of keys ?? []) apiKeyNames.value[id] = name
-  } catch (e) {
-    console.error('Failed to load API keys:', e)
-  }
-})
+const apiKeyNames = useApiKeyNames()
 const names = computed<LogNames>(() => ({ clients: aliases.names, apiKeys: apiKeyNames.value }))
 
 const showRequest = ref(false)

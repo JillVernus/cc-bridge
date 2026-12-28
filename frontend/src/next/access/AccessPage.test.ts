@@ -1,13 +1,12 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
-import { nextTick } from 'vue'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { fakeApi, settle } from '../../../test/api'
 import { installBrowser } from '../../../test/browser'
 import { showPage, type PageNode } from '../../../test/page'
-import { api } from '../../services/api'
 import AccessPage from '../AccessPage.vue'
 
 let browser: ReturnType<typeof installBrowser>
 let page: Awaited<ReturnType<typeof showPage>>
-let spies: { mockRestore: () => void }[]
+let server: ReturnType<typeof fakeApi>
 let calls: unknown[][]
 
 const user = (id: string, extra = {}) => ({
@@ -31,12 +30,8 @@ const key = (id: number, name: string, extra = {}) => ({
   ...extra
 })
 
-const settle = async () => {
-  for (let i = 0; i < 25; i++) await nextTick()
-}
 beforeEach(async () => {
   browser = installBrowser()
-  calls = []
   const reads = {
     listUsers: [
       user('zoe', { status: 'disabled' }),
@@ -67,18 +62,14 @@ beforeEach(async () => {
     setUserPermissions: {},
     setUserBillingProfile: {}
   }
-  spies = Object.entries({ ...reads, ...writes }).map(([name, answer]) =>
-    spyOn(api, name as keyof typeof api).mockImplementation((async (...args: unknown[]) => {
-      if (name in writes) calls.push([name, ...JSON.parse(JSON.stringify(args))])
-      return structuredClone(answer)
-    }) as never)
-  )
+  server = fakeApi({ ...reads, ...writes }, Object.keys(writes))
+  calls = server.calls
   page = await showPage(AccessPage, { currentUserId: 'admin' })
   await settle()
 })
 afterEach(() => {
   page.close()
-  spies.forEach(spy => spy.mockRestore())
+  server.restore()
   browser.restore()
 })
 

@@ -386,6 +386,23 @@
   color: var(--soft);
 }
 
+/* The inputs of a small dialog */
+[data-theme='new'] .dialog-fields {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+[data-theme='new'] .dialog-fields label {
+  display: grid;
+  gap: 4px;
+  color: var(--soft);
+}
+
+[data-theme='new'] .dialog-fields .input.number {
+  width: 120px;
+}
+
 /* A chosen value that can be removed */
 [data-theme='new'] .chip {
   display: inline-flex;
@@ -469,13 +486,6 @@
     animation: none !important;
     transition: none !important;
   }
-}
-
-/* Classic pages that are not redesigned yet: calm the borders and shadows they bring along. */
-:root[data-theme='new'] .shell .neo-btn {
-  border: 1px solid var(--line) !important;
-  border-radius: 4px !important;
-  box-shadow: none !important;
 }
 
 /* Next to the page instead of in the middle: long forms and details */

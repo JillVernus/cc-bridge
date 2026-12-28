@@ -153,7 +153,9 @@ const facts = computed(() => {
         .filter(Boolean)
         .join(', ')
     },
-    { label: 'X-Initiator', value: xInitiatorMark(item)?.label }
+    { label: 'X-Initiator', value: xInitiatorMark(item)?.label },
+    { label: t('nextReport.endpoint'), value: item.endpoint },
+    { label: t('nextCredits.requestId'), value: item.id }
   ].filter(({ value }) => value)
 })
 </script>

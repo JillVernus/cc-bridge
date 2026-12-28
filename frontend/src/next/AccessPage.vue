@@ -184,7 +184,7 @@
     :incomplete="!isUserFormComplete"
     @confirm="submitUserForm"
   >
-    <div class="fields">
+    <div class="dialog-fields">
       <label v-if="userForm.kind === 'create'">
         {{ t('nextAccess.name') }}
         <input v-model.trim="userForm.username" class="input" autocomplete="off" />
@@ -620,21 +620,5 @@ td {
 td.access {
   min-width: 180px;
   white-space: normal;
-}
-
-.fields {
-  display: grid;
-  gap: 12px;
-  margin-top: 14px;
-}
-
-.fields label {
-  display: grid;
-  gap: 4px;
-  color: var(--soft);
-}
-
-.fields .input.number {
-  width: 120px;
 }
 </style>

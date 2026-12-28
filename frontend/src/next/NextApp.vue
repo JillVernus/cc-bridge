@@ -34,13 +34,10 @@
           @error="reportError"
         />
         <AccessPage v-else-if="section.id === 'users'" :current-user-id="user.id" />
-        <template v-else-if="section.id !== 'settings'">
-          <PageHeader :title="title" />
-          <ReportView v-if="section.id === 'report'" :current-user-role="user.role" />
-          <CreditHistory v-else-if="section.id === 'credits'" :current-user="user" />
-          <ModelCatalog v-else-if="section.id === 'models'" />
-          <ForwardProxyDiscoveryView v-else-if="section.id === 'discovery'" />
-        </template>
+        <CreditsPage v-else-if="section.id === 'credits'" />
+        <ReportPage v-else-if="section.id === 'report'" />
+        <ModelsPage v-else-if="section.id === 'models'" />
+        <DiscoveryPage v-else-if="section.id === 'discovery'" />
       </main>
     </div>
 
@@ -54,20 +51,19 @@
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTheme } from 'vuetify'
-import CreditHistory from '../components/CreditHistory.vue'
-import ForwardProxyDiscoveryView from '../components/ForwardProxyDiscoveryView.vue'
 import LoginDialog from '../components/LoginDialog.vue'
-import ModelCatalog from '../components/ModelCatalog.vue'
-import ReportView from '../components/ReportView.vue'
 import { usePortalSession } from '../composables/usePortalSession'
 import { useToasts } from '../composables/useToasts'
 import type { NewUiTheme } from '../composables/useUiVersion'
 import type { PortalDataScope } from '../services/api'
 import AccessPage from './AccessPage.vue'
 import ChannelsPage from './ChannelsPage.vue'
+import CreditsPage from './CreditsPage.vue'
+import DiscoveryPage from './DiscoveryPage.vue'
 import LogsPage from './LogsPage.vue'
 import { menuOpenKey } from './menu'
-import PageHeader from './PageHeader.vue'
+import ModelsPage from './ModelsPage.vue'
+import ReportPage from './ReportPage.vue'
 import { sectionAt } from './sections'
 import { settingsPartAt } from './settings/settingsGroups'
 import SettingsPage from './SettingsPage.vue'

@@ -1,10 +1,6 @@
 <template>
   <section :aria-label="t('nextLogs.traffic')">
-    <div class="sums">
-      <span v-for="sum in sums" :key="sum.label" :class="{ bad: sum.isBad }">
-        <LiveValue class="value" :value="sum.value" />{{ sum.label }}
-      </span>
-    </div>
+    <SumList :sums="sums" />
     <TrafficBars :bars="bars" :unit="unit" />
     <slot />
   </section>
@@ -19,8 +15,8 @@ import { formatTotalPrice } from '../../utils/requestLogDisplay'
 import { cacheHitRate, groupsOf, totalOfGroups } from '../../utils/requestLogSummary'
 import { formatRequestLogTps } from '../../utils/requestLogTps'
 import type { TrafficBar } from '../../utils/trafficBars'
+import SumList from '../SumList.vue'
 import TrafficBars from '../TrafficBars.vue'
-import LiveValue from './LiveValue.vue'
 
 const props = defineProps<{ stats: RequestLogStats | null; bars: TrafficBar[]; unit: DateUnit }>()
 
@@ -45,38 +41,9 @@ section {
   padding: 12px 16px;
 }
 
-.sums {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 22px;
-  min-height: 24px;
-  color: var(--soft);
-  font-size: 13px;
-}
-
-.value {
-  margin-right: 5px;
-  color: var(--text);
-  font: 600 18px/1.2 var(--mono);
-  letter-spacing: -0.02em;
-}
-
-.bad .value {
-  color: var(--bad);
-}
-
 @media (max-width: 760px) {
   section {
     padding: 12px;
-  }
-
-  .sums {
-    gap: 4px 16px;
-  }
-
-  .value {
-    font-size: 16px;
   }
 }
 </style>
