@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## v1.5.179
+
+- fix: The request log keeps its channel filter when it refreshes by itself or reconnects. Before, it showed all channels while the filter was still on.
+- fix: New requests appear only on the first page of the current day, week or month. Before, they were also added to later pages and to past days. Later pages and past periods now stay as they were loaded, and their statistics follow within 15 seconds.
+- fix: A slow answer no longer replaces the page or filter that was opened after it.
+- fix: The live statistics match those of the backend. Before, API key groups stood still, and attempts that moved to another channel or timed out were counted until the next refresh.
+- fix: The statistics no longer stand still when the log was opened in a background tab.
+- fix: Turning on auto-refresh while live takes one click instead of two.
+- fix: The alias dialog reports a name that another client has as soon as it is typed, and phones no longer offer an alias for requests without a client.
+- fix: Going back by month no longer skips a month on the last days of a month.
+- fix: The marks of changed rows and groups last equally long, also when others change soon after.
+- refactor: The request log page is split into small components and shared logic, in preparation for the new UI.
+
 ## v1.5.178
 
 - feat: With model degrade detection, an upstream session now serves one request at a time, and requests of other conversations wait for their turn. So conversations can share a healthy account without being moved to another one.
