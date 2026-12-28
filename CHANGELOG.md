@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.5.183
+
+- fix: On phones, the theme and log out buttons are on the screen again. The tabs scroll sideways when they do not fit, and the version is not shown.
+- fix: A browser window of up to 960 px shows the request log. Before, the table was missing.
+- fix: The list of API keys shows the owner by name instead of ID and can be sorted by it, and its row buttons stay in view in narrow windows.
+- fix: The button of a channel in the reserve pool says "Enable" instead of "Enabled".
+- fix: The empty third statistics card on the channel pages is gone.
+
 ## v1.5.182
 
 - fix: A channel form no longer shows a key, model mapping or price that was typed for the channel before but not added.
