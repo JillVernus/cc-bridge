@@ -1,13 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { CheckedSession } from '../services/api'
-import { advanceSessions, formatClock, nextSessionCheck, sessionCheckKind } from './checkedSessions'
+import { advanceSessions, formatClock, nextSessionCheck, sessionCheckKind, sessionUsers } from './checkedSessions'
 
 const session = (fields: Partial<CheckedSession> = {}): CheckedSession => ({
   session: 'id/key',
   account: 'user-a',
   model: 'gpt-6.3-astra',
   conversations: 1,
+  usedBy: [{ apiKeyId: 1, conversations: 1 }],
   checking: false,
   checkedAgo: 60,
   nextCheckIn: 240,
@@ -21,6 +22,18 @@ describe('sessionCheckKind', () => {
     expect(sessionCheckKind({ clientId: 'cc-bridge', failoverInfo: 'session search' })).toBe('search')
     expect(sessionCheckKind({ clientId: 'cc-bridge', failoverInfo: 'session keep-alive' })).toBe('keepAlive')
     expect(sessionCheckKind({ clientId: 'client', failoverInfo: 'session check' })).toBeNull()
+  })
+})
+
+describe('sessionUsers', () => {
+  test('names the API keys, with a number for several conversations', () => {
+    const usedBy = [
+      { apiKeyId: 5, conversations: 2 },
+      { apiKeyId: 0, conversations: 1 },
+      { apiKeyId: 9, conversations: 1 }
+    ]
+    expect(sessionUsers(usedBy, { 0: 'master', 5: 'laptop' })).toBe('laptop ×2, master, ID: 9')
+    expect(sessionUsers([], {})).toBe('')
   })
 })
 

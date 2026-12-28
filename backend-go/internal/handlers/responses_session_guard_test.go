@@ -766,6 +766,7 @@ func TestProbesUseTheModelThatIsSent(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	c.Set(contextKeySessionGuard, NewSessionGuard())
+	c.Set(middleware.ContextKeyAPIKeyID, int64(7))
 	route, ok := routeResponsesSession(c, &providers.ResponsesProvider{}, prober, []byte(`{"model":"gpt-6.3","prompt_cache_key":"one"}`), "")
 	if !ok || route == nil {
 		t.Fatalf("route %v, %v", route, ok)
@@ -774,6 +775,12 @@ func TestProbesUseTheModelThatIsSent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
+	guard := c.MustGet(contextKeySessionGuard).(*SessionGuard)
+	guard.mu.Lock()
+	if used := guard.pool(prober).usedBy(time.Now())[route.session]; len(used) != 1 || used[7] != 1 {
+		t.Errorf("used by %v, want API key 7", used)
+	}
+	guard.mu.Unlock()
 	if again, ok := routeResponsesSession(c, &providers.ResponsesProvider{}, prober, []byte(`{"model":"gpt-6.3","prompt_cache_key":"one"}`), ""); !ok || again.session != route.session {
 		t.Errorf("the next attempt got %v, %v", again, ok)
 	}

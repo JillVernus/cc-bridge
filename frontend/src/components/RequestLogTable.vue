@@ -56,7 +56,7 @@
       @open-settings="showSettings = true"
     >
       <template v-if="isAdmin">
-        <CheckedSessionChips />
+        <CheckedSessionChips :api-key-names="apiKeyNames" />
         <ConcurrencyChips />
       </template>
     </LogActionBar>

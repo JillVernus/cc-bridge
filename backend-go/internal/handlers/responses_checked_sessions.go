@@ -25,13 +25,21 @@ type checkedSessionView struct {
 	Account string `json:"account"`
 	Model   string `json:"model"`
 	// Conversations is how many used the session in the last minutes. None makes it a spare.
-	Conversations int  `json:"conversations"`
-	Checking      bool `json:"checking"`
-	CheckedAgo    int  `json:"checkedAgo"`
+	Conversations int `json:"conversations"`
+	// UsedBy tells whose they are, those with the most first.
+	UsedBy     []sessionUserView `json:"usedBy"`
+	Checking   bool              `json:"checking"`
+	CheckedAgo int               `json:"checkedAgo"`
 	// NextCheckIn is when the next request in this session waits for a check, 0 if it would now.
 	NextCheckIn int `json:"nextCheckIn"`
 	// ExpiresIn is when the session is forgotten unless a check passes before.
 	ExpiresIn int `json:"expiresIn"`
+}
+
+// sessionUserView is a CC-Bridge API key, 0 for the master key, and how many conversations it has.
+type sessionUserView struct {
+	APIKeyID      int64 `json:"apiKeyId"`
+	Conversations int   `json:"conversations"`
 }
 
 // GetCheckedSessions lists the upstream sessions that passed a check, by channel. Admin-only: it
@@ -61,7 +69,7 @@ func (g *SessionGuard) describe(channels []*checkedSessionsChannel, now time.Tim
 		}
 		channel := channels[i]
 		channel.Searching = channel.Searching || pool.search != nil && pool.search.ended.IsZero()
-		users := pool.users(now)
+		users, usedBy := pool.users(now), pool.usedBy(now)
 		for session, s := range pool.sessions {
 			age := now.Sub(s.checkedAt)
 			if age > checkedSessionMaxAge || s.away > 0 {
@@ -74,8 +82,15 @@ func (g *SessionGuard) describe(channels []*checkedSessionsChannel, now time.Tim
 			if next.Before(s.nextCheck) {
 				next = s.nextCheck
 			}
+			keys := []sessionUserView{}
+			for id, n := range usedBy[session] {
+				keys = append(keys, sessionUserView{id, n})
+			}
+			slices.SortFunc(keys, func(a, b sessionUserView) int {
+				return cmp.Or(cmp.Compare(b.Conversations, a.Conversations), cmp.Compare(a.APIKeyID, b.APIKeyID))
+			})
 			channel.Sessions = append(channel.Sessions, checkedSessionView{
-				Session: session.String(), Account: s.account, Model: pool.model, Conversations: users[session], Checking: s.checking,
+				Session: session.String(), Account: s.account, Model: pool.model, Conversations: users[session], UsedBy: keys, Checking: s.checking,
 				CheckedAgo: int(age.Seconds()), NextCheckIn: int(max(next.Sub(now), 0).Seconds()), ExpiresIn: int((checkedSessionMaxAge - age).Seconds()),
 			})
 		}

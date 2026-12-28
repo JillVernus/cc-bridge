@@ -380,7 +380,7 @@ export default {
     account: 'Account',
     unknownAccount: 'not named by the upstream',
     model: 'Model',
-    conversations: 'Conversations',
+    usedBy: 'Used by',
     spare: 'Spare',
     lastCheck: 'Last check',
     ago: '{time} ago',

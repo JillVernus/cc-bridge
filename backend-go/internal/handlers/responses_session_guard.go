@@ -141,6 +141,8 @@ type sessionUse struct {
 	session degradecheck.Session
 	at      time.Time
 	waited  time.Duration // in this session for other conversations
+	// apiKeyID is the CC-Bridge API key of the last request, 0 for the master key.
+	apiKeyID int64
 }
 
 // sessionTicket is a request that waits for a session.
@@ -184,9 +186,23 @@ func (pool *sessionPool) prune(now time.Time) {
 // users counts the conversations that use each session now.
 func (pool *sessionPool) users(now time.Time) map[degradecheck.Session]int {
 	count := make(map[degradecheck.Session]int)
+	for session, keys := range pool.usedBy(now) {
+		for _, n := range keys {
+			count[session] += n
+		}
+	}
+	return count
+}
+
+// usedBy counts them by API key.
+func (pool *sessionPool) usedBy(now time.Time) map[degradecheck.Session]map[int64]int {
+	count := make(map[degradecheck.Session]map[int64]int)
 	for _, use := range pool.clients {
 		if now.Sub(use.at) < sessionBusyWindow {
-			count[use.session]++
+			if count[use.session] == nil {
+				count[use.session] = make(map[int64]int)
+			}
+			count[use.session][use.apiKeyID]++
 		}
 	}
 	return count
@@ -412,6 +428,9 @@ func (g *SessionGuard) tryAcquire(p *sessionProber, client string, ticket *sessi
 			waited = 0
 		}
 		pool.clients[client] = &sessionUse{session: session, at: now, waited: waited}
+		if p.apiKeyID != nil {
+			pool.clients[client].apiKeyID = *p.apiKeyID
+		}
 		if moved && pool.usable() < sessionMinimum {
 			g.startSearch(pool, p, now)
 		}

@@ -32,7 +32,7 @@
             <tr>
               <th>{{ t('checkedSessions.account') }}</th>
               <th>{{ t('checkedSessions.model') }}</th>
-              <th>{{ t('checkedSessions.conversations') }}</th>
+              <th>{{ t('checkedSessions.usedBy') }}</th>
               <th>{{ t('checkedSessions.lastCheck') }}</th>
               <th>{{ t('checkedSessions.nextCheck') }}</th>
               <th>{{ t('checkedSessions.usableFor') }}</th>
@@ -44,7 +44,7 @@
                 {{ item.account || t('checkedSessions.unknownAccount') }}
               </td>
               <td class="text-no-wrap">{{ item.model }}</td>
-              <td>{{ item.conversations || t('checkedSessions.spare') }}</td>
+              <td>{{ sessionUsers(item.usedBy, apiKeyNames) || t('checkedSessions.spare') }}</td>
               <td class="text-no-wrap">{{ t('checkedSessions.ago', { time: formatClock(item.checkedAgo) }) }}</td>
               <td class="text-no-wrap">{{ nextCheckLabel(item) }}</td>
               <td class="text-no-wrap">{{ formatClock(item.expiresIn) }}</td>
@@ -66,9 +66,11 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type CheckedSession, type CheckedSessionsChannel } from '../services/api'
-import { advanceSessions, formatClock, nextSessionCheck, type NextCheck } from '../utils/checkedSessions'
+import { advanceSessions, formatClock, nextSessionCheck, sessionUsers, type NextCheck } from '../utils/checkedSessions'
 
 const REFRESH_INTERVAL = 3000
+
+defineProps<{ apiKeyNames: Record<string, string> }>()
 
 const { t } = useI18n()
 

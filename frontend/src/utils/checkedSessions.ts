@@ -35,6 +35,15 @@ export const nextSessionCheck = (channel: Pick<CheckedSessionsChannel, 'searchin
   return { state: 'countdown', seconds: Math.min(...waiting.map(session => session.nextCheckIn)) }
 }
 
+// Names the API keys that use a session, with a number when one has several conversations there.
+export const sessionUsers = (usedBy: CheckedSession['usedBy'], names: Record<string, string>): string =>
+  usedBy
+    .map(({ apiKeyId, conversations }) => {
+      const name = names[apiKeyId] ?? `ID: ${apiKeyId}`
+      return conversations > 1 ? `${name} ×${conversations}` : name
+    })
+    .join(', ')
+
 export const formatClock = (totalSeconds: number): string => {
   const seconds = Math.max(0, Math.floor(totalSeconds))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`

@@ -238,6 +238,7 @@ export interface CheckedSession {
   account: string
   model: string
   conversations: number // using it in the last minutes; 0 makes it a spare
+  usedBy: { apiKeyId: number; conversations: number }[] // whose they are
   checking: boolean
   checkedAgo: number
   nextCheckIn: number // 0: the next request waits for a check

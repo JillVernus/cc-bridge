@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v1.5.180
+
+- feat: The list of healthy accounts of model degrade detection shows which CC-Bridge API key uses an account instead of only a number.
+
 ## v1.5.179
 
 - fix: The request log keeps its channel filter when it refreshes by itself or reconnects. Before, it showed all channels while the filter was still on.
