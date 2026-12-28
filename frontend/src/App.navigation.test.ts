@@ -82,30 +82,12 @@ describe('App navigation tabs', () => {
     expect(source).toContain('<v-container v-if="isAuthenticated"')
   })
 
-  test('renders the portal login dialog when /auth/me cannot load a current user', async () => {
-    const source = await readAppSource()
-
-    expect(source).toContain('<LoginDialog')
-    expect(source).toContain('api.getMe()')
-    expect(source).toContain('currentUser.value = null')
-    expect(source).toContain('v-if="showLoginDialog"')
-    expect(source).toContain(':model-value="true"')
-  })
-
+  // When the dialog is needed and what a login sends is covered by composables/usePortalSession.test.ts.
   test('does not keep portal login credential fields mounted after authentication', async () => {
     const source = await readAppSource()
 
-    expect(source).toContain('<LoginDialog v-if="showLoginDialog"')
-    expect(source).toContain(':model-value="true"')
-  })
-
-  test('login submits credentials to /api/auth/login through the auth service', async () => {
-    const appSource = await readAppSource()
-    const apiSource = await readApiSource()
-
-    expect(appSource).toContain('@submit="handleLogin"')
-    expect(apiSource).toContain('async login(username: string, password: string)')
-    expect(apiSource).toContain("'/auth/login'")
+    expect(source).toMatch(/<LoginDialog\s+v-if="isSessionChecked && !isAuthenticated"/)
+    expect(source).toContain('@submit="login"')
   })
 
   test('admin users can access the full navigation', async () => {
@@ -196,7 +178,10 @@ describe('App navigation tabs', () => {
   test('passes the current role into log views that need role-aware controls', async () => {
     const source = await readAppSource()
 
-    const logsTab = source.slice(source.indexOf('<template v-if="activeTab === \'logs\'">'), source.indexOf('<CodexPage'))
+    const logsTab = source.slice(
+      source.indexOf('<template v-if="activeTab === \'logs\'">'),
+      source.indexOf('<CodexPage')
+    )
     expect(logsTab).toContain(':current-user-role="currentUser?.role"')
     expect(logsTab).toContain('<GlobalStatsChart')
     expect(logsTab).toContain('<RequestLogTable')

@@ -1,7 +1,7 @@
 <template>
   <v-app :class="themeClass">
     <v-overlay
-      :model-value="isAutoAuthenticating && !isInitialized"
+      :model-value="!isSessionChecked"
       persistent
       class="align-center justify-center"
       scrim="black"
@@ -13,7 +13,13 @@
       </v-card>
     </v-overlay>
 
-    <LoginDialog v-if="showLoginDialog" :model-value="true" :loading="authLoading" :error="authError" @submit="handleLogin" />
+    <LoginDialog
+      v-if="isSessionChecked && !isAuthenticated"
+      :model-value="true"
+      :loading="isSigningIn"
+      :error="loginMessage"
+      @submit="login"
+    />
 
     <v-app-bar elevation="0" :height="$vuetify.display.mobile ? 56 : 72" class="app-header">
       <template v-if="isAdmin" #prepend>
@@ -228,7 +234,7 @@
         variant="text"
         size="small"
         class="header-btn"
-        @click="handleLogout"
+        @click="logout"
         v-if="isAuthenticated"
         :title="t('app.logout')"
       >
@@ -344,7 +350,7 @@
               <v-btn
                 color="primary"
                 size="large"
-                @click="openAddChannelModal"
+                @click="openChannelForm(null)"
                 prepend-icon="mdi-plus"
                 class="action-btn action-btn-primary"
               >
@@ -418,7 +424,7 @@
             :channels="currentChannels.channels"
             :current-channel-index="currentChannels.current"
             :channel-type="currentPool"
-            @edit="editChannel"
+            @edit="openChannelForm"
             @delete="deleteChannel"
             @refresh="refreshChannels"
             @error="showErrorToast"
@@ -437,7 +443,7 @@
             <v-btn
               color="primary"
               size="x-large"
-              @click="openAddChannelModal"
+              @click="openChannelForm(null)"
               prepend-icon="mdi-plus"
               variant="elevated"
             >
@@ -518,15 +524,7 @@
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
-import {
-  api,
-  ApiError,
-  isChannelPool,
-  type Channel,
-  type ChannelPool,
-  type CurrentUser,
-  type PortalDataScope
-} from './services/api'
+import { isChannelPool, type ChannelPool, type PortalDataScope } from './services/api'
 import AddChannelModal from './components/AddChannelModal.vue'
 import ChannelOrchestration from './components/ChannelOrchestration.vue'
 import RequestLogTable from './components/RequestLogTable.vue'
@@ -548,7 +546,11 @@ import ReportView from './components/ReportView.vue'
 import BackupRestoreDialog from './components/BackupRestoreDialog.vue'
 import CreditHistory from './components/CreditHistory.vue'
 import { useAppTheme } from './composables/useTheme'
-import { useChannels, type NewChannel, type SaveChannelOptions } from './composables/useChannels'
+import { useChannelDialogs } from './composables/useChannelDialogs'
+import { useChannelRefresh } from './composables/useChannelRefresh'
+import { useChannels } from './composables/useChannels'
+import { usePortalSession } from './composables/usePortalSession'
+import { useToasts } from './composables/useToasts'
 import { canAccessTab as canUserAccessTab, type NavTab } from './utils/authNavigation'
 
 // i18n
@@ -559,17 +561,6 @@ const theme = useTheme()
 const { init: initTheme } = useAppTheme()
 
 const channelOrchestrationRef = ref<InstanceType<typeof ChannelOrchestration> | null>(null)
-
-// The old 2s "refresh everything" loop was too chatty. We split it:
-// - channel list refresh: moderate frequency
-// - metrics refresh: lower frequency (since it can be heavier)
-let channelsRefreshTimer: ReturnType<typeof setInterval> | null = null
-let metricsRefreshTimer: ReturnType<typeof setInterval> | null = null
-const CHANNELS_REFRESH_INTERVAL_MS = 5000
-const METRICS_REFRESH_INTERVAL_MS = 15000
-
-let channelsRefreshInFlight = false
-let metricsRefreshInFlight = false
 
 const activeTab = ref<
   | 'messages'
@@ -583,9 +574,6 @@ const activeTab = ref<
   | 'models'
   | 'forward-proxy-discovery'
 >('logs')
-const showAddChannelModal = ref(false)
-const editingChannel = ref<Channel | null>(null)
-const appVersion = ref('')
 const showPricingSettings = ref(false)
 const showModelAliasSettings = ref(false)
 const showRateLimitSettings = ref(false)
@@ -613,20 +601,37 @@ const onLogsDateRangeChange = (range: LogDateRange) => {
 // Default: if user disabled SSE previously, start with polling enabled.
 const logsPollingEnabled = ref<boolean>(localStorage.getItem('requestlog-sse-enabled') === 'false')
 
-const showDeleteChannelConfirm = ref(false)
-const pendingDelete = ref<{ pool: ChannelPool; channel: Channel } | null>(null)
-const isDeleting = ref(false)
+const { toasts, showToast } = useToasts()
 
-interface Toast {
-  id: number
-  message: string
-  type: 'success' | 'error' | 'warning' | 'info'
-  show?: boolean
-}
-const toasts = ref<Toast[]>([])
-let toastId = 0
+const {
+  user: currentUser,
+  isSignedIn: isAuthenticated,
+  isAdmin,
+  isChecked: isSessionChecked,
+  isSigningIn,
+  loginMessage,
+  version: appVersion,
+  login,
+  logout,
+  reportError
+} = usePortalSession({
+  onEnd: () => {
+    showInvoiceSettings.value = false
+    // After the next login these would act on the pool of another page.
+    closeChannelForm()
+    closeDeleteConfirm()
+    resetAllChannels()
+    activeTab.value = 'logs'
+  }
+})
+const canAccessTab = (tab: NavTab) => canUserAccessTab(currentUser.value, tab)
 
 const currentChannelPool = computed<ChannelPool | null>(() => (isChannelPool(activeTab.value) ? activeTab.value : null))
+const channelList = useChannels({
+  pool: currentChannelPool,
+  notify: showToast,
+  onError: reportError
+})
 const {
   channelsByPool,
   currentPool,
@@ -636,14 +641,28 @@ const {
   isSaving: isSavingChannel,
   reset: resetAllChannels,
   refresh: refreshChannels,
-  ensureResponsesLoaded,
-  save,
-  remove,
   setLoadBalance
-} = useChannels({
+} = channelList
+const {
+  showForm: showAddChannelModal,
+  editing: editingChannel,
+  openForm: openChannelForm,
+  closeForm: closeChannelForm,
+  save: saveChannel,
+  showDelete: showDeleteChannelConfirm,
+  isDeleting,
+  askDelete: deleteChannel,
+  closeDelete: closeDeleteConfirm,
+  confirmDelete: confirmDeleteChannel
+} = useChannelDialogs({ currentPool, channels: channelList, isSignedIn: isAuthenticated })
+useChannelRefresh({
   pool: currentChannelPool,
-  notify: (message, type) => showToast(message, type),
-  onError: error => handleAuthError(error)
+  enabled: isAdmin,
+  refreshChannels,
+  refreshMetrics: async () => {
+    const orchestration = channelOrchestrationRef.value
+    if (orchestration) await Promise.all([orchestration.refreshMetrics(), orchestration.fetchOAuthQuotas()])
+  }
 })
 
 const getToastColor = (type: string) => {
@@ -666,74 +685,12 @@ const getToastIcon = (type: string) => {
   return iconMap[type] || 'mdi-information'
 }
 
-const showToast = (message: string, type: 'success' | 'error' | 'warning' | 'info' = 'info') => {
-  const toast: Toast = { id: ++toastId, message, type, show: true }
-  toasts.value.push(toast)
-  setTimeout(() => {
-    const index = toasts.value.findIndex(t => t.id === toast.id)
-    if (index > -1) toasts.value.splice(index, 1)
-  }, 3000)
-}
-
 const showErrorToast = (message: string) => {
   showToast(message, 'error')
 }
 
 const showSuccessToast = (message: string) => {
   showToast(message, 'info')
-}
-
-const closeChannelForm = () => {
-  showAddChannelModal.value = false
-  editingChannel.value = null
-}
-
-const saveChannel = (channel: NewChannel, options?: SaveChannelOptions) => {
-  const edited = editingChannel.value
-  return save(channel, edited, {
-    ...options,
-    onSaved: () => {
-      // The form can have been closed and opened for another channel in the meantime.
-      if (editingChannel.value === edited) closeChannelForm()
-    }
-  })
-}
-
-const editChannel = async (channel: Channel) => {
-  editingChannel.value = channel
-  if (activeTab.value === 'messages') {
-    await ensureResponsesLoaded()
-    if (!isAuthenticated.value) return // the session ended meanwhile
-  }
-  showAddChannelModal.value = true
-}
-
-const deleteChannel = (channel: Channel) => {
-  pendingDelete.value = { pool: currentPool.value, channel }
-  showDeleteChannelConfirm.value = true
-}
-
-const closeDeleteConfirm = () => {
-  showDeleteChannelConfirm.value = false
-  pendingDelete.value = null
-}
-
-const confirmDeleteChannel = async () => {
-  if (!pendingDelete.value) return
-
-  isDeleting.value = true
-  await remove(pendingDelete.value.pool, pendingDelete.value.channel)
-  isDeleting.value = false
-  closeDeleteConfirm()
-}
-
-const openAddChannelModal = async () => {
-  editingChannel.value = null
-  if (activeTab.value === 'messages') {
-    await ensureResponsesLoaded()
-    if (!isAuthenticated.value) return // the session ended meanwhile
-  }
-  showAddChannelModal.value = true
 }
 
 type ThemeOption = 'retro-light' | 'retro-dark' | 'retro-deep-dark' | 'minimal-dark'
@@ -765,98 +722,6 @@ const setTheme = (themeName: ThemeOption) => {
   localStorage.setItem('themeOption', themeName)
 }
 
-const currentUser = ref<CurrentUser | null>(null)
-const isAuthenticated = computed(() => currentUser.value !== null)
-const isAdmin = computed(() => currentUser.value?.role === 'admin')
-const canAccessTab = (tab: NavTab) => canUserAccessTab(currentUser.value, tab)
-const authError = ref('')
-const authLoading = ref(false)
-const isAutoAuthenticating = ref(true)
-const isInitialized = ref(false)
-
-const showLoginDialog = computed(() => isInitialized.value && !isAuthenticated.value && !isAutoAuthenticating.value)
-let unsubscribeAuthInvalidated: (() => void) | null = null
-
-const clearAuthenticatedSession = (message = t('auth.sessionExpired')) => {
-  currentUser.value = null
-  authError.value = message
-  showInvoiceSettings.value = false
-  // After the next login these would act on the pool of another page.
-  closeChannelForm()
-  closeDeleteConfirm()
-  resetAllChannels()
-  appVersion.value = ''
-  activeTab.value = 'logs'
-}
-
-const autoAuthenticate = async () => {
-  try {
-    currentUser.value = await api.getMe()
-    authError.value = ''
-    return true
-  } catch {
-    currentUser.value = null
-    authError.value = t('auth.enterCredentialsToContinue')
-    return false
-  } finally {
-    isAutoAuthenticating.value = false
-    isInitialized.value = true
-  }
-}
-
-const handleLogin = async (credentials: { username: string; password: string }) => {
-  authLoading.value = true
-  authError.value = ''
-
-  try {
-    currentUser.value = await api.login(credentials.username, credentials.password)
-    if (!canAccessTab(activeTab.value)) {
-      activeTab.value = 'logs'
-    }
-    if (isAdmin.value && currentChannelPool.value) {
-      await refreshChannels()
-    }
-    await loadVersion()
-  } catch {
-    currentUser.value = null
-    resetAllChannels()
-    authError.value = t('auth.invalidCredentials')
-  } finally {
-    authLoading.value = false
-  }
-}
-
-const handleLogout = async () => {
-  try {
-    await api.logout()
-  } catch (error) {
-    console.warn('Logout failed:', error)
-  }
-  clearAuthenticatedSession(t('auth.enterCredentialsToContinue'))
-  showToast(t('app.loggedOut'), 'info')
-}
-
-const handleAuthError = (error: any) => {
-  const authFailure =
-    error instanceof ApiError &&
-    (error.status === 401 || (error.status === 403 && JSON.stringify(error.payload).toLowerCase().includes('csrf')))
-  if (authFailure) {
-    clearAuthenticatedSession()
-  } else {
-    showToast(`${t('common.error')}: ${error instanceof Error ? error.message : t('common.unknown')}`, 'error')
-  }
-}
-
-const loadVersion = async () => {
-  if (!isAdmin.value) return
-  try {
-    const versionInfo = await api.getVersion()
-    appVersion.value = versionInfo.version
-  } catch (e) {
-    console.warn('Failed to fetch version:', e)
-  }
-}
-
 const handleKeydown = (event: KeyboardEvent) => {
   const target = event.target as HTMLElement
   if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
@@ -880,13 +745,8 @@ const handleKeydown = (event: KeyboardEvent) => {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
-  document.addEventListener('visibilitychange', handleVisibilityChange)
-  unsubscribeAuthInvalidated = api.onAuthInvalidated(() => {
-    clearAuthenticatedSession()
-  })
-
   initTheme()
   document.documentElement.lang = 'en'
 
@@ -896,109 +756,14 @@ onMounted(async () => {
   } else {
     setTheme('retro-dark')
   }
-
-  const authenticated = await autoAuthenticate()
-
-  if (authenticated) {
-    if (isAdmin.value && currentChannelPool.value) {
-      await refreshChannels()
-    }
-    startAutoRefresh()
-    await loadVersion()
-  }
 })
 
-const autoRefreshChannels = async () => {
-  if (!isAuthenticated.value) return
-  if (document.visibilityState === 'hidden') return
-  if (!currentChannelPool.value) return
-  if (channelsRefreshInFlight) return
-  channelsRefreshInFlight = true
-  try {
-    await refreshChannels()
-  } catch (error) {
-    console.warn('auto-refresh channels failed:', error)
-  } finally {
-    channelsRefreshInFlight = false
-  }
-}
-
-const autoRefreshMetrics = async () => {
-  if (!isAuthenticated.value) return
-  if (document.visibilityState === 'hidden') return
-  if (!currentChannelPool.value) return
-  const orchestration = channelOrchestrationRef.value
-  if (!orchestration) return
-  if (metricsRefreshInFlight) return
-  metricsRefreshInFlight = true
-  try {
-    await Promise.all([orchestration.refreshMetrics(), orchestration.fetchOAuthQuotas()])
-  } catch (error) {
-    console.warn('auto-refresh metrics failed:', error)
-  } finally {
-    metricsRefreshInFlight = false
-  }
-}
-
-const startAutoRefresh = () => {
-  stopAutoRefresh()
-  channelsRefreshTimer = setInterval(() => {
-    void autoRefreshChannels()
-  }, CHANNELS_REFRESH_INTERVAL_MS)
-  metricsRefreshTimer = setInterval(() => {
-    void autoRefreshMetrics()
-  }, METRICS_REFRESH_INTERVAL_MS)
-}
-
-const stopAutoRefresh = () => {
-  if (channelsRefreshTimer) {
-    clearInterval(channelsRefreshTimer)
-    channelsRefreshTimer = null
-  }
-  if (metricsRefreshTimer) {
-    clearInterval(metricsRefreshTimer)
-    metricsRefreshTimer = null
-  }
-}
-
-watch(activeTab, async () => {
-  if (isAuthenticated.value && !canAccessTab(activeTab.value)) {
-    activeTab.value = 'logs'
-    return
-  }
-  if (isAuthenticated.value && isAdmin.value) {
-    await autoRefreshChannels()
-    await autoRefreshMetrics()
-  }
+watch([activeTab, isAuthenticated], () => {
+  if (isAuthenticated.value && !canAccessTab(activeTab.value)) activeTab.value = 'logs'
 })
-
-watch(isAuthenticated, newValue => {
-  if (newValue) {
-    startAutoRefresh()
-  } else {
-    stopAutoRefresh()
-  }
-})
-
-const handleVisibilityChange = () => {
-  if (document.visibilityState === 'hidden') {
-    stopAutoRefresh()
-    return
-  }
-  if (isAuthenticated.value) {
-    startAutoRefresh()
-    // Refresh once after returning to the tab so the UI isn't stale.
-    void autoRefreshChannels()
-    void autoRefreshMetrics()
-  }
-}
 
 onUnmounted(() => {
-  stopAutoRefresh()
-  unsubscribeAuthInvalidated?.()
-  unsubscribeAuthInvalidated = null
   window.removeEventListener('keydown', handleKeydown)
-  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 
