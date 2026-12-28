@@ -176,6 +176,19 @@ describe('useRequestLogs', () => {
     expect(page.loading.value).toBe(false)
   })
 
+  test('drops an answer for a page or filter that is no longer shown', async () => {
+    const { page } = await setup()
+    const slow = Promise.withResolvers<Awaited<ReturnType<typeof api.getRequestLogs>>>()
+    spyOn(api, 'getRequestLogs').mockImplementationOnce(() => slow.promise)
+    page.filterByChannel('Relay')
+    page.filterByChannel(null)
+    await settle()
+    slow.resolve({ requests: [log('late')], total: 1, hasMore: false })
+    await settle()
+    expect(names(page.logs.value)).toBe('a b')
+    expect(page.loading.value).toBe(false)
+  })
+
   test('keeps the rows and stops loading when a request fails', async () => {
     const { page } = await setup()
     spyOn(api, 'getRequestLogs').mockImplementationOnce(async () => {

@@ -58,12 +58,12 @@ export const useRequestLogs = ({
   const [newIds, flashNew] = useFlash(new Set<string>())
   const [updatedIds, flashUpdated] = useFlash(new Set<string>())
   const [updatedGroups, flashGroups] = useFlash(NO_GROUPS)
-  let scopeGeneration = 0
+  let openedViews = 0
 
-  // Answers for a scope that is no longer selected are dropped.
-  const trackScope = () => {
-    const [generation, openScope] = [scopeGeneration, scope.value]
-    return () => generation === scopeGeneration && openScope === scope.value
+  // Answers for a page, filter or scope that is no longer shown are dropped.
+  const trackView = () => {
+    const [view, openScope] = [openedViews, scope.value]
+    return () => view === openedViews && openScope === scope.value
   }
 
   const loadForwardProxyConfig = async () => {
@@ -116,7 +116,7 @@ export const useRequestLogs = ({
   }
 
   const refresh = async () => {
-    const isCurrent = trackScope()
+    const isCurrent = trackView()
     loading.value = true
     try {
       const answer = await loadPage()
@@ -130,7 +130,7 @@ export const useRequestLogs = ({
 
   // Without a loading indicator. While live, the events already marked what changed.
   const sync = async () => {
-    const isCurrent = trackScope()
+    const isCurrent = trackView()
     try {
       const answer = await loadPage()
       if (!isCurrent()) return
@@ -144,7 +144,7 @@ export const useRequestLogs = ({
     }
   }
   const syncStats = async () => {
-    const isCurrent = trackScope()
+    const isCurrent = trackView()
     try {
       const answer = await loadStats()
       if (!isCurrent()) return
@@ -195,13 +195,13 @@ export const useRequestLogs = ({
   }
 
   const openPage = (newOffset: number) => {
+    openedViews++
     offset.value = newOffset
     return refresh()
   }
 
   onMounted(refresh)
   watch(scope, current => {
-    scopeGeneration++
     if (!current) channelFilter.value = null // only admins see channels
     openPage(0)
   })
