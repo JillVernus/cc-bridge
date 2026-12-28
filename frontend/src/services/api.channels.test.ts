@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { api, isFullChannelPool, type ChannelPool } from './api'
+import { api, ApiError, isFullChannelPool, type ChannelPool } from './api'
 
 const originalFetch = globalThis.fetch
 
@@ -107,6 +107,29 @@ describe('channel API methods', () => {
       body: { duration: 300 },
       ifMatch: `"${revision}"`
     })
+  })
+
+  test('an answer that arrives late does not bring back an older revision', async () => {
+    const older = `"${++revision}"`
+    const newer = `"${++revision}"`
+    etag = newer
+    await api.getChannels('gemini')
+    etag = older
+    await api.getChannels('gemini')
+    etag = ''
+    await api.deleteChannel('gemini', 3)
+
+    expect(calls[2].ifMatch).toBe(newer)
+  })
+
+  test('a refused change throws the status and the message of the server', async () => {
+    globalThis.fetch = (async () =>
+      new Response('{"error":"Configuration changed; reload and retry"}', { status: 409 })) as unknown as typeof fetch
+
+    const error = await api.updateChannel('messages', 3, { name: 'B' }).catch(err => err)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 409, message: 'Configuration changed; reload and retry' })
   })
 
   test('a channel with a stable id is sent with that id', async () => {

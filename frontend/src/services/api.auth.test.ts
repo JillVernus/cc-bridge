@@ -299,8 +299,9 @@ describe('portal auth API service', () => {
     expect((calls[4].init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-credit')
   })
 
-  test('credit DTOs and CurrentUser credit fields are exported from the API service source', async () => {
-    const source = await Bun.file(new URL('./api.ts', import.meta.url)).text()
+  test('credit DTOs and CurrentUser credit fields are declared', async () => {
+    const files = ['./types/account.ts', './types/billing.ts']
+    const source = (await Promise.all(files.map(file => Bun.file(new URL(file, import.meta.url)).text()))).join('\n')
 
     expect(source).toContain('export interface CreditTransaction')
     expect(source).toContain("type: 'grant' | 'debit'")

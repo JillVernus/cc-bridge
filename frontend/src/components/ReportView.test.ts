@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
 const reportViewSourcePath = new URL('./ReportView.vue', import.meta.url)
-const apiSourcePath = new URL('../services/api.ts', import.meta.url)
+const logTypesSourcePath = new URL('../services/types/logs.ts', import.meta.url)
 
 const readReportViewSource = async () => Bun.file(reportViewSourcePath).text()
-const readApiSource = async () => Bun.file(apiSourcePath).text()
+const readLogTypesSource = async () => Bun.file(logTypesSourcePath).text()
 
 describe('ReportView Avg TPS', () => {
   test('renders Avg TPS in report summary, charts, breakdown tables, and CSV export', async () => {
@@ -21,7 +21,7 @@ describe('ReportView Avg TPS', () => {
   })
 
   test('models Avg TPS in report API response types', async () => {
-    const source = await readApiSource()
+    const source = await readLogTypesSource()
     const dailyStatsType = source.slice(
       source.indexOf('export interface DailyStatsDataPoint'),
       source.indexOf('export interface DailyStatsResponse')

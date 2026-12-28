@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 const appSourcePath = new URL('./App.vue', import.meta.url)
 const modalSourcePath = new URL('./components/AddChannelModal.vue', import.meta.url)
-const apiSourcePath = new URL('./services/api.ts', import.meta.url)
+const logTypesSourcePath = new URL('./services/types/logs.ts', import.meta.url)
 
 const readSource = async (path: URL) => Bun.file(path).text()
 
@@ -34,15 +34,8 @@ describe('channel save sequencing', () => {
   })
 
   test('409 Conflict shows a conflict toast and refreshes channel state', async () => {
-    const [appSource, apiSource] = await Promise.all([readSource(appSourcePath), readSource(apiSourcePath)])
-
-    expect(apiSource).toContain('export class ApiError extends Error')
-    expect(apiSource).toContain('this.status = status')
-    expect(apiSource).toContain("response.headers.get('ETag')")
-    expect(apiSource).toContain('cacheChannelConfigEtag')
-    expect(apiSource).toContain('nextRevision <= currentRevision')
-    expect(apiSource).toContain('getChannelMutationOptions')
-    expect(apiSource).toContain("'If-Match': options.ifMatch")
+    // What the API service sends and throws is covered by services/api.channels.test.ts.
+    const appSource = await readSource(appSourcePath)
 
     expect(appSource).toContain('const isConflictError =')
     expect(appSource).toContain(
@@ -82,11 +75,14 @@ describe('channel save sequencing', () => {
 
 describe('channel reasoning suffixes', () => {
   test('offers max, ultra, and persistent and documents the complete API effort contract', async () => {
-    const [modalSource, apiSource] = await Promise.all([readSource(modalSourcePath), readSource(apiSourcePath)])
+    const [modalSource, typesSource] = await Promise.all([
+      readSource(modalSourcePath),
+      readSource(logTypesSourcePath)
+    ])
 
     expect(modalSource).toContain(
       "const thinkingSuffixLevels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const"
     )
-    expect(apiSource).toContain('Codex reasoning effort (low/medium/high/xhigh/max/ultra/persistent)')
+    expect(typesSource).toContain('Codex reasoning effort (low/medium/high/xhigh/max/ultra/persistent)')
   })
 })
