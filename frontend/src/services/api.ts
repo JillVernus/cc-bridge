@@ -303,6 +303,10 @@ class ApiService {
   }
 
   private async request(url: string, options: RequestInit = {}, channelPool?: ChannelPool): Promise<any> {
+    return (await this.send(url, options, channelPool)).json()
+  }
+
+  private async send(url: string, options: RequestInit = {}, channelPool?: ChannelPool): Promise<Response> {
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
     const headers: Record<string, string> = {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
@@ -335,7 +339,7 @@ class ApiService {
       this.cacheChannelConfigEtag(channelPool, etag)
     }
 
-    return response.json()
+    return response
   }
 
   async login(username: string, password: string): Promise<CurrentUser> {
@@ -498,7 +502,8 @@ class ApiService {
   // ============== Channels, per pool ==============
 
   async getChannels(pool: ChannelPool): Promise<ChannelsResponse> {
-    return this.request(channelsPath(pool), {}, pool)
+    const response = await this.send(channelsPath(pool), {}, pool)
+    return { ...(await response.json()), etag: response.headers.get('ETag') ?? undefined }
   }
 
   async addChannel(
@@ -508,12 +513,14 @@ class ApiService {
     return this.changeChannelConfig(pool, '', 'POST', channel)
   }
 
+  // With `etag` the server refuses the change unless that is the current revision, even if a newer one is known here.
   async updateChannel(
     pool: ChannelPool,
     channelRef: ChannelRef,
-    channel: Partial<Channel>
+    channel: Partial<Channel>,
+    etag?: string
   ): Promise<ChannelMutationResponse> {
-    return this.changeChannelConfig(pool, `/${channelRefPath(channelRef)}`, 'PUT', channel)
+    return this.changeChannelConfig(pool, `/${channelRefPath(channelRef)}`, 'PUT', channel, etag)
   }
 
   async deleteChannel(pool: ChannelPool, channelRef: ChannelRef): Promise<ChannelMutationResponse> {
@@ -529,12 +536,12 @@ class ApiService {
   }
 
   // A change that the server refuses with 409 when the channels changed since they were loaded.
-  private changeChannelConfig(pool: ChannelPool, path: string, method: string, body?: unknown) {
+  private changeChannelConfig(pool: ChannelPool, path: string, method: string, body?: unknown, etag?: string) {
     return this.request(
       `${channelsPath(pool)}${path}`,
       {
         method,
-        headers: mutationHeaders(this.getChannelMutationOptions(pool)),
+        headers: mutationHeaders(etag ? { ifMatch: etag } : this.getChannelMutationOptions(pool)),
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       },
       pool

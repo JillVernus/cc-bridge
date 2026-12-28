@@ -192,6 +192,7 @@ export interface ChannelsResponse {
   channels: Channel[]
   current: number
   loadBalance: string
+  etag?: string // The revision of this list
 }
 
 export interface ChannelIdentity {

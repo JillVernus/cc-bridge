@@ -97,7 +97,7 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
   }
 
   // Where the keys are now: they can have been moved since the form was opened, and the server only takes positions.
-  // The list on screen is right, because the server refuses the save when it is older than the channel.
+  // The list on screen is right when the save names its revision, because the server refuses an old one.
   const positionsOf = (savedPool: ChannelPool, { id, index }: Channel, keys: MaskedKey[]): number[] => {
     const listed = channelsByPool[savedPool].channels?.find(ch => (id && ch.id ? ch.id === id : ch.index === index))
     const current = listed?.maskedKeys
@@ -116,9 +116,10 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     removeExistingKeys: MaskedKey[]
   ) => {
     const removeIndexes = positionsOf(savedPool, existing, removeExistingKeys)
+    const listEtag = removeExistingKeys.length ? channelsByPool[savedPool].etag : undefined
     const identity = { id: existing.id, index: existing.index }
     // The number can have changed since the form was opened, and the requests for keys only take the number.
-    const { index = existing.index } = await api.updateChannel(savedPool, identity, changes)
+    const { index = existing.index } = await api.updateChannel(savedPool, identity, changes, listEtag)
 
     // Keys are added before old ones are removed, so the channel is never without a key.
     const addErrors: string[] = []

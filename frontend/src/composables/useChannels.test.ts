@@ -146,6 +146,27 @@ describe('useChannels', () => {
     ])
   })
 
+  test('names the revision of the list on screen when it removes keys, also when a newer one is known', async () => {
+    const { answers, channels } = setup('messages')
+    const list = (etag: string) => () =>
+      new Response(JSON.stringify({ channels: [stored(3, { maskedKeys: [masked(0)] })] }), { headers: { ETag: etag } })
+    const sent: unknown[] = []
+    const plainFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT') sent.push((init.headers as Record<string, string>)['If-Match'])
+      return plainFetch(input, init)
+    }) as typeof fetch
+    answers['GET /channels'] = list('"2"')
+    await channels.refresh()
+    answers['GET /channels'] = list('"1"') // a slow answer from before
+    await channels.refresh()
+    await channels.save(form(), stored(3), { removeExistingKeys: [masked(0)] })
+    await channels.save(form(), stored(3))
+    expect(sent[0]).toBe('"1"')
+    expect(sent[1]).not.toBe('"1"') // the newest one that is known
+    expect(sent).toHaveLength(2)
+  })
+
   // Answers the list of the Chat pool only when told to.
   const setupLateList = () => {
     const context = setup('chat')
