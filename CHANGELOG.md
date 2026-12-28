@@ -18,7 +18,7 @@
 - fix: The live statistics match those of the backend. Before, API key groups stood still, and attempts that moved to another channel or timed out were counted until the next refresh.
 - fix: The statistics no longer stand still when the log was opened in a background tab.
 - fix: Turning on auto-refresh while live takes one click instead of two.
-- fix: The alias dialog reports a name that another client has as soon as it is typed, and phones no longer offer an alias for requests without a client.
+- fix: Phones no longer offer an alias for requests without a client.
 - fix: Going back by month no longer skips a month on the last days of a month.
 - fix: The marks of changed rows and groups last equally long, also when others change soon after.
 - refactor: The request log page is split into small components and shared logic, in preparation for the new UI.
