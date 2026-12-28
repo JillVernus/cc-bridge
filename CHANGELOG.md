@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.5.182
 
 - fix: A channel form no longer shows a key, model mapping or price that was typed for the channel before but not added.
 - fix: A channel can be saved after a price multiplier was typed and cleared again. Before, the server refused the whole save.
