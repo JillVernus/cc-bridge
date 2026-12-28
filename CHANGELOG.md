@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v1.5.177
+
+- fix: Deleting a channel no longer deletes another one when the list changed before the confirmation, for example because another admin removed a channel. Keys added or removed while editing a channel also stay with that channel.
+- fix: The buttons that change the order of keys are gone for Gemini and Chat channels. They moved the keys of the Claude channel with the same number.
+- fix: The quota settings of Chat channels are gone. The usage was counted for the Claude channel with the same number, and the Chat page showed the usage of the Gemini channel. Saved settings are cleared when the channel is next saved. The usage already counted for a Claude channel stays until it is reset.
+- fix: A channel can be saved right after the load balance strategy was changed. Before, this was refused for up to five seconds.
+- fix: When the session ends, open channel forms and delete confirmations are closed. After the next login they acted on the Claude pool.
+- fix: Logs without a model and the login rate limits show their texts instead of `requestLog.unknown` and `common.operation`.
+- refactor: The web UI was tidied in preparation for a new one: one set of API methods for the four channel pools, shared formats, channel state outside of `App.vue`, and unused code removed.
+
 ## v1.5.176
 
 - fix: Codex over WebSocket now uses the backups of a composite rule when its channel cannot be reached or is rate limited. Before, the client got an error on every new connection.
