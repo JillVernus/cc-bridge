@@ -89,11 +89,11 @@ export const useLogUpdates = ({ scope, sync, syncStats, ...handlers }: UseLogUpd
     startPolling()
   }
   const togglePolling = () => {
-    pollingEnabled.value = !pollingEnabled.value
-    if (pollingEnabled.value && streamEnabled.value) {
-      setStreamEnabled(false)
-      stream.disconnect()
+    if (!pollingEnabled.value && streamEnabled.value) {
+      toggleStream() // polling replaces the stream
+      return
     }
+    pollingEnabled.value = !pollingEnabled.value
     startPolling()
   }
   const setPollingInterval = (seconds: number) => {

@@ -102,6 +102,15 @@ test('turning the stream off polls with the chosen interval, and both are rememb
   expect(browser.stored('requestlog-sse-enabled')).toBe(true)
 })
 
+test('turning on polling while live replaces the stream', () => {
+  const { updates } = setup()
+  open()
+  updates.togglePolling()
+  expect(FakeEventSource.current.closed).toBe(true)
+  expect([updates.streamEnabled.value, updates.pollingEnabled.value]).toEqual([false, true])
+  expect(wait(3)).toEqual(['sync'])
+})
+
 test('ignores a saved interval outside 1 to 60 seconds', () => {
   for (const saved of ['0', '61', 'abc']) {
     browser.storage.set('requestlog-auto-refresh-interval', saved)
