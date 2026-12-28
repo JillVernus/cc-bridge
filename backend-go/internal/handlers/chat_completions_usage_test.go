@@ -86,7 +86,6 @@ func TestChatCompletionsHandler_RecordsNonStreamOpenAIUsage(t *testing.T) {
 		nil,
 		nil,
 		nil,
-		nil,
 	))
 
 	requestBody := []byte(`{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"please only reply OK"}]}`)
@@ -280,7 +279,6 @@ func chatStreamUsageTestRouter(t *testing.T, upstreamServerURL, serviceType stri
 		cfgManager,
 		channelScheduler,
 		reqLogManager,
-		nil,
 		nil,
 		nil,
 		nil,

@@ -80,7 +80,7 @@ func newProxyBridge(t *testing.T, serviceType string, upstream http.HandlerFunc,
 		g.POST("/messages", ProxyHandlerWithAPIKey(f.envCfg, cm, sch, f.requestLogManager, f.apiKeyManager, nil, tracker, limiter))
 		g.POST("/responses", ResponsesHandlerWithAPIKey(f.envCfg, cm, sessions, sch, f.requestLogManager, f.apiKeyManager, nil, tracker, limiter, NewSessionGuard()))
 		g.GET("/responses", ResponsesWebSocketHandler(f.envCfg, cm, sch, f.requestLogManager, f.apiKeyManager, tracker, limiter, f.creditService, nil))
-		g.POST("/chat/completions", ChatCompletionsHandlerWithAPIKey(f.envCfg, cm, sch, f.requestLogManager, f.apiKeyManager, nil, tracker, limiter))
+		g.POST("/chat/completions", ChatCompletionsHandlerWithAPIKey(f.envCfg, cm, sch, f.requestLogManager, f.apiKeyManager, tracker, limiter))
 	}
 	server := httptest.NewServer(r)
 	t.Cleanup(server.Close)

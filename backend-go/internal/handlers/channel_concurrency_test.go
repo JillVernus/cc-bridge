@@ -528,7 +528,7 @@ func TestConcurrencyQueueWaitExcludedFromDispatchedDuration(t *testing.T) {
 		go func() {
 			defer close(done)
 			handleChatMultiChannel(c, &config.EnvConfig{LogLevel: "error", RequestTimeout: 5000}, cfgManager, newTestScheduler(t, cfgManager),
-				reqLogManager, nil, limiter, &req, start, logID, nil)
+				reqLogManager, limiter, &req, start, logID, nil)
 		}()
 
 		waitForConcurrencyQueued(t, limiter, &target, "chat")

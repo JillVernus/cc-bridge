@@ -94,7 +94,7 @@ func newAssignmentHarness(t *testing.T, pool string, queue bool) *assignmentHarn
 	case "gemini":
 		handler = GeminiHandlerWithAPIKey(env, h.cfg, sch, nil, nil, nil, tracker, h.limiter)
 	case "chat":
-		handler = ChatCompletionsHandlerWithAPIKey(env, h.cfg, sch, nil, nil, nil, tracker, h.limiter)
+		handler = ChatCompletionsHandlerWithAPIKey(env, h.cfg, sch, nil, nil, tracker, h.limiter)
 	}
 	if pool == "gemini" {
 		h.router.POST("/v1/gemini/models/*action", handler)

@@ -4512,35 +4512,14 @@ func (cm *ConfigManager) updateChatUpstream(index int, updates UpstreamUpdate, e
 	if updates.ResponsesEncryptedReasoningMode != nil {
 		upstream.ResponsesEncryptedReasoningMode = strings.TrimSpace(*updates.ResponsesEncryptedReasoningMode)
 	}
-	if updates.QuotaType != nil {
-		upstream.QuotaType = *updates.QuotaType
-		if *updates.QuotaType == "" {
-			upstream.QuotaLimit = 0
-			upstream.QuotaResetAt = nil
-			upstream.QuotaResetInterval = 0
-			upstream.QuotaResetUnit = ""
-			upstream.QuotaModels = nil
-			upstream.QuotaResetMode = ""
-		}
-	}
-	if updates.QuotaLimit != nil {
-		upstream.QuotaLimit = *updates.QuotaLimit
-	}
-	if updates.QuotaResetAt != nil {
-		upstream.QuotaResetAt = updates.QuotaResetAt
-	}
-	if updates.QuotaResetInterval != nil {
-		upstream.QuotaResetInterval = *updates.QuotaResetInterval
-	}
-	if updates.QuotaResetUnit != nil {
-		upstream.QuotaResetUnit = *updates.QuotaResetUnit
-	}
-	if updates.QuotaModels != nil {
-		upstream.QuotaModels = updates.QuotaModels
-	}
-	if updates.QuotaResetMode != nil {
-		upstream.QuotaResetMode = *updates.QuotaResetMode
-	}
+	// Chat channels have no quota. Clear what versions up to 1.5.176 saved.
+	upstream.QuotaType = ""
+	upstream.QuotaLimit = 0
+	upstream.QuotaResetAt = nil
+	upstream.QuotaResetInterval = 0
+	upstream.QuotaResetUnit = ""
+	upstream.QuotaModels = nil
+	upstream.QuotaResetMode = ""
 	// Per-channel rate limiting
 	if updates.RateLimitRpm != nil {
 		upstream.RateLimitRpm = *updates.RateLimitRpm

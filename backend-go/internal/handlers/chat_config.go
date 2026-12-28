@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"strconv"
-	"time"
 
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
@@ -44,13 +43,6 @@ func GetChatUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 				"latency":                 nil,
 				"status":                  status,
 				"priority":                priority,
-				"quotaType":               up.QuotaType,
-				"quotaLimit":              up.QuotaLimit,
-				"quotaResetAt":            up.QuotaResetAt,
-				"quotaResetInterval":      up.QuotaResetInterval,
-				"quotaResetUnit":          up.QuotaResetUnit,
-				"quotaModels":             up.QuotaModels,
-				"quotaResetMode":          up.QuotaResetMode,
 				"rateLimitRpm":            up.RateLimitRpm,
 				"queueEnabled":            up.QueueEnabled,
 				"queueTimeout":            up.QueueTimeout,
@@ -90,14 +82,6 @@ func AddChatUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			MaxConcurrent             int               `json:"maxConcurrent"`
 			ConcurrencyQueueEnabled   bool              `json:"concurrencyQueueEnabled"`
 			ConcurrencyQueueTimeout   int               `json:"concurrencyQueueTimeout"`
-			// Usage quota settings
-			QuotaType          string     `json:"quotaType"`
-			QuotaLimit         float64    `json:"quotaLimit"`
-			QuotaResetAt       *time.Time `json:"quotaResetAt"`
-			QuotaResetInterval int        `json:"quotaResetInterval"`
-			QuotaResetUnit     string     `json:"quotaResetUnit"`
-			QuotaModels        []string   `json:"quotaModels"`
-			QuotaResetMode     string     `json:"quotaResetMode"`
 			// Per-channel API key load balancing
 			KeyLoadBalance string `json:"keyLoadBalance"`
 		}
@@ -139,13 +123,6 @@ func AddChatUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			ResponseHeaderTimeoutSecs: req.ResponseHeaderTimeoutSecs,
 			ModelMapping:              req.ModelMapping,
 			Priority:                  req.Priority,
-			QuotaType:                 req.QuotaType,
-			QuotaLimit:                req.QuotaLimit,
-			QuotaResetAt:              req.QuotaResetAt,
-			QuotaResetInterval:        req.QuotaResetInterval,
-			QuotaResetUnit:            req.QuotaResetUnit,
-			QuotaModels:               req.QuotaModels,
-			QuotaResetMode:            req.QuotaResetMode,
 			RateLimitRpm:              req.RateLimitRpm,
 			QueueEnabled:              req.QueueEnabled,
 			QueueTimeout:              req.QueueTimeout,

@@ -976,7 +976,7 @@ func main() {
 		v1Group.POST("/messages", handlers.ProxyHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
 		v1Group.POST("/responses", handlers.ResponsesHandlerWithAPIKey(envCfg, cfgManager, sessionManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter, sessionGuard))
 		v1Group.GET("/responses", handlers.ResponsesWebSocketHandler(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, failoverTracker, channelRateLimiter, creditChecker, apiRateLimiter))
-		v1Group.POST("/chat/completions", handlers.ChatCompletionsHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, usageQuotaManager, failoverTracker, channelRateLimiter))
+		v1Group.POST("/chat/completions", handlers.ChatCompletionsHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, apiKeyManager, failoverTracker, channelRateLimiter))
 
 		// Gemini incoming endpoint (passthrough mode)
 		// Route: POST /v1/gemini/models/{model}:{action}

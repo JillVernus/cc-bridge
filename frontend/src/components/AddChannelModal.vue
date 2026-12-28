@@ -128,7 +128,7 @@
               <v-icon start size="small">mdi-cog</v-icon>
               {{ t('addChannel.configTab') }}
             </v-tab>
-            <v-tab value="quota" :disabled="!form.serviceType || isCompositeChannel">
+            <v-tab v-if="hasQuotaSettings" value="quota" :disabled="!form.serviceType || isCompositeChannel">
               <v-icon start size="small">mdi-gauge</v-icon>
               {{ t('addChannel.quotaTab') }}
             </v-tab>
@@ -775,7 +775,7 @@
             </v-tabs-window-item>
 
             <!-- Quota Tab -->
-            <v-tabs-window-item value="quota">
+            <v-tabs-window-item v-if="hasQuotaSettings" value="quota">
               <v-card variant="outlined" rounded="lg" class="mb-4">
                 <v-card-title class="d-flex align-center justify-space-between pa-4 pb-2">
                   <div class="d-flex align-center ga-2">
@@ -2081,6 +2081,8 @@ const parseOAuthJson = () => {
 
 const isOAuthChannel = computed(() => form.serviceType === 'openai-oauth')
 
+// The server keeps no quota usage for the Chat pool.
+const hasQuotaSettings = computed(() => props.channelType !== 'chat')
 const isCompositeChannel = computed(() => form.serviceType === 'composite')
 
 // Responses composites use explicit model rules; Messages composites keep the

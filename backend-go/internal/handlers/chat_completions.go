@@ -19,7 +19,6 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/converters"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/pricing"
-	"github.com/JillVernus/cc-bridge/internal/quota"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/JillVernus/cc-bridge/internal/types"
@@ -72,7 +71,7 @@ func ChatCompletionsHandler(
 	channelScheduler *scheduler.ChannelScheduler,
 	reqLogManager *requestlog.Manager,
 ) gin.HandlerFunc {
-	return ChatCompletionsHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, nil, nil, nil, nil)
+	return ChatCompletionsHandlerWithAPIKey(envCfg, cfgManager, channelScheduler, reqLogManager, nil, nil, nil)
 }
 
 // ChatCompletionsHandlerWithAPIKey handles /v1/chat/completions requests with API key auth.
@@ -82,7 +81,6 @@ func ChatCompletionsHandlerWithAPIKey(
 	channelScheduler *scheduler.ChannelScheduler,
 	reqLogManager *requestlog.Manager,
 	apiKeyManager *apikey.Manager,
-	usageManager *quota.UsageManager,
 	failoverTracker *config.FailoverTracker,
 	channelRateLimiter *middleware.ChannelRateLimiter,
 ) gin.HandlerFunc {
@@ -193,11 +191,11 @@ func ChatCompletionsHandlerWithAPIKey(
 		}
 
 		if applyAPIKeyModelAssignment(c, "chat", req.Model) || channelScheduler.IsChatMultiChannelMode() {
-			handleChatMultiChannel(c, envCfg, cfgManager, channelScheduler, reqLogManager, usageManager, channelRateLimiter, &req, startTime, requestLogID, allowedChannels)
+			handleChatMultiChannel(c, envCfg, cfgManager, channelScheduler, reqLogManager, channelRateLimiter, &req, startTime, requestLogID, allowedChannels)
 			return
 		}
 
-		handleChatSingleChannel(c, envCfg, cfgManager, channelScheduler, reqLogManager, usageManager, channelRateLimiter, &req, startTime, requestLogID, allowedChannels)
+		handleChatSingleChannel(c, envCfg, cfgManager, channelScheduler, reqLogManager, channelRateLimiter, &req, startTime, requestLogID, allowedChannels)
 	})
 }
 
@@ -207,7 +205,6 @@ func handleChatSingleChannel(
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
 	reqLogManager *requestlog.Manager,
-	usageManager *quota.UsageManager,
 	channelRateLimiter *middleware.ChannelRateLimiter,
 	req *types.ChatCompletionsRequest,
 	startTime time.Time,
@@ -278,7 +275,6 @@ func handleChatSingleChannel(
 
 	channelScheduler.RecordChatSuccessWithStatusDetail(upstream.Index, statusCode, req.Model, upstream.Name)
 	finalizeChatSuccessLog(reqLogManager, requestLogID, startTime, firstTokenBase, req.Model, upstream, statusCode, firstTokenTime, usage)
-	trackMessagesUsage(usageManager, upstream, req.Model, 0)
 }
 
 func handleChatMultiChannel(
@@ -287,7 +283,6 @@ func handleChatMultiChannel(
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
 	reqLogManager *requestlog.Manager,
-	usageManager *quota.UsageManager,
 	channelRateLimiter *middleware.ChannelRateLimiter,
 	req *types.ChatCompletionsRequest,
 	startTime time.Time,
@@ -391,7 +386,6 @@ func handleChatMultiChannel(
 
 		channelScheduler.RecordChatSuccessWithStatusDetail(channelIndex, statusCode, req.Model, upstream.Name)
 		finalizeChatSuccessLog(reqLogManager, requestLogID, startTime, firstTokenBase, req.Model, upstream, statusCode, firstTokenTime, usage)
-		trackMessagesUsage(usageManager, upstream, req.Model, 0)
 		return
 	}
 
