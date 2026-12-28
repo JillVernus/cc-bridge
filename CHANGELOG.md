@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.5.185
+
+New UI (admins, "New Light" and "New Dark" in the theme menu): every page is new now.
+
+- feat: Logs can be searched over the whole period and limited to problems or slow requests. New requests wait while a row is being read.
+- feat: Channels are one list in the order they are tried, and a reserve that can be searched. A side panel with tabs replaces the long form. The page shows which channels a failover rule paused and lets you resume them.
+- feat: Settings is one page with ten parts instead of ten dialogs, with one bar to save or discard changes.
+- feat: Users and keys, credits and invoices, report, models, proxy discovery and the details of a request have new pages.
+- feat: `GET /api/logs` takes `search` (admins only) and `view` (`all`, `problems`, `slow`). The API also tells which channels a failover rule paused and until when a channel is tried first.
+
+Both UIs:
+
+- fix: Saving a channel sends only what was changed in its form. Before, it could undo a change from another tab, a renewed login or a moved quota renewal.
+- fix: The old API keys of a channel stay when a new one is refused. Before, the last working key could be lost.
+- fix: New Gemini and Chat channels keep their price multipliers, and Gemini channels keep "rejects stream options".
+- fix: Editing a model without cache prices no longer makes its cache free.
+- fix: The first renewal of a channel quota is entered in Singapore time and can be removed.
+- fix: The days of the report begin at midnight in Singapore instead of 8 am. The log shows Singapore time in every browser.
+- fix: A request that started while the log was loading no longer disappears until the next refresh.
+- fix: Clearing "import from" in the channel form brings the own address back.
+- fix: Resetting the usage of a channel finds the channel when its number changed.
+
 ## v1.5.184
 
 - feat: Admins can switch to a new UI: "New Light" and "New Dark" in the theme menu. It has a sidebar, an address for each page and one page for all settings. The pages themselves are still the ones of the classic UI and will be replaced one by one. The choice applies to this browser only, and the theme menu at the bottom of the sidebar leads back. Portal users keep the classic UI.
