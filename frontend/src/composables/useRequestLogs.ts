@@ -82,7 +82,8 @@ export const useRequestLogs = ({
     ])
     return { nextStats, proxy }
   }
-  const loadPage = async (channel?: string) => {
+  const loadPage = async () => {
+    const channel = channelFilter.value ?? undefined
     const [page, answer] = await Promise.all([
       api.getRequestLogs({ limit: PAGE_SIZE, offset: offset.value, ...range.value, scope: scope.value, channel }),
       loadStats(),
@@ -118,7 +119,7 @@ export const useRequestLogs = ({
     const isCurrent = trackScope()
     loading.value = true
     try {
-      const answer = await loadPage(channelFilter.value ?? undefined)
+      const answer = await loadPage()
       if (isCurrent()) applyPage(answer)
     } catch (error) {
       if (isCurrent()) console.error('Failed to load logs:', error)

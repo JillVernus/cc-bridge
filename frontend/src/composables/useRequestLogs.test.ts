@@ -214,6 +214,15 @@ describe('useRequestLogs', () => {
     expect(requests).toHaveLength(before + 1)
   })
 
+  test('keeps the channel filter when it syncs', async () => {
+    const { page, requests, live } = await setup()
+    page.filterByChannel('Relay')
+    await settle()
+    await live()
+    expect(requests).toHaveLength(3)
+    expect(requests[2].channel).toBe('Relay')
+  })
+
   test('counts a request in the statistics when it finishes, not again after that', async () => {
     const { page, server } = await setup([log('a', { status: 'pending' }), log('b')])
     server.stats = statsWith({ byModel: { m: group(4) } })
