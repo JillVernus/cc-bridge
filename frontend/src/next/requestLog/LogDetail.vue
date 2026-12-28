@@ -1,67 +1,71 @@
 <template>
   <tr class="detail">
     <td :colspan="columnCount">
-      <div class="parts">
-        <div>
-          <template v-if="messages.length > 0">
-            <h3>{{ t(isRetried ? 'nextLogs.whatHappened' : 'nextLogs.error') }}</h3>
-            <p v-for="message in messages" :key="message" class="message">{{ message }}</p>
-          </template>
-          <template v-if="item.durationMs > 0">
-            <h3>{{ t('nextLogs.timing') }}</h3>
-            <div v-if="streaming !== null" class="timeline" aria-hidden="true">
-              <i :style="{ flex: item.firstTokenDurationMs }" /><i class="streaming" :style="{ flex: streaming }" />
+      <div class="fold">
+        <div class="clip">
+          <div class="parts">
+            <div>
+              <template v-if="messages.length > 0">
+                <h3>{{ t(isRetried ? 'nextLogs.whatHappened' : 'nextLogs.error') }}</h3>
+                <p v-for="message in messages" :key="message" class="message">{{ message }}</p>
+              </template>
+              <template v-if="item.durationMs > 0">
+                <h3>{{ t('nextLogs.timing') }}</h3>
+                <div v-if="streaming !== null" class="timeline" aria-hidden="true">
+                  <i :style="{ flex: item.firstTokenDurationMs }" /><i class="streaming" :style="{ flex: streaming }" />
+                </div>
+                <dl>
+                  <template v-if="item.firstTokenTime">
+                    <dt>{{ t('nextLogs.toFirstToken') }}</dt>
+                    <dd>{{ formatSeconds(item.firstTokenDurationMs ?? 0) }}</dd>
+                  </template>
+                  <template v-if="streaming !== null">
+                    <dt>{{ t('nextLogs.streaming') }}</dt>
+                    <dd>{{ formatSeconds(streaming) }}</dd>
+                  </template>
+                  <dt>{{ t('nextLogs.total') }}</dt>
+                  <dd>{{ formatSeconds(item.durationMs) }}</dd>
+                </dl>
+              </template>
+              <button type="button" class="link-button" @click="emit('openRequest')">
+                <v-icon size="16">mdi-bug-outline</v-icon>
+                {{ t('nextLogs.openRequest') }}
+              </button>
             </div>
-            <dl>
-              <template v-if="item.firstTokenTime">
-                <dt>{{ t('nextLogs.toFirstToken') }}</dt>
-                <dd>{{ formatSeconds(item.firstTokenDurationMs ?? 0) }}</dd>
-              </template>
-              <template v-if="streaming !== null">
-                <dt>{{ t('nextLogs.streaming') }}</dt>
-                <dd>{{ formatSeconds(streaming) }}</dd>
-              </template>
-              <dt>{{ t('nextLogs.total') }}</dt>
-              <dd>{{ formatSeconds(item.durationMs) }}</dd>
-            </dl>
-          </template>
-          <button type="button" class="link-button" @click="emit('openRequest')">
-            <v-icon size="16">mdi-bug-outline</v-icon>
-            {{ t('nextLogs.openRequest') }}
-          </button>
-        </div>
-        <div>
-          <h3>{{ t('nextLogs.costTitle') }}</h3>
-          <dl>
-            <template v-for="part in costs" :key="part.label">
-              <dt>
-                {{ part.label }} <span class="count">{{ formatNumber(part.tokens) }}</span>
-              </dt>
-              <dd>{{ formatRequestPrice(part.cost) }}</dd>
-            </template>
-            <dt class="sum">{{ t('nextLogs.total') }}</dt>
-            <dd class="sum">{{ formatRequestPrice(item.price) }}</dd>
-          </dl>
-          <p v-if="item.pricedByTargetModel" class="note">{{ t('nextLogs.pricedByTarget') }}</p>
-        </div>
-        <div>
-          <h3>{{ t('nextLogs.request') }}</h3>
-          <dl>
-            <template v-for="fact in facts" :key="fact.label">
-              <dt>{{ fact.label }}</dt>
-              <dd class="fact">
-                {{ fact.value }}
-                <button
-                  v-if="fact.isClient"
-                  type="button"
-                  class="link-button"
-                  @click="emit('editAlias', item.clientId!)"
-                >
-                  {{ t('nextLogs.setName') }}
-                </button>
-              </dd>
-            </template>
-          </dl>
+            <div>
+              <h3>{{ t('nextLogs.costTitle') }}</h3>
+              <dl>
+                <template v-for="part in costs" :key="part.label">
+                  <dt>
+                    {{ part.label }} <span class="count">{{ formatNumber(part.tokens) }}</span>
+                  </dt>
+                  <dd>{{ formatRequestPrice(part.cost) }}</dd>
+                </template>
+                <dt class="sum">{{ t('nextLogs.total') }}</dt>
+                <dd class="sum">{{ formatRequestPrice(item.price) }}</dd>
+              </dl>
+              <p v-if="item.pricedByTargetModel" class="note">{{ t('nextLogs.pricedByTarget') }}</p>
+            </div>
+            <div>
+              <h3>{{ t('nextLogs.request') }}</h3>
+              <dl>
+                <template v-for="fact in facts" :key="fact.label">
+                  <dt>{{ fact.label }}</dt>
+                  <dd class="fact">
+                    {{ fact.value }}
+                    <button
+                      v-if="fact.isClient"
+                      type="button"
+                      class="link-button"
+                      @click="emit('editAlias', item.clientId!)"
+                    >
+                      {{ t('nextLogs.setName') }}
+                    </button>
+                  </dd>
+                </template>
+              </dl>
+            </div>
+          </div>
         </div>
       </div>
     </td>
@@ -176,9 +180,36 @@ const facts = computed(() => {
 <style scoped>
 td {
   padding: 0;
-  border-bottom: 1px solid var(--line);
   background: var(--bg);
   white-space: normal;
+}
+
+/* A table row cannot change its height smoothly, so its content does. The classes come from the transition of LogTable. */
+.fold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.clip {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.detail:is(.glide-enter-active, .still-enter-active, .glide-leave-active, .still-leave-active) {
+  transition: opacity 0.26s;
+}
+
+.detail:is(.glide-enter-active, .still-enter-active, .glide-leave-active, .still-leave-active) .fold {
+  transition: grid-template-rows 0.26s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.detail:is(.glide-enter-from, .still-enter-from, .glide-leave-to, .still-leave-to) {
+  opacity: 0;
+  transform: none;
+}
+
+.detail:is(.glide-enter-from, .still-enter-from, .glide-leave-to, .still-leave-to) .fold {
+  grid-template-rows: 0fr;
 }
 
 .parts {
@@ -186,6 +217,7 @@ td {
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr);
   gap: 26px;
   padding: 14px 16px 16px;
+  border-bottom: 1px solid var(--line);
 }
 
 h3 {
