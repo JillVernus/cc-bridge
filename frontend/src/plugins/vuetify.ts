@@ -119,6 +119,51 @@ const minimalDarkTheme = {
   }
 }
 
+// The new UI. Its other colours are in next/next.css.
+const newLightTheme = {
+  dark: false,
+  colors: {
+    primary: '#4B50D8',
+    'on-primary': '#FFFFFF',
+    secondary: '#4A5777',
+    accent: '#4B50D8',
+
+    info: '#4B50D8',
+    success: '#0B8457',
+    warning: '#8A5200',
+    error: '#C42F3B',
+
+    background: '#EEF1F8',
+    surface: '#FFFFFF',
+    'surface-variant': '#E4E9F5',
+    'on-surface-variant': '#17203A',
+    'on-surface': '#17203A',
+    'on-background': '#17203A'
+  }
+}
+
+const newDarkTheme = {
+  dark: true,
+  colors: {
+    primary: '#8F96FF',
+    'on-primary': '#0F1629',
+    secondary: '#A3AECB',
+    accent: '#8F96FF',
+
+    info: '#8F96FF',
+    success: '#3ECF96',
+    warning: '#F3B83F',
+    error: '#FF7D7D',
+
+    background: '#0F1629',
+    surface: '#161F36',
+    'surface-variant': '#1E2945',
+    'on-surface-variant': '#E8ECF7',
+    'on-surface': '#E8ECF7',
+    'on-background': '#E8ECF7'
+  }
+}
+
 export default createVuetify({
   components,
   directives,
@@ -136,7 +181,9 @@ export default createVuetify({
       light: lightTheme,
       dark: darkTheme,
       retroDeepDark: retroDeepDarkTheme,
-      minimalDark: minimalDarkTheme
+      minimalDark: minimalDarkTheme,
+      newLight: newLightTheme,
+      newDark: newDarkTheme
     }
   }
 })

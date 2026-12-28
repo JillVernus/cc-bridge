@@ -226,6 +226,21 @@
             </template>
             <v-list-item-title>{{ t('theme.minimalDark') }}</v-list-item-title>
           </v-list-item>
+          <template v-if="isAdmin">
+            <v-divider class="my-1" />
+            <v-list-item @click="emit('new-ui', 'light')">
+              <template #prepend>
+                <v-icon size="small">mdi-white-balance-sunny</v-icon>
+              </template>
+              <v-list-item-title>{{ t('theme.newLight') }}</v-list-item-title>
+            </v-list-item>
+            <v-list-item @click="emit('new-ui', 'dark')">
+              <template #prepend>
+                <v-icon size="small">mdi-weather-night</v-icon>
+              </template>
+              <v-list-item-title>{{ t('theme.newDark') }}</v-list-item-title>
+            </v-list-item>
+          </template>
         </v-list>
       </v-menu>
 
@@ -551,7 +566,11 @@ import { useChannelRefresh } from './composables/useChannelRefresh'
 import { useChannels } from './composables/useChannels'
 import { usePortalSession } from './composables/usePortalSession'
 import { useToasts } from './composables/useToasts'
+import type { NewUiTheme } from './composables/useUiVersion'
 import { canAccessTab as canUserAccessTab, type NavTab } from './utils/authNavigation'
+import { storeClassicTheme, storedClassicTheme, type ClassicTheme } from './utils/classicTheme'
+
+const emit = defineEmits<{ 'new-ui': [theme: NewUiTheme] }>()
 
 // i18n
 const { t } = useI18n()
@@ -693,15 +712,14 @@ const showSuccessToast = (message: string) => {
   showToast(message, 'info')
 }
 
-type ThemeOption = 'retro-light' | 'retro-dark' | 'retro-deep-dark' | 'minimal-dark'
-const currentTheme = ref<ThemeOption>('retro-dark')
+const currentTheme = ref<ClassicTheme>('retro-dark')
 
 // Computed class for theme-specific scoped styles
 const themeClass = computed(() => {
   return currentTheme.value === 'minimal-dark' ? 'theme-minimal' : 'theme-retro'
 })
 
-const setTheme = (themeName: ThemeOption) => {
+const setTheme = (themeName: ClassicTheme) => {
   currentTheme.value = themeName
 
   // Set Vuetify theme and data-theme attribute
@@ -719,7 +737,7 @@ const setTheme = (themeName: ThemeOption) => {
     document.documentElement.dataset.theme = 'minimal'
   }
 
-  localStorage.setItem('themeOption', themeName)
+  storeClassicTheme(themeName)
 }
 
 const handleKeydown = (event: KeyboardEvent) => {
@@ -750,12 +768,7 @@ onMounted(() => {
   initTheme()
   document.documentElement.lang = 'en'
 
-  const savedTheme = localStorage.getItem('themeOption') as ThemeOption | null
-  if (savedTheme && ['retro-light', 'retro-dark', 'retro-deep-dark', 'minimal-dark'].includes(savedTheme)) {
-    setTheme(savedTheme)
-  } else {
-    setTheme('retro-dark')
-  }
+  setTheme(storedClassicTheme())
 })
 
 watch([activeTab, isAuthenticated], () => {

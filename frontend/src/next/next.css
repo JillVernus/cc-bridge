@@ -1,0 +1,211 @@
+/* The look of the new UI. Every rule is limited to it, because this file stays loaded in the classic UI. */
+
+@font-face {
+  font-family: 'Instrument Sans';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./fonts/instrument-sans-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Sometype Mono';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./fonts/sometype-mono-latin-wght-normal.woff2') format('woff2');
+}
+
+:root[data-theme='new'] {
+  --bg: #0f1629;
+  --panel: #161f36;
+  --raise: #1e2945;
+  --line: #2a3656;
+  --text: #e8ecf7;
+  --soft: #a3aecb;
+  --faint: #8490b2;
+  --brand: #8f96ff;
+  --brand-ink: #0f1629;
+  --off: #2a3656;
+  --good: #3ecf96;
+  --warn: #f3b83f;
+  --bad: #ff7d7d;
+  --bad-bg: #40202f;
+  --shadow: #070b16;
+  --ui: 'Instrument Sans', system-ui, sans-serif;
+  --mono: 'Sometype Mono', ui-monospace, monospace;
+  color-scheme: dark;
+  background: var(--bg);
+  font-family: var(--ui);
+}
+
+:root[data-theme='new'][data-scheme='light'] {
+  --bg: #eef1f8;
+  --panel: #fff;
+  --raise: #e4e9f5;
+  --line: #cfd7e8;
+  --text: #17203a;
+  --soft: #4a5777;
+  --faint: #566281;
+  --brand: #4b50d8;
+  --brand-ink: #fff;
+  --off: #d5dcec;
+  --good: #0b8457;
+  --warn: #8a5200;
+  --bad: #c42f3b;
+  --bad-bg: #fde4e5;
+  --shadow: #17203a;
+  color-scheme: light;
+}
+
+[data-theme='new'] .v-application {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 var(--ui);
+  word-spacing: 0.08em;
+}
+
+[data-theme='new'] :focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* Controls */
+[data-theme='new'] .icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 3px;
+  color: var(--soft);
+}
+
+[data-theme='new'] .icon-button:hover {
+  background: var(--raise);
+  color: var(--text);
+}
+
+[data-theme='new'] .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+
+[data-theme='new'] .button:hover {
+  background: var(--panel);
+  color: var(--text);
+}
+
+[data-theme='new'] .button.primary {
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: var(--brand);
+  box-shadow: 3px 3px 0 var(--shadow);
+  color: var(--brand-ink);
+  font-weight: 650;
+}
+
+[data-theme='new'] .button.primary:hover {
+  filter: brightness(1.08);
+}
+
+[data-theme='new'] .button.primary:active {
+  box-shadow: 1px 1px 0 var(--shadow);
+  transform: translate(2px, 2px);
+}
+
+[data-theme='new'] .select {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+@media (max-width: 1100px) {
+  [data-theme='new'] .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  [data-theme='new'] .button,
+  [data-theme='new'] .select {
+    height: 40px;
+  }
+}
+
+/* Vuetify */
+[data-theme='new'] .v-card,
+[data-theme='new'] .v-list {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: none;
+  font-family: var(--ui);
+}
+
+[data-theme='new'] .v-card .v-card,
+[data-theme='new'] .v-card .v-list {
+  border-color: transparent;
+}
+
+[data-theme='new'] .v-dialog > .v-overlay__content > .v-card,
+[data-theme='new'] .v-menu > .v-overlay__content > .v-list {
+  border: 2px solid var(--text);
+  box-shadow: 4px 4px 0 var(--shadow);
+}
+
+[data-theme='new'] .v-btn {
+  border-radius: 3px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+[data-theme='new'] .v-btn--icon {
+  border-radius: 3px;
+}
+
+[data-theme='new'] .v-chip,
+[data-theme='new'] .v-field {
+  border-radius: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme='new'] *,
+  [data-theme='new'] *::before,
+  [data-theme='new'] *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Classic pages that are not redesigned yet: calm the borders and shadows they bring along. */
+:root[data-theme='new']
+  .shell
+  :is(
+    .log-table-card,
+    .action-bar,
+    .neo-btn,
+    .mobile-log-card,
+    .mobile-summary-card,
+    .channel-row,
+    .inactive-channel-row,
+    .inactive-pool
+  ) {
+  border: 1px solid var(--line) !important;
+  border-radius: 4px !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='new'] .shell .channel-orchestration {
+  border: 0;
+  background: transparent;
+  box-shadow: none !important;
+}
