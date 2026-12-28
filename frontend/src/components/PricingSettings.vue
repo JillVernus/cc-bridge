@@ -478,8 +478,6 @@ const modelForm = ref<ModelPricing & { name: string }>({
   description: '',
   inputPrice: 0,
   outputPrice: 0,
-  cacheCreationPrice: 0,
-  cacheReadPrice: 0,
   exportToModels: true
 })
 
@@ -549,8 +547,8 @@ const editModel = (model: string) => {
       description: pricing.description || '',
       inputPrice: pricing.inputPrice,
       outputPrice: pricing.outputPrice,
-      cacheCreationPrice: pricing.cacheCreationPrice || 0,
-      cacheReadPrice: pricing.cacheReadPrice || 0,
+      cacheCreationPrice: pricing.cacheCreationPrice ?? undefined,
+      cacheReadPrice: pricing.cacheReadPrice ?? undefined,
       exportToModels: pricing.exportToModels !== false
     }
     showAddModelDialog.value = true
@@ -573,8 +571,8 @@ const duplicateModel = (model: string) => {
       description: pricing.description || '',
       inputPrice: pricing.inputPrice,
       outputPrice: pricing.outputPrice,
-      cacheCreationPrice: pricing.cacheCreationPrice || 0,
-      cacheReadPrice: pricing.cacheReadPrice || 0,
+      cacheCreationPrice: pricing.cacheCreationPrice ?? undefined,
+      cacheReadPrice: pricing.cacheReadPrice ?? undefined,
       exportToModels: pricing.exportToModels !== false
     }
     showAddModelDialog.value = true
@@ -589,8 +587,6 @@ const cancelModelEdit = () => {
     description: '',
     inputPrice: 0,
     outputPrice: 0,
-    cacheCreationPrice: 0,
-    cacheReadPrice: 0,
     exportToModels: true
   }
 }
