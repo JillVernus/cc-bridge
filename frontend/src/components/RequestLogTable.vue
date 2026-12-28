@@ -807,7 +807,6 @@
             variant="outlined"
             maxlength="30"
             counter
-            @input="validateAlias"
           />
           <!-- Remove alias button (only shown if alias exists) -->
           <v-btn
@@ -2614,6 +2613,8 @@ const validateAlias = () => {
     aliasError.value = ''
   }
 }
+
+watch(aliasInput, validateAlias)
 
 const saveAlias = async () => {
   if (!canManageLogAdminSettings.value) return
