@@ -139,6 +139,7 @@ func (s *checkedSession) due(now time.Time, maxAge time.Duration) bool {
 
 type sessionUse struct {
 	session degradecheck.Session
+	since   time.Time // when the conversation came to it
 	at      time.Time
 	waited  time.Duration // in this session for other conversations
 	// apiKeyID is the CC-Bridge API key of the last request, 0 for the master key.
@@ -236,6 +237,11 @@ func (s *checkedSession) ahead(ticket *sessionTicket) int {
 	return n
 }
 
+// servesOnly reports whether all that goes before a request is one of its own conversation.
+func (s *checkedSession) servesOnly(client string, ahead int) bool {
+	return s.busy && s.client == client && client != "" && ahead == 1
+}
+
 // leave takes a request out of its queue.
 func (pool *sessionPool) leave(ticket *sessionTicket) {
 	if s := pool.sessions[ticket.session]; s != nil {
@@ -247,12 +253,18 @@ func (pool *sessionPool) leave(ticket *sessionTicket) {
 }
 
 // best returns the usable session with the shortest queue, then the fewest conversations, then the
-// one the request already waits for, then the one checked last. free tells that no other conversation
-// uses it.
+// one the request already waits for, then the one that other conversations left alone the longest,
+// because they may come back, then the one checked last. free tells that no other conversation uses it.
 func (pool *sessionPool) best(now time.Time, client string, ticket *sessionTicket) (best degradecheck.Session, free bool) {
 	users := pool.users(now)
 	if use := pool.clients[client]; use != nil && users[use.session] > 0 {
 		users[use.session]--
+	}
+	lastUse := make(map[degradecheck.Session]time.Time)
+	for other, use := range pool.clients {
+		if other != client && use.at.After(lastUse[use.session]) {
+			lastUse[use.session] = use.at
+		}
 	}
 	for session, s := range pool.sessions {
 		if s.away > 0 {
@@ -260,12 +272,26 @@ func (pool *sessionPool) best(now time.Time, client string, ticket *sessionTicke
 		}
 		b := pool.sessions[best]
 		if b == nil || cmp.Or(cmp.Compare(s.ahead(ticket), b.ahead(ticket)), cmp.Compare(users[session], users[best]),
-			compareBool(best == ticket.session, session == ticket.session), b.checkedAt.Compare(s.checkedAt)) < 0 {
+			compareBool(best == ticket.session, session == ticket.session), lastUse[session].Compare(lastUse[best]), b.checkedAt.Compare(s.checkedAt)) < 0 {
 			best = session
 		}
 	}
 	s := pool.sessions[best]
 	return best, s != nil && users[best] == 0 && s.ahead(ticket) == 0
+}
+
+// cameLater reports whether a conversation joined another one that still works in its session.
+func (pool *sessionPool) cameLater(now time.Time, client string) bool {
+	own := pool.clients[client]
+	if own == nil {
+		return false
+	}
+	for _, use := range pool.clients {
+		if use.session == own.session && use.since.Before(own.since) && now.Sub(use.at) < sessionBusyWindow {
+			return true
+		}
+	}
+	return false
 }
 
 // compareBool orders false before true.
@@ -393,8 +419,10 @@ func (g *SessionGuard) tryAcquire(p *sessionProber, client string, ticket *sessi
 			return degradecheck.Session{}, search.inconclusive, nil
 		}
 		session = best
-	} else if free && waited >= sessionWaitLimit && s.ahead(ticket) > 0 {
-		session = best // the prompt cache is lost once, but the waiting ends
+	} else if ahead := s.ahead(ticket); free && ahead > 0 && (waited >= sessionWaitLimit || !s.servesOnly(client, ahead) && pool.cameLater(now, client)) {
+		// The prompt cache is lost once, but the waiting ends. The conversation that came later moves
+		// at once, because it has the least to lose.
+		session = best
 	}
 
 	s := pool.sessions[session]
@@ -404,7 +432,7 @@ func (g *SessionGuard) tryAcquire(p *sessionProber, client string, ticket *sessi
 	}
 	switch gap := sessionSwitchGap - now.Sub(s.releasedAt); {
 	case s.ahead(ticket) > 0:
-		if own := s.busy && s.client == client && client != "" && s.ahead(ticket) == 1; !own {
+		if !s.servesOnly(client, s.ahead(ticket)) {
 			ticket.blocked = now
 		}
 		if waited >= sessionWaitLimit {
@@ -424,10 +452,13 @@ func (g *SessionGuard) tryAcquire(p *sessionProber, client string, ticket *sessi
 	s.queue, s.busy, s.client = s.queue[1:], true, client
 	if client != "" {
 		moved := use == nil || use.session != session
+		since := now
 		if moved {
 			waited = 0
+		} else {
+			since = use.since
 		}
-		pool.clients[client] = &sessionUse{session: session, at: now, waited: waited}
+		pool.clients[client] = &sessionUse{session: session, since: since, at: now, waited: waited}
 		if p.apiKeyID != nil {
 			pool.clients[client].apiKeyID = *p.apiKeyID
 		}

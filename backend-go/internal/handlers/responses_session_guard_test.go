@@ -664,6 +664,49 @@ func TestConversationGetsItsOwnSessionAfterWaiting(t *testing.T) {
 	}
 }
 
+// The first conversation works in "home", and "spare" was checked longer ago.
+func TestSecondConversationTakesTheSpare(t *testing.T) {
+	home := degradecheck.Session{ID: "s", CacheKey: "home"}
+	now := time.Now()
+	for _, tt := range []struct {
+		name      string
+		first     sessionUse
+		second    *sessionUse // before this request, if it is not new
+		busy      string      // the conversation being served in home
+		spareUsed bool        // by a third conversation
+		want      string      // "" when it waits
+	}{
+		{"new, the first is working", sessionUse{at: now}, nil, "first", false, "spare"},
+		{"new, the first is between requests", sessionUse{at: now}, nil, "", false, "spare"},
+		{"new, the first pauses", sessionUse{at: now.Add(-2 * sessionBusyWindow)}, nil, "", false, "spare"},
+		{"came before there was a spare", sessionUse{at: now, since: now.Add(-time.Minute)}, &sessionUse{at: now, since: now}, "first", false, "spare"},
+		{"need not wait", sessionUse{at: now, since: now.Add(-time.Minute)}, &sessionUse{at: now, since: now}, "", false, "home"},
+		{"waits for itself", sessionUse{at: now, since: now.Add(-time.Minute)}, &sessionUse{at: now, since: now}, "second", false, ""},
+		{"was there first", sessionUse{at: now, since: now}, &sessionUse{at: now, since: now.Add(-time.Minute)}, "first", false, ""},
+		{"no spare left", sessionUse{at: now, since: now.Add(-time.Minute)}, &sessionUse{at: now, since: now}, "first", true, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			guard, prober, pool, get := testPool(t, newSessionUpstream(t, func(_, key string) (bool, string) { return true, key }), "home", "spare")
+			get("spare").checkedAt = now.Add(-2 * time.Minute)
+			tt.first.session = home
+			pool.clients["first"] = &tt.first
+			if tt.second != nil {
+				tt.second.session = home
+				pool.clients["second"] = tt.second
+			}
+			if tt.spareUsed {
+				pool.clients["third"] = &sessionUse{session: degradecheck.Session{ID: "s", CacheKey: "spare"}, at: now}
+			}
+			get("home").busy, get("home").client = tt.busy != "", tt.busy
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			if session, _ := guard.acquire(ctx, prober, "second"); session.CacheKey != tt.want {
+				t.Errorf("got %q, want %q", session.CacheKey, tt.want)
+			}
+		})
+	}
+}
+
 func TestSessionAwayFromItsAccount(t *testing.T) {
 	setProbeTestPricing(t)
 	u := newSessionUpstream(t, nil)

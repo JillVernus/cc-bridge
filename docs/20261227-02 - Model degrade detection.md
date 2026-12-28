@@ -75,11 +75,14 @@ the session ID and `prompt_cache_key` sent upstream.
   others wait, first come first served, and 1 second longer when the last request was from another conversation. A
   request is over when its response ends or its client gives up. There is no other limit on the wait.
 - A new conversation takes the session with the shortest queue, then the one that the fewest conversations used in the
-  last 2 minutes. It does not start a search while 2 sessions are known: one in use and a spare, should it fail.
+  last 2 minutes, then the one that others have not used for the longest, because a pausing conversation may come back.
+  It does not start a search while 2 sessions are known: one in use and a spare, should it fail.
 - A conversation that has waited 30 seconds in all for others, and would have to wait again, moves to a session that
   nobody uses, or starts a search for one and moves when it is found. So the number of sessions follows the work that
   really runs at the same time, not the number of conversations. Of 3,170 Codex requests half took less than 5.2 seconds
   and 99% less than 17.4, so short conversations rarely wait that long.
+- A conversation that joined another one, for lack of a spare at that time, moves to a session that nobody uses as soon
+  as it would have to wait. The one that was there first stays, because it has more prompt cache to lose.
 - When no session is known, the request waits for a search.
 - The request with which Codex names a new conversation is left alone: it is recognized by an output schema with only a
   `title`. Codex sends it beside the first turn with a cache key of its own, so it took a second session, started a second
