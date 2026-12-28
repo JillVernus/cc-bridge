@@ -647,6 +647,8 @@ func TestRequestLogHandlerUserHiddenFiltersReturnBadRequest(t *testing.T) {
 	for _, path := range []string{
 		"/api/logs?channel=messages-primary",
 		"/api/logs?provider=messages-primary",
+		"/api/logs?search=messages-primary",
+		"/api/logs?view=unknown",
 		"/api/logs/stats?channel=messages-primary",
 		"/api/logs/stats?provider=messages-primary",
 		"/api/logs/stats/daily?channel=messages-primary",

@@ -139,6 +139,8 @@ type RequestLogFilter struct {
 	Endpoint   string     `json:"endpoint,omitempty"`
 	ClientID   string     `json:"clientId,omitempty"`
 	SessionID  string     `json:"sessionId,omitempty"`
+	Search     string     `json:"search,omitempty"` // text in the model, channel, client, session or error, or the HTTP status
+	View       string     `json:"view,omitempty"`   // one of the LogView constants; the answer then has a count for each of them
 	From       *time.Time `json:"from,omitempty"`
 	To         *time.Time `json:"to,omitempty"`
 	Limit      int        `json:"limit,omitempty"`
@@ -249,9 +251,24 @@ type DailyStatsResponse struct {
 
 // RequestLogListResponse represents the API response for listing request logs
 type RequestLogListResponse struct {
-	Requests []RequestLog `json:"requests"`
-	Total    int64        `json:"total"`
-	HasMore  bool         `json:"hasMore"`
+	Requests []RequestLog   `json:"requests"`
+	Total    int64          `json:"total"`
+	HasMore  bool           `json:"hasMore"`
+	Views    *LogViewCounts `json:"views,omitempty"` // only when a view was asked for
+}
+
+// Views of the request log.
+const (
+	LogViewAll      = "all"
+	LogViewProblems = "problems" // failed, also when another attempt succeeded
+	LogViewSlow     = "slow"     // see slowRequestCondition
+)
+
+// LogViewCounts is how many requests each view has under the same other filters.
+type LogViewCounts struct {
+	All      int64 `json:"all"`
+	Problems int64 `json:"problems"`
+	Slow     int64 `json:"slow"`
 }
 
 // ChannelRecentCall is a compact call outcome used for channel metrics restore.

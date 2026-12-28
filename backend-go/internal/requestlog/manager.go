@@ -1479,6 +1479,54 @@ func (m *Manager) getCompleteRecordForSSE(id string) (*RequestLog, error) {
 	return &r, nil
 }
 
+const (
+	problemRequestCondition = "r.status IN ('" + StatusError + "', '" + StatusTimeout + "', '" + StatusFailover + "', '" + StatusRetryWait + "')"
+	// More than 5 s to the first token or 30 s in total.
+	slowRequestCondition = "(r.status <> '" + StatusPending + "' AND (r.first_token_duration_ms > 5000 OR r.duration_ms > 30000))"
+)
+
+var searchedLogColumns = []string{
+	"r.model", "r.response_model", "r.channel_name", "r.provider_name", "r.client_id", "r.session_id",
+	"r.error", "r.upstream_error", "r.failover_info",
+}
+
+var likePatternEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`, "...", "%")
+
+// logSearchCondition matches text anywhere in a column. "..." stands for any text, because the web UI shortens IDs
+// like that.
+func logSearchCondition(search string) (string, []interface{}) {
+	text := strings.ToLower(search)
+	pattern := "%" + likePatternEscaper.Replace(text) + "%"
+	parts := []string{"CAST(r.http_status AS TEXT) = ?"}
+	args := []interface{}{text}
+	for _, column := range searchedLogColumns {
+		parts = append(parts, "LOWER("+column+`) LIKE ? ESCAPE '\'`)
+		args = append(args, pattern)
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", args
+}
+
+func whereAll(conditions []string) string {
+	if len(conditions) == 0 {
+		return ""
+	}
+	return "WHERE " + strings.Join(conditions, " AND ")
+}
+
+func (m *Manager) countLogViews(conditions []string, args []interface{}) (*LogViewCounts, error) {
+	query := m.convertQuery(fmt.Sprintf(`
+		SELECT COUNT(*),
+			   COALESCE(SUM(CASE WHEN %s THEN 1 ELSE 0 END), 0),
+			   COALESCE(SUM(CASE WHEN %s THEN 1 ELSE 0 END), 0)
+		FROM request_logs r %s
+	`, problemRequestCondition, slowRequestCondition, whereAll(conditions)))
+	var counts LogViewCounts
+	if err := m.db.QueryRow(query, args...).Scan(&counts.All, &counts.Problems, &counts.Slow); err != nil {
+		return nil, fmt.Errorf("failed to count request log views: %w", err)
+	}
+	return &counts, nil
+}
+
 // GetRecent retrieves the most recent request logs
 func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, error) {
 	m.mu.RLock()
@@ -1526,6 +1574,11 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 		conditions = append(conditions, "r.session_id = ?")
 		args = append(args, filter.SessionID)
 	}
+	if filter.Search != "" {
+		condition, searchArgs := logSearchCondition(filter.Search)
+		conditions = append(conditions, condition)
+		args = append(args, searchArgs...)
+	}
 	if filter.From != nil {
 		conditions = append(conditions, "r.initial_time >= ?")
 		args = append(args, *filter.From)
@@ -1536,10 +1589,20 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 	}
 	conditions, args = appendAPIKeyScope(conditions, args, filter, "r.api_key_id")
 
-	whereClause := ""
-	if len(conditions) > 0 {
-		whereClause = "WHERE " + strings.Join(conditions, " AND ")
+	var views *LogViewCounts
+	if filter.View != "" {
+		var err error
+		if views, err = m.countLogViews(conditions, args); err != nil {
+			return nil, err
+		}
 	}
+	switch filter.View {
+	case LogViewProblems:
+		conditions = append(conditions, problemRequestCondition)
+	case LogViewSlow:
+		conditions = append(conditions, slowRequestCondition)
+	}
+	whereClause := whereAll(conditions)
 
 	// Get total count (use same alias for consistency with conditions)
 	countQuery := m.convertQuery(fmt.Sprintf("SELECT COUNT(*) FROM request_logs r %s", whereClause))
@@ -1741,6 +1804,7 @@ func (m *Manager) GetRecent(filter *RequestLogFilter) (*RequestLogListResponse, 
 		Requests: records,
 		Total:    total,
 		HasMore:  int64(filter.Offset+len(records)) < total,
+		Views:    views,
 	}, nil
 }
 

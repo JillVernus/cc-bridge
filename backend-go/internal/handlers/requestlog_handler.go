@@ -543,6 +543,11 @@ func rejectNormalUserHiddenLogFilters(c *gin.Context) bool {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "channel filter is not available"})
 		return true
 	}
+	// It also looks in fields that are hidden from users.
+	if strings.TrimSpace(c.Query("search")) != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "search is not available"})
+		return true
+	}
 	return false
 }
 
@@ -581,6 +586,14 @@ func (h *RequestLogHandler) GetLogs(c *gin.Context) {
 	}
 	if sessionID := c.Query("sessionId"); sessionID != "" {
 		filter.SessionID = sessionID
+	}
+	filter.Search = strings.TrimSpace(c.Query("search"))
+	switch view := c.Query("view"); view {
+	case "", requestlog.LogViewAll, requestlog.LogViewProblems, requestlog.LogViewSlow:
+		filter.View = view
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unknown view"})
+		return
 	}
 	if status := c.Query("httpStatus"); status != "" {
 		if s, err := strconv.Atoi(status); err == nil {
