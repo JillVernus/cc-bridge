@@ -13,7 +13,7 @@ export default {
     loading: 'Loading...',
     noData: 'No data',
     settings: 'Settings',
-    enabled: 'Enabled',
+    enable: 'Enable',
     success: 'Success',
     error: 'Error',
     unknown: 'Unknown',

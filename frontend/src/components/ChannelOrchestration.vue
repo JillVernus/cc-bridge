@@ -662,7 +662,7 @@
           <div class="channel-actions">
             <v-btn size="small" color="success" variant="tonal" @click="enableChannel(channel.index)">
               <v-icon start size="18">mdi-play-circle</v-icon>
-              {{ t('common.enabled') }}
+              {{ t('common.enable') }}
             </v-btn>
 
             <v-menu>
@@ -683,7 +683,7 @@
                   <template #prepend>
                     <v-icon size="small" color="success">mdi-play-circle</v-icon>
                   </template>
-                  <v-list-item-title>{{ t('common.enabled') }}</v-list-item-title>
+                  <v-list-item-title>{{ t('common.enable') }}</v-list-item-title>
                 </v-list-item>
                 <v-list-item @click="$emit('delete', channel)">
                   <template #prepend>
@@ -729,7 +729,7 @@
           <div class="channel-actions">
             <v-btn size="small" color="success" variant="tonal" @click="enableChannel(channel.index)">
               <v-icon start size="18">mdi-play-circle</v-icon>
-              {{ t('common.enabled') }}
+              {{ t('common.enable') }}
             </v-btn>
 
             <v-menu>
@@ -750,7 +750,7 @@
                   <template #prepend>
                     <v-icon size="small" color="success">mdi-play-circle</v-icon>
                   </template>
-                  <v-list-item-title>{{ t('common.enabled') }}</v-list-item-title>
+                  <v-list-item-title>{{ t('common.enable') }}</v-list-item-title>
                 </v-list-item>
                 <v-list-item @click="$emit('delete', channel)">
                   <template #prepend>
