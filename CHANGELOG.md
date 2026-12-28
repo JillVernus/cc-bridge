@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.5.184
+
+- feat: Admins can switch to a new UI: "New Light" and "New Dark" in the theme menu. It has a sidebar, an address for each page and one page for all settings. The pages themselves are still the ones of the classic UI and will be replaced one by one. The choice applies to this browser only, and the theme menu at the bottom of the sidebar leads back. Portal users keep the classic UI.
+- refactor: Login, messages and channel dialogs are shared by both UIs.
+
 ## v1.5.183
 
 - fix: On phones, the theme and log out buttons are on the screen again. The tabs scroll sideways when they do not fit, and the version is not shown.
