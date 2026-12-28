@@ -22,7 +22,7 @@ describe('RequestLogTable top panels', () => {
     const topPanelTemplate = source.slice(0, dateFilterIndex)
 
     expect(topPanelTemplate).not.toContain("t('requestLog.activeSessions')")
-    expect(topPanelTemplate).toContain(`@pointerdown="startPanelResize($event, 'splitter2')"`)
+    expect(topPanelTemplate).toContain(`@pointerdown="startPanelResize"`)
   })
 })
 
@@ -122,7 +122,6 @@ describe('RequestLogTable user log scope', () => {
     expect(source).toContain('filter.scope = scope')
     expect(source).toContain('const scope = currentLogScope()')
     expect(source).toContain("Object.fromEntries(Object.entries(names).filter(([key]) => key !== 'providerName'))")
-    expect(source).toContain('api.getActiveSessions(undefined, scope)')
     expect(source).toContain('let logScopeGeneration = 0')
     expect(source).toContain(
       'const isRequestLogRefreshCurrent = (generation: number, scope: PortalDataScope | undefined) =>'

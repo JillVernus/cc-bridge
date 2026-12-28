@@ -149,19 +149,6 @@ export interface DebugLogEntry {
   createdAt?: string
 }
 
-export interface ActiveSession {
-  sessionId: string
-  type: string // claude, openai, codex, responses
-  firstRequestTime: string
-  lastRequestTime: string
-  count: number
-  inputTokens: number
-  outputTokens: number
-  cacheCreationInputTokens: number
-  cacheReadInputTokens: number
-  cost: number
-}
-
 // ============== Stats History Types (for Charts) ==============
 
 export type Duration = '1h' | '6h' | '24h' | 'today' | 'period'

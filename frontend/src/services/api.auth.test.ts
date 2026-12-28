@@ -148,12 +148,10 @@ describe('portal auth API service', () => {
     await api.getReportDailyStats('2026-07-01T00:00:00Z', '2026-07-02T00:00:00Z', undefined, 'admin')
     await api.getStatsHistory('1h', undefined, undefined, undefined, 'all')
     await api.getProviderStatsHistory('1h', undefined, undefined, undefined, 'admin')
-    await api.getActiveSessions(undefined, 'all')
 
     await api.login('user', 'secret')
     await api.getRequestLogs({ scope: 'all' })
     await api.getReportStats('2026-07-01T00:00:00Z', '2026-07-02T00:00:00Z', undefined, 'all')
-    await api.getActiveSessions(undefined, 'all')
 
     expect(calls).toContain('/api/logs?scope=all')
     expect(calls).toContain('/api/logs/stats?scope=admin')
@@ -163,11 +161,9 @@ describe('portal auth API service', () => {
     )
     expect(calls).toContain('/api/logs/stats/history?duration=1h&scope=all')
     expect(calls).toContain('/api/logs/providers/stats/history?duration=1h&scope=admin')
-    expect(calls).toContain('/api/logs/sessions/active?scope=all')
-    expect(calls.slice(-3)).toEqual([
+    expect(calls.slice(-2)).toEqual([
       '/api/logs',
-      '/api/logs/stats?from=2026-07-01T00%3A00%3A00Z&to=2026-07-02T00%3A00%3A00Z',
-      '/api/logs/sessions/active'
+      '/api/logs/stats?from=2026-07-01T00%3A00%3A00Z&to=2026-07-02T00%3A00%3A00Z'
     ])
   })
 

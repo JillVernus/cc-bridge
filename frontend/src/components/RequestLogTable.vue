@@ -460,7 +460,7 @@
       </div>
 
       <!-- Date filter splitter -->
-      <div v-if="!isDateFilterCollapsed" class="panel-splitter" @pointerdown="startPanelResize($event, 'splitter2')">
+      <div v-if="!isDateFilterCollapsed" class="panel-splitter" @pointerdown="startPanelResize">
         <div class="splitter-handle"></div>
       </div>
       <!-- Spacer when collapsed -->
@@ -1283,7 +1283,7 @@
                 ]"
               >
                 <template v-if="column.key === 'providerName' && canManageLogAdminSettings">
-                  <span :class="getHeaderColorClass(column.key ?? '')">{{ column.title }}</span>
+                  <span>{{ column.title }}</span>
                   <v-tooltip :text="t('requestLog.filterByChannel')" location="top">
                     <template v-slot:activator="{ props: tooltipProps }">
                       <span v-bind="tooltipProps" class="channel-filter-tooltip-wrapper" @click.stop>
@@ -1328,7 +1328,7 @@
                     </template>
                   </v-tooltip>
                 </template>
-                <span v-else :class="getHeaderColorClass(column.key ?? '')">{{ column.title }}</span>
+                <span v-else>{{ column.title }}</span>
                 <div
                   v-if="column.key && column.key !== 'status'"
                   class="resize-handle"
@@ -2047,7 +2047,6 @@ import {
   type RequestLogStats,
   type RequestLogFilter,
   type GroupStats,
-  type ActiveSession,
   type APIKey,
   type ForwardProxyCodexUsageAccount,
   type ForwardProxyClaudeUsageAccount,
@@ -2199,10 +2198,6 @@ const updatedProviders = ref<Set<string>>(new Set())
 const updatedClients = ref<Set<string>>(new Set())
 const updatedSessions = ref<Set<string>>(new Set())
 const updatedAPIKeys = ref<Set<string>>(new Set())
-
-// Active sessions state
-const activeSessions = ref<ActiveSession[]>([])
-const updatedActiveSessions = ref<Set<string>>(new Set())
 
 // User alias state
 const userAliases = ref<Record<string, string>>({})
@@ -2598,29 +2593,6 @@ const detectUpdatedGroups = (
   return updated
 }
 
-// Detect changes in active sessions
-const detectActiveSessionChanges = (oldSessions: ActiveSession[], newSessions: ActiveSession[]) => {
-  const updated = new Set<string>()
-  if (!newSessions) return updated
-
-  const oldMap = new Map(oldSessions.map(s => [s.sessionId, s]))
-
-  for (const newSession of newSessions) {
-    const oldSession = oldMap.get(newSession.sessionId)
-    if (
-      !oldSession ||
-      oldSession.count !== newSession.count ||
-      oldSession.cost !== newSession.cost ||
-      oldSession.inputTokens !== newSession.inputTokens ||
-      oldSession.outputTokens !== newSession.outputTokens
-    ) {
-      updated.add(newSession.sessionId)
-    }
-  }
-
-  return updated
-}
-
 const sortedByModel = computed(() => {
   if (!stats.value?.byModel) return []
   return Object.entries(stats.value.byModel).sort(([, a], [, b]) => {
@@ -2831,72 +2803,6 @@ const summaryTableWidth = computed(() => {
     summaryColumnWidths.value.cost
   )
 })
-
-// Active sessions column widths (resizable)
-const defaultActiveSessionColumnWidths: Record<string, number> = {
-  session: 140,
-  live: 70,
-  requests: 50,
-  input: 60,
-  output: 60,
-  cache: 50,
-  hit: 50,
-  hitRate: 50,
-  cost: 60
-}
-
-const activeSessionColumnWidths = ref<Record<string, number>>({ ...defaultActiveSessionColumnWidths })
-
-// Load active session column widths from localStorage
-const loadActiveSessionColumnWidths = () => {
-  try {
-    const saved = localStorage.getItem('requestlog-active-session-column-widths')
-    if (saved) {
-      activeSessionColumnWidths.value = { ...defaultActiveSessionColumnWidths, ...JSON.parse(saved) }
-    }
-  } catch (e) {
-    console.error('Failed to load active session column widths:', e)
-  }
-}
-
-// Save active session column widths to localStorage
-const saveActiveSessionColumnWidths = () => {
-  try {
-    localStorage.setItem('requestlog-active-session-column-widths', JSON.stringify(activeSessionColumnWidths.value))
-  } catch (e) {
-    console.error('Failed to save active session column widths:', e)
-  }
-}
-
-// Active session column resize logic
-const resizingActiveSessionColumn = ref<string | null>(null)
-const activeSessionResizeStartX = ref(0)
-const activeSessionResizeStartWidth = ref(0)
-
-const onActiveSessionResize = (e: PointerEvent) => {
-  if (!resizingActiveSessionColumn.value) return
-
-  const newWidth = calculatePointerResizeWidth({
-    startX: activeSessionResizeStartX.value,
-    startWidth: activeSessionResizeStartWidth.value,
-    currentX: e.pageX,
-    minWidth: 30
-  })
-  activeSessionColumnWidths.value[resizingActiveSessionColumn.value] = newWidth
-}
-
-const stopActiveSessionResize = () => {
-  if (resizingActiveSessionColumn.value) {
-    saveActiveSessionColumnWidths()
-  }
-  resizingActiveSessionColumn.value = null
-  document.removeEventListener(POINTER_RESIZE_EVENTS.move, onActiveSessionResize)
-  document.removeEventListener(POINTER_RESIZE_EVENTS.stop, stopActiveSessionResize)
-  document.removeEventListener(POINTER_RESIZE_EVENTS.cancel, stopActiveSessionResize)
-  finishPointerResize()
-  document.body.style.cursor = ''
-  document.body.style.userSelect = ''
-}
 
 // User alias API functions
 const loadUserAliases = async () => {
@@ -3191,14 +3097,14 @@ const savePanelWidths = () => {
 }
 
 // Panel resize logic
-const resizingSplitter = ref<string | null>(null)
+const resizingPanels = ref(false)
 const panelResizeStartX = ref(0)
 const panelResizeStartWidths = ref<{ summary: number; reserved: number; dateFilter: number }>({ ...defaultPanelWidths })
 
-const startPanelResize = (e: PointerEvent, splitter: string) => {
+const startPanelResize = (e: PointerEvent) => {
   e.preventDefault()
   beginPointerResize(e)
-  resizingSplitter.value = splitter
+  resizingPanels.value = true
   panelResizeStartX.value = e.pageX
   panelResizeStartWidths.value = { ...panelWidths.value }
 
@@ -3210,7 +3116,7 @@ const startPanelResize = (e: PointerEvent, splitter: string) => {
 }
 
 const onPanelResize = (e: PointerEvent) => {
-  if (!resizingSplitter.value || !topPanelsContainer.value) return
+  if (!resizingPanels.value || !topPanelsContainer.value) return
 
   const containerWidth = topPanelsContainer.value.offsetWidth
   const diffPx = e.pageX - panelResizeStartX.value
@@ -3218,65 +3124,33 @@ const onPanelResize = (e: PointerEvent) => {
 
   const minWidth = 10 // minimum 10% for any panel
 
-  if (resizingSplitter.value === 'splitter1') {
-    // Adjust summary and reserved panels
-    let newSummary = panelResizeStartWidths.value.summary + diffPercent
-    let newReserved = panelResizeStartWidths.value.reserved - diffPercent
+  let newReserved = panelResizeStartWidths.value.reserved + diffPercent
+  let newDateFilter = panelResizeStartWidths.value.dateFilter - diffPercent
 
-    // Enforce minimum widths
-    if (newSummary < minWidth) {
-      newSummary = minWidth
-      newReserved = panelResizeStartWidths.value.summary + panelResizeStartWidths.value.reserved - minWidth
-    }
-    if (newReserved < minWidth) {
-      newReserved = minWidth
-      newSummary = panelResizeStartWidths.value.summary + panelResizeStartWidths.value.reserved - minWidth
-    }
-
-    panelWidths.value.summary = newSummary
-    panelWidths.value.reserved = newReserved
-  } else if (resizingSplitter.value === 'splitter2') {
-    // Adjust reserved and dateFilter panels
-    let newReserved = panelResizeStartWidths.value.reserved + diffPercent
-    let newDateFilter = panelResizeStartWidths.value.dateFilter - diffPercent
-
-    // Enforce minimum widths
-    if (newReserved < minWidth) {
-      newReserved = minWidth
-      newDateFilter = panelResizeStartWidths.value.reserved + panelResizeStartWidths.value.dateFilter - minWidth
-    }
-    if (newDateFilter < minWidth) {
-      newDateFilter = minWidth
-      newReserved = panelResizeStartWidths.value.reserved + panelResizeStartWidths.value.dateFilter - minWidth
-    }
-
-    panelWidths.value.reserved = newReserved
-    panelWidths.value.dateFilter = newDateFilter
+  // Enforce minimum widths
+  if (newReserved < minWidth) {
+    newReserved = minWidth
+    newDateFilter = panelResizeStartWidths.value.reserved + panelResizeStartWidths.value.dateFilter - minWidth
   }
+  if (newDateFilter < minWidth) {
+    newDateFilter = minWidth
+    newReserved = panelResizeStartWidths.value.reserved + panelResizeStartWidths.value.dateFilter - minWidth
+  }
+
+  panelWidths.value.reserved = newReserved
+  panelWidths.value.dateFilter = newDateFilter
 }
 
 const stopPanelResize = () => {
-  if (resizingSplitter.value) {
-    if (isDateFilterCollapsed.value && resizingSplitter.value === 'splitter1' && expandedPanelWidths.value) {
-      // If collapsed and resizing splitter1, update expanded widths proportionally
-      const oldTotal = panelResizeStartWidths.value.summary + panelResizeStartWidths.value.reserved
-      const newTotal = panelWidths.value.summary + panelWidths.value.reserved
-      if (oldTotal > 0 && newTotal > 0) {
-        const summaryRatio = panelWidths.value.summary / newTotal
-        const reservedRatio = panelWidths.value.reserved / newTotal
-        const expandedOtherTotal = expandedPanelWidths.value.summary + expandedPanelWidths.value.reserved
-        expandedPanelWidths.value.summary = expandedOtherTotal * summaryRatio
-        expandedPanelWidths.value.reserved = expandedOtherTotal * reservedRatio
-        saveExpandedPanelWidths()
-      }
-    } else if (!isDateFilterCollapsed.value) {
+  if (resizingPanels.value) {
+    if (!isDateFilterCollapsed.value) {
       // If not collapsed, expanded widths = current widths
       expandedPanelWidths.value = { ...panelWidths.value }
       saveExpandedPanelWidths()
     }
     savePanelWidths()
   }
-  resizingSplitter.value = null
+  resizingPanels.value = false
   document.removeEventListener(POINTER_RESIZE_EVENTS.move, onPanelResize)
   document.removeEventListener(POINTER_RESIZE_EVENTS.stop, stopPanelResize)
   document.removeEventListener(POINTER_RESIZE_EVENTS.cancel, stopPanelResize)
@@ -3443,47 +3317,6 @@ const handleLogCreated = (payload: LogCreatedPayload) => {
   setTimeout(() => {
     newIds.value = new Set()
   }, 1000)
-
-  // Update active sessions incrementally for new request
-  if (payload.sessionId) {
-    const sessionIndex = activeSessions.value.findIndex(s => s.sessionId === payload.sessionId)
-    if (sessionIndex !== -1) {
-      // Existing session - increment count and update lastRequestTime
-      const session = { ...activeSessions.value[sessionIndex] }
-      session.count++
-      session.lastRequestTime = payload.initialTime
-      activeSessions.value = [
-        ...activeSessions.value.slice(0, sessionIndex),
-        session,
-        ...activeSessions.value.slice(sessionIndex + 1)
-      ]
-      // Flash the updated session
-      updatedActiveSessions.value = new Set([payload.sessionId])
-      setTimeout(() => {
-        updatedActiveSessions.value = new Set()
-      }, 1000)
-    } else {
-      // New session - add to the list
-      const newSession: ActiveSession = {
-        sessionId: payload.sessionId,
-        type: payload.endpoint?.includes('responses') ? 'codex' : 'claude',
-        firstRequestTime: payload.initialTime,
-        lastRequestTime: payload.initialTime,
-        count: 1,
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheCreationInputTokens: 0,
-        cacheReadInputTokens: 0,
-        cost: 0
-      }
-      activeSessions.value = [newSession, ...activeSessions.value]
-      // Flash the new session
-      updatedActiveSessions.value = new Set([payload.sessionId])
-      setTimeout(() => {
-        updatedActiveSessions.value = new Set()
-      }, 1000)
-    }
-  }
 }
 
 const handleLogUpdated = (payload: LogUpdatedPayload) => {
@@ -3624,30 +3457,6 @@ const handleLogUpdated = (payload: LogUpdatedPayload) => {
         updatedClients.value = new Set()
         updatedSessions.value = new Set()
       }, 1000)
-
-      // Update active sessions with token/cost data when request completes
-      if (session && session !== 'unknown') {
-        const sessionIndex = activeSessions.value.findIndex(s => s.sessionId === session)
-        if (sessionIndex !== -1) {
-          const activeSession = { ...activeSessions.value[sessionIndex] }
-          activeSession.inputTokens += payload.inputTokens
-          activeSession.outputTokens += payload.outputTokens
-          activeSession.cacheCreationInputTokens += payload.cacheCreationInputTokens
-          activeSession.cacheReadInputTokens += payload.cacheReadInputTokens
-          activeSession.cost += payload.price
-          activeSession.lastRequestTime = payload.completeTime || activeSession.lastRequestTime
-          activeSessions.value = [
-            ...activeSessions.value.slice(0, sessionIndex),
-            activeSession,
-            ...activeSessions.value.slice(sessionIndex + 1)
-          ]
-          // Flash the updated session
-          updatedActiveSessions.value = new Set([session])
-          setTimeout(() => {
-            updatedActiveSessions.value = new Set()
-          }, 1000)
-        }
-      }
     }
 
     // Flash the updated row
@@ -4278,7 +4087,7 @@ const refreshLogs = async () => {
       filter.scope = scope
     }
 
-    const [logsRes, statsRes, proxyCfg, activeSessionsRes] = await Promise.all([
+    const [logsRes, statsRes, proxyCfg] = await Promise.all([
       api.getRequestLogs(filter),
       api.getRequestLogStats({
         from,
@@ -4286,10 +4095,6 @@ const refreshLogs = async () => {
         scope
       }),
       loadForwardProxyConfig(),
-      api.getActiveSessions(undefined, scope).catch(e => {
-        console.warn('Failed to fetch active sessions:', e)
-        return [] as ActiveSession[]
-      }),
       refreshForwardProxyCodexUsage()
     ])
 
@@ -4299,7 +4104,6 @@ const refreshLogs = async () => {
     total.value = logsRes.total
     hasMore.value = logsRes.hasMore
     stats.value = statsRes
-    activeSessions.value = activeSessionsRes
     if (proxyCfg) {
       receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)
     }
@@ -4625,13 +4429,6 @@ const getRequestStatusLabel = (status: string) => {
   return labels[status] || status
 }
 
-// Get color class for header based on column key
-const getHeaderColorClass = (key: string): string => {
-  // Previously used for individual token columns, now tokens are combined
-  // Keep the function for potential future use
-  return ''
-}
-
 const logTableRef = ref<{ $el?: HTMLElement } | null>(null)
 
 // FLIP animation: smoothly slide existing rows down when a new row is prepended.
@@ -4821,7 +4618,6 @@ onMounted(() => {
   loadColumnVisibility()
   loadStackingPrefs()
   loadSummaryColumnWidths()
-  loadActiveSessionColumnWidths()
   loadPanelWidths()
   loadDateFilterCollapsed()
   // Apply collapsed state after loading panel widths
@@ -4876,7 +4672,6 @@ onMounted(() => {
 onUnmounted(() => {
   stopResize()
   stopSummaryResize()
-  stopActiveSessionResize()
   stopPanelResize()
   stopAutoRefresh()
   stopSSEStatsRefresh()
@@ -4982,9 +4777,8 @@ const refreshStatsOnly = async () => {
   const scope = currentLogScope()
   try {
     const { from, to } = getDateRange()
-    const [statsRes, activeSessionsRes, proxyCfg] = await Promise.all([
+    const [statsRes, proxyCfg] = await Promise.all([
       api.getRequestLogStats({ from, to, scope }),
-      api.getActiveSessions(undefined, scope).catch(() => [] as ActiveSession[]),
       loadForwardProxyConfig()
     ])
 
@@ -4997,11 +4791,7 @@ const refreshStatsOnly = async () => {
     const newUpdatedSessions = detectUpdatedGroups(stats.value?.bySession, statsRes?.bySession)
     const newUpdatedAPIKeys = detectUpdatedGroups(stats.value?.byApiKey, statsRes?.byApiKey)
 
-    // Detect active session changes before updating
-    const newUpdatedActive = detectActiveSessionChanges(activeSessions.value, activeSessionsRes)
-
     stats.value = statsRes
-    activeSessions.value = activeSessionsRes
     if (proxyCfg) {
       receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)
     }
@@ -5037,13 +4827,6 @@ const refreshStatsOnly = async () => {
         updatedAPIKeys.value = new Set()
       }, 1000)
     }
-    // Flash updated active sessions
-    if (newUpdatedActive.size > 0) {
-      updatedActiveSessions.value = newUpdatedActive
-      setTimeout(() => {
-        updatedActiveSessions.value = new Set()
-      }, 1000)
-    }
   } catch (e) {
     console.warn('Failed to refresh stats:', e)
   }
@@ -5075,14 +4858,6 @@ const silentRefresh = async () => {
       loadForwardProxyConfig(),
       refreshForwardProxyCodexUsage()
     ])
-
-    // Fetch active sessions separately to avoid breaking main data on error
-    let activeSessionsRes: ActiveSession[] = []
-    try {
-      activeSessionsRes = await api.getActiveSessions(undefined, scope)
-    } catch (e) {
-      console.warn('Failed to fetch active sessions:', e)
-    }
 
     if (!isRequestLogRefreshCurrent(generation, scope)) return
 
@@ -5158,15 +4933,6 @@ const silentRefresh = async () => {
           updatedAPIKeys.value = new Set()
         }, 1000)
       }
-
-      // Detect updated active sessions
-      const newUpdatedActive = detectActiveSessionChanges(activeSessions.value, activeSessionsRes)
-      if (newUpdatedActive.size > 0) {
-        updatedActiveSessions.value = newUpdatedActive
-        setTimeout(() => {
-          updatedActiveSessions.value = new Set()
-        }, 1000)
-      }
     }
 
     // Always update the data (authoritative sync from server)
@@ -5174,7 +4940,6 @@ const silentRefresh = async () => {
     total.value = logsRes.total
     hasMore.value = logsRes.hasMore
     stats.value = statsRes
-    activeSessions.value = activeSessionsRes || []
     if (proxyCfg) {
       receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)
     }

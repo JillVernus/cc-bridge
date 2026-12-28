@@ -53,7 +53,6 @@ import type {
   ForwardProxyDiscoveryResponse
 } from './types/forwardProxy'
 import type {
-  ActiveSession,
   ChannelStatsHistoryResponse,
   DailyStatsResponse,
   DebugLogEntry,
@@ -714,14 +713,6 @@ class ApiService {
     if (filter?.scope && this.currentUser?.role === 'admin') params.set('scope', filter.scope)
     const query = params.toString() ? `?${params.toString()}` : ''
     return this.request(`/logs/stats${query}`)
-  }
-
-  async getActiveSessions(threshold?: string, scope?: PortalDataScope): Promise<ActiveSession[]> {
-    const params = new URLSearchParams()
-    if (threshold) params.set('threshold', threshold)
-    if (scope && this.currentUser?.role === 'admin') params.set('scope', scope)
-    const query = params.toString() ? `?${params.toString()}` : ''
-    return this.request(`/logs/sessions/active${query}`)
   }
 
   async clearRequestLogs(): Promise<{ message: string }> {
