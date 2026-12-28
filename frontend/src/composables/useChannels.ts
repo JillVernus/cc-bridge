@@ -15,6 +15,7 @@ export type NewChannel = Omit<Channel, 'index' | 'latency' | 'status'>
 export interface SaveChannelOptions {
   isQuickAdd?: boolean
   removeExistingKeyIndexes?: number[]
+  onSaved?: () => void // the channel is saved and its form can close; the list is still being loaded
 }
 
 interface UseChannelsOptions {
@@ -61,14 +62,16 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     }
   }
 
-  const refresh = async () => {
-    if (!pool.value) return
-    const loadedPool = pool.value
+  const load = async (loadedPool: ChannelPool) => {
     try {
       channelsByPool[loadedPool] = await api.getChannels(loadedPool)
     } catch (error) {
       onError(error)
     }
+  }
+
+  const refresh = async () => {
+    if (pool.value) await load(pool.value)
   }
 
   // The form of a Messages channel can import from a Responses channel.
@@ -98,13 +101,15 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     { apiKeys, ...changes }: NewChannel,
     removeExistingKeyIndexes: number[]
   ) => {
-    await api.updateChannel(savedPool, { id: existing.id, index: existing.index }, changes)
+    const identity = { id: existing.id, index: existing.index }
+    // The number can have changed since the form was opened, and the requests for keys only take the number.
+    const { index = existing.index } = await api.updateChannel(savedPool, identity, changes)
 
     // Keys are added before old ones are removed, so the channel is never without a key.
     const addErrors: string[] = []
     for (const key of (apiKeys || []).map(k => k.trim()).filter(Boolean)) {
       try {
-        await api.addApiKey(savedPool, existing.index, key)
+        await api.addApiKey(savedPool, index, key)
       } catch (error) {
         if (errorMessage(error).includes('authentication failed')) throw error
         addErrors.push(errorMessage(error))
@@ -118,7 +123,7 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     const removeErrors: string[] = []
     for (const keyIndex of removeIndexes) {
       try {
-        await api.removeApiKey(savedPool, existing.index, keyIndex)
+        await api.removeApiKey(savedPool, index, keyIndex)
       } catch (error) {
         removeErrors.push(errorMessage(error))
       }
@@ -146,9 +151,9 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     }
   }
 
-  // Creates the channel, or updates `existing`. Returns whether it was saved, so the form can close.
+  // Creates the channel, or updates `existing`.
   const save = async (channel: NewChannel, existing: Channel | null, options: SaveChannelOptions = {}) => {
-    if (isSaving.value) return false
+    if (isSaving.value) return
     isSaving.value = true
     const savedPool = currentPool.value
     try {
@@ -160,26 +165,25 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
         notify(t('channel.addSuccess'), 'success')
         if (options.isQuickAdd) await moveToFront(savedPool, created)
       }
-      await refresh()
-      return true
+      options.onSaved?.()
+      await load(savedPool)
     } catch (error) {
       if (isConflict(error)) {
         notify(t('channel.changedElsewhere'), 'warning')
-        await refresh()
+        await load(savedPool)
       } else {
         onError(error)
       }
-      return false
     } finally {
       isSaving.value = false
     }
   }
 
-  const remove = async (channelIndex: number) => {
+  const remove = async (channelPool: ChannelPool, { id, index }: Channel) => {
     try {
-      await api.deleteChannel(currentPool.value, channelIndex)
+      await api.deleteChannel(channelPool, { id, index })
       notify(t('channel.deleteSuccess'), 'success')
-      await refresh()
+      await load(channelPool)
     } catch (error) {
       onError(error)
     }
@@ -192,7 +196,7 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
       channelsByPool[changedPool].loadBalance = strategy
       notify(t('loadBalance.updated', { strategy }), 'success')
       // The answer does not contain the new revision, without which the next change is refused.
-      await refresh()
+      await load(changedPool)
     } catch (error) {
       notify(
         t('loadBalance.updateFailed', { error: error instanceof Error ? error.message : 'Unknown error' }),

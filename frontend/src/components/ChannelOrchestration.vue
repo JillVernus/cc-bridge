@@ -685,7 +685,7 @@
                   </template>
                   <v-list-item-title>{{ t('common.enabled') }}</v-list-item-title>
                 </v-list-item>
-                <v-list-item @click="$emit('delete', channel.index)">
+                <v-list-item @click="$emit('delete', channel)">
                   <template #prepend>
                     <v-icon size="small" color="error">mdi-delete</v-icon>
                   </template>
@@ -752,7 +752,7 @@
                   </template>
                   <v-list-item-title>{{ t('common.enabled') }}</v-list-item-title>
                 </v-list-item>
-                <v-list-item @click="$emit('delete', channel.index)">
+                <v-list-item @click="$emit('delete', channel)">
                   <template #prepend>
                     <v-icon size="small" color="error">mdi-delete</v-icon>
                   </template>
@@ -842,7 +842,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'edit', channel: Channel): void
-  (e: 'delete', channelId: number): void
+  (e: 'delete', channel: Channel): void
   (e: 'refresh'): void
   (e: 'error', message: string): void
   (e: 'success', message: string): void
@@ -1486,9 +1486,9 @@ const saveOrder = async () => {
   }
 }
 
-const setChannelStatus = async (channelId: number, status: ChannelStatus) => {
+const setChannelStatus = async (channelId: number, status: ChannelStatus, pool = props.channelType) => {
   try {
-    await api.setChannelStatus(props.channelType, channelId, status)
+    await api.setChannelStatus(pool, channelId, status)
     emit('refresh')
   } catch (error) {
     console.error('Failed to set channel status:', error)
@@ -1502,12 +1502,13 @@ const enableChannel = async (channelId: number) => {
 }
 
 const resumeChannel = async (channelId: number) => {
+  const pool = props.channelType // another tab can be open when the first request is answered
   try {
     // Gemini and Chat channels have nothing to resume, setting the status is enough.
-    if (isFullChannelPool(props.channelType)) {
-      await api.resumeChannel(props.channelType, channelId)
+    if (isFullChannelPool(pool)) {
+      await api.resumeChannel(pool, channelId)
     }
-    await setChannelStatus(channelId, 'active')
+    await setChannelStatus(channelId, 'active', pool)
   } catch (error) {
     console.error('Failed to resume channel:', error)
   }
@@ -1547,7 +1548,7 @@ const handleDeleteChannel = (channel: Channel) => {
     emit('error', t('orchestration.cannotDelete'))
     return
   }
-  emit('delete', channel.index)
+  emit('delete', channel)
 }
 
 onMounted(() => {

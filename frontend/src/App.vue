@@ -628,7 +628,7 @@ const onLogsDateRangeChange = (range: LogDateRange) => {
 const logsPollingEnabled = ref<boolean>(localStorage.getItem('requestlog-sse-enabled') === 'false')
 
 const showDeleteChannelConfirm = ref(false)
-const pendingDeleteChannelId = ref<number | null>(null)
+const pendingDelete = ref<{ pool: ChannelPool; channel: Channel } | null>(null)
 const isDeleting = ref(false)
 
 interface Toast {
@@ -697,12 +697,13 @@ const showSuccessToast = (message: string) => {
   showToast(message, 'info')
 }
 
-const saveChannel = async (channel: NewChannel, options?: SaveChannelOptions) => {
-  if (await save(channel, editingChannel.value, options)) {
-    showAddChannelModal.value = false
-    editingChannel.value = null
-  }
+const closeChannelForm = () => {
+  showAddChannelModal.value = false
+  editingChannel.value = null
 }
+
+const saveChannel = (channel: NewChannel, options?: SaveChannelOptions) =>
+  save(channel, editingChannel.value, { ...options, onSaved: closeChannelForm })
 
 const editChannel = async (channel: Channel) => {
   editingChannel.value = channel
@@ -712,19 +713,23 @@ const editChannel = async (channel: Channel) => {
   showAddChannelModal.value = true
 }
 
-const deleteChannel = (channelId: number) => {
-  pendingDeleteChannelId.value = channelId
+const deleteChannel = (channel: Channel) => {
+  pendingDelete.value = { pool: currentPool.value, channel }
   showDeleteChannelConfirm.value = true
 }
 
+const closeDeleteConfirm = () => {
+  showDeleteChannelConfirm.value = false
+  pendingDelete.value = null
+}
+
 const confirmDeleteChannel = async () => {
-  if (pendingDeleteChannelId.value === null) return
+  if (!pendingDelete.value) return
 
   isDeleting.value = true
-  await remove(pendingDeleteChannelId.value)
+  await remove(pendingDelete.value.pool, pendingDelete.value.channel)
   isDeleting.value = false
-  showDeleteChannelConfirm.value = false
-  pendingDeleteChannelId.value = null
+  closeDeleteConfirm()
 }
 
 const openAddChannelModal = async () => {
@@ -780,6 +785,9 @@ const clearAuthenticatedSession = (message = t('auth.sessionExpired')) => {
   currentUser.value = null
   authError.value = message
   showInvoiceSettings.value = false
+  // After the next login these would act on the pool of another page.
+  closeChannelForm()
+  closeDeleteConfirm()
   resetAllChannels()
   appVersion.value = ''
   activeTab.value = 'logs'

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { ref } from 'vue'
 import { ApiError, type Channel, type ChannelPool } from '../services/api'
-import { useChannels, type NewChannel } from './useChannels'
+import { useChannels, type NewChannel, type SaveChannelOptions } from './useChannels'
 
 const originalFetch = globalThis.fetch
 const refuse = (status: number, error: string) => new Response(JSON.stringify({ error }), { status })
@@ -39,11 +39,27 @@ const setup = (openPool: ChannelPool | null, serverChannels: Channel[] = []) => 
     }
     return new Response('{}')
   }) as typeof fetch
-  const channels = useChannels({
+  let saved = false
+  const composable = useChannels({
     pool,
     notify: (message, type) => toasts.push(`${type}: ${message}`),
     onError: error => errors.push(error)
   })
+  const channels = {
+    ...composable,
+    // Resolves to whether the form was told to close.
+    save: async (channel: NewChannel, existing: Channel | null, options: SaveChannelOptions = {}) => {
+      saved = false
+      await composable.save(channel, existing, {
+        ...options,
+        onSaved: () => {
+          saved = true
+          options.onSaved?.()
+        }
+      })
+      return saved
+    }
+  }
   return { pool, requests, toasts, errors, answers, channels }
 }
 
@@ -106,6 +122,38 @@ describe('useChannels', () => {
     ])
     expect(toasts).toEqual(['success: Channel updated successfully'])
   })
+
+  test('keys follow a channel whose number changed while its form was open', async () => {
+    const { requests, answers, channels } = setup('chat')
+    answers['PUT /chat/channels/3?channelId=id-3'] = () => new Response('{"id":"id-3","index":2}')
+    await channels.save(form({ apiKeys: ['k'] }), stored(3), { removeExistingKeyIndexes: [0] })
+    expect(requests.slice(1, 3)).toEqual([
+      'POST /chat/channels/2/keys {"apiKey":"k"}',
+      'DELETE /chat/channels/2/keys/index/0'
+    ])
+  })
+
+  for (const existing of [null, stored(0)]) {
+    test(`the form can close before the list is loaded again after ${existing ? 'an edit' : 'adding'}`, async () => {
+      const { pool, requests, answers, channels } = setup('chat')
+      answers['POST /chat/channels'] = () => new Response('{"id":"id-7","index":7}')
+      const list = Promise.withResolvers<Response>()
+      answers['GET /chat/channels'] = () => list.promise
+      const closed = Promise.withResolvers<void>()
+      const saving = channels.save(form(), existing, { onSaved: closed.resolve })
+      await closed.promise
+
+      // A new channel is on the list at once, with the identity the next edit needs.
+      const shown = channels.channelsByPool.chat.channels.map(ch => [ch.id, ch.index, ch.name])
+      expect(shown).toEqual(existing ? [] : [['id-7', 7, 'New']])
+
+      pool.value = 'messages'
+      list.resolve(new Response('{"channels":[],"current":-1,"loadBalance":"random"}'))
+      await saving
+      expect(requests.at(-1)).toBe('GET /chat/channels')
+      expect(channels.channelsByPool.chat.loadBalance).toBe('random')
+    })
+  }
 
   test('a key that is refused does not undo the edit', async () => {
     const { toasts, errors, answers, channels } = setup('messages')
@@ -186,15 +234,22 @@ describe('useChannels', () => {
     const first = channels.save(form(), stored(3))
     expect(channels.isSaving.value).toBe(true)
     expect(await channels.save(form(), stored(3))).toBe(false)
-    expect(await first).toBe(true)
+    await first
     expect(requests.filter(request => request.startsWith('PUT'))).toHaveLength(1)
   })
 
   test('removes a channel of the open pool and loads the rest', async () => {
     const { requests, toasts, channels } = setup('gemini')
-    await channels.remove(2)
-    expect(requests).toEqual(['DELETE /gemini/channels/2', 'GET /gemini/channels'])
+    await channels.remove('gemini', stored(2))
+    expect(requests).toEqual(['DELETE /gemini/channels/2?channelId=id-2', 'GET /gemini/channels'])
     expect(toasts).toEqual(['success: Channel deleted successfully'])
+  })
+
+  test('removes the chosen channel although another page is open by then', async () => {
+    const { pool, requests, channels } = setup('chat')
+    pool.value = null
+    await channels.remove('chat', stored(2))
+    expect(requests[0]).toBe('DELETE /chat/channels/2?channelId=id-2')
   })
 
   test('shows a new load balance strategy only when the server took it, and loads the new revision', async () => {
