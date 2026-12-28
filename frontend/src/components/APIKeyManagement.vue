@@ -15,7 +15,13 @@
 
     <!-- API Keys Table -->
     <v-card>
-      <v-data-table :headers="visibleHeaders" :items="keys" :loading="loading" :items-per-page="20" class="elevation-1">
+      <v-data-table
+        :headers="visibleHeaders"
+        :items="keyRows"
+        :loading="loading"
+        :items-per-page="20"
+        class="elevation-1"
+      >
         <!-- Key Prefix -->
         <template v-slot:item.keyPrefix="{ item }">
           <code class="key-prefix">{{ item.keyPrefix }}</code>
@@ -39,7 +45,7 @@
         <!-- Owner -->
         <template v-slot:item.ownerUsername="{ item }">
           <v-chip size="small" variant="tonal">
-            {{ item.ownerUsername || item.ownerUserId || t('common.unknown') }}
+            {{ item.ownerUsername || t('common.unknown') }}
           </v-chip>
         </template>
 
@@ -71,7 +77,7 @@
 
         <!-- Actions -->
         <template v-slot:item.actions="{ item }">
-          <div class="d-flex gap-1">
+          <div class="row-actions">
             <v-tooltip :text="t('apiKeys.edit')" location="top">
               <template v-slot:activator="{ props }">
                 <v-btn v-bind="props" icon="mdi-pencil" size="small" variant="text" @click="openEditDialog(item)" />
@@ -591,7 +597,7 @@ const headers = computed(() => [
   { title: t('apiKeys.rateLimit'), key: 'rateLimitRpm', sortable: true },
   { title: t('apiKeys.lastUsed'), key: 'lastUsedAt', sortable: true },
   { title: t('apiKeys.createdAt'), key: 'createdAt', sortable: true },
-  { title: t('apiKeys.actions'), key: 'actions', sortable: false, align: 'end' as const }
+  { title: t('apiKeys.actions'), key: 'actions', sortable: false, align: 'end' as const, fixed: 'end' as const }
 ])
 
 const visibleHeaders = computed(() =>
@@ -601,6 +607,12 @@ const visibleHeaders = computed(() =>
     return h.key !== 'ownerUsername' && h.key !== 'isAdmin' && h.key !== 'rateLimitRpm'
   })
 )
+
+// The key list carries only the owner's ID. A deleted owner has no name and stays an ID.
+const keyRows = computed(() => {
+  const usernames = new Map(users.value.map(user => [user.id, user.username]))
+  return keys.value.map(key => ({ ...key, ownerUsername: usernames.get(key.ownerUserId ?? '') || key.ownerUserId }))
+})
 
 const ownerOptions = computed(() =>
   users.value
@@ -988,6 +1000,20 @@ onMounted(() => {
   border-radius: 4px;
 }
 
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+/* The buttons stay in view while the row scrolls, so they must leave room for it. */
+@media (max-width: 600px) {
+  .row-actions {
+    flex-wrap: wrap;
+    width: 128px;
+  }
+}
+
 .model-assignment-row {
   display: grid;
   grid-template-columns: 180px minmax(0, 1fr) 40px;
@@ -1011,10 +1037,6 @@ onMounted(() => {
   .assignment-upstream {
     grid-column: auto;
   }
-}
-
-.gap-1 {
-  gap: 4px;
 }
 
 .gap-2 {

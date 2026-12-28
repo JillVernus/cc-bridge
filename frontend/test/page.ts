@@ -86,13 +86,13 @@ const slotNodes = (slots: Slots, scope: Props) =>
 
 const tableNodes = (slots: Slots, attrs: Props) => {
   const headers = attrs.headers as { key: string }[]
-  const rowProps = attrs['row-props'] as (row: { item: unknown }) => Props
+  const rowProps = attrs['row-props'] as undefined | ((row: { item: unknown }) => Props)
   return [
     h('thead', slots.headers?.({ columns: headers })),
     ...(attrs.items as unknown[]).map(item =>
       h(
         'tr',
-        rowProps({ item }),
+        rowProps?.({ item }),
         headers.map(({ key }) => h('td', { class: key }, slots[`item.${key}`]?.({ item })))
       )
     ),
