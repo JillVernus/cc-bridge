@@ -930,13 +930,6 @@ class ApiService {
     })
   }
 
-  async removeApiKey(channelId: number, apiKey: string): Promise<void> {
-    // Deprecated: Use removeApiKeyByIndex instead
-    await this.request(`/channels/${channelId}/keys/${encodeURIComponent(apiKey)}`, {
-      method: 'DELETE'
-    })
-  }
-
   async removeApiKeyByIndex(channelId: number, keyIndex: number): Promise<void> {
     await this.request(`/channels/${channelId}/keys/index/${keyIndex}`, {
       method: 'DELETE'
@@ -1054,13 +1047,6 @@ class ApiService {
     await this.request(`/responses/channels/${channelId}/keys`, {
       method: 'POST',
       body: JSON.stringify({ apiKey })
-    })
-  }
-
-  async removeResponsesApiKey(channelId: number, apiKey: string): Promise<void> {
-    // Deprecated: Use removeResponsesApiKeyByIndex instead
-    await this.request(`/responses/channels/${channelId}/keys/${encodeURIComponent(apiKey)}`, {
-      method: 'DELETE'
     })
   }
 

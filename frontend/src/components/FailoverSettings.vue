@@ -283,7 +283,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, type FailoverConfig, type FailoverRule, type ActionStep, type FailoverActionType } from '../services/api'
+import { api, type FailoverConfig, type FailoverRule, type ActionStep, } from '../services/api'
 
 const { t } = useI18n()
 

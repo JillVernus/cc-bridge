@@ -2847,20 +2847,6 @@ const defaultActiveSessionColumnWidths: Record<string, number> = {
 
 const activeSessionColumnWidths = ref<Record<string, number>>({ ...defaultActiveSessionColumnWidths })
 
-const activeSessionsTableWidth = computed(() => {
-  return (
-    activeSessionColumnWidths.value.session +
-    activeSessionColumnWidths.value.live +
-    activeSessionColumnWidths.value.requests +
-    activeSessionColumnWidths.value.input +
-    activeSessionColumnWidths.value.output +
-    activeSessionColumnWidths.value.cache +
-    activeSessionColumnWidths.value.hit +
-    activeSessionColumnWidths.value.hitRate +
-    activeSessionColumnWidths.value.cost
-  )
-})
-
 // Load active session column widths from localStorage
 const loadActiveSessionColumnWidths = () => {
   try {
@@ -2886,20 +2872,6 @@ const saveActiveSessionColumnWidths = () => {
 const resizingActiveSessionColumn = ref<string | null>(null)
 const activeSessionResizeStartX = ref(0)
 const activeSessionResizeStartWidth = ref(0)
-
-const startActiveSessionResize = (e: PointerEvent, column: string) => {
-  e.preventDefault()
-  beginPointerResize(e)
-  resizingActiveSessionColumn.value = column
-  activeSessionResizeStartX.value = e.pageX
-  activeSessionResizeStartWidth.value = activeSessionColumnWidths.value[column]
-
-  document.addEventListener(POINTER_RESIZE_EVENTS.move, onActiveSessionResize)
-  document.addEventListener(POINTER_RESIZE_EVENTS.stop, stopActiveSessionResize)
-  document.addEventListener(POINTER_RESIZE_EVENTS.cancel, stopActiveSessionResize)
-  document.body.style.cursor = 'col-resize'
-  document.body.style.userSelect = 'none'
-}
 
 const onActiveSessionResize = (e: PointerEvent) => {
   if (!resizingActiveSessionColumn.value) return
@@ -3762,8 +3734,6 @@ const handleSSEConnectionChange = (state: ConnectionState) => {
 
 // Initialize SSE
 const {
-  connectionState: sseState,
-  isPollingFallback,
   connect: connectSSE,
   disconnect: disconnectSSE
 } = useLogStream({
@@ -4538,10 +4508,6 @@ const formatTimingMetric = (item: RequestLog, metric: 'firstToken' | 'duration' 
   }
 }
 
-const formatRequestTps = (item: RequestLog) => {
-  return formatRequestLogTps(calculateRequestLogTps(item))
-}
-
 const getStreamingDurationClass = (item: RequestLog) => {
   const streamingDurationMs = calculateRequestLogStreamingDurationMs(item)
   if (streamingDurationMs === null) return 'timing-muted'
@@ -4550,28 +4516,6 @@ const getStreamingDurationClass = (item: RequestLog) => {
 
 const getTimingTpsClass = (item: RequestLog) => {
   return calculateRequestLogTps(item) === null ? 'timing-muted' : ''
-}
-
-// Format tokens: 6-char left-padded abbreviated number + space + symbol (e.g., " 1.2K (↑)")
-// Uses K/M abbreviations for readability
-const formatTokens = (tokens: number, symbol: string) => {
-  let numStr: string
-  if (tokens >= 1000000) {
-    numStr = (tokens / 1000000).toFixed(1) + 'M'
-  } else if (tokens >= 1000) {
-    numStr = (tokens / 1000).toFixed(1) + 'K'
-  } else {
-    numStr = String(tokens)
-  }
-  return numStr.padStart(6, '\u00A0') + '\u00A0' + symbol
-}
-
-const formatPrice = (price: number) => {
-  if (!price || price === 0) return '-'
-  if (price < 0.0001) return '<$0.0001'
-  if (price < 0.01) return '$' + price.toFixed(4)
-  if (price < 1) return '$' + price.toFixed(3)
-  return '$' + price.toFixed(2)
 }
 
 // Format price with 6 decimal places for detailed view
@@ -4596,36 +4540,11 @@ const hasCostBreakdown = (item: RequestLog) => {
   )
 }
 
-const truncateModel = (model: string) => {
-  if (model.length > 25) return model.slice(0, 22) + '...'
-  return model
-}
-
 const formatId = (value?: string) => {
   if (!value) return '—'
   const trimmed = value.trim()
   if (trimmed.length <= 8) return trimmed
   return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}`
-}
-
-// Format live time: 56s / 10m:45s (no hours, so 70m:0s instead of 1h10m0s)
-const formatLiveTime = (firstRequestTime: string): string => {
-  if (!firstRequestTime) return '0s'
-
-  // Parse the time - handle both ISO format and other formats
-  const start = new Date(firstRequestTime).getTime()
-
-  // Check if parsing failed
-  if (isNaN(start)) return '0s'
-
-  const now = Date.now()
-  const diffSec = Math.floor((now - start) / 1000)
-
-  if (diffSec < 0) return '0s'
-  if (diffSec < 60) return `${diffSec}s`
-  const minutes = Math.floor(diffSec / 60)
-  const seconds = diffSec % 60
-  return `${minutes}m:${seconds}s`
 }
 
 const normalizeUserId = (userID?: string) => {
@@ -4682,15 +4601,6 @@ const getDurationColor = (ms: number) => {
   if (ms <= 5000) return 'success'
   if (ms <= 15000) return 'warning'
   return 'error'
-}
-
-const getProviderColor = (provider: string) => {
-  const colors: Record<string, string> = {
-    claude: 'deep-purple',
-    openai: 'green',
-    gemini: 'blue'
-  }
-  return colors[provider] || 'grey'
 }
 
 const getRequestStatusColor = (status: string) => {

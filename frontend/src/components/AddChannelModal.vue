@@ -1716,19 +1716,6 @@ const getDefaultServiceTypeValue = (): 'openai' | 'openai_chat' | 'openaiold' | 
   return 'claude'
 }
 
-const getDefaultBaseUrl = (): string => {
-  if (props.channelType === 'responses') {
-    return 'https://api.openai.com/v1'
-  }
-  if (props.channelType === 'gemini') {
-    return 'https://generativelanguage.googleapis.com/v1beta'
-  }
-  if (props.channelType === 'chat') {
-    return 'https://api.openai.com/v1'
-  }
-  return 'https://api.anthropic.com'
-}
-
 const isQuickFormValid = computed(() => {
   return detectedBaseUrl.value.length > 0 && detectedApiKeys.value.length > 0
 })
@@ -3125,51 +3112,6 @@ const addPriceMultiplier = () => {
 
 const removePriceMultiplier = (modelKey: string) => {
   delete form.priceMultipliers[modelKey]
-}
-
-// Composite mapping functions
-const addCompositeMapping = () => {
-  compositeMappingError.value = ''
-
-  const pattern = newCompositeMapping.pattern.trim()
-  const targetChannelId = newCompositeMapping.targetChannelId
-  const targetModel = newCompositeMapping.targetModel.trim()
-
-  if (!pattern || !targetChannelId) return
-
-  const mappingToAdd = {
-    pattern,
-    targetChannelId,
-    targetModel: targetModel || undefined
-  }
-
-  // If wildcard exists, keep it last by inserting before it
-  const wildcardIndex = form.compositeMappings.findIndex(m => m.pattern.trim() === '*')
-  const nextMappings = [...form.compositeMappings]
-  if (pattern !== '*' && wildcardIndex !== -1) {
-    nextMappings.splice(wildcardIndex, 0, mappingToAdd)
-  } else {
-    nextMappings.push(mappingToAdd)
-  }
-
-  const normalized = normalizeCompositeMappings(nextMappings)
-  const validationError = validateCompositeMappings(normalized)
-  if (validationError) {
-    compositeMappingError.value = validationError
-    return
-  }
-
-  form.compositeMappings.splice(0, form.compositeMappings.length, ...normalized)
-
-  // Reset form
-  newCompositeMapping.pattern = ''
-  newCompositeMapping.targetChannelId = ''
-  newCompositeMapping.targetModel = ''
-}
-
-const removeCompositeMapping = (index: number) => {
-  compositeMappingError.value = ''
-  form.compositeMappings.splice(index, 1)
 }
 
 const handleSubmit = async () => {

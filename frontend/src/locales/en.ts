@@ -39,7 +39,6 @@ export default {
   // Confirmation dialogs
   confirm: {
     deleteChannel: 'Delete Channel',
-    deleteApiKey: 'Delete API Key'
   },
 
   // App
@@ -118,18 +117,10 @@ export default {
   channel: {
     noChannels: 'No Channels Configured',
     noChannelsDesc: 'No API channels configured yet, add your first channel to start using the proxy service',
-    addApiKey: 'Add API Key',
-    apiKeyLabel: 'API Key',
-    enterApiKey: 'Enter API key',
     updateSuccess: 'Channel updated successfully',
     addSuccess: 'Channel added successfully',
     deleteSuccess: 'Channel deleted successfully',
     deleteConfirm: 'Are you sure you want to delete this channel?',
-    apiKeyAddSuccess: 'API key added successfully',
-    apiKeyAddFailed: 'Failed to add API key: {error}',
-    apiKeyDeleteSuccess: 'API key deleted successfully',
-    apiKeyDeleteFailed: 'Failed to delete API key: {error}',
-    apiKeyDeleteConfirm: 'Are you sure you want to delete this API key?',
     prioritySet: 'Channel {name} set to highest priority for 5 minutes',
   },
 

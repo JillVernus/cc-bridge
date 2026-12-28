@@ -472,33 +472,6 @@
       @save="saveChannel"
     />
 
-    <v-dialog v-model="showAddKeyModalRef" max-width="500">
-      <v-card rounded="lg">
-        <v-card-title class="d-flex align-center">
-          <v-icon class="mr-3">mdi-key-plus</v-icon>
-          {{ t('channel.addApiKey') }}
-        </v-card-title>
-        <v-card-text>
-          <v-text-field
-            v-model="newApiKey"
-            :label="t('channel.apiKeyLabel')"
-            type="password"
-            variant="outlined"
-            density="comfortable"
-            @keyup.enter="addApiKey"
-            :placeholder="t('channel.enterApiKey')"
-          ></v-text-field>
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer></v-spacer>
-          <v-btn @click="showAddKeyModalRef = false" variant="text">{{ t('common.cancel') }}</v-btn>
-          <v-btn @click="addApiKey" :disabled="!newApiKey.trim()" color="primary" variant="elevated">{{
-            t('common.add')
-          }}</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
     <v-dialog v-model="showDeleteChannelConfirm" max-width="400">
       <v-card>
         <v-card-title class="text-error d-flex align-center">
@@ -512,25 +485,6 @@
             t('common.cancel')
           }}</v-btn>
           <v-btn color="error" variant="flat" @click="confirmDeleteChannel" :loading="isDeleting">{{
-            t('common.delete')
-          }}</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
-    <v-dialog v-model="showDeleteApiKeyConfirm" max-width="400">
-      <v-card>
-        <v-card-title class="text-warning d-flex align-center">
-          <v-icon class="mr-2" color="warning">mdi-key-remove</v-icon>
-          {{ t('confirm.deleteApiKey') }}
-        </v-card-title>
-        <v-card-text>{{ t('channel.apiKeyDeleteConfirm') }}</v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="showDeleteApiKeyConfirm = false" :disabled="isDeleting">{{
-            t('common.cancel')
-          }}</v-btn>
-          <v-btn color="warning" variant="flat" @click="confirmDeleteApiKey" :loading="isDeleting">{{
             t('common.delete')
           }}</v-btn>
         </v-card-actions>
@@ -752,11 +706,8 @@ const responsesChannelsData = ref<ChannelsResponse>({ channels: [], current: -1,
 const geminiChannelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
 const chatChannelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
 const showAddChannelModal = ref(false)
-const showAddKeyModalRef = ref(false)
 const editingChannel = ref<Channel | null>(null)
 const isSavingChannel = ref(false)
-const selectedChannelForKey = ref<number>(-1)
-const newApiKey = ref('')
 const appVersion = ref('')
 const showPricingSettings = ref(false)
 const showModelAliasSettings = ref(false)
@@ -802,9 +753,7 @@ const showRestoreConfirm = ref(false)
 const pendingRestoreFilename = ref<string | null>(null)
 
 const showDeleteChannelConfirm = ref(false)
-const showDeleteApiKeyConfirm = ref(false)
 const pendingDeleteChannelId = ref<number | null>(null)
-const pendingDeleteApiKey = ref<{ channelId: number; apiKey: string } | null>(null)
 const isDeleting = ref(false)
 
 const channelTypeForComponents = computed((): 'messages' | 'responses' | 'gemini' | 'chat' => {
@@ -880,12 +829,6 @@ const showToast = (message: string, type: 'success' | 'error' | 'warning' | 'inf
     const index = toasts.value.findIndex(t => t.id === toast.id)
     if (index > -1) toasts.value.splice(index, 1)
   }, 3000)
-}
-
-const handleError = (error: unknown, defaultMessage: string) => {
-  const message = error instanceof Error ? error.message : defaultMessage
-  showToast(message, 'error')
-  console.error(error)
 }
 
 const isConflictError = (error: unknown) => error instanceof ApiError && error.status === 409
@@ -1177,80 +1120,6 @@ const openAddChannelModal = async () => {
   showAddChannelModal.value = true
 }
 
-const openAddKeyModal = (channelId: number) => {
-  selectedChannelForKey.value = channelId
-  newApiKey.value = ''
-  showAddKeyModalRef.value = true
-}
-
-const addApiKey = async () => {
-  if (!newApiKey.value.trim()) return
-
-  try {
-    if (activeTab.value === 'chat') {
-      await api.addChatApiKey(selectedChannelForKey.value, newApiKey.value.trim())
-    } else if (activeTab.value === 'gemini') {
-      await api.addGeminiApiKey(selectedChannelForKey.value, newApiKey.value.trim())
-    } else if (activeTab.value === 'responses') {
-      await api.addResponsesApiKey(selectedChannelForKey.value, newApiKey.value.trim())
-    } else {
-      await api.addApiKey(selectedChannelForKey.value, newApiKey.value.trim())
-    }
-    showToast(t('channel.apiKeyAddSuccess'), 'success')
-    showAddKeyModalRef.value = false
-    newApiKey.value = ''
-    await refreshChannels()
-  } catch (error) {
-    showToast(
-      t('channel.apiKeyAddFailed', { error: error instanceof Error ? error.message : 'Unknown error' }),
-      'error'
-    )
-  }
-}
-
-const removeApiKey = (channelId: number, apiKey: string) => {
-  pendingDeleteApiKey.value = { channelId, apiKey }
-  showDeleteApiKeyConfirm.value = true
-}
-
-const confirmDeleteApiKey = async () => {
-  if (!pendingDeleteApiKey.value) return
-
-  isDeleting.value = true
-  try {
-    const { channelId, apiKey } = pendingDeleteApiKey.value
-    // Chat/Gemini uses index-based deletion - find the key index from channel data
-    if (activeTab.value === 'chat') {
-      const channel = chatChannelsData.value.channels.find(ch => ch.index === channelId)
-      const keyIndex = channel?.maskedKeys?.findIndex(mk => mk.masked === apiKey)
-      if (keyIndex !== undefined && keyIndex >= 0) {
-        await api.removeChatApiKeyByIndex(channelId, keyIndex)
-      }
-    } else if (activeTab.value === 'gemini') {
-      const channel = geminiChannelsData.value.channels.find(ch => ch.index === channelId)
-      const keyIndex = channel?.maskedKeys?.findIndex(mk => mk.masked === apiKey)
-      if (keyIndex !== undefined && keyIndex >= 0) {
-        await api.removeGeminiApiKeyByIndex(channelId, keyIndex)
-      }
-    } else if (activeTab.value === 'responses') {
-      await api.removeResponsesApiKey(channelId, apiKey)
-    } else {
-      await api.removeApiKey(channelId, apiKey)
-    }
-    showToast(t('channel.apiKeyDeleteSuccess'), 'success')
-    await refreshChannels()
-  } catch (error) {
-    showToast(
-      t('channel.apiKeyDeleteFailed', { error: error instanceof Error ? error.message : 'Unknown error' }),
-      'error'
-    )
-  } finally {
-    isDeleting.value = false
-    showDeleteApiKeyConfirm.value = false
-    pendingDeleteApiKey.value = null
-  }
-}
-
 const updateLoadBalance = async (strategy: string) => {
   try {
     if (activeTab.value === 'messages') {
@@ -1303,9 +1172,6 @@ const setTheme = (themeName: ThemeOption) => {
 
   localStorage.setItem('themeOption', themeName)
 }
-
-// Legacy support - keep for compatibility
-const darkModePreference = ref<'light' | 'dark' | 'auto'>('auto')
 
 const currentUser = ref<CurrentUser | null>(null)
 const isAuthenticated = computed(() => currentUser.value !== null)
@@ -1471,9 +1337,7 @@ const handleKeydown = (event: KeyboardEvent) => {
 
   if (event.key === 'Escape') {
     showAddChannelModal.value = false
-    showAddKeyModalRef.value = false
     showDeleteChannelConfirm.value = false
-    showDeleteApiKeyConfirm.value = false
     showPricingSettings.value = false
     showModelAliasSettings.value = false
     showRateLimitSettings.value = false

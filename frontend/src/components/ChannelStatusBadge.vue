@@ -96,7 +96,6 @@ const statusConfig = computed(() => {
 })
 
 const statusIcon = computed(() => statusConfig.value.icon)
-const statusColor = computed(() => statusConfig.value.color)
 const statusLabel = computed(() => t(statusConfig.value.labelKey))
 const statusClass = computed(() => statusConfig.value.class)
 
