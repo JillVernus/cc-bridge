@@ -64,24 +64,25 @@ func GetChatUpstreams(cfgManager *config.ConfigManager) gin.HandlerFunc {
 func AddChatUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			ID                        string            `json:"id"`
-			Name                      string            `json:"name"`
-			BaseURL                   string            `json:"baseUrl"`
-			ServiceType               string            `json:"serviceType"`
-			APIKeys                   []string          `json:"apiKeys"`
-			Description               string            `json:"description"`
-			Website                   string            `json:"website"`
-			InsecureSkipVerify        bool              `json:"insecureSkipVerify"`
-			StreamUsageUnsupported    bool              `json:"streamUsageUnsupported"`
-			ResponseHeaderTimeoutSecs int               `json:"responseHeaderTimeout"`
-			ModelMapping              map[string]string `json:"modelMapping"`
-			Priority                  int               `json:"priority"`
-			RateLimitRpm              int               `json:"rateLimitRpm"`
-			QueueEnabled              bool              `json:"queueEnabled"`
-			QueueTimeout              int               `json:"queueTimeout"`
-			MaxConcurrent             int               `json:"maxConcurrent"`
-			ConcurrencyQueueEnabled   bool              `json:"concurrencyQueueEnabled"`
-			ConcurrencyQueueTimeout   int               `json:"concurrencyQueueTimeout"`
+			ID                        string                                  `json:"id"`
+			Name                      string                                  `json:"name"`
+			BaseURL                   string                                  `json:"baseUrl"`
+			ServiceType               string                                  `json:"serviceType"`
+			APIKeys                   []string                                `json:"apiKeys"`
+			Description               string                                  `json:"description"`
+			Website                   string                                  `json:"website"`
+			InsecureSkipVerify        bool                                    `json:"insecureSkipVerify"`
+			StreamUsageUnsupported    bool                                    `json:"streamUsageUnsupported"`
+			ResponseHeaderTimeoutSecs int                                     `json:"responseHeaderTimeout"`
+			ModelMapping              map[string]string                       `json:"modelMapping"`
+			PriceMultipliers          map[string]config.TokenPriceMultipliers `json:"priceMultipliers"`
+			Priority                  int                                     `json:"priority"`
+			RateLimitRpm              int                                     `json:"rateLimitRpm"`
+			QueueEnabled              bool                                    `json:"queueEnabled"`
+			QueueTimeout              int                                     `json:"queueTimeout"`
+			MaxConcurrent             int                                     `json:"maxConcurrent"`
+			ConcurrencyQueueEnabled   bool                                    `json:"concurrencyQueueEnabled"`
+			ConcurrencyQueueTimeout   int                                     `json:"concurrencyQueueTimeout"`
 			// Per-channel API key load balancing
 			KeyLoadBalance string `json:"keyLoadBalance"`
 		}
@@ -122,6 +123,7 @@ func AddChatUpstream(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			StreamUsageUnsupported:    req.StreamUsageUnsupported,
 			ResponseHeaderTimeoutSecs: req.ResponseHeaderTimeoutSecs,
 			ModelMapping:              req.ModelMapping,
+			PriceMultipliers:          req.PriceMultipliers,
 			Priority:                  req.Priority,
 			RateLimitRpm:              req.RateLimitRpm,
 			QueueEnabled:              req.QueueEnabled,
