@@ -2,7 +2,7 @@ import type { PortalDataScope } from './account'
 
 export interface RequestLog {
   id: string
-  status: 'pending' | 'completed' | 'error' | 'timeout'
+  status: 'pending' | 'completed' | 'error' | 'timeout' | 'failover' | 'retry_wait'
   initialTime: string
   firstTokenTime?: string
   firstTokenDurationMs?: number

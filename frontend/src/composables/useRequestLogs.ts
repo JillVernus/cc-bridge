@@ -2,7 +2,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch, type Ref, type U
 import { api, type PortalDataScope, type RequestLog, type RequestLogStats } from '../services/api'
 import { resolveProviderGroupKey, isForwardProxyLogItem } from '../utils/channelDisplay'
 import { createdLogRow, updatedLogRow } from '../utils/requestLogEvents'
-import { addRequestToStats, changedGroups, type ChangedGroups } from '../utils/requestLogSummary'
+import { addRequestToStats, changedGroups, countsInStats, type ChangedGroups } from '../utils/requestLogSummary'
 import { matchesChannelFilter } from '../utils/subscriptionAccounts'
 import type { LogCreatedPayload, LogDebugDataPayload, LogUpdatedPayload, SubscriptionQuotaPayload } from './useLogStream'
 import { useLogUpdates } from './useLogUpdates'
@@ -186,7 +186,7 @@ export const useRequestLogs = ({
     const row = updatedLogRow(before, payload)
     replaceRow(row)
     flashUpdated(new Set([row.id]))
-    if (before.status === 'pending' && row.status !== 'pending' && stats.value) {
+    if (!countsInStats(before) && countsInStats(row) && stats.value) {
       const nextStats = addRequestToStats(stats.value, row)
       flashChangedGroups(nextStats)
       stats.value = nextStats

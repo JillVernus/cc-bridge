@@ -125,11 +125,21 @@ const addToGroup = (group: GroupStats | undefined, request: RequestLog): GroupSt
 }
 
 // The groups a request counts for. They have to match the groups of the backend.
-const requestGroups = (request: RequestLog): Partial<Record<SummaryGroupBy, string>> => ({
+// The backend leaves out attempts that were given up for another one, and requests that are still running.
+export const countsInStats = ({ status }: Pick<RequestLog, 'status'>) => status === 'completed' || status === 'error'
+
+const apiKeyGroup = (id?: number | null) => {
+  if (id === undefined || id === null) return UNKNOWN_GROUP
+  return id === 0 ? 'master' : String(id)
+}
+
+// The same names as in the statistics of the backend.
+const requestGroups = (request: RequestLog): Record<SummaryGroupBy, string> => ({
   model: request.model || request.responseModel || 'unknown',
   provider: resolveProviderGroupKey(request),
-  client: request.clientId || 'unknown',
-  session: request.sessionId || 'unknown'
+  client: request.clientId?.trim() || UNKNOWN_GROUP,
+  session: request.sessionId?.trim() || UNKNOWN_GROUP,
+  apiKey: apiKeyGroup(request.apiKeyId)
 })
 
 // The statistics with one more finished request, until the backend sends its own.

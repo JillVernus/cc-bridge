@@ -116,6 +116,16 @@ describe('addRequestToStats', () => {
     expect(before.byModel.m.count).toBe(5)
   })
 
+  test('uses the group names of the backend', () => {
+    const groupsFor = (changes: Partial<RequestLog>) => {
+      const { byClient, bySession, byApiKey } = addRequestToStats(stats({}), { ...request, ...changes })
+      return [byClient, bySession, byApiKey].flatMap(groups => Object.keys(groups ?? {}))
+    }
+    expect(groupsFor({ apiKeyId: 7 })).toEqual(['c', 's', '7'])
+    expect(groupsFor({ apiKeyId: 0 })).toEqual(['c', 's', 'master'])
+    expect(groupsFor({ clientId: '', sessionId: undefined })).toEqual(['<unknown>', '<unknown>', '<unknown>'])
+  })
+
   test('leaves the average TPS alone when the request has none', () => {
     const before = stats({ m: group({ avgTps: 10, avgTpsSampleCount: 1 }) })
     const after = addRequestToStats(before, { ...request, outputTokens: 0 })

@@ -280,6 +280,13 @@ describe('useRequestLogs', () => {
     expect(page.stats.value?.byModel.m.count).toBe(5)
   })
 
+  test('does not count an attempt that was given up for another channel', async () => {
+    const { page } = await setup([log('a', { status: 'pending' })])
+    emit('log:updated', log('a', { status: 'failover' }))
+    expect(page.logs.value[0].status).toBe('failover')
+    expect(page.stats.value?.byModel).toEqual({})
+  })
+
   test('marks changed rows and groups while polling, but not when it only syncs a live page', async () => {
     const { page, server, live } = await setup([log('a', { status: 'pending' })])
     server.rows = [log('n'), log('a')]
