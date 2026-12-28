@@ -307,7 +307,7 @@
         >
           <div class="stats-container mb-6">
             <v-row class="stat-cards-row">
-              <v-col cols="6" sm="4">
+              <v-col cols="6">
                 <div class="stat-card stat-card-info">
                   <div class="stat-card-icon">
                     <v-icon size="28">mdi-server-network</v-icon>
@@ -321,7 +321,7 @@
                 </div>
               </v-col>
 
-              <v-col cols="6" sm="4">
+              <v-col cols="6">
                 <div class="stat-card stat-card-success">
                   <div class="stat-card-icon">
                     <v-icon size="28">mdi-check-circle</v-icon>
@@ -332,20 +332,6 @@
                     </div>
                     <div class="stat-card-label">{{ t('stats.activeChannels') }}</div>
                     <div class="stat-card-desc">{{ t('stats.failoverScheduling') }}</div>
-                  </div>
-                  <div class="stat-card-glow"></div>
-                </div>
-              </v-col>
-
-              <v-col cols="6" sm="4">
-                <div class="stat-card stat-card-emerald">
-                  <div class="stat-card-icon">
-                    <v-icon size="28">mdi-chart-line</v-icon>
-                  </div>
-                  <div class="stat-card-content">
-                    <div class="stat-card-value">--</div>
-                    <div class="stat-card-label">--</div>
-                    <div class="stat-card-desc">--</div>
                   </div>
                   <div class="stat-card-glow"></div>
                 </div>
@@ -1402,17 +1388,6 @@ onUnmounted(() => {
   color: #818cf8;
 }
 
-.theme-retro .stat-card-emerald .stat-card-icon {
-  background: #059669;
-  color: white;
-}
-.theme-retro .stat-card-emerald .stat-card-value {
-  color: #059669;
-}
-.theme-retro .v-theme--dark .stat-card-emerald .stat-card-value {
-  color: #34d399;
-}
-
 /* =========================================
    .theme-retro Retro Pixel theme - global style overrides
    ========================================= */
@@ -1436,10 +1411,6 @@ onUnmounted(() => {
 }
 
 .theme-retro .stat-card-icon .v-icon {
-  color: white !important;
-}
-
-.theme-retro .stat-card-emerald .stat-card-icon .v-icon {
   color: white !important;
 }
 
