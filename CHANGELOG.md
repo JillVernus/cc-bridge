@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.5.186
+
+New UI:
+
+- feat: The sidebar can be collapsed to its icons. The browser remembers it.
+- feat: The details of a request open and close smoothly.
+- fix: The reasoning effort in the log is a colored badge again instead of small grey text.
+- fix: The log table is no longer slightly wider than the page at some window widths.
+
 ## v1.5.185
 
 New UI (admins, "New Light" and "New Dark" in the theme menu): every page is new now.
