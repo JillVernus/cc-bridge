@@ -1,5 +1,5 @@
 import { computed, reactive, toRef, watch, type Ref } from 'vue'
-import type { Channel, ChannelPool } from '../services/api'
+import type { Channel, ChannelPool, MaskedKey } from '../services/api'
 import {
   channelOptions,
   channelToForm,
@@ -102,13 +102,13 @@ export const useChannelForm = ({ pool, channel, messagesChannels, responsesChann
     if (form.contentFilterRules.length === 0) addFilterRule()
   }
 
-  // The channel to save and the numbers of the keys to remove, or null when the rules of a composite are wrong.
-  const build = (): { channel: NewChannel; removeExistingKeyIndexes: number[] } | null => {
+  // The channel to save and the keys to remove, or null when the rules of a composite are wrong.
+  const build = (): { channel: NewChannel; removeExistingKeys: MaskedKey[] } | null => {
     if (!isComposite.value) mapping.add() // a mapping that was typed but not added
     if (compositeError(normalizeCompositeMappings(form.compositeMappings))) return null
     return {
       channel: formToChannel(form, pool.value),
-      removeExistingKeyIndexes: hasOwnKeys(form, pool.value) ? [...keys.removedIndexes.value] : []
+      removeExistingKeys: hasOwnKeys(form, pool.value) ? keys.removedKeys.value : []
     }
   }
 

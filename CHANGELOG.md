@@ -4,8 +4,9 @@
 
 - fix: A channel form no longer shows a key, model mapping or price that was typed for the channel before but not added.
 - fix: A channel can be saved after a price multiplier was typed and cleared again. Before, the server refused the whole save.
-- fix: Settings that are turned off or emptied in the channel form are saved now: "Skip TLS Certificate Verification", the content filter, website, response header timeout, API key strategy, request and concurrency limits, and the numbers and models of a quota. Before, the old value stayed on the server and nothing said so. Channels where one of them was turned off earlier should be checked.
+- fix: Settings that are turned off or emptied in the channel form are saved now: "Skip TLS Certificate Verification", the content filter of Claude channels, website, response header timeout, API key strategy, request and concurrency limits, and the numbers and models of a quota. Before, the old value stayed on the server and nothing said so. Channels where one of them was turned off earlier should be checked.
 - fix: A slow answer for one channel no longer changes the form of the channel opened after it.
+- fix: Removing a key in the channel form no longer removes another one when the keys were moved after the form was opened.
 - refactor: The data and rules of the channel form are shared code now, in preparation for the new UI.
 
 ## v1.5.181

@@ -111,6 +111,12 @@ export interface DegradeCheck {
   searchLimit?: number // New sessions to try when no checked one is known
 }
 
+// An existing key as the server shows it. The index is its position, which changes when keys are moved or removed.
+export interface MaskedKey {
+  index: number
+  masked: string
+}
+
 export interface Channel {
   id?: string // Unique channel ID (for composite mapping references)
   name: string
@@ -119,7 +125,7 @@ export interface Channel {
   apiKeys?: string[] // Only present when creating/updating, not in GET responses
   importFromResponsesChannelId?: string // Messages channel only: copy baseUrl+apiKeys from Responses channel
   apiKeyCount?: number // Number of API keys (returned by GET)
-  maskedKeys?: Array<{ index: number; masked: string }> // Masked keys for display/deletion
+  maskedKeys?: MaskedKey[] // Masked keys for display/deletion
   description?: string
   website?: string
   insecureSkipVerify?: boolean

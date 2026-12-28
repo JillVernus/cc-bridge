@@ -7,14 +7,15 @@ import {
   type Channel,
   type ChannelMutationResponse,
   type ChannelPool,
-  type ChannelsResponse
+  type ChannelsResponse,
+  type MaskedKey
 } from '../services/api'
 
 export type NewChannel = Omit<Channel, 'index' | 'latency' | 'status'>
 
 export interface SaveChannelOptions {
   isQuickAdd?: boolean
-  removeExistingKeyIndexes?: number[]
+  removeExistingKeys?: MaskedKey[]
   onSaved?: () => void // the form can close
 }
 
@@ -95,12 +96,26 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     }
   }
 
+  // Where the keys are now: they can have been moved since the form was opened, and the server only takes positions.
+  // The list on screen is right, because the server refuses the save when it is older than the channel.
+  const positionsOf = (savedPool: ChannelPool, { id, index }: Channel, keys: MaskedKey[]): number[] => {
+    const listed = channelsByPool[savedPool].channels?.find(ch => (id && ch.id ? ch.id === id : ch.index === index))
+    const current = listed?.maskedKeys
+    if (!current) return keys.map(key => key.index)
+    const found = keys.map(
+      ({ index: before, masked }) =>
+        current.find(key => key.index === before && key.masked === masked) ?? current.find(key => key.masked === masked)
+    )
+    return [...new Set(found.flatMap(key => (key ? [key.index] : [])))]
+  }
+
   const update = async (
     savedPool: ChannelPool,
     existing: Channel,
     { apiKeys, ...changes }: NewChannel,
-    removeExistingKeyIndexes: number[]
+    removeExistingKeys: MaskedKey[]
   ) => {
+    const removeIndexes = positionsOf(savedPool, existing, removeExistingKeys)
     const identity = { id: existing.id, index: existing.index }
     // The number can have changed since the form was opened, and the requests for keys only take the number.
     const { index = existing.index } = await api.updateChannel(savedPool, identity, changes)
@@ -117,11 +132,8 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     }
 
     // From the last key to the first, because removing one moves those after it.
-    const removeIndexes = [...new Set(removeExistingKeyIndexes)]
-      .filter(keyIndex => Number.isInteger(keyIndex) && keyIndex >= 0)
-      .sort((a, b) => b - a)
     const removeErrors: string[] = []
-    for (const keyIndex of removeIndexes) {
+    for (const keyIndex of removeIndexes.sort((a, b) => b - a)) {
       try {
         await api.removeApiKey(savedPool, index, keyIndex)
       } catch (error) {
@@ -158,7 +170,7 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     const savedPool = currentPool.value
     try {
       if (existing) {
-        await update(savedPool, existing, channel, options.removeExistingKeyIndexes ?? [])
+        await update(savedPool, existing, channel, options.removeExistingKeys ?? [])
         // The form closes after this: opened again from the old list, it would remove keys by their old positions.
         await load(savedPool)
         options.onSaved?.()

@@ -1362,7 +1362,7 @@
                                   variant="text"
                                   rounded="md"
                                   :loading="keys.movingIndex === maskedKey.index"
-                                  :disabled="keys.movingIndex !== null || keys.removedIndexes.size > 0"
+                                  :disabled="keys.movingIndex !== null || keys.removedKeys.length > 0"
                                   @click="keys.moveExisting(maskedKey.index, 'top')"
                                 >
                                   <v-icon size="small">mdi-arrow-up-bold</v-icon>
@@ -1386,7 +1386,7 @@
                                   variant="text"
                                   rounded="md"
                                   :loading="keys.movingIndex === maskedKey.index"
-                                  :disabled="keys.movingIndex !== null || keys.removedIndexes.size > 0"
+                                  :disabled="keys.movingIndex !== null || keys.removedKeys.length > 0"
                                   @click="keys.moveExisting(maskedKey.index, 'bottom')"
                                 >
                                   <v-icon size="small">mdi-arrow-down-bold</v-icon>
@@ -1587,7 +1587,7 @@ import type { NewChannel } from '../composables/useChannels'
 import { useKnownModels } from '../composables/useKnownModels'
 import { hasPriceMultiplier } from '../composables/usePriceMultiplierInput'
 import { useQuickChannel } from '../composables/useQuickChannel'
-import type { Channel, ChannelPool } from '../services/api'
+import type { Channel, ChannelPool, MaskedKey } from '../services/api'
 import { THINKING_SUFFIX_LEVELS } from '../utils/modelSuffix'
 import CompositeChannelEditor from './CompositeChannelEditor.vue'
 import DegradeCheckEditor from './DegradeCheckEditor.vue'
@@ -1615,7 +1615,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:show': [value: boolean]
-  save: [channel: NewChannel, options?: { isQuickAdd?: boolean; removeExistingKeyIndexes?: number[] }]
+  save: [channel: NewChannel, options?: { isQuickAdd?: boolean; removeExistingKeys?: MaskedKey[] }]
 }>()
 
 const pool = toRef(props, 'channelType')
@@ -1690,7 +1690,7 @@ const submit = async () => {
   if (props.saving || !formRef.value) return
   const { valid } = await formRef.value.validate()
   const saved = valid && build()
-  if (saved) emit('save', saved.channel, { removeExistingKeyIndexes: saved.removeExistingKeyIndexes })
+  if (saved) emit('save', saved.channel, { removeExistingKeys: saved.removeExistingKeys })
 }
 const cancel = () => emit('update:show', false)
 

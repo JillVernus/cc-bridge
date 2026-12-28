@@ -126,7 +126,7 @@ test('removes existing keys only with the save', async () => {
   await button('mdi-close', 1).click()
   expect(shown.text).toContain('sk-1***')
   expect(shown.text).not.toContain('sk-0***')
-  expect((await save()).options).toEqual({ removeExistingKeyIndexes: [0] })
+  expect((await save()).options).toEqual({ removeExistingKeys: [{ index: 0, masked: 'sk-0***' }] })
   expect(removals).not.toHaveBeenCalled()
 })
 
@@ -138,7 +138,7 @@ test('imports address and keys of a Responses channel instead of using its own',
   await fill('addChannel.importResponsesChannel', 'relay')
   const { channel: saved, options } = await save()
   expect(saved).toMatchObject({ importFromResponsesChannelId: 'relay', baseUrl: 'https://relay.example', apiKeys: [] })
-  expect(options).toEqual({ removeExistingKeyIndexes: [] })
+  expect(options).toEqual({ removeExistingKeys: [] })
   await fill('addChannel.importResponsesChannel', '')
   expect((await save()).channel.apiKeys).toEqual([])
 })
@@ -180,7 +180,7 @@ test('the detailed form takes over what was pasted', async () => {
   const { channel, options } = await save()
   expect(channel).toMatchObject({ serviceType: 'openai', baseUrl: 'https://relay.example', apiKeys: ['sk-1'] })
   expect(channel.name).toMatch(/^relay-/)
-  expect(options).toEqual({ removeExistingKeyIndexes: [] })
+  expect(options).toEqual({ removeExistingKeys: [] })
 })
 
 test('a model check needs a model, and hides the transports it turns off', async () => {
@@ -251,5 +251,5 @@ test('an answer for the channel before does not touch the one that is open now',
   for (let i = 0; i < 5; i++) await nextTick()
   expect(field('addChannel.targetModel').props.items).toEqual([])
   await button('mdi-close', 1).click()
-  expect((await save()).options).toEqual({ removeExistingKeyIndexes: [0] })
+  expect((await save()).options).toEqual({ removeExistingKeys: [{ index: 0, masked: 'sk-0***' }] })
 })

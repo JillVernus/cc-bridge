@@ -1,6 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 import i18n from '../plugins/i18n'
-import { api, isFullChannelPool, type Channel, type ChannelPool } from '../services/api'
+import { api, isFullChannelPool, type Channel, type ChannelPool, type MaskedKey } from '../services/api'
 
 const COPIED_MS = 2000
 
@@ -39,9 +39,9 @@ interface UseChannelKeysOptions {
 export const useChannelKeys = ({ pool, channel, newKeys }: UseChannelKeysOptions) => {
   const { t } = i18n.global
 
-  const existingKeys = ref<NonNullable<Channel['maskedKeys']>>([])
+  const existingKeys = ref<MaskedKey[]>([])
   const existingCount = ref(0) // the server can send the number without the keys
-  const removedIndexes = ref(new Set<number>())
+  const removedKeys = ref<MaskedKey[]>([])
   const movingIndex = ref<number | null>(null)
   const canMoveExisting = computed(() => isFullChannelPool(pool.value))
 
@@ -59,7 +59,7 @@ export const useChannelKeys = ({ pool, channel, newKeys }: UseChannelKeysOptions
     loads++
     existingKeys.value = edited?.maskedKeys ?? []
     existingCount.value = edited?.apiKeyCount ?? 0
-    removedIndexes.value = new Set()
+    removedKeys.value = []
     movingIndex.value = null
     typedKey.value = ''
     clearError()
@@ -97,7 +97,7 @@ export const useChannelKeys = ({ pool, channel, newKeys }: UseChannelKeysOptions
 
   // Removed with the save, so that the only key can be replaced.
   const removeExisting = (index: number) => {
-    removedIndexes.value = new Set([...removedIndexes.value, index])
+    removedKeys.value = [...removedKeys.value, ...existingKeys.value.filter(key => key.index === index)]
     existingKeys.value = existingKeys.value.filter(key => key.index !== index)
     existingCount.value = existingKeys.value.length
   }
@@ -120,7 +120,7 @@ export const useChannelKeys = ({ pool, channel, newKeys }: UseChannelKeysOptions
 
   return {
     existingKeys,
-    removedIndexes,
+    removedKeys,
     movingIndex,
     canMoveExisting,
     typedKey,

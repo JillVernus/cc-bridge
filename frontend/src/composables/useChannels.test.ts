@@ -15,6 +15,7 @@ const stored = (index: number, extra: Partial<Channel> = {}): Channel => ({
   status: 'active',
   ...extra
 })
+const masked = (index: number, key = index) => ({ index, masked: `sk-${key}***` })
 const form = (extra: Partial<NewChannel> = {}): NewChannel => ({
   name: 'New',
   serviceType: 'claude',
@@ -109,7 +110,7 @@ describe('useChannels', () => {
   test('an edit adds new keys first and then removes old ones from the last to the first', async () => {
     const { requests, toasts, channels } = setup('responses', [stored(3)])
     const saved = await channels.save(form({ apiKeys: [' new-key ', ''] }), stored(3), {
-      removeExistingKeyIndexes: [0, 2, 2, -1]
+      removeExistingKeys: [masked(0), masked(2)]
     })
 
     expect(saved).toBe(true)
@@ -126,10 +127,22 @@ describe('useChannels', () => {
   test('keys follow a channel whose number changed while its form was open', async () => {
     const { requests, answers, channels } = setup('chat')
     answers['PUT /chat/channels/3?channelId=id-3'] = () => new Response('{"id":"id-3","index":2}')
-    await channels.save(form({ apiKeys: ['k'] }), stored(3), { removeExistingKeyIndexes: [0] })
+    await channels.save(form({ apiKeys: ['k'] }), stored(3), { removeExistingKeys: [masked(0)] })
     expect(requests.slice(1, 3)).toEqual([
       'POST /chat/channels/2/keys {"apiKey":"k"}',
       'DELETE /chat/channels/2/keys/index/0'
+    ])
+  })
+
+  test('removes the chosen keys, also when they were moved or removed since the form was opened', async () => {
+    // Before: 0, 1, 2, 3. Then 3 was moved to the top and 1 was removed.
+    const now = [masked(0, 3), masked(1, 0), masked(2, 2)]
+    const { requests, channels } = setup('messages', [stored(3, { maskedKeys: now })])
+    await channels.refresh()
+    await channels.save(form(), stored(3), { removeExistingKeys: [masked(0), masked(1), masked(2)] })
+    expect(requests.filter(request => request.startsWith('DELETE'))).toEqual([
+      'DELETE /channels/3/keys/index/2',
+      'DELETE /channels/3/keys/index/1'
     ])
   })
 
@@ -166,7 +179,7 @@ describe('useChannels', () => {
     const { channels, requested, answer } = setupLateList()
     let shownWhenClosed: string[] | undefined
     const saving = channels.save(form(), stored(7), {
-      removeExistingKeyIndexes: [0],
+      removeExistingKeys: [masked(0)],
       onSaved: () => (shownWhenClosed = channels.channelsByPool.chat.channels.map(ch => ch.name))
     })
     await requested
