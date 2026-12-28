@@ -6,13 +6,12 @@ const logTypesSourcePath = new URL('./services/types/logs.ts', import.meta.url)
 
 const readSource = async (path: URL) => Bun.file(path).text()
 
+// The requests of a save and their order are covered by composables/useChannels.test.ts.
 describe('channel save sequencing', () => {
   test('modal disables repeat submit while a save is in flight', async () => {
     const [appSource, modalSource] = await Promise.all([readSource(appSourcePath), readSource(modalSourcePath)])
 
-    expect(appSource).toContain('const isSavingChannel = ref(false)')
     expect(appSource).toContain(':saving="isSavingChannel"')
-    expect(appSource).toContain('if (isSavingChannel.value) return')
 
     expect(modalSource).toContain('saving?: boolean')
     expect(modalSource).toContain(':loading="saving"')
@@ -21,40 +20,8 @@ describe('channel save sequencing', () => {
     expect(modalSource).toMatch(/const handleQuickSubmit = \(\) => \{\s*if \(props\.saving\) return/)
   })
 
-  test('immediate edit after create uses the returned stable identity before refresh', async () => {
-    const appSource = await readSource(appSourcePath)
-
-    expect(appSource).toContain('const buildCreatedChannel =')
-    expect(appSource).toContain('const mergeSavedChannel =')
-    expect(appSource).toContain('const mutationResponse = await api.addChannel')
-    expect(appSource).toContain('const createdChannel = buildCreatedChannel(channel, mutationResponse)')
-    expect(appSource).toContain('mergeSavedChannel(pool, createdChannel)')
-    expect(appSource).toContain('const quickAddChannel = createdChannel')
-    expect(appSource).not.toContain('await refreshChannels() // refresh before editing the created channel')
-  })
-
-  test('409 Conflict shows a conflict toast and refreshes channel state', async () => {
-    // What the API service sends and throws is covered by services/api.channels.test.ts.
-    const appSource = await readSource(appSourcePath)
-
-    expect(appSource).toContain('const isConflictError =')
-    expect(appSource).toContain(
-      "showToast('Channel configuration changed. Refreshed latest channel state; please retry.', 'warning')"
-    )
-    expect(appSource).toMatch(/if \(isConflictError\(error\)\) \{\s*showToast[\s\S]*?await refreshChannels\(\)/)
-  })
-
-  test('quick-add follow-up conflicts are routed through the shared 409 handler', async () => {
-    const appSource = await readSource(appSourcePath)
-
-    expect(appSource).toMatch(/catch \(err\) \{\s*if \(isConflictError\(err\)\) \{\s*throw err\s*\}/)
-    expect(appSource).not.toMatch(
-      /catch \(err\) \{\s*console\.warn\('failed to set quick-add priority:', err\)\s*\/\/ Does not affect the main save flow\.\s*\}/
-    )
-  })
-
-  test('editing can replace the last existing API key in one save', async () => {
-    const [appSource, modalSource] = await Promise.all([readSource(appSourcePath), readSource(modalSourcePath)])
+  test('removing an existing API key waits for the save', async () => {
+    const modalSource = await readSource(modalSourcePath)
 
     expect(modalSource).toContain('pendingExistingKeyDeleteIndexes')
     expect(modalSource).toContain('removeExistingKeyIndexes')
@@ -65,11 +32,6 @@ describe('channel save sequencing', () => {
     expect(moveExistingKeyStart).toBeGreaterThan(deleteExistingKeyStart)
     const deleteExistingKeyBody = modalSource.slice(deleteExistingKeyStart, moveExistingKeyStart)
     expect(deleteExistingKeyBody).not.toContain('api.remove')
-
-    const addLoopIndex = appSource.indexOf('for (const key of keysToAdd)')
-    const removeLoopIndex = appSource.indexOf('for (const keyIndex of removeExistingKeyIndexes')
-    expect(addLoopIndex).toBeGreaterThan(0)
-    expect(removeLoopIndex).toBeGreaterThan(addLoopIndex)
   })
 })
 

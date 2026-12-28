@@ -121,6 +121,7 @@ export default {
     addSuccess: 'Channel added successfully',
     deleteSuccess: 'Channel deleted successfully',
     deleteConfirm: 'Are you sure you want to delete this channel?',
+    changedElsewhere: 'Channel configuration changed. Refreshed latest channel state; please retry.',
     prioritySet: 'Channel {name} set to highest priority for 5 minutes',
   },
 

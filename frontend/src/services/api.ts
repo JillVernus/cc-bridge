@@ -143,6 +143,8 @@ if (import.meta.env.DEV) {
   })
 }
 
+export const isChannelPool = (value: string): value is ChannelPool => Object.keys(POOL_PATHS).includes(value)
+
 export const isFullChannelPool = (pool: ChannelPool): pool is FullChannelPool =>
   pool === 'messages' || pool === 'responses'
 

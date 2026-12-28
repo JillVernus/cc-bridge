@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { ref } from 'vue'
+import { ApiError, type Channel, type ChannelPool } from '../services/api'
+import { useChannels, type NewChannel } from './useChannels'
+
+const originalFetch = globalThis.fetch
+const refuse = (status: number, error: string) => new Response(JSON.stringify({ error }), { status })
+
+const stored = (index: number, extra: Partial<Channel> = {}): Channel => ({
+  id: `id-${index}`,
+  index,
+  name: `Channel ${index}`,
+  serviceType: 'claude',
+  baseUrl: 'https://upstream.example',
+  status: 'active',
+  ...extra
+})
+const form = (extra: Partial<NewChannel> = {}): NewChannel => ({
+  name: 'New',
+  serviceType: 'claude',
+  baseUrl: 'https://upstream.example',
+  ...extra
+})
+
+// A server that knows the channels of every pool. `answers` replaces its answer to single requests.
+const setup = (openPool: ChannelPool | null, serverChannels: Channel[] = []) => {
+  const pool = ref<ChannelPool | null>(openPool)
+  const requests: string[] = []
+  const toasts: string[] = []
+  const errors: unknown[] = []
+  const answers: Record<string, () => Response | Promise<Response>> = {}
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace(/^\/api/, '')
+    const request = `${init?.method ?? 'GET'} ${path}`
+    requests.push(init?.body ? `${request} ${init.body}` : request)
+    if (answers[request]) return answers[request]()
+    if (request.startsWith('GET')) {
+      return new Response(JSON.stringify({ channels: serverChannels, current: 0, loadBalance: 'failover' }))
+    }
+    return new Response('{}')
+  }) as typeof fetch
+  const channels = useChannels({
+    pool,
+    notify: (message, type) => toasts.push(`${type}: ${message}`),
+    onError: error => errors.push(error)
+  })
+  return { pool, requests, toasts, errors, answers, channels }
+}
+
+describe('useChannels', () => {
+  let warn: ReturnType<typeof spyOn>
+  beforeEach(() => {
+    warn = spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    warn.mockRestore()
+  })
+
+  test('loads only the open pool, and nothing on other pages', async () => {
+    const { pool, requests, channels } = setup('chat', [stored(0), stored(1, { status: 'suspended' }), stored(2, { status: 'disabled' })])
+    await channels.refresh()
+    expect(channels.channelsByPool.chat.channels).toHaveLength(3)
+    expect(channels.channelsByPool.messages.channels).toHaveLength(0)
+    expect([channels.activeCount.value, channels.failoverCount.value]).toEqual([1, 2])
+
+    pool.value = null
+    await channels.refresh()
+    expect(requests).toEqual(['GET /chat/channels'])
+    expect(channels.currentPool.value).toBe('messages')
+  })
+
+  test('an answer is stored for the pool it was requested for after a change of the page', async () => {
+    const { pool, answers, channels } = setup('responses')
+    answers['GET /responses/channels'] = async () => {
+      pool.value = 'gemini'
+      return new Response(JSON.stringify({ channels: [stored(0)], current: 0, loadBalance: 'random' }))
+    }
+    await channels.refresh()
+    expect(channels.channelsByPool.responses.channels).toHaveLength(1)
+    expect(channels.channelsByPool.gemini.channels).toHaveLength(0)
+  })
+
+  test('reset forgets the channels of every pool', async () => {
+    const { pool, channels } = setup('messages', [stored(0)])
+    await channels.refresh()
+    pool.value = 'chat'
+    await channels.refresh()
+    channels.reset()
+    expect(Object.values(channels.channelsByPool).flatMap(data => data.channels)).toEqual([])
+  })
+
+  test('an edit adds new keys first and then removes old ones from the last to the first', async () => {
+    const { requests, toasts, channels } = setup('responses', [stored(3)])
+    const saved = await channels.save(form({ apiKeys: [' new-key ', ''] }), stored(3), {
+      removeExistingKeyIndexes: [0, 2, 2, -1]
+    })
+
+    expect(saved).toBe(true)
+    expect(requests).toEqual([
+      'PUT /responses/channels/3?channelId=id-3 {"name":"New","serviceType":"claude","baseUrl":"https://upstream.example"}',
+      'POST /responses/channels/3/keys {"apiKey":"new-key"}',
+      'DELETE /responses/channels/3/keys/index/2',
+      'DELETE /responses/channels/3/keys/index/0',
+      'GET /responses/channels'
+    ])
+    expect(toasts).toEqual(['success: Channel updated successfully'])
+  })
+
+  test('a key that is refused does not undo the edit', async () => {
+    const { toasts, errors, answers, channels } = setup('messages')
+    answers['POST /channels/3/keys'] = () => refuse(400, 'API key already exists')
+    expect(await channels.save(form({ apiKeys: ['k'] }), stored(3))).toBe(true)
+    expect(toasts).toEqual(['success: Channel updated successfully', 'warning: API key already exists'])
+    expect(errors).toEqual([])
+  })
+
+  test('a new channel is saved without changing the order', async () => {
+    const { requests, toasts, answers, channels } = setup('messages', [stored(0), stored(1)])
+    answers['POST /channels'] = () => new Response('{"id":"id-1","index":1}')
+    expect(await channels.save(form(), null)).toBe(true)
+    expect(requests.map(request => request.split(' {')[0])).toEqual(['POST /channels', 'GET /channels'])
+    expect(toasts).toEqual(['success: Channel added successfully'])
+  })
+
+  for (const [pool, base, promoted] of [
+    ['messages', '', true],
+    ['responses', '/responses', true],
+    ['gemini', '/gemini', false],
+    ['chat', '/chat', false]
+  ] as const) {
+    test(`quick add puts the channel first in the ${pool} pool`, async () => {
+      const { requests, answers, channels } = setup(pool, [
+        stored(0, { priority: 2 }),
+        stored(1, { priority: 1 }),
+        stored(2, { status: 'disabled' })
+      ])
+      await channels.refresh()
+      requests.length = 0
+      answers[`POST ${base}/channels`] = () => new Response('{"id":"id-3","index":3}')
+      expect(await channels.save(form(), null, { isQuickAdd: true })).toBe(true)
+
+      expect(requests.slice(1)).toEqual([
+        `POST ${base}/channels/reorder {"order":[3,1,0]}`,
+        ...(promoted ? [`POST ${base}/channels/3/promotion {"duration":300}`] : []),
+        `GET ${base}/channels`
+      ])
+    })
+  }
+
+  test('quick add keeps the channel when only its order cannot be set', async () => {
+    const { errors, answers, channels } = setup('messages')
+    answers['POST /channels'] = () => new Response('{"id":"id-0","index":0}')
+    answers['POST /channels/reorder'] = () => refuse(500, 'no')
+    expect(await channels.save(form(), null, { isQuickAdd: true })).toBe(true)
+    expect(errors).toEqual([])
+  })
+
+  for (const refused of ['PUT /channels/3?channelId=id-3', 'POST /channels', 'POST /channels/reorder']) {
+    test(`a conflict in "${refused}" loads the current channels and keeps the form open`, async () => {
+      const { requests, toasts, errors, answers, channels } = setup('messages')
+      answers['POST /channels'] = () => new Response('{"id":"id-0","index":0}')
+      answers[refused] = () => refuse(409, 'Configuration changed; reload and retry')
+      const saved = await channels.save(form(), refused.startsWith('PUT') ? stored(3) : null, { isQuickAdd: true })
+
+      expect(saved).toBe(false)
+      expect(toasts.at(-1)).toBe(
+        'warning: Channel configuration changed. Refreshed latest channel state; please retry.'
+      )
+      expect(requests.at(-1)).toBe('GET /channels')
+      expect(errors).toEqual([])
+      expect(channels.isSaving.value).toBe(false)
+    })
+  }
+
+  test('any other failure is reported and keeps the form open', async () => {
+    const { errors, answers, channels } = setup('messages')
+    answers['POST /channels'] = () => refuse(400, 'name is required')
+    expect(await channels.save(form(), null)).toBe(false)
+    expect(errors[0]).toBeInstanceOf(ApiError)
+    expect(channels.isSaving.value).toBe(false)
+  })
+
+  test('a second save is ignored while one is running', async () => {
+    const { requests, channels } = setup('messages')
+    const first = channels.save(form(), stored(3))
+    expect(channels.isSaving.value).toBe(true)
+    expect(await channels.save(form(), stored(3))).toBe(false)
+    expect(await first).toBe(true)
+    expect(requests.filter(request => request.startsWith('PUT'))).toHaveLength(1)
+  })
+
+  test('removes a channel of the open pool and loads the rest', async () => {
+    const { requests, toasts, channels } = setup('gemini')
+    await channels.remove(2)
+    expect(requests).toEqual(['DELETE /gemini/channels/2', 'GET /gemini/channels'])
+    expect(toasts).toEqual(['success: Channel deleted successfully'])
+  })
+
+  test('shows a new load balance strategy only when the server took it', async () => {
+    const { toasts, answers, channels } = setup('chat')
+    await channels.setLoadBalance('random')
+    expect(channels.currentChannels.value.loadBalance).toBe('random')
+    answers['PUT /chat/loadbalance'] = () => refuse(400, 'invalid strategy')
+    await channels.setLoadBalance('failover')
+    expect(channels.currentChannels.value.loadBalance).toBe('random')
+    expect(toasts.at(-1)).toStartWith('error: ')
+  })
+
+  test('the Responses channels for the import picker are loaded once', async () => {
+    const { requests, channels } = setup('messages', [stored(0)])
+    await channels.ensureResponsesLoaded()
+    await channels.ensureResponsesLoaded()
+    expect(requests).toEqual(['GET /responses/channels'])
+  })
+})

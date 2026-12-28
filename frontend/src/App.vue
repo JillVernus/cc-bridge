@@ -78,7 +78,7 @@
               </template>
               <v-list-item-title>{{ t('app.invoiceSettings') }}</v-list-item-title>
             </v-list-item>
-            <v-list-item @click="openBackupRestore">
+            <v-list-item @click="showBackupRestore = true">
               <template #prepend>
                 <v-icon size="small">mdi-backup-restore</v-icon>
               </template>
@@ -313,7 +313,7 @@
                     <v-icon size="28">mdi-server-network</v-icon>
                   </div>
                   <div class="stat-card-content">
-                    <div class="stat-card-value">{{ currentChannelsData.channels?.length || 0 }}</div>
+                    <div class="stat-card-value">{{ currentChannels.channels?.length || 0 }}</div>
                     <div class="stat-card-label">{{ t('stats.totalChannels') }}</div>
                     <div class="stat-card-desc">{{ t('stats.configuredChannels') }}</div>
                   </div>
@@ -377,14 +377,14 @@
                     class="action-btn load-balance-btn"
                   >
                     <v-icon start size="20">mdi-tune</v-icon>
-                    {{ currentChannelsData.loadBalance }}
+                    {{ currentChannels.loadBalance }}
                   </v-btn>
                 </template>
                 <v-list class="load-balance-menu" rounded="lg" elevation="8">
                   <v-list-subheader>{{ t('loadBalance.title') }}</v-list-subheader>
                   <v-list-item
-                    @click="updateLoadBalance('round-robin')"
-                    :active="currentChannelsData.loadBalance === 'round-robin'"
+                    @click="setLoadBalance('round-robin')"
+                    :active="currentChannels.loadBalance === 'round-robin'"
                     rounded="lg"
                   >
                     <template v-slot:prepend>
@@ -396,8 +396,8 @@
                     <v-list-item-subtitle>{{ t('loadBalance.roundRobinDesc') }}</v-list-item-subtitle>
                   </v-list-item>
                   <v-list-item
-                    @click="updateLoadBalance('random')"
-                    :active="currentChannelsData.loadBalance === 'random'"
+                    @click="setLoadBalance('random')"
+                    :active="currentChannels.loadBalance === 'random'"
                     rounded="lg"
                   >
                     <template v-slot:prepend>
@@ -409,8 +409,8 @@
                     <v-list-item-subtitle>{{ t('loadBalance.randomDesc') }}</v-list-item-subtitle>
                   </v-list-item>
                   <v-list-item
-                    @click="updateLoadBalance('failover')"
-                    :active="currentChannelsData.loadBalance === 'failover'"
+                    @click="setLoadBalance('failover')"
+                    :active="currentChannels.loadBalance === 'failover'"
                     rounded="lg"
                   >
                     <template v-slot:prepend>
@@ -427,11 +427,11 @@
           </div>
 
           <ChannelOrchestration
-            v-if="currentChannelsData.channels?.length"
+            v-if="currentChannels.channels?.length"
             ref="channelOrchestrationRef"
-            :channels="currentChannelsData.channels"
-            :current-channel-index="currentChannelsData.current"
-            :channel-type="channelTypeForComponents"
+            :channels="currentChannels.channels"
+            :current-channel-index="currentChannels.current"
+            :channel-type="currentPool"
             @edit="editChannel"
             @delete="deleteChannel"
             @refresh="refreshChannels"
@@ -440,7 +440,7 @@
             class="mb-6"
           />
 
-          <v-card v-if="!currentChannelsData.channels?.length" elevation="2" class="text-center pa-12" rounded="lg">
+          <v-card v-if="!currentChannels.channels?.length" elevation="2" class="text-center pa-12" rounded="lg">
             <v-avatar size="120" color="primary" class="mb-6">
               <v-icon size="60" color="white">mdi-rocket-launch</v-icon>
             </v-avatar>
@@ -465,9 +465,9 @@
     <AddChannelModal
       v-model:show="showAddChannelModal"
       :channel="editingChannel"
-      :channel-type="channelTypeForComponents"
-      :all-channels="channels"
-      :responses-channels="responsesChannelsData.channels"
+      :channel-type="currentPool"
+      :all-channels="channelsByPool.messages.channels"
+      :responses-channels="channelsByPool.responses.channels"
       :saving="isSavingChannel"
       @save="saveChannel"
     />
@@ -509,110 +509,7 @@
 
     <InvoiceSettings v-model="showInvoiceSettings" />
 
-    <v-dialog v-model="showBackupRestore" max-width="600">
-      <v-card class="modal-card">
-        <v-card-title class="d-flex align-center modal-header pa-4">
-          <v-icon class="mr-3">mdi-backup-restore</v-icon>
-          {{ t('backup.title') }}
-          <v-spacer />
-          <v-btn icon variant="text" size="small" @click="showBackupRestore = false" class="modal-action-btn">
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-        </v-card-title>
-        <v-card-text class="modal-content">
-          <v-btn
-            color="primary"
-            variant="elevated"
-            block
-            size="large"
-            class="mb-4"
-            :loading="isCreatingBackup"
-            @click="createBackup"
-            prepend-icon="mdi-content-save"
-          >
-            {{ t('backup.createBackup') }}
-          </v-btn>
-
-          <v-divider class="mb-4" />
-
-          <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('backup.backupList') }}</div>
-
-          <v-progress-linear v-if="isLoadingBackups" indeterminate color="primary" class="mb-4" />
-
-          <v-alert v-else-if="backupList.length === 0" type="info" variant="tonal" density="compact" class="mb-0">
-            {{ t('backup.noBackups') }}
-          </v-alert>
-
-          <v-list v-else density="compact" class="backup-list">
-            <v-list-item v-for="backup in backupList" :key="backup.filename" class="backup-item mb-2">
-              <template #prepend>
-                <v-icon color="primary">mdi-file-document</v-icon>
-              </template>
-              <v-list-item-title class="text-body-2 font-weight-medium">
-                {{ formatDateTime(backup.createdAt) }}
-              </v-list-item-title>
-              <v-list-item-subtitle class="text-caption">
-                {{ formatFileSize(backup.size) }}
-              </v-list-item-subtitle>
-              <template #append>
-                <v-btn
-                  icon
-                  variant="text"
-                  size="small"
-                  color="success"
-                  :title="t('backup.restore')"
-                  @click="confirmRestore(backup.filename)"
-                >
-                  <v-icon>mdi-restore</v-icon>
-                </v-btn>
-                <v-btn
-                  icon
-                  variant="text"
-                  size="small"
-                  color="error"
-                  :title="t('common.delete')"
-                  @click="deleteBackup(backup.filename)"
-                >
-                  <v-icon>mdi-delete</v-icon>
-                </v-btn>
-              </template>
-            </v-list-item>
-          </v-list>
-        </v-card-text>
-      </v-card>
-    </v-dialog>
-
-    <v-dialog v-model="showRestoreConfirm" max-width="400">
-      <v-card class="modal-card">
-        <v-card-title class="d-flex align-center modal-header pa-4 text-warning">
-          <v-icon class="mr-2" color="warning">mdi-alert-circle</v-icon>
-          {{ t('backup.confirmRestore') }}
-          <v-spacer />
-          <v-btn
-            icon
-            variant="text"
-            size="small"
-            @click="showRestoreConfirm = false"
-            :disabled="isRestoringBackup"
-            class="modal-action-btn"
-          >
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-          <v-btn
-            icon
-            variant="flat"
-            size="small"
-            color="warning"
-            @click="executeRestore"
-            :loading="isRestoringBackup"
-            class="modal-action-btn"
-          >
-            <v-icon>mdi-check</v-icon>
-          </v-btn>
-        </v-card-title>
-        <v-card-text class="modal-content">{{ t('backup.confirmRestoreDesc') }}</v-card-text>
-      </v-card>
-    </v-dialog>
+    <BackupRestoreDialog v-model="showBackupRestore" @notify="showToast" @restored="refreshChannels" />
 
     <v-snackbar
       v-for="toast in toasts"
@@ -638,12 +535,9 @@ import { useI18n } from 'vue-i18n'
 import {
   api,
   ApiError,
-  isFullChannelPool,
+  isChannelPool,
   type Channel,
-  type ChannelIdentity,
-  type ChannelMutationResponse,
   type ChannelPool,
-  type ChannelsResponse,
   type CurrentUser,
   type PortalDataScope
 } from './services/api'
@@ -665,10 +559,11 @@ import InvoiceSettings from './components/InvoiceSettings.vue'
 import ForwardProxyDiscoveryView from './components/ForwardProxyDiscoveryView.vue'
 import GlobalStatsChart from './components/GlobalStatsChart.vue'
 import ReportView from './components/ReportView.vue'
+import BackupRestoreDialog from './components/BackupRestoreDialog.vue'
 import CreditHistory from './components/CreditHistory.vue'
 import { useAppTheme } from './composables/useTheme'
+import { useChannels, type NewChannel, type SaveChannelOptions } from './composables/useChannels'
 import { canAccessTab as canUserAccessTab, type NavTab } from './utils/authNavigation'
-import { formatDateTime, formatFileSize } from './utils/format'
 
 // i18n
 const { t } = useI18n()
@@ -702,19 +597,8 @@ const activeTab = ref<
   | 'models'
   | 'forward-proxy-discovery'
 >('logs')
-const channelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
-const responsesChannelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
-const geminiChannelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
-const chatChannelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
-const channelsByPool = {
-  messages: channelsData,
-  responses: responsesChannelsData,
-  gemini: geminiChannelsData,
-  chat: chatChannelsData
-}
 const showAddChannelModal = ref(false)
 const editingChannel = ref<Channel | null>(null)
-const isSavingChannel = ref(false)
 const appVersion = ref('')
 const showPricingSettings = ref(false)
 const showModelAliasSettings = ref(false)
@@ -730,15 +614,6 @@ const showGlobalStatsChart = ref(false)
 
 const globalStatsChartRef = ref<InstanceType<typeof GlobalStatsChart> | null>(null)
 
-const emptyChannelsResponse = (): ChannelsResponse => ({ channels: [], current: -1, loadBalance: 'round-robin' })
-
-const resetAllChannelsData = () => {
-  channelsData.value = emptyChannelsResponse()
-  responsesChannelsData.value = emptyChannelsResponse()
-  geminiChannelsData.value = emptyChannelsResponse()
-  chatChannelsData.value = emptyChannelsResponse()
-}
-
 type LogDateRange = { from: string; to: string }
 const logsDateRange = ref<LogDateRange | null>(null)
 const logsAdminScope = ref<PortalDataScope>('all')
@@ -752,33 +627,9 @@ const onLogsDateRangeChange = (range: LogDateRange) => {
 // Default: if user disabled SSE previously, start with polling enabled.
 const logsPollingEnabled = ref<boolean>(localStorage.getItem('requestlog-sse-enabled') === 'false')
 
-const backupList = ref<Array<{ filename: string; createdAt: string; size: number }>>([])
-const isLoadingBackups = ref(false)
-const isCreatingBackup = ref(false)
-const isRestoringBackup = ref(false)
-const showRestoreConfirm = ref(false)
-const pendingRestoreFilename = ref<string | null>(null)
-
 const showDeleteChannelConfirm = ref(false)
 const pendingDeleteChannelId = ref<number | null>(null)
 const isDeleting = ref(false)
-
-const channelTypeForComponents = computed((): 'messages' | 'responses' | 'gemini' | 'chat' => {
-  if (
-    activeTab.value === 'logs' ||
-    activeTab.value === 'apikeys' ||
-    activeTab.value === 'credits' ||
-    activeTab.value === 'report' ||
-    activeTab.value === 'models' ||
-    activeTab.value === 'forward-proxy-discovery'
-  ) {
-    return 'messages'
-  }
-  return activeTab.value
-})
-
-// All channels for composite channel editor (uses messages channels for composite targets)
-const channels = computed(() => channelsData.value.channels)
 
 interface Toast {
   id: number
@@ -789,24 +640,24 @@ interface Toast {
 const toasts = ref<Toast[]>([])
 let toastId = 0
 
-const currentChannelsData = computed(() => {
-  if (activeTab.value === 'messages') return channelsData.value
-  if (activeTab.value === 'responses') return responsesChannelsData.value
-  if (activeTab.value === 'gemini') return geminiChannelsData.value
-  if (activeTab.value === 'chat') return chatChannelsData.value
-  return channelsData.value // fallback for logs/apikeys
-})
-
-const activeChannelCount = computed(() => {
-  const data = currentChannelsData.value
-  if (!data.channels) return 0
-  return data.channels.filter(ch => ch.status === 'active').length
-})
-
-const failoverChannelCount = computed(() => {
-  const data = currentChannelsData.value
-  if (!data.channels) return 0
-  return data.channels.filter(ch => ch.status !== 'disabled').length
+const currentChannelPool = computed<ChannelPool | null>(() => (isChannelPool(activeTab.value) ? activeTab.value : null))
+const {
+  channelsByPool,
+  currentPool,
+  currentChannels,
+  activeCount: activeChannelCount,
+  failoverCount: failoverChannelCount,
+  isSaving: isSavingChannel,
+  reset: resetAllChannels,
+  refresh: refreshChannels,
+  ensureResponsesLoaded,
+  save,
+  remove,
+  setLoadBalance
+} = useChannels({
+  pool: currentChannelPool,
+  notify: (message, type) => showToast(message, type),
+  onError: error => handleAuthError(error)
 })
 
 const getToastColor = (type: string) => {
@@ -838,8 +689,6 @@ const showToast = (message: string, type: 'success' | 'error' | 'warning' | 'inf
   }, 3000)
 }
 
-const isConflictError = (error: unknown) => error instanceof ApiError && error.status === 409
-
 const showErrorToast = (message: string) => {
   showToast(message, 'error')
 }
@@ -848,175 +697,17 @@ const showSuccessToast = (message: string) => {
   showToast(message, 'info')
 }
 
-const channelIdentityRef = (channel: Channel): ChannelIdentity => ({
-  id: channel.id,
-  index: channel.index
-})
-
-const currentChannelPool = (): ChannelPool => {
-  if (activeTab.value === 'responses') return 'responses'
-  if (activeTab.value === 'gemini') return 'gemini'
-  if (activeTab.value === 'chat') return 'chat'
-  return 'messages'
-}
-
-const buildCreatedChannel = (
-  channel: Omit<Channel, 'index' | 'latency' | 'status'>,
-  mutationResponse: ChannelMutationResponse
-): Channel => {
-  if (typeof mutationResponse.index !== 'number') {
-    throw new Error('Create channel response did not include a channel index')
-  }
-
-  return {
-    ...channel,
-    id: mutationResponse.id || channel.id,
-    index: mutationResponse.index,
-    status: 'active'
-  }
-}
-
-const mergeSavedChannel = (pool: ChannelPool, savedChannel: Channel) => {
-  const dataRef = channelsByPool[pool]
-  const channels = dataRef.value.channels || []
-  const existingIndex = channels.findIndex(ch =>
-    savedChannel.id && ch.id ? ch.id === savedChannel.id : ch.index === savedChannel.index
-  )
-
-  const mergedChannels =
-    existingIndex >= 0
-      ? channels.map((ch, index) => (index === existingIndex ? { ...ch, ...savedChannel } : ch))
-      : [...channels, savedChannel]
-
-  dataRef.value = {
-    ...dataRef.value,
-    channels: mergedChannels
-  }
-}
-
-const refreshChannels = async () => {
-  if (!isChannelTab()) return
-  const pool = currentChannelPool()
-  try {
-    channelsByPool[pool].value = await api.getChannels(pool)
-  } catch (error) {
-    handleAuthError(error)
-  }
-}
-
-const saveChannel = async (
-  channel: Omit<Channel, 'index' | 'latency' | 'status'>,
-  options?: { isQuickAdd?: boolean; removeExistingKeyIndexes?: number[] }
-) => {
-  if (isSavingChannel.value) return
-  isSavingChannel.value = true
-
-  try {
-    const pool = currentChannelPool()
-    if (editingChannel.value) {
-      const { apiKeys, ...channelUpdate } = channel
-
-      await api.updateChannel(pool, channelIdentityRef(editingChannel.value), channelUpdate)
-
-      const keysToAdd = (apiKeys || []).map(k => k.trim()).filter(Boolean)
-      const removeExistingKeyIndexes = [...new Set(options?.removeExistingKeyIndexes ?? [])]
-        .filter(keyIndex => Number.isInteger(keyIndex) && keyIndex >= 0)
-        .sort((a, b) => b - a)
-      const keyAddErrors: string[] = []
-      for (const key of keysToAdd) {
-        try {
-          await api.addApiKey(pool, editingChannel.value.index, key)
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err)
-          if (message.includes('authentication failed')) {
-            throw err
-          }
-          keyAddErrors.push(message)
-        }
-      }
-
-      const keyRemoveErrors: string[] = []
-      for (const keyIndex of removeExistingKeyIndexes) {
-        try {
-          await api.removeApiKey(pool, editingChannel.value.index, keyIndex)
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err)
-          keyRemoveErrors.push(message)
-        }
-      }
-
-      showToast(t('channel.updateSuccess'), 'success')
-      if (keyAddErrors.length > 0) {
-        showToast(keyAddErrors[0], 'warning')
-      } else if (keyRemoveErrors.length > 0) {
-        showToast(keyRemoveErrors[0], 'warning')
-      }
-      // Refresh channels to get updated data from server
-      await refreshChannels()
-    } else {
-      const mutationResponse = await api.addChannel(pool, channel)
-      const createdChannel = buildCreatedChannel(channel, mutationResponse)
-      mergeSavedChannel(pool, createdChannel)
-      showToast(t('channel.addSuccess'), 'success')
-
-      if (options?.isQuickAdd) {
-        const quickAddChannel = createdChannel
-        const data = channelsByPool[pool].value
-
-        const activeChannels = data.channels?.filter(ch => ch.status !== 'disabled') || []
-        if (activeChannels.length > 0) {
-          try {
-            const otherIndexes = activeChannels
-              .filter(ch => ch.index !== quickAddChannel.index)
-              .sort((a, b) => (a.priority ?? a.index) - (b.priority ?? b.index))
-              .map(ch => ch.index)
-            const newOrder = [quickAddChannel.index, ...otherIndexes]
-
-            await api.reorderChannels(pool, newOrder)
-            if (isFullChannelPool(pool)) {
-              await api.setChannelPromotion(pool, quickAddChannel.index, 300)
-            }
-
-            showToast(t('channel.prioritySet', { name: channel.name }), 'info')
-          } catch (err) {
-            if (isConflictError(err)) {
-              throw err
-            }
-            console.warn('failed to set quick-add priority:', err)
-          }
-        }
-      }
-    }
+const saveChannel = async (channel: NewChannel, options?: SaveChannelOptions) => {
+  if (await save(channel, editingChannel.value, options)) {
     showAddChannelModal.value = false
     editingChannel.value = null
-    await refreshChannels()
-  } catch (error) {
-    if (isConflictError(error)) {
-      showToast('Channel configuration changed. Refreshed latest channel state; please retry.', 'warning')
-      await refreshChannels()
-      return
-    }
-    handleAuthError(error)
-  } finally {
-    isSavingChannel.value = false
-  }
-}
-
-const ensureResponsesChannelsLoaded = async () => {
-  if (!isAuthenticated.value) return
-  if (responsesChannelsData.value.channels.length > 0) return
-
-  try {
-    responsesChannelsData.value = await api.getChannels('responses')
-  } catch (err) {
-    console.warn('Failed to preload Responses channels for import picker:', err)
   }
 }
 
 const editChannel = async (channel: Channel) => {
   editingChannel.value = channel
   if (activeTab.value === 'messages') {
-    await ensureResponsesChannelsLoaded()
+    await ensureResponsesLoaded()
   }
   showAddChannelModal.value = true
 }
@@ -1030,39 +721,18 @@ const confirmDeleteChannel = async () => {
   if (pendingDeleteChannelId.value === null) return
 
   isDeleting.value = true
-  try {
-    await api.deleteChannel(currentChannelPool(), pendingDeleteChannelId.value)
-    showToast(t('channel.deleteSuccess'), 'success')
-    await refreshChannels()
-  } catch (error) {
-    handleAuthError(error)
-  } finally {
-    isDeleting.value = false
-    showDeleteChannelConfirm.value = false
-    pendingDeleteChannelId.value = null
-  }
+  await remove(pendingDeleteChannelId.value)
+  isDeleting.value = false
+  showDeleteChannelConfirm.value = false
+  pendingDeleteChannelId.value = null
 }
 
 const openAddChannelModal = async () => {
   editingChannel.value = null
   if (activeTab.value === 'messages') {
-    await ensureResponsesChannelsLoaded()
+    await ensureResponsesLoaded()
   }
   showAddChannelModal.value = true
-}
-
-const updateLoadBalance = async (strategy: string) => {
-  try {
-    const pool = currentChannelPool()
-    await api.updateLoadBalance(pool, strategy)
-    channelsByPool[pool].value.loadBalance = strategy
-    showToast(t('loadBalance.updated', { strategy }), 'success')
-  } catch (error) {
-    showToast(
-      t('loadBalance.updateFailed', { error: error instanceof Error ? error.message : 'Unknown error' }),
-      'error'
-    )
-  }
 }
 
 type ThemeOption = 'retro-light' | 'retro-dark' | 'retro-deep-dark' | 'minimal-dark'
@@ -1110,7 +780,7 @@ const clearAuthenticatedSession = (message = t('auth.sessionExpired')) => {
   currentUser.value = null
   authError.value = message
   showInvoiceSettings.value = false
-  resetAllChannelsData()
+  resetAllChannels()
   appVersion.value = ''
   activeTab.value = 'logs'
 }
@@ -1139,13 +809,13 @@ const handleLogin = async (credentials: { username: string; password: string }) 
     if (!canAccessTab(activeTab.value)) {
       activeTab.value = 'logs'
     }
-    if (isAdmin.value && isChannelTab()) {
+    if (isAdmin.value && currentChannelPool.value) {
       await refreshChannels()
     }
     await loadVersion()
   } catch {
     currentUser.value = null
-    resetAllChannelsData()
+    resetAllChannels()
     authError.value = t('auth.invalidCredentials')
   } finally {
     authLoading.value = false
@@ -1183,73 +853,6 @@ const loadVersion = async () => {
   }
 }
 
-const openBackupRestore = async () => {
-  showBackupRestore.value = true
-  await loadBackupList()
-}
-
-const loadBackupList = async () => {
-  isLoadingBackups.value = true
-  try {
-    const response = await api.listBackups()
-    backupList.value = response.backups || []
-  } catch (error) {
-    showToast(t('backup.loadFailed'), 'error')
-    console.error('Failed to load backups:', error)
-  } finally {
-    isLoadingBackups.value = false
-  }
-}
-
-const createBackup = async () => {
-  isCreatingBackup.value = true
-  try {
-    const result = await api.createBackup()
-    showToast(t('backup.createSuccess'), 'success')
-    await loadBackupList()
-  } catch (error) {
-    showToast(t('backup.createFailed'), 'error')
-    console.error('Failed to create backup:', error)
-  } finally {
-    isCreatingBackup.value = false
-  }
-}
-
-const confirmRestore = (filename: string) => {
-  pendingRestoreFilename.value = filename
-  showRestoreConfirm.value = true
-}
-
-const executeRestore = async () => {
-  if (!pendingRestoreFilename.value) return
-
-  isRestoringBackup.value = true
-  try {
-    await api.restoreBackup(pendingRestoreFilename.value)
-    showToast(t('backup.restoreSuccess'), 'success')
-    showRestoreConfirm.value = false
-    showBackupRestore.value = false
-    await refreshChannels()
-  } catch (error) {
-    showToast(t('backup.restoreFailed'), 'error')
-    console.error('Failed to restore backup:', error)
-  } finally {
-    isRestoringBackup.value = false
-    pendingRestoreFilename.value = null
-  }
-}
-
-const deleteBackup = async (filename: string) => {
-  try {
-    await api.deleteBackup(filename)
-    showToast(t('backup.deleteSuccess'), 'success')
-    await loadBackupList()
-  } catch (error) {
-    showToast(t('backup.deleteFailed'), 'error')
-    console.error('Failed to delete backup:', error)
-  }
-}
-
 const handleKeydown = (event: KeyboardEvent) => {
   const target = event.target as HTMLElement
   if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
@@ -1269,7 +872,6 @@ const handleKeydown = (event: KeyboardEvent) => {
     showForwardProxySettings.value = false
     showInvoiceSettings.value = false
     showBackupRestore.value = false
-    showRestoreConfirm.value = false
     return
   }
 }
@@ -1294,7 +896,7 @@ onMounted(async () => {
   const authenticated = await autoAuthenticate()
 
   if (authenticated) {
-    if (isAdmin.value && isChannelTab()) {
+    if (isAdmin.value && currentChannelPool.value) {
       await refreshChannels()
     }
     startAutoRefresh()
@@ -1302,16 +904,10 @@ onMounted(async () => {
   }
 })
 
-const isChannelTab = () =>
-  activeTab.value === 'messages' ||
-  activeTab.value === 'responses' ||
-  activeTab.value === 'gemini' ||
-  activeTab.value === 'chat'
-
 const autoRefreshChannels = async () => {
   if (!isAuthenticated.value) return
   if (document.visibilityState === 'hidden') return
-  if (!isChannelTab()) return
+  if (!currentChannelPool.value) return
   if (channelsRefreshInFlight) return
   channelsRefreshInFlight = true
   try {
@@ -1326,7 +922,7 @@ const autoRefreshChannels = async () => {
 const autoRefreshMetrics = async () => {
   if (!isAuthenticated.value) return
   if (document.visibilityState === 'hidden') return
-  if (!isChannelTab()) return
+  if (!currentChannelPool.value) return
   const orchestration = channelOrchestrationRef.value
   if (!orchestration) return
   if (metricsRefreshInFlight) return

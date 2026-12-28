@@ -1,0 +1,216 @@
+import { computed, reactive, ref, type Ref } from 'vue'
+import i18n from '../plugins/i18n'
+import {
+  api,
+  ApiError,
+  isFullChannelPool,
+  type Channel,
+  type ChannelMutationResponse,
+  type ChannelPool,
+  type ChannelsResponse
+} from '../services/api'
+
+export type NewChannel = Omit<Channel, 'index' | 'latency' | 'status'>
+
+export interface SaveChannelOptions {
+  isQuickAdd?: boolean
+  removeExistingKeyIndexes?: number[]
+}
+
+interface UseChannelsOptions {
+  pool: Ref<ChannelPool | null> // the pool on screen, null when another page is open
+  notify: (message: string, type: 'success' | 'error' | 'warning' | 'info') => void
+  onError: (error: unknown) => void
+}
+
+const QUICK_ADD_PROMOTION_SECONDS = 300
+
+const emptyChannels = (): ChannelsResponse => ({ channels: [], current: -1, loadBalance: 'round-robin' })
+const isConflict = (error: unknown) => error instanceof ApiError && error.status === 409
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+const toCreatedChannel = (channel: NewChannel, response: ChannelMutationResponse): Channel => {
+  if (typeof response.index !== 'number') {
+    throw new Error('Create channel response did not include a channel index')
+  }
+  return { ...channel, id: response.id || channel.id, index: response.index, status: 'active' }
+}
+
+// The channels of the four pools and the changes an admin makes to them.
+export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
+  const { t } = i18n.global
+
+  const channelsByPool = reactive<Record<ChannelPool, ChannelsResponse>>({
+    messages: emptyChannels(),
+    responses: emptyChannels(),
+    gemini: emptyChannels(),
+    chat: emptyChannels()
+  })
+  const isSaving = ref(false)
+
+  const currentPool = computed<ChannelPool>(() => pool.value ?? 'messages')
+  const currentChannels = computed(() => channelsByPool[currentPool.value])
+  const activeCount = computed(() => currentChannels.value.channels?.filter(ch => ch.status === 'active').length ?? 0)
+  const failoverCount = computed(
+    () => currentChannels.value.channels?.filter(ch => ch.status !== 'disabled').length ?? 0
+  )
+
+  const reset = () => {
+    for (const name of Object.keys(channelsByPool) as ChannelPool[]) {
+      channelsByPool[name] = emptyChannels()
+    }
+  }
+
+  const refresh = async () => {
+    if (!pool.value) return
+    const loadedPool = pool.value
+    try {
+      channelsByPool[loadedPool] = await api.getChannels(loadedPool)
+    } catch (error) {
+      onError(error)
+    }
+  }
+
+  // The form of a Messages channel can import from a Responses channel.
+  const ensureResponsesLoaded = async () => {
+    if (channelsByPool.responses.channels.length > 0) return
+    try {
+      channelsByPool.responses = await api.getChannels('responses')
+    } catch (error) {
+      console.warn('Failed to preload Responses channels for import picker:', error)
+    }
+  }
+
+  const merge = (savedPool: ChannelPool, saved: Channel) => {
+    const data = channelsByPool[savedPool]
+    const channels = data.channels || []
+    const existing = channels.findIndex(ch => (saved.id && ch.id ? ch.id === saved.id : ch.index === saved.index))
+    channelsByPool[savedPool] = {
+      ...data,
+      channels:
+        existing >= 0 ? channels.map((ch, i) => (i === existing ? { ...ch, ...saved } : ch)) : [...channels, saved]
+    }
+  }
+
+  const update = async (
+    savedPool: ChannelPool,
+    existing: Channel,
+    { apiKeys, ...changes }: NewChannel,
+    removeExistingKeyIndexes: number[]
+  ) => {
+    await api.updateChannel(savedPool, { id: existing.id, index: existing.index }, changes)
+
+    // Keys are added before old ones are removed, so the channel is never without a key.
+    const addErrors: string[] = []
+    for (const key of (apiKeys || []).map(k => k.trim()).filter(Boolean)) {
+      try {
+        await api.addApiKey(savedPool, existing.index, key)
+      } catch (error) {
+        if (errorMessage(error).includes('authentication failed')) throw error
+        addErrors.push(errorMessage(error))
+      }
+    }
+
+    // From the last key to the first, because removing one moves those after it.
+    const removeIndexes = [...new Set(removeExistingKeyIndexes)]
+      .filter(keyIndex => Number.isInteger(keyIndex) && keyIndex >= 0)
+      .sort((a, b) => b - a)
+    const removeErrors: string[] = []
+    for (const keyIndex of removeIndexes) {
+      try {
+        await api.removeApiKey(savedPool, existing.index, keyIndex)
+      } catch (error) {
+        removeErrors.push(errorMessage(error))
+      }
+    }
+
+    notify(t('channel.updateSuccess'), 'success')
+    const firstError = addErrors[0] ?? removeErrors[0]
+    if (firstError !== undefined) notify(firstError, 'warning')
+  }
+
+  const moveToFront = async (savedPool: ChannelPool, channel: Channel) => {
+    const others = channelsByPool[savedPool].channels
+      .filter(ch => ch.status !== 'disabled' && ch.index !== channel.index)
+      .sort((a, b) => (a.priority ?? a.index) - (b.priority ?? b.index))
+      .map(ch => ch.index)
+    try {
+      await api.reorderChannels(savedPool, [channel.index, ...others])
+      if (isFullChannelPool(savedPool)) {
+        await api.setChannelPromotion(savedPool, channel.index, QUICK_ADD_PROMOTION_SECONDS)
+      }
+      notify(t('channel.prioritySet', { name: channel.name }), 'info')
+    } catch (error) {
+      if (isConflict(error)) throw error
+      console.warn('failed to set quick-add priority:', error)
+    }
+  }
+
+  // Creates the channel, or updates `existing`. Returns whether it was saved, so the form can close.
+  const save = async (channel: NewChannel, existing: Channel | null, options: SaveChannelOptions = {}) => {
+    if (isSaving.value) return false
+    isSaving.value = true
+    const savedPool = currentPool.value
+    try {
+      if (existing) {
+        await update(savedPool, existing, channel, options.removeExistingKeyIndexes ?? [])
+      } else {
+        const created = toCreatedChannel(channel, await api.addChannel(savedPool, channel))
+        merge(savedPool, created)
+        notify(t('channel.addSuccess'), 'success')
+        if (options.isQuickAdd) await moveToFront(savedPool, created)
+      }
+      await refresh()
+      return true
+    } catch (error) {
+      if (isConflict(error)) {
+        notify(t('channel.changedElsewhere'), 'warning')
+        await refresh()
+      } else {
+        onError(error)
+      }
+      return false
+    } finally {
+      isSaving.value = false
+    }
+  }
+
+  const remove = async (channelIndex: number) => {
+    try {
+      await api.deleteChannel(currentPool.value, channelIndex)
+      notify(t('channel.deleteSuccess'), 'success')
+      await refresh()
+    } catch (error) {
+      onError(error)
+    }
+  }
+
+  const setLoadBalance = async (strategy: string) => {
+    const changedPool = currentPool.value
+    try {
+      await api.updateLoadBalance(changedPool, strategy)
+      channelsByPool[changedPool].loadBalance = strategy
+      notify(t('loadBalance.updated', { strategy }), 'success')
+    } catch (error) {
+      notify(
+        t('loadBalance.updateFailed', { error: error instanceof Error ? error.message : 'Unknown error' }),
+        'error'
+      )
+    }
+  }
+
+  return {
+    channelsByPool,
+    currentPool,
+    currentChannels,
+    activeCount,
+    failoverCount,
+    isSaving,
+    reset,
+    refresh,
+    ensureResponsesLoaded,
+    save,
+    remove,
+    setLoadBalance
+  }
+}
