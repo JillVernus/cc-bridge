@@ -17,12 +17,19 @@ const BASICS = {
   name: 'Own',
   serviceType: 'openai',
   baseUrl: 'https://own.example',
+  website: '',
+  insecureSkipVerify: false,
+  responseHeaderTimeout: 0,
   description: '',
   apiKeys: [],
   modelMapping: {},
   priceMultipliers: {},
   codexPriorityStandardBilling: false,
-  quotaType: ''
+  quotaType: '',
+  rateLimitRpm: 0,
+  maxConcurrent: 0,
+  keyLoadBalance: '',
+  contentFilter: { enabled: false, rules: [], keywords: [], statusCode: 429 }
 }
 
 // Everything that a channel can have at once, also what does not belong to its service type.
@@ -174,31 +181,50 @@ describe('what is typed in the form', () => {
   const saved = (typed: Record<string, unknown>, pool: ChannelPool = 'messages') =>
     formToChannel({ ...channelToForm(channel()), ...typed }, pool)
 
+  test('is sent also when it was turned off or emptied, because the server keeps what is left out', () => {
+    const off = channelToForm(channel({ ...EVERYTHING, serviceType: 'claude' }))
+    Object.assign(off, { website: ' ', insecureSkipVerify: false, responseHeaderTimeout: '', keyLoadBalance: '' })
+    Object.assign(off, { contentFilterEnabled: false, rateLimitRpm: '', maxConcurrent: '' })
+    Object.assign(off, { quotaLimit: '', quotaResetInterval: '', quotaModels: [] })
+    expect(formToChannel(off, 'messages')).toMatchObject({
+      website: '',
+      insecureSkipVerify: false,
+      responseHeaderTimeout: 0,
+      keyLoadBalance: '',
+      contentFilter: { enabled: false, rules: [{ keyword: 'busy', statusCode: 503 }] },
+      rateLimitRpm: 0,
+      maxConcurrent: 0,
+      quotaLimit: 0,
+      quotaResetInterval: 0,
+      quotaModels: []
+    })
+  })
+
   test('is trimmed', () => {
     expect(saved({ name: ' A ', baseUrl: ' https://a.example/ ', website: ' ', description: ' d ' })).toMatchObject({
       name: 'A',
       baseUrl: 'https://a.example',
-      website: undefined,
+      website: '',
       description: 'd'
     })
   })
 
-  test('an emptied number is not sent', () => {
+  test('an emptied number is 0, which means the default', () => {
     for (const empty of ['', NaN, undefined]) {
       const quota = { quotaType: 'credit', quotaLimit: empty, quotaResetInterval: empty }
       expect(saved({ ...quota, rateLimitRpm: empty, maxConcurrent: empty })).toMatchObject({
-        quotaLimit: undefined,
-        quotaResetInterval: undefined,
-        rateLimitRpm: undefined,
+        quotaLimit: 0,
+        quotaResetInterval: 0,
+        rateLimitRpm: 0,
         queueEnabled: undefined,
-        maxConcurrent: undefined
+        maxConcurrent: 0
       })
     }
   })
 
   test('a limit of 0 turns it off, and only a real limit has a queue', () => {
     expect(saved({ rateLimitRpm: 0, queueEnabled: true })).toMatchObject({ rateLimitRpm: 0, queueEnabled: undefined })
-    expect(saved({ rateLimitRpm: -1 }).rateLimitRpm).toBeUndefined()
+    expect(saved({ rateLimitRpm: -1 }).rateLimitRpm).toBe(0)
     expect(saved({ rateLimitRpm: 2.7, queueEnabled: true, queueTimeout: '' })).toMatchObject({
       rateLimitRpm: 2,
       queueEnabled: true,

@@ -156,7 +156,7 @@ const isNumber = (value: NumberInput): value is number => typeof value === 'numb
 const limitWithQueue = (limit: NumberInput, queued: boolean, seconds: NumberInput, defaultSeconds: number) => {
   const isLimited = isNumber(limit) && limit > 0
   return {
-    limit: isNumber(limit) && limit >= 0 ? Math.floor(limit) : undefined,
+    limit: isLimited ? Math.floor(limit) : 0,
     queued: isLimited ? queued : undefined,
     seconds:
       isLimited && queued ? (isNumber(seconds) && seconds > 0 ? Math.floor(seconds) : defaultSeconds) : undefined
@@ -167,20 +167,19 @@ const quotaFields = (form: ChannelForm): Partial<Channel> => {
   if (!form.quotaType) return { quotaType: '' } // removes the quota
   return {
     quotaType: form.quotaType,
-    quotaLimit: isNumber(form.quotaLimit) ? form.quotaLimit : undefined,
+    quotaLimit: isNumber(form.quotaLimit) ? form.quotaLimit : 0,
     quotaResetAt: form.quotaResetAt ? new Date(form.quotaResetAt).toISOString() : undefined,
-    quotaResetInterval: isNumber(form.quotaResetInterval) ? form.quotaResetInterval : undefined,
+    quotaResetInterval: isNumber(form.quotaResetInterval) ? form.quotaResetInterval : 0,
     quotaResetUnit: form.quotaResetUnit,
-    quotaModels: form.quotaModels.length ? form.quotaModels : undefined,
+    quotaModels: form.quotaModels,
     quotaResetMode: form.quotaResetMode
   }
 }
 
-const contentFilter = (form: ChannelForm): ContentFilter | undefined => {
-  if (!form.contentFilterEnabled) return undefined
+const contentFilter = (form: ChannelForm): ContentFilter => {
   const rules = cleanFilterRules(form.contentFilterRules)
   return {
-    enabled: true,
+    enabled: form.contentFilterEnabled,
     rules,
     // For older versions of the server
     keywords: rules.map(rule => rule.keyword),
@@ -200,7 +199,8 @@ const baseUrlOf = ({ serviceType, baseUrl }: ChannelForm) => {
   return baseUrl.trim().replace(/\/$/, '')
 }
 
-// What is sent to the server. Fields that are undefined are not sent.
+// What is sent to the server. It keeps the saved value of a field that is left out (undefined), so what was turned off or
+// emptied is sent as such. Left out are only the settings that the channel does not have.
 export const formToChannel = (form: ChannelForm, pool: ChannelPool): NewChannel => {
   const options = channelOptions(form, pool)
   const rate = limitWithQueue(form.rateLimitRpm, form.queueEnabled, form.queueTimeout, DEFAULT_QUEUE_SECONDS)
@@ -214,9 +214,9 @@ export const formToChannel = (form: ChannelForm, pool: ChannelPool): NewChannel 
     name: form.name.trim(),
     serviceType: form.serviceType as Channel['serviceType'],
     baseUrl: baseUrlOf(form),
-    website: form.website.trim() || undefined,
-    insecureSkipVerify: form.insecureSkipVerify || undefined,
-    responseHeaderTimeout: form.responseHeaderTimeout || undefined,
+    website: form.website.trim(),
+    insecureSkipVerify: form.insecureSkipVerify,
+    responseHeaderTimeout: form.responseHeaderTimeout || 0,
     description: form.description.trim(),
     apiKeys: hasOwnKeys(form, pool) ? form.apiKeys.filter(key => key.trim()) : [],
     importFromResponsesChannelId: (options.responsesImport && form.importFromResponsesChannelId) || undefined,
@@ -242,7 +242,7 @@ export const formToChannel = (form: ChannelForm, pool: ChannelPool): NewChannel 
     maxConcurrent: concurrency.limit,
     concurrencyQueueEnabled: concurrency.queued,
     concurrencyQueueTimeout: concurrency.seconds,
-    keyLoadBalance: form.keyLoadBalance || undefined,
+    keyLoadBalance: form.keyLoadBalance,
     contentFilter: contentFilter(form)
   }
 }
