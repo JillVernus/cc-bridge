@@ -191,6 +191,8 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
       await api.updateLoadBalance(changedPool, strategy)
       channelsByPool[changedPool].loadBalance = strategy
       notify(t('loadBalance.updated', { strategy }), 'success')
+      // The answer does not contain the new revision, without which the next change is refused.
+      await refresh()
     } catch (error) {
       notify(
         t('loadBalance.updateFailed', { error: error instanceof Error ? error.message : 'Unknown error' }),

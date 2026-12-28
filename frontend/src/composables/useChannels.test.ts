@@ -197,9 +197,11 @@ describe('useChannels', () => {
     expect(toasts).toEqual(['success: Channel deleted successfully'])
   })
 
-  test('shows a new load balance strategy only when the server took it', async () => {
-    const { toasts, answers, channels } = setup('chat')
+  test('shows a new load balance strategy only when the server took it, and loads the new revision', async () => {
+    const { requests, toasts, answers, channels } = setup('chat')
+    answers['GET /chat/channels'] = () => new Response('{"channels":[],"current":-1,"loadBalance":"random"}')
     await channels.setLoadBalance('random')
+    expect(requests).toEqual(['PUT /chat/loadbalance {"strategy":"random"}', 'GET /chat/channels'])
     expect(channels.currentChannels.value.loadBalance).toBe('random')
     answers['PUT /chat/loadbalance'] = () => refuse(400, 'invalid strategy')
     await channels.setLoadBalance('failover')
