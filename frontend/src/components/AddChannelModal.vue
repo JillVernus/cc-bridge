@@ -156,7 +156,6 @@
                     density="comfortable"
                     :rules="[rules.required]"
                     required
-                    :error-messages="errors.name"
                   />
                 </v-col>
 
@@ -170,7 +169,6 @@
                     density="comfortable"
                     :rules="[rules.required]"
                     required
-                    :error-messages="errors.serviceType"
                   />
                 </v-col>
 
@@ -202,7 +200,6 @@
                     type="url"
                     :rules="[rules.required, rules.url]"
                     required
-                    :error-messages="errors.baseUrl"
                     :hint="isUsingResponsesImport ? t('addChannel.importResponsesApplied') : getUrlHint()"
                     persistent-hint
                     :readonly="isUsingResponsesImport"
@@ -231,7 +228,6 @@
                     density="comfortable"
                     type="url"
                     :rules="[rules.urlOptional]"
-                    :error-messages="errors.website"
                   />
                 </v-col>
 
@@ -2166,8 +2162,6 @@ const oauthCardColor = computed(() => {
   return 'error'
 })
 
-const originalKeyMap = ref<Map<string, string>>(new Map())
-
 // Existing key count (for edit mode - keys are write-only)
 const existingKeyCount = ref(0)
 
@@ -2305,16 +2299,6 @@ const newMultiplier = reactive({
   cacheCreationMultiplier: undefined as number | undefined,
   cacheReadMultiplier: undefined as number | undefined
 })
-
-// Composite mapping input
-const newCompositeMapping = reactive({
-  pattern: '',
-  targetChannelId: '',
-  targetModel: ''
-})
-
-// Composite mapping error state
-const compositeMappingError = ref('')
 
 const normalizeCompositePool = (pool?: string): CompositeTargetPool => (pool === 'responses' ? 'responses' : 'messages')
 
@@ -2510,14 +2494,6 @@ const compositeMappingsValidationError = computed(() => {
   return validateCompositeMappings(form.compositeMappings)
 })
 
-// Clear error when inputs change
-watch(
-  () => [newCompositeMapping.pattern, newCompositeMapping.targetChannelId, newCompositeMapping.targetModel],
-  () => {
-    compositeMappingError.value = ''
-  }
-)
-
 const showResponsesImportPicker = computed(() => {
   return props.channelType === 'messages' && form.serviceType === 'responses'
 })
@@ -2533,13 +2509,6 @@ const responsesChannelOptions = computed(() => {
 
 const isUsingResponsesImport = computed(() => {
   return showResponsesImportPicker.value && !!form.importFromResponsesChannelId
-})
-
-const errors = reactive({
-  name: '',
-  serviceType: '',
-  baseUrl: '',
-  website: ''
 })
 
 const rules = {
@@ -2715,8 +2684,6 @@ const resetForm = () => {
   newMultiplier.cacheCreationMultiplier = undefined
   newMultiplier.cacheReadMultiplier = undefined
 
-  originalKeyMap.value.clear()
-
   // Reset existing key count (for edit mode)
   existingKeyCount.value = 0
 
@@ -2728,10 +2695,6 @@ const resetForm = () => {
   apiKeyError.value = ''
   duplicateKeyIndex.value = -1
 
-  errors.name = ''
-  errors.serviceType = ''
-  errors.baseUrl = ''
-
   quickInput.value = ''
   detectedBaseUrl.value = ''
   detectedApiKeys.value = []
@@ -2741,11 +2704,6 @@ const resetForm = () => {
   oauthParseError.value = ''
   oauthWarning.value = ''
   parsedOAuthInfo.value = null
-
-  // Reset composite mapping input
-  newCompositeMapping.pattern = ''
-  newCompositeMapping.targetChannelId = ''
-  newCompositeMapping.targetModel = ''
 
   // Reset upstream models state (channel-specific)
   upstreamModels.value = []
@@ -2778,9 +2736,6 @@ const loadChannelData = (channel: Channel) => {
   // Store masked keys for display and deletion
   existingMaskedKeys.value = channel.maskedKeys || []
   pendingExistingKeyDeleteIndexes.value = new Set()
-
-  // Clear the original key map (not needed anymore)
-  originalKeyMap.value.clear()
 
   form.modelMapping = { ...(channel.modelMapping || {}) }
   form.priceMultipliers = { ...(channel.priceMultipliers || {}) }
@@ -3109,8 +3064,6 @@ const handleSubmit = async () => {
   const { valid } = await formRef.value.validate()
   if (!valid) return
 
-  compositeMappingError.value = ''
-
   // Commit a complete mapping even when the user uses the main save button
   // instead of the inline ADD button.
   if (!isCompositeChannel.value && String(newMapping.source || '').trim() && String(newMapping.target || '').trim()) {
@@ -3231,10 +3184,7 @@ const handleSubmit = async () => {
     const validationError = isResponsesComposite.value
       ? validateResponsesCompositeMappings(normalized)
       : validateCompositeMappings(normalized)
-    if (validationError) {
-      compositeMappingError.value = validationError
-      return
-    }
+    if (validationError) return
 
     // Every rule sends its own chain. Explicit Responses rules used to be flattened to a
     // single target here, which silently dropped the backups and the accepted-model list
