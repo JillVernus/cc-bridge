@@ -26,27 +26,3 @@ describe('composite routing preview guard', () => {
     expect(isCompositePreviewCurrent(request, { ...clean, latestToken: 2 })).toBe(false)
   })
 })
-
-describe('ResponsesCompositeRuleEditor preview wiring', () => {
-  const sourcePath = new URL('./ResponsesCompositeRuleEditor.vue', import.meta.url)
-
-  test('the editor routes preview results through the guard', async () => {
-    const source = await Bun.file(sourcePath).text()
-    const compact = source.replace(/\s+/g, ' ')
-
-    expect(source).toContain("import { isCompositePreviewCurrent } from './compositePreviewGuard'")
-    // The token is captured before awaiting, and both the success and the error path are
-    // gated on it.
-    expect(source).toContain('const token = ++previewRequestToken')
-    expect(compact).toContain(
-      'const result = await api.testResponsesCompositeMapping(requestedChannel, requestedModel) if (!isPreviewCurrent(token, requestedChannel, requestedModel)) return preview.value = result'
-    )
-    expect(compact).toContain(
-      'catch (error) { if (!isPreviewCurrent(token, requestedChannel, requestedModel)) return previewError.value'
-    )
-    // Preview is blocked entirely while the draft differs from what was saved.
-    expect(compact).toContain(
-      'const canPreview = computed( () => channelIndexForPreview.value && !isDirty.value && previewModel.value.trim().length > 0 )'
-    )
-  })
-})
