@@ -2214,7 +2214,7 @@ func (m *Manager) GetStats(filter *RequestLogFilter) (*RequestLogStats, error) {
 }
 
 // GetDailyStats returns daily aggregated data points for a date range.
-// from/to are RFC3339 timestamps. Optional endpoint filter.
+// The days begin at midnight in the time zone of from. Optional endpoint filter.
 func (m *Manager) GetDailyStats(from, to time.Time, endpoint string, filters ...*RequestLogFilter) (*DailyStatsResponse, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -2236,7 +2236,7 @@ func (m *Manager) GetDailyStats(from, to time.Time, endpoint string, filters ...
 		"initial_time >= ?",
 		"initial_time <= ?",
 	}
-	args := []interface{}{StatusPending, StatusTimeout, StatusFailover, StatusRetryWait, from, to}
+	args := []interface{}{StatusPending, StatusTimeout, StatusFailover, StatusRetryWait, from.UTC(), to.UTC()}
 	if endpoint != "" {
 		conditions = append(conditions, "endpoint = ?")
 		args = append(args, endpoint)
@@ -2295,7 +2295,7 @@ func (m *Manager) GetDailyStats(from, to time.Time, endpoint string, filters ...
 		if initialTime.IsZero() {
 			continue
 		}
-		dayKey := initialTime.UTC().Format("2006-01-02")
+		dayKey := initialTime.In(from.Location()).Format("2006-01-02")
 
 		dp, exists := dayBuckets[dayKey]
 		if !exists {

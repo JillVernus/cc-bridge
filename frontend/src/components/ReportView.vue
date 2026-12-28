@@ -463,6 +463,7 @@ import {
   type PortalDataScope
 } from '../services/api'
 import { formatAverageDuration, formatNumber } from '../utils/format'
+import { presetDays, rangeOfDays, todayInSingapore, type ReportPreset } from '../utils/reportPeriod'
 
 const apexchart = VueApexCharts
 const { t } = useI18n()
@@ -470,7 +471,7 @@ const theme = useTheme()
 const isDark = computed(() => theme.global.current.value.dark)
 
 type EndpointFilter = 'all' | 'messages' | 'responses' | 'gemini' | 'chat'
-type PresetValue = 'today' | 'yesterday' | '7d' | '30d' | 'thisMonth' | 'lastMonth' | 'custom'
+type PresetValue = ReportPreset | 'custom'
 type SortDirection = 'asc' | 'desc'
 type BreakdownSortColumn =
   | 'name'
@@ -523,10 +524,7 @@ const apiKeyMap = computed(() => {
   return map
 })
 
-const todayStr = computed(() => {
-  const d = new Date()
-  return d.toISOString().slice(0, 10)
-})
+const todayStr = todayInSingapore()
 
 const presets = computed(() => [
   { value: 'today' as PresetValue, label: t('report.today') },
@@ -537,55 +535,12 @@ const presets = computed(() => [
   { value: 'lastMonth' as PresetValue, label: t('report.lastMonth') }
 ])
 
-// Compute date range from preset
-function getDateRange(): { from: string; to: string } {
-  const now = new Date()
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
-  const endOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999)
-
-  switch (selectedPreset.value) {
-    case 'today':
-      return { from: startOfDay(now).toISOString(), to: now.toISOString() }
-    case 'yesterday': {
-      const y = new Date(now)
-      y.setDate(y.getDate() - 1)
-      return { from: startOfDay(y).toISOString(), to: endOfDay(y).toISOString() }
-    }
-    case '7d': {
-      const d = new Date(now)
-      d.setDate(d.getDate() - 6)
-      return { from: startOfDay(d).toISOString(), to: now.toISOString() }
-    }
-    case '30d': {
-      const d = new Date(now)
-      d.setDate(d.getDate() - 29)
-      return { from: startOfDay(d).toISOString(), to: now.toISOString() }
-    }
-    case 'thisMonth':
-      return { from: new Date(now.getFullYear(), now.getMonth(), 1).toISOString(), to: now.toISOString() }
-    case 'lastMonth': {
-      const first = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-      const last = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999)
-      return { from: first.toISOString(), to: last.toISOString() }
-    }
-    case 'custom':
-      if (customFrom.value && customTo.value) {
-        return {
-          from: new Date(customFrom.value + 'T00:00:00').toISOString(),
-          to: new Date(customTo.value + 'T23:59:59.999').toISOString()
-        }
-      }
-      return {
-        from: startOfDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)).toISOString(),
-        to: now.toISOString()
-      }
-    default:
-      return {
-        from: startOfDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)).toISOString(),
-        to: now.toISOString()
-      }
-  }
-}
+const getDateRange = () =>
+  rangeOfDays(
+    selectedPreset.value === 'custom'
+      ? { first: customFrom.value, last: customTo.value }
+      : presetDays(selectedPreset.value)
+  )
 
 function applyCustomRange() {
   selectedPreset.value = 'custom'

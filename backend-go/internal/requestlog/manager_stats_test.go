@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -806,5 +807,48 @@ func TestGetStats_GroupsPlaceholderForwardProxiedRowsByDomainOrProvider(t *testi
 	}
 	if filtered.Total != 2 {
 		t.Fatalf("expected 2 rows matching domain filter even when one captured an alias, got %d", filtered.Total)
+	}
+}
+
+func TestGetDailyStats_DaysFollowTheOffsetOfFrom(t *testing.T) {
+	manager, err := NewManager(filepath.Join(t.TempDir(), "request_logs_daily_offset.db"))
+	if err != nil {
+		t.Fatalf("failed to create manager: %v", err)
+	}
+	t.Cleanup(func() { _ = manager.Close() })
+
+	// 23:30 and 00:30 in Singapore, on the same day in UTC.
+	for _, at := range []time.Time{
+		time.Date(2026, 6, 11, 15, 30, 0, 0, time.UTC),
+		time.Date(2026, 6, 11, 16, 30, 0, 0, time.UTC),
+	} {
+		mustAddLog(t, manager, &RequestLog{Status: StatusCompleted, InitialTime: at, Endpoint: "/v1/messages"})
+	}
+
+	tests := []struct {
+		name     string
+		from, to string
+		want     []string
+	}{
+		{"utc", "2026-06-11T00:00:00Z", "2026-06-11T23:59:59Z", []string{"2026-06-11"}},
+		{"singapore", "2026-06-11T00:00:00+08:00", "2026-06-12T23:59:59+08:00", []string{"2026-06-11", "2026-06-12"}},
+		{"one day in singapore", "2026-06-12T00:00:00+08:00", "2026-06-12T23:59:59+08:00", []string{"2026-06-12"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			from, _ := time.Parse(time.RFC3339, tt.from)
+			to, _ := time.Parse(time.RFC3339, tt.to)
+			stats, err := manager.GetDailyStats(from, to, "")
+			if err != nil {
+				t.Fatalf("GetDailyStats: %v", err)
+			}
+			var days []string
+			for _, point := range stats.DataPoints {
+				days = append(days, point.Date)
+			}
+			if !slices.Equal(days, tt.want) {
+				t.Fatalf("days = %v, want %v", days, tt.want)
+			}
+		})
 	}
 }
