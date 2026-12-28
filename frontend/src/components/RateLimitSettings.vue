@@ -94,7 +94,7 @@
                 <tr>
                   <th>{{ t('rateLimit.failures') }}</th>
                   <th>{{ t('rateLimit.blockMinutes') }}</th>
-                  <th class="text-center" style="width: 60px;">{{ t('common.operation') }}</th>
+                  <th class="text-center" style="width: 60px;">{{ t('common.actions') }}</th>
                 </tr>
               </thead>
               <tbody>

@@ -1148,7 +1148,7 @@
             <div class="d-flex align-center justify-space-between">
               <div class="text-body-2">
                 <v-icon size="16" class="mr-1">mdi-head-snowflake-outline</v-icon>
-                {{ getLogDisplayModel(item) || t('requestLog.unknown') }}
+                {{ getLogDisplayModel(item) || t('common.unknown') }}
                 <v-tooltip v-if="item.reasoningEffort" location="top">
                   <template v-slot:activator="{ props }">
                     <span
