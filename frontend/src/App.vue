@@ -1100,7 +1100,6 @@ onUnmounted(() => {
 .theme-retro .header-title {
   display: flex;
   align-items: center;
-  flex-shrink: 0;
 }
 
 .theme-retro .nav-toggle {
@@ -1141,9 +1140,21 @@ onUnmounted(() => {
   background: rgba(var(--v-theme-primary), 0.1) !important;
 }
 
+/* The tabs scroll when they do not fit, so that the theme and logout buttons stay on the screen. */
+.header-title {
+  min-width: 0;
+}
+
+.header-title .nav-toggle {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
 /* Nav tabs read as icons only and unfurl their label on hover, so nine tabs stop eating the
    header. The label is clipped rather than removed, so screen readers still announce it. */
 .nav-toggle .nav-btn {
+  flex-shrink: 0;
   min-width: 0;
   padding-inline: 12px;
 }
@@ -1810,6 +1821,12 @@ onUnmounted(() => {
 
   .theme-retro .channel-orchestration .v-divider {
     display: none !important;
+  }
+}
+
+@media (max-width: 600px) {
+  .version-badge {
+    display: none;
   }
 }
 
