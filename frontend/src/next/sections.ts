@@ -44,4 +44,5 @@ export type SectionId = (typeof sectionGroups)[number]['sections'][number]['id']
 
 const sections: (Section & { id: SectionId })[] = sectionGroups.flatMap(group => [...group.sections])
 
-export const sectionAt = (hash: string) => sections.find(({ id }) => `#${id}` === hash) ?? sections[0]
+// A page can have addresses of its own below it: #settings/failover
+export const sectionAt = (hash: string) => sections.find(({ id }) => `#${id}` === hash.split('/')[0]) ?? sections[0]

@@ -1,0 +1,86 @@
+/* Shared by the parts of the settings page. */
+.fields {
+  padding: 0 18px;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--soft);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 10px;
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.state::before {
+  width: 9px;
+  height: 9px;
+  background: var(--faint);
+  content: '';
+}
+
+.state.good::before {
+  background: var(--good);
+}
+
+.state.bad::before {
+  background: var(--bad);
+}
+
+.state.warn::before {
+  background: var(--warn);
+}
+
+.table-box {
+  position: relative;
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th {
+  height: 34px;
+  padding: 0 10px;
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+td {
+  height: 42px;
+  padding: 3px 10px;
+  border-top: 1px solid var(--line);
+}
+
+:is(th, td).right {
+  text-align: right;
+}
+
+td.right {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+@media (max-width: 760px) {
+  .fields {
+    padding: 0 12px;
+  }
+}

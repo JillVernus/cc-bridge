@@ -20,6 +20,10 @@
         @logout="logout"
       />
       <main>
+        <!-- Kept, so that unsaved settings survive a look at another page. -->
+        <KeepAlive>
+          <SettingsPage v-if="section.id === 'settings'" :part="settingsPart" />
+        </KeepAlive>
         <LogsPage v-if="section.id === 'logs'" v-model:scope="logScope" />
         <ChannelsPage
           v-else-if="section.pool"
@@ -29,8 +33,7 @@
           :is-signed-in="isSignedIn"
           @error="reportError"
         />
-        <SettingsPage v-else-if="section.id === 'settings'" />
-        <template v-else>
+        <template v-else-if="section.id !== 'settings'">
           <PageHeader :title="title" />
           <ReportView v-if="section.id === 'report'" :current-user-role="user.role" />
           <APIKeyManagement
@@ -70,6 +73,7 @@ import LogsPage from './LogsPage.vue'
 import { menuOpenKey } from './menu'
 import PageHeader from './PageHeader.vue'
 import { sectionAt } from './sections'
+import { settingsPartAt } from './settings/settingsGroups'
 import SettingsPage from './SettingsPage.vue'
 import SideBar from './SideBar.vue'
 import './next.css'
@@ -106,9 +110,11 @@ watch(user, signedIn => {
 })
 
 const section = ref(sectionAt(window.location.hash))
+const settingsPart = ref(settingsPartAt(window.location.hash))
 const title = computed(() => t(`next.${section.value.id}`))
 const followAddress = () => {
   section.value = sectionAt(window.location.hash)
+  if (section.value.id === 'settings') settingsPart.value = settingsPartAt(window.location.hash)
   menuOpen.value = false
   window.scrollTo(0, 0)
 }

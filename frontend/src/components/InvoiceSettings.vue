@@ -368,6 +368,7 @@ import {
   normalizeInvoiceCurrency,
   parseCurrencyPerCredit
 } from '../utils/invoiceCurrency'
+import { isValidPaymentUrl } from '../utils/paymentUrl'
 
 const MAX_ASSET_BYTES = 2 * 1024 * 1024
 const currencyOptions = [...INVOICE_CURRENCY_PRESETS]
@@ -443,29 +444,6 @@ const isValidCurrencyCode = (value: string | null): boolean => {
   return cleaned === '' || /^[A-Z]{2,10}$/.test(cleaned)
 }
 
-const isValidOnlinePaymentUrl = (value: string): boolean => {
-  const cleaned = value.trim()
-  if (cleaned === '') return true
-  if (cleaned.length > 1000) return false
-  for (let i = 0; i < cleaned.length; i += 1) {
-    const code = cleaned.charCodeAt(i)
-    if (code <= 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f) || /\s/.test(cleaned[i])) {
-      return false
-    }
-  }
-  try {
-    const parsed = new URL(cleaned)
-    return (
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      parsed.hostname !== '' &&
-      parsed.username === '' &&
-      parsed.password === ''
-    )
-  } catch {
-    return false
-  }
-}
-
 const activeCurrencyCode = computed(() => normalizeInvoiceCurrency(form.value.currency ?? undefined))
 const activeCurrencyPrefix = computed(() => invoiceCurrencyPrefix(activeCurrencyCode.value).trim())
 
@@ -492,7 +470,7 @@ const currencyPerCreditHint = computed(() => {
 })
 
 const onlinePaymentUrlError = computed(() =>
-  form.value.paymentMethod === 'online' && !isValidOnlinePaymentUrl(form.value.onlinePaymentUrl)
+  form.value.paymentMethod === 'online' && !isValidPaymentUrl(form.value.onlinePaymentUrl)
     ? t('invoiceSettings.invalidPaymentUrl')
     : ''
 )
@@ -638,7 +616,7 @@ const saveSettings = async () => {
     return
   }
   const effectiveOnlineUrl =
-    form.value.paymentMethod === 'bank' && !isValidOnlinePaymentUrl(form.value.onlinePaymentUrl)
+    form.value.paymentMethod === 'bank' && !isValidPaymentUrl(form.value.onlinePaymentUrl)
       ? savedOnlinePaymentUrl.value
       : form.value.onlinePaymentUrl
   saving.value = true

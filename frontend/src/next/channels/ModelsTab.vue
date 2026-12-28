@@ -212,5 +212,9 @@ td:last-child {
     grid-row: 1;
     grid-column: 2;
   }
+
+  .rename .select {
+    grid-column: 1;
+  }
 }
 </style>
