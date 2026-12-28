@@ -259,7 +259,10 @@ const confirm = async () => {
   isAnswering.value = true
   if (kind === 'delete') await channels.remove(props.pool, channel)
   else if (kind === 'resetAccount') await resetAccountQuota(channel)
-  else await resetUsageQuota(channel)
+  else {
+    await channels.refresh() // the server only takes the number of the channel, which can have changed
+    await resetUsageQuota(channel)
+  }
   isAnswering.value = false
   isAsking.value = false
 }

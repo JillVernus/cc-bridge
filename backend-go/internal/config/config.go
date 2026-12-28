@@ -2101,7 +2101,7 @@ func (cm *ConfigManager) updateUpstream(index int, updates UpstreamUpdate, expec
 		upstream.QuotaLimit = *updates.QuotaLimit
 	}
 	if updates.QuotaResetAt != nil {
-		upstream.QuotaResetAt = updates.QuotaResetAt
+		upstream.QuotaResetAt = storedResetTime(*updates.QuotaResetAt)
 	}
 	if updates.QuotaResetInterval != nil {
 		upstream.QuotaResetInterval = *updates.QuotaResetInterval
@@ -3023,7 +3023,7 @@ func (cm *ConfigManager) updateResponsesUpstream(index int, updates UpstreamUpda
 		upstream.QuotaLimit = *updates.QuotaLimit
 	}
 	if updates.QuotaResetAt != nil {
-		upstream.QuotaResetAt = updates.QuotaResetAt
+		upstream.QuotaResetAt = storedResetTime(*updates.QuotaResetAt)
 	}
 	if updates.QuotaResetInterval != nil {
 		upstream.QuotaResetInterval = *updates.QuotaResetInterval
@@ -3078,6 +3078,14 @@ func (cm *ConfigManager) updateResponsesUpstream(index int, updates UpstreamUpda
 
 	log.Printf("Updated Responses channel: [%d] %s", index, config.ResponsesUpstream[index].Name)
 	return shouldResetMetrics, nil
+}
+
+// storedResetTime turns the zero time, with which an update removes the reset time, into none.
+func storedResetTime(resetAt time.Time) *time.Time {
+	if resetAt.IsZero() {
+		return nil
+	}
+	return &resetAt
 }
 
 // UpdateChannelQuotaResetAt updates the quotaResetAt for a channel (internal use for rolling mode)
@@ -4137,7 +4145,7 @@ func (cm *ConfigManager) updateGeminiUpstream(index int, updates UpstreamUpdate,
 		upstream.QuotaLimit = *updates.QuotaLimit
 	}
 	if updates.QuotaResetAt != nil {
-		upstream.QuotaResetAt = updates.QuotaResetAt
+		upstream.QuotaResetAt = storedResetTime(*updates.QuotaResetAt)
 	}
 	if updates.QuotaResetInterval != nil {
 		upstream.QuotaResetInterval = *updates.QuotaResetInterval

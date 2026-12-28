@@ -87,8 +87,11 @@ export const useChannelEditor = (options: UseChannelEditorOptions) => {
     () => quick.text,
     (text, before) => {
       const found = { url: quick.baseUrl, keys: quick.apiKeys.join('\n'), name: quick.baseUrl && quick.name }
-      if (found.url || form.baseUrl === filled.url) form.baseUrl = found.url
-      if (found.keys || newKeys.value === filled.keys) newKeys.value = found.keys
+      // A part that did not change keeps what was corrected in its field.
+      const replaces = (part: 'url' | 'keys', current: string) =>
+        found[part] !== filled[part] && (!!found[part] || current === filled[part])
+      if (replaces('url', form.baseUrl)) form.baseUrl = found.url
+      if (replaces('keys', newKeys.value)) newKeys.value = found.keys
       if (!form.name || form.name === filled.name) form.name = found.name
       if (!text !== !before) putFirst.value = !!text
       filled = found
@@ -149,6 +152,8 @@ export const useChannelEditor = (options: UseChannelEditorOptions) => {
     const { responseHeaderTimeout: timeout, quotaLimit, quotaResetInterval } = form
     if (form.quotaType && [quotaLimit, quotaResetInterval].some(value => Number(value) < 0))
       return at('limits', 'limit')
+    const limits = [form.rateLimitRpm, form.maxConcurrent].map(value => Number(value || 0))
+    if (limits.some(value => value < 0 || !Number.isInteger(value))) return at('limits', 'wholeNumber')
     if (timeout && (timeout < 10 || timeout > 300)) return at('advanced', 'timeout')
     if (!shared.isValid.value) return at('advanced', 'check')
     return null

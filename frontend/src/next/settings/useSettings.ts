@@ -12,17 +12,19 @@ export interface SettingsState {
   load: () => Promise<void>
   save: () => Promise<void>
   discard: () => void
+  forget: () => void // what was loaded, too
 }
 
 // How a part tells the page about its unsaved changes. The page has one bar to save them.
 export const settingsStateKey: InjectionKey<(part: SettingsPart, state: SettingsState) => void> = Symbol('settings')
 
-// For what replaces all settings on the server: drafts from before would undo it.
-export const discardSettingsKey: InjectionKey<() => void> = Symbol('discard settings')
+// For what replaces all settings on the server: what was loaded before would undo it.
+export const forgetSettingsKey: InjectionKey<() => void> = Symbol('forget settings')
 
 interface UseSettingsOptions<T> {
   load: () => Promise<T>
-  save?: (draft: T, before: T) => Promise<T> // answers with what the server stored
+  // Answers with what the server stored. A save in several steps tells after each what is stored by then.
+  save?: (draft: T, before: T, store: (value: T) => void) => Promise<T>
   problem?: (draft: T) => string
 }
 
@@ -59,16 +61,18 @@ export const useSettings = <T>(part: SettingsPart, { load, save, problem }: UseS
     load: reload,
     save: async () => {
       await run(async () => {
-        const sent = JSON.stringify(draft.value)
-        const answer = await save!(JSON.parse(sent), JSON.parse(stored.value))
-        // What was typed in the meantime stays, as an unsaved change.
-        if (JSON.stringify(draft.value) === sent) keep(answer)
-        else stored.value = JSON.stringify(answer)
+        const store = (value: T) => {
+          stored.value = JSON.stringify(value)
+        }
+        keep(await save!(JSON.parse(JSON.stringify(draft.value)), JSON.parse(stored.value), store))
         return t('nextSettings.saved', { name: t(`nextSettings.parts.${part}.name`) })
       })
     },
     discard: () => {
       draft.value = JSON.parse(stored.value)
+    },
+    forget: () => {
+      draft.value = null
     }
   })
   inject(settingsStateKey)?.(part, state)

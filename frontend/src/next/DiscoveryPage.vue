@@ -85,7 +85,13 @@
               <span v-if="isIntercepted(entry.host)" class="done">{{
                 t(config?.enabled ? 'nextDiscovery.intercepted' : 'nextDiscovery.interceptOff')
               }}</span>
-              <button v-else type="button" class="button" :disabled="isBusy" @click="intercept(entry.host)">
+              <button
+                v-else
+                type="button"
+                class="button"
+                :disabled="isBusy || isLoading"
+                @click="intercept(entry.host)"
+              >
                 {{ t('nextDiscovery.intercept') }}
               </button>
             </td>

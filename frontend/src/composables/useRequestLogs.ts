@@ -192,9 +192,10 @@ export const useRequestLogs = ({
     total.value = page.total + missing.length
     hasMore.value = page.hasMore || rows.length > PAGE_SIZE
     viewCounts.value = page.views ?? null
+    const isOutdated = hasFailed.value // the shown rows belong to what was asked before
     hasFailed.value = false
 
-    if (mayWait && isReading?.value && takesNewRows() && logs.value.length > 0) {
+    if (mayWait && !isOutdated && isReading?.value && takesNewRows() && logs.value.length > 0) {
       const firstShown = rows.findIndex(row => logs.value.some(({ id }) => id === row.id))
       waitingRows.value = firstShown < 0 ? rows : rows.slice(0, firstShown)
       logs.value = logs.value.map(row => rows.find(({ id }) => id === row.id) ?? row)

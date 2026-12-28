@@ -347,7 +347,7 @@ test('only the user agent that was changed is sent, and the one of the Codex TUI
   expect(page!.has('.save-bar')).toBe(false)
 })
 
-test('what is typed during a save stays as an unsaved change', async () => {
+test('nothing can be typed during a save', async () => {
   const answer = Promise.withResolvers<void>()
   answers.updateRateLimitConfig = async (config: never) => {
     await answer.promise
@@ -355,14 +355,53 @@ test('what is typed during a save stays as an unsaved change', async () => {
   }
   await open('limits')
   await type('API requests per minute', 500)
+  expect(page!.find('.part').props.inert).toBe(false)
   await click(button('Save changes'))
-  await type('API requests per minute', 600)
+  expect(page!.find('.part').props.inert).toBe(true)
   answer.resolve()
   await settle()
-  expect(page!.has('.save-bar')).toBe(true)
-  await click(button('Discard'))
-  await type('API requests per minute', 500)
-  expect(page!.has('.save-bar')).toBe(false) // what was sent is what is stored
+  expect(page!.find('.part').props.inert).toBe(false)
+})
+
+test('a part cannot be edited after a restore until it is loaded again', async () => {
+  await open('limits')
+  await open('backups')
+  await click(button('Restore'))
+  await click(button('Restore backup'))
+  const loaded = Promise.withResolvers<void>()
+  const limits = answers.getRateLimitConfig
+  answers.getRateLimitConfig = async () => {
+    await loaded.promise
+    return limits()
+  }
+  await open('limits')
+  expect(page!.find('.part').all('input')).toHaveLength(0)
+  loaded.resolve()
+  await settle()
+  expect(page!.find('.part').all('input').length).toBeGreaterThan(0)
+})
+
+test('a proxy change that was saved before a name failed can be taken back', async () => {
+  let stored = { ...proxyConfig }
+  answers.updateForwardProxyConfig = (config: object) => (stored = { ...stored, ...config })
+  const works = answers.setForwardProxySubscriptionAlias
+  answers.setForwardProxySubscriptionAlias = () => {
+    throw new Error('No')
+  }
+  await open('proxy')
+  const toggle = () => page!.find('.part').find('input')
+  await toggle().emit('update:modelValue', false)
+  await type('Name of Codex', 'Home')
+  await click(button('Save changes'))
+  answers.setForwardProxySubscriptionAlias = works
+  await toggle().emit('update:modelValue', true)
+  await click(button('Save changes'))
+  expect(stored.enabled || stored.forwardingEnabled).toBe(true)
+  const sent = calls.filter(([name]) => name === 'updateForwardProxyConfig').map(([, config]) => config)
+  expect(sent).toHaveLength(2)
+  expect(Object.values(sent[0] as object)).toEqual([false])
+  expect(Object.values(sent[1] as object)).toEqual([true])
+  expect(page!.has('.save-bar')).toBe(false)
 })
 
 test('the next change of a price waits until the current prices are loaded', async () => {

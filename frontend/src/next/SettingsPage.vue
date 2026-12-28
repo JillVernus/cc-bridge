@@ -22,7 +22,8 @@
       </optgroup>
     </select>
 
-    <div class="part">
+    <!-- What is typed during a save would be lost. -->
+    <div class="part" :inert="state?.isDirty && state.isBusy">
       <h2>{{ nameOf(part) }}</h2>
       <p>{{ t(`nextSettings.parts.${part}.about`) }}</p>
       <div v-if="state?.loadError" class="failed">
@@ -63,7 +64,7 @@ import LimitSettings from './settings/LimitSettings.vue'
 import PriceSettings from './settings/PriceSettings.vue'
 import ProxySettings from './settings/ProxySettings.vue'
 import { settingsGroups, type SettingsPart } from './settings/settingsGroups'
-import { discardSettingsKey, settingsStateKey, type SettingsState } from './settings/useSettings'
+import { forgetSettingsKey, settingsStateKey, type SettingsState } from './settings/useSettings'
 
 const PARTS: Record<SettingsPart, Component> = {
   failover: FailoverSettings,
@@ -85,7 +86,11 @@ const nameOf = (part: SettingsPart) => t(`nextSettings.parts.${part}.name`)
 
 const states = shallowReactive<Partial<Record<SettingsPart, SettingsState>>>({})
 provide(settingsStateKey, (part, state) => (states[part] = state))
-provide(discardSettingsKey, () => Object.values(states).forEach(part => part.isDirty && part.discard()))
+provide(forgetSettingsKey, () =>
+  Object.entries(states).forEach(([part, { forget }]) => {
+    if (part !== props.part) forget()
+  })
+)
 const state = computed(() => states[props.part])
 
 const open = (event: Event) => {

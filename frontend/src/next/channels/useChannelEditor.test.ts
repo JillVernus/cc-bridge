@@ -158,6 +158,12 @@ test('what was filled in from a pasted text goes when that text is replaced, and
   expect(editor.problem.value?.tab).toBe('connection')
   expect(editor.putFirst.value).toBe(false)
 
+  await paste('https://two.example/v1\nsk-wrong-key-123456')
+  editor.newKeys.value = 'sk-corrected'
+  await paste('https://three.example/v1\nsk-wrong-key-123456')
+  expect([editor.form.baseUrl, editor.newKeys.value]).toEqual(['https://three.example/v1', 'sk-corrected'])
+  await paste('https://two.example/v1')
+
   editor.newKeys.value = 'sk-typed'
   await paste('https://three.example/v1')
   expect(editor.newKeys.value).toBe('sk-typed')
@@ -177,6 +183,9 @@ test('numbers are checked on every tab, and the default wait is fine', async () 
   expect(editor.problem.value).toBeNull()
   editor.form.responseHeaderTimeout = 5
   expect(editor.problem.value?.tab).toBe('advanced')
+  editor.form.rateLimitRpm = 0.5
+  expect(editor.problem.value?.tab).toBe('limits')
+  editor.form.rateLimitRpm = ''
   editor.form.quotaLimit = -1
   expect(editor.problem.value?.tab).toBe('limits')
   editor.prices.value[0].outputMultiplier = -1

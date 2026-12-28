@@ -178,8 +178,11 @@ const isIssuing = ref(false)
 const loadUsers = async () => {
   users.value = await api.listUsers()
 }
+let invoiceRequest = 0
 const loadInvoices = async () => {
+  const current = ++invoiceRequest
   const list = await api.listInvoices()
+  if (current !== invoiceRequest) return // a slow answer can have an old rate
   invoices.value = list.invoices ?? []
   currency.value = list.currency
   rate.value = list.currencyPerCredit

@@ -56,9 +56,9 @@ beforeEach(async () => {
         { id: 'u1', username: 'bob', role: 'user', status: 'active' },
         { id: 'u2', username: 'zoe', role: 'user', status: 'disabled' }
       ],
-      listInvoices: () => ({
+      listInvoices: async () => ({
         currency: 'SGD',
-        currencyPerCredit: rate(),
+        currencyPerCredit: await rate(),
         invoices: Array.from({ length: 12 }, (_, i) => ({
           invoiceNumber: `INV-${12 - i}`,
           userId: 'u1',
@@ -172,4 +172,16 @@ test('no invoice is issued at a rate that is not shown', async () => {
   await form.find('input').emit('update:modelValue', 1)
   await form.find('select').emit('update:modelValue', 'u1')
   expect(form.find('button.primary').props.disabled).toBe(true)
+})
+
+test('a slow answer with an old rate does not replace the current one', async () => {
+  const slow = Promise.withResolvers<string>()
+  rate = () => slow.promise as never
+  await click(page.find('button', 'Refresh'))
+  rate = () => '2'
+  const form = await invoiceForm()
+  await form.find('input').emit('update:modelValue', 100)
+  slow.resolve('1.35')
+  await settle()
+  expect(form.text).toContain('Total: S$200.00')
 })

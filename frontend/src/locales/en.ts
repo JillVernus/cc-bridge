@@ -967,6 +967,7 @@ export default {
       priceTwice: 'A model has two price multipliers',
       negative: 'A price multiplier cannot be negative',
       limit: 'The usage limit cannot be negative',
+      wholeNumber: 'A limit has to be a whole number, or 0 for none',
       timeout: 'The wait for an answer must be 10 to 300 seconds',
       check: 'Add at least one model to check'
     },

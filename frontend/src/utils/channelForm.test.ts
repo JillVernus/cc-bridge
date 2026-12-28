@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { Channel, ChannelPool } from '../services/api'
-import { channelOptions, channelToForm, emptyChannelForm, formToChannel } from './channelForm'
+import { channelOptions, changedFields, channelToForm, emptyChannelForm, formToChannel } from './channelForm'
 
 const channel = (extra: Partial<Channel> = {}): Channel => ({
   index: 1,
@@ -253,8 +253,22 @@ describe('what is typed in the form', () => {
       quotaResetAt: '2026-12-28T16:02:00.000Z',
       quotaResetInterval: 2
     })
-    // The server keeps the time that is left out, so the interval turns the renewal off.
-    expect(saved({ ...quota, quotaResetAt: '' })).toMatchObject({ quotaResetAt: undefined, quotaResetInterval: 0 })
+  })
+
+  test('a changed quota is sent whole, and an emptied time is removed', () => {
+    const changesOf = (opened: Partial<Channel>, form: Record<string, unknown>) => {
+      const before = channel({ quotaType: 'requests', quotaLimit: 5, ...opened })
+      return changedFields(before, 'responses', formToChannel({ ...channelToForm(before), ...form }, 'responses'))
+    }
+    // The form shows days where the server has no unit, and counts hours.
+    expect(changesOf({}, { quotaResetAt: '2026-12-29T00:00', quotaResetInterval: 1 })).toMatchObject({
+      quotaResetAt: '2026-12-28T16:00:00.000Z',
+      quotaResetUnit: 'days'
+    })
+    const quotaResetAt = '2026-12-28T16:00:39Z'
+    expect(changesOf({ quotaResetAt }, { quotaLimit: 6 })).not.toHaveProperty('quotaResetAt')
+    expect(changesOf({ quotaResetAt }, { quotaResetAt: '' }).quotaResetAt).toBe('0001-01-01T00:00:00Z')
+    expect(changesOf({ quotaResetAt }, { name: 'New' })).toEqual({ name: 'New' })
   })
 
   test('new keys are sent only where the channel uses keys', () => {

@@ -220,7 +220,7 @@ const { draft, isBusy, run } = useSettings<ProxyDraft>('proxy', {
     return toDraft(config)
   },
   // Domains and names can also be changed in Proxy discovery and in the logs. Only what was changed here is sent.
-  save: async ({ proxy, aliases }, before) => {
+  save: async ({ proxy, aliases }, before, store) => {
     const isChanged = (field: keyof ProxyDraft['proxy']) =>
       JSON.stringify(proxy[field]) !== JSON.stringify(before.proxy[field])
     const change: ForwardProxyConfigUpdate = {}
@@ -235,12 +235,16 @@ const { draft, isBusy, run } = useSettings<ProxyDraft>('proxy', {
     if (Object.keys(change).length > 0) {
       info.value = await api.updateForwardProxyConfig(change)
       applyForwardProxyConfig(info.value)
+      before.proxy = toDraft(info.value).proxy
+      store(before)
     }
     for (const [key, alias] of Object.entries(aliases)) {
       if (alias.trim() === before.aliases[key]) continue
       const [provider, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]
       const result = await api.setForwardProxySubscriptionAlias(provider as 'codex' | 'claude', id, alias.trim())
       applySubscriptionAliases(result.aliases)
+      before.aliases[key] = alias.trim()
+      store(before)
     }
     return toDraft(info.value!)
   },

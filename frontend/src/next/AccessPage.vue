@@ -326,12 +326,16 @@ const editUser = (user: PortalUser) => {
   editedUserId.value = user.id
   isEditingUser.value = true
 }
+const replaceUser = (saved: PortalUser) => {
+  users.value = users.value.map(user => (user.id === saved.id ? saved : user))
+}
 const saveUser = async ({ access, billing }: UserChanges) => {
   const { id, username } = editedUser.value!
   const isDone = await act(
     async () => {
-      if (access) await api.setUserPermissions(id, access)
-      if (billing) await api.setUserBillingProfile(id, billing)
+      // Shown at once: the panel compares with it when it is opened again, or when the second part fails.
+      if (access) replaceUser(await api.setUserPermissions(id, access))
+      if (billing) replaceUser(await api.setUserBillingProfile(id, billing))
     },
     t('nextAccess.savedOf', { name: username })
   )

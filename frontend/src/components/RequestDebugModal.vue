@@ -590,6 +590,7 @@ const formatDateTime = (dateStr: string | undefined): string => {
   if (!dateStr) return '-'
   const d = new Date(dateStr)
   return d.toLocaleString('en', {
+    timeZone: 'Asia/Singapore', // like the list
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

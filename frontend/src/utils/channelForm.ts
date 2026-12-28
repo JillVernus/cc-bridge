@@ -166,8 +166,7 @@ const quotaFields = (form: ChannelForm): Partial<Channel> => {
     quotaType: form.quotaType,
     quotaLimit: isNumber(form.quotaLimit) ? form.quotaLimit : 0,
     quotaResetAt: form.quotaResetAt ? fromTimeInput(form.quotaResetAt) : undefined,
-    // Without a first time nothing renews. The server cannot forget the time, but an interval of 0 turns it off.
-    quotaResetInterval: form.quotaResetAt && isNumber(form.quotaResetInterval) ? form.quotaResetInterval : 0,
+    quotaResetInterval: isNumber(form.quotaResetInterval) ? form.quotaResetInterval : 0,
     quotaResetUnit: form.quotaResetUnit,
     quotaModels: form.quotaModels,
     quotaResetMode: form.quotaResetMode
@@ -245,13 +244,20 @@ export const formToChannel = (form: ChannelForm, pool: ChannelPool): NewChannel 
   }
 }
 
+const NO_TIME = '0001-01-01T00:00:00Z' // removes the stored time
+
 // What was changed since the form was opened. Only that is sent, so that a save does not undo what happened to the
 // channel in the meantime: a change in another tab, a renewed login or quota.
 export const changedFields = (opened: Channel, pool: ChannelPool, edited: Partial<NewChannel>): Partial<NewChannel> => {
   const before: Partial<NewChannel> = formToChannel(channelToForm(opened), pool)
-  return Object.fromEntries(
-    Object.entries(edited).filter(
-      ([field, value]) => JSON.stringify(value) !== JSON.stringify(before[field as keyof NewChannel])
-    )
+  const isChanged = (field: string) =>
+    JSON.stringify(edited[field as keyof NewChannel]) !== JSON.stringify(before[field as keyof NewChannel])
+  // The settings of a quota belong together: the form shows a default where the server has none.
+  const isQuota = (field: string) => field.startsWith('quota') && field !== 'quotaResetAt'
+  const quotaChanged = Object.keys(edited).some(field => field.startsWith('quota') && isChanged(field))
+  const changes: Partial<NewChannel> = Object.fromEntries(
+    Object.entries(edited).filter(([field]) => isChanged(field) || (quotaChanged && isQuota(field)))
   )
+  if (opened.quotaResetAt && edited.quotaType && !edited.quotaResetAt) changes.quotaResetAt = NO_TIME
+  return changes
 }

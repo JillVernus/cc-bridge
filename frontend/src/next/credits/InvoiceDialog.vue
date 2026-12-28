@@ -81,9 +81,12 @@ const userId = ref('')
 const credits = ref<number | ''>('')
 // The server uses its own rate, so an invoice waits until the shown total has that rate too.
 const isCurrent = ref(false)
+let updates = 0
 const update = async () => {
+  const latest = ++updates
   isCurrent.value = false
-  isCurrent.value = await props.refresh()
+  const isDone = await props.refresh()
+  if (latest === updates) isCurrent.value = isDone
 }
 watch(open, isOpen => {
   if (!isOpen) return

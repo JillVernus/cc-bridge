@@ -162,7 +162,10 @@ const facts = computed(() => {
     { label: t('nextReport.endpoint'), value: item.endpoint },
     {
       label: t('nextLogs.finished'),
-      value: item.durationMs > 0 && `${dayOf(item.completeTime)}, ${formatLogTime(item.completeTime)}`
+      value:
+        item.status !== 'pending' &&
+        item.completeTime &&
+        `${dayOf(item.completeTime)}, ${formatLogTime(item.completeTime)}`
     },
     { label: t('debugModal.stream'), value: t(item.stream ? 'common.yes' : 'common.no') },
     { label: t('nextCredits.requestId'), value: item.id }

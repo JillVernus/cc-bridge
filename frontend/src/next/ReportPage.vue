@@ -161,8 +161,9 @@ let request = 0
 const load = async () => {
   const chosen = chosenDays()
   loadedDays.value = null
-  if (!chosen.first || !chosen.last || chosen.first > chosen.last) return // a date is being typed
   const current = ++request
+  isLoading.value = false
+  if (!chosen.first || !chosen.last || chosen.first > chosen.last) return // a date is being typed
   const { from, to } = rangeOfDays(chosen)
   const filter = [from, to, endpoint.value || undefined, scope.value] as const
   isLoading.value = true
@@ -287,11 +288,13 @@ const shareOf = ({ cost }: BreakdownRow) => (stats.value?.totalCost ? (cost / st
 
 const exportCsv = () => {
   const { first, last } = loadedDays.value!
-  const url = URL.createObjectURL(
-    new Blob([toCsv(rows.value, { ...columnTitles.value, failed: t('nextLogs.columns.failed') })], {
-      type: 'text/csv;charset=utf-8'
-    })
-  )
+  const titles = {
+    ...columnTitles.value,
+    succeeded: `${columnTitles.value.succeeded} (%)`,
+    cacheHit: `${columnTitles.value.cacheHit} (%)`,
+    failed: t('nextLogs.columns.failed')
+  }
+  const url = URL.createObjectURL(new Blob([toCsv(rows.value, titles)], { type: 'text/csv;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
   link.download = `report-${groupBy.value}-${first}-${last}.csv`.toLowerCase()

@@ -59,7 +59,7 @@ import { api, type BackupInfo } from '../../services/api'
 import { formatFileSize } from '../../utils/format'
 import ConfirmDialog from '../ConfirmDialog.vue'
 import { dateTime } from '../time'
-import { discardSettingsKey, useSettings } from './useSettings'
+import { forgetSettingsKey, useSettings } from './useSettings'
 
 const { t } = useI18n()
 
@@ -78,7 +78,7 @@ const create = async () => {
   await reload()
 }
 
-const discardSettings = inject(discardSettingsKey)
+const forgetSettings = inject(forgetSettingsKey)
 const asks = ref(false)
 const action = ref<'restore' | 'delete'>('restore')
 const chosen = ref<BackupInfo | null>(null)
@@ -93,7 +93,7 @@ const confirm = async () => {
   await run(async () => {
     if (action.value === 'restore') {
       await api.restoreBackup(filename)
-      discardSettings?.()
+      forgetSettings?.()
     } else await api.deleteBackup(filename)
     return t(`nextSettings.backups.${action.value}Done`)
   })
