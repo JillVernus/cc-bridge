@@ -176,6 +176,7 @@ func serveAssignedResponsesWebSocket(
 		targetChannelID: strings.TrimSpace(upstream.ID),
 		sanitize:        sanitize,
 		slots:           slots,
+		scheduler:       channelScheduler,
 	}
 
 	guard.assignedModel = model

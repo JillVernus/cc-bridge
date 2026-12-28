@@ -403,53 +403,12 @@ func serveCompositeResponsesWebSocket(
 		responsesWebSocketTargetFilter,
 		responsesCompositeACLFilter(allowedChannelsMsg, allowedChannelsResp),
 	)
-	selection, err := channelScheduler.ResolveCompositeForModel(deferredSelection, model, true, nil, targetFilter)
-	if err != nil {
-		status := http.StatusServiceUnavailable
-		code := "composite_target_unavailable"
-		if errors.Is(err, scheduler.ErrCompositeNoRouteForModel) {
-			status = http.StatusBadRequest
-			code = "composite_no_route"
-		}
-		log.Printf("⚠️ [Composite/Responses WS] '%s' could not route model '%s': %v", composite.Name, model, err)
-		_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, status, code, err.Error()))
+	selection, upstreamConn, errFrame := connectCompositeResponsesWebSocket(c, cfgManager, channelScheduler, channelRateLimiter, deferredSelection, model, targetFilter, sanitize)
+	if upstreamConn == nil {
+		_ = clientConn.WriteMessage(websocket.TextMessage, errFrame)
 		return
 	}
-
-	// The rule assigns one channel, so there is exactly one dial attempt. A failure here
-	// is reported rather than redirected to some other channel.
 	upstream := selection.Upstream
-	if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
-		if result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "responses"); !result.Allowed {
-			errText := "channel rate limit exceeded"
-			if result.Error != nil {
-				errText = result.Error.Error()
-			}
-			_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, http.StatusTooManyRequests, "rate_limited", errText))
-			return
-		}
-	}
-
-	upstreamURL, upstreamHeaders, buildErr := buildResponsesWebSocketUpstream(c, cfgManager, upstream)
-	if buildErr != nil {
-		log.Printf("⚠️ [Composite/Responses WS] '%s' → target '%s' not connectable: %v", composite.Name, upstream.Name, buildErr)
-		channelScheduler.RecordFailure(compositeIndex, true)
-		_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, http.StatusBadGateway, "composite_target_unavailable",
-			fmt.Sprintf("composite channel '%s' could not connect its assigned channel for model '%s'", composite.Name, model)))
-		return
-	}
-	upstreamConn, dialResp, dialErr := dialResponsesWebSocket(c.Request.Context(), upstreamURL, upstreamHeaders, upstream)
-	if dialErr != nil {
-		status := http.StatusBadGateway
-		if dialResp != nil {
-			status = dialResp.StatusCode
-		}
-		log.Printf("⚠️ [Composite/Responses WS] '%s' → target '%s' dial failed (status %d): %v", composite.Name, upstream.Name, status, dialErr)
-		channelScheduler.RecordFailure(compositeIndex, true)
-		_ = clientConn.WriteMessage(websocket.TextMessage, responsesWebSocketErrorFrame(sanitize, status, "composite_target_unavailable",
-			fmt.Sprintf("composite channel '%s' could not reach its assigned channel for model '%s'", composite.Name, model)))
-		return
-	}
 	defer upstreamConn.Close()
 	log.Printf("🔀 [Composite/Responses WS] '%s' → target [%d] '%s' for model '%s' (resolved: '%s')",
 		composite.Name, selection.ChannelIndex, upstream.Name, model, selection.ResolvedModel)
@@ -466,6 +425,7 @@ func serveCompositeResponsesWebSocket(
 		composite:       composite,
 		targetChannelID: strings.TrimSpace(upstream.ID),
 		sanitize:        sanitize,
+		scheduler:       channelScheduler,
 	}
 
 	logTracker := newResponsesWebSocketLogTracker(c, cfgManager, reqLogManager, upstream, selection, channelScheduler)
@@ -509,6 +469,79 @@ func serveCompositeResponsesWebSocket(
 	}
 }
 
+// connectCompositeResponsesWebSocket opens the connection for a composite session: the
+// channel the rule assigns, or the first of its backups that can be reached. Nothing has
+// been sent upstream yet, so moving on is safe. Without a connection it returns the error
+// frame for the client.
+func connectCompositeResponsesWebSocket(
+	c *gin.Context,
+	cfgManager *config.ConfigManager,
+	channelScheduler *scheduler.ChannelScheduler,
+	channelRateLimiter *middleware.ChannelRateLimiter,
+	deferredSelection *scheduler.SelectionResult,
+	model string,
+	targetFilter scheduler.CompositeTargetFilter,
+	sanitize bool,
+) (*scheduler.SelectionResult, *websocket.Conn, []byte) {
+	composite := deferredSelection.Upstream
+	failedChannels := make(map[int]bool)
+	var lastFailure []byte
+
+	// Every round marks one more channel of the rule as failed, so the rule runs out.
+	for {
+		selection, err := channelScheduler.ResolveCompositeForModel(deferredSelection, model, true, failedChannels, targetFilter)
+		if err != nil {
+			if lastFailure != nil {
+				// The reason of the last channel says more than "no channel left".
+				channelScheduler.RecordFailure(deferredSelection.ChannelIndex, true)
+				return nil, nil, lastFailure
+			}
+			status := http.StatusServiceUnavailable
+			code := "composite_target_unavailable"
+			if errors.Is(err, scheduler.ErrCompositeNoRouteForModel) {
+				status = http.StatusBadRequest
+				code = "composite_no_route"
+			}
+			log.Printf("⚠️ [Composite/Responses WS] '%s' could not route model '%s': %v", composite.Name, model, err)
+			return nil, nil, responsesWebSocketErrorFrame(sanitize, status, code, err.Error())
+		}
+		upstream := selection.Upstream
+		failedChannels[selection.FailedChannelKey] = true
+
+		if channelRateLimiter != nil && upstream.RateLimitRpm > 0 {
+			if result := channelRateLimiter.Acquire(c.Request.Context(), upstream, "responses"); !result.Allowed {
+				errText := "channel rate limit exceeded"
+				if result.Error != nil {
+					errText = result.Error.Error()
+				}
+				log.Printf("⚠️ [Composite/Responses WS] '%s' → target '%s' is rate limited: %s", composite.Name, upstream.Name, errText)
+				lastFailure = responsesWebSocketErrorFrame(sanitize, http.StatusTooManyRequests, "rate_limited", errText)
+				continue
+			}
+		}
+
+		upstreamURL, upstreamHeaders, buildErr := buildResponsesWebSocketUpstream(c, cfgManager, upstream)
+		if buildErr != nil {
+			log.Printf("⚠️ [Composite/Responses WS] '%s' → target '%s' not connectable: %v", composite.Name, upstream.Name, buildErr)
+			lastFailure = responsesWebSocketErrorFrame(sanitize, http.StatusBadGateway, "composite_target_unavailable",
+				fmt.Sprintf("composite channel '%s' could not connect its assigned channel for model '%s'", composite.Name, model))
+			continue
+		}
+		upstreamConn, dialResp, dialErr := dialResponsesWebSocket(c.Request.Context(), upstreamURL, upstreamHeaders, upstream)
+		if dialErr != nil {
+			status := http.StatusBadGateway
+			if dialResp != nil {
+				status = dialResp.StatusCode
+			}
+			log.Printf("⚠️ [Composite/Responses WS] '%s' → target '%s' dial failed (status %d): %v", composite.Name, upstream.Name, status, dialErr)
+			lastFailure = responsesWebSocketErrorFrame(sanitize, status, "composite_target_unavailable",
+				fmt.Sprintf("composite channel '%s' could not reach its assigned channel for model '%s'", composite.Name, model))
+			continue
+		}
+		return selection, upstreamConn, nil
+	}
+}
+
 // readFirstResponsesCreateFrame reads client frames until the first response.create
 // arrives, buffering anything sent before it so nothing is lost.
 func readFirstResponsesCreateFrame(clientConn *websocket.Conn) ([]byte, [][]byte, error) {
@@ -548,6 +581,31 @@ type responsesWebSocketRouteGuard struct {
 	composite       *config.UpstreamConfig
 	targetChannelID string
 	sanitize        bool
+	scheduler       *scheduler.ChannelScheduler
+
+	checkMu    sync.Mutex
+	modelCheck *responsesModelCheck // for the request in flight, until its answer names a model
+}
+
+// acceptsAnswer checks the model an upstream frame names against the rule of the request in
+// flight. Codex names it in response.created, before any output, so a rejected answer never
+// reaches the client.
+func (g *responsesWebSocketRouteGuard) acceptsAnswer(payload []byte) (string, bool) {
+	if g == nil {
+		return "", true
+	}
+	g.checkMu.Lock()
+	defer g.checkMu.Unlock()
+	if g.modelCheck == nil {
+		return "", true
+	}
+	served := strings.TrimSpace(gjson.GetBytes(payload, "response.model").String())
+	if served == "" {
+		return "", true
+	}
+	check := g.modelCheck
+	g.modelCheck = nil
+	return served, check.accepts(served)
 }
 
 // apply validates and rewrites an outgoing client frame. It returns ok=false with an
@@ -594,6 +652,9 @@ func (g *responsesWebSocketRouteGuard) apply(payload []byte) ([]byte, []byte, bo
 	}
 
 	resolved := config.ResolveResponsesCompositeModel(mapping, model)
+	g.checkMu.Lock()
+	g.modelCheck = newResponsesModelCheck(mapping, resolved, g.targetChannelID, g.scheduler)
+	g.checkMu.Unlock()
 	if resolved != model {
 		if rewritten, err := sjson.SetBytes(payload, "model", resolved); err == nil {
 			return rewritten, nil, true
@@ -804,7 +865,8 @@ type responsesWebSocketLogTracker struct {
 	model         string
 	serviceTier   string
 	completed     bool
-	requestCount  int // Track number of requests seen
+	rejectedModel string // the model of an answer the composite rule does not accept
+	requestCount  int    // Track number of requests seen
 
 	firstTokenDetector *utils.FirstTokenDetector
 	firstTokenTime     *time.Time
@@ -1155,6 +1217,18 @@ func refreshCodexOAuthQuotaAfterCompletion(refreshCtx *codexOAuthQuotaRefreshCon
 	}
 }
 
+// rejectAnswer ends the turn because the upstream answered with a model the rule does not accept.
+func (t *responsesWebSocketLogTracker) rejectAnswer(payload []byte, served, message string) {
+	if t == nil || t.manager == nil {
+		return
+	}
+	t.captureDebugResponse(payload)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.rejectedModel = served
+	t.completeErrorLocked(http.StatusBadGateway, message)
+}
+
 func (t *responsesWebSocketLogTracker) completeError(status int, message string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1194,6 +1268,10 @@ func (t *responsesWebSocketLogTracker) completeErrorLocked(status int, message s
 	}
 	if status == 499 {
 		record.UpstreamError = ""
+	}
+	if t.rejectedModel != "" {
+		record.ResponseModel = t.rejectedModel
+		record.FailoverInfo = requestlog.FormatFailoverInfo(http.StatusOK, "model_mismatch", requestlog.FailoverActionFailover, t.rejectedModel)
 	}
 	if t.clientLeft && t.delivered.Tokens() > 0 {
 		t.applyUsageLocked(record, t.estimateUsageLocked())
@@ -1477,6 +1555,19 @@ func proxyResponsesWebSocketFrames(clientConn *websocket.Conn, upstreamConn *web
 						return writeErr
 					}
 					continue
+				}
+			}
+			if src == upstreamConn && !draining.Load() {
+				if served, ok := guard.acceptsAnswer(payload); !ok {
+					// This connection holds the state of the conversation, so the turn cannot
+					// move to a backup here. Codex reconnects on this error and sends the
+					// conversation again, which is then routed anew.
+					message := fmt.Sprintf("the channel answered with model '%s', which the composite rule does not accept", served)
+					logTracker.rejectAnswer(payload, served, message)
+					if writeErr := writeToConn(clientConn, websocket.TextMessage, responsesWebSocketErrorFrame(guard.sanitize, http.StatusBadGateway, "response_model_not_accepted", message)); writeErr != nil {
+						return &responsesWebSocketRelayError{side: "client", operation: "write", err: writeErr}
+					}
+					return nil
 				}
 			}
 			if logTracker != nil {

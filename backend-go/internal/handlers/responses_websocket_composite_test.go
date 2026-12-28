@@ -12,6 +12,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/config"
 	"github.com/JillVernus/cc-bridge/internal/metrics"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
+	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/JillVernus/cc-bridge/internal/session"
 	"github.com/gin-gonic/gin"
@@ -57,6 +58,11 @@ func newCompositeWSUpstream(t *testing.T) *compositeWSUpstream {
 // keyRef, when non-nil, is read on every request so a test can install permissions after
 // the channel IDs are known.
 func compositeWSTestBridge(t *testing.T, urlA, urlB string, keyRef **apikey.ValidatedKey) (*httptest.Server, *config.ConfigManager) {
+	t.Helper()
+	return compositeWSTestBridgeWithLog(t, urlA, urlB, keyRef, newTestRequestLogManager(t))
+}
+
+func compositeWSTestBridgeWithLog(t *testing.T, urlA, urlB string, keyRef **apikey.ValidatedKey, logs *requestlog.Manager) (*httptest.Server, *config.ConfigManager) {
 	t.Helper()
 
 	cfgManager := newResponsesWebSocketTestConfigManager(t)
@@ -115,7 +121,7 @@ func compositeWSTestBridge(t *testing.T, urlA, urlB string, keyRef **apikey.Vali
 		session.NewTraceAffinityManager(),
 	)
 
-	handler := ResponsesWebSocketHandler(nil, cfgManager, sch, newTestRequestLogManager(t), nil, nil, nil, nil, nil)
+	handler := ResponsesWebSocketHandler(nil, cfgManager, sch, logs, nil, nil, nil, nil, nil)
 	router := gin.New()
 	router.GET("/v1/responses", func(c *gin.Context) {
 		if keyRef != nil && *keyRef != nil {

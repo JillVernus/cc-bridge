@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v1.5.176
+
+- fix: Codex over WebSocket now uses the backups of a composite rule when its channel cannot be reached or is rate limited. Before, the client got an error on every new connection.
+- fix: "Accept these models back" of a composite rule now also applies over WebSocket. An answer from another model is stopped before it reaches the client, and Codex reconnects by itself. With a cooldown set for substituted models, it is on a backup after the first reconnect; without one, it switches to HTTP and the backup after about 6 seconds.
+
 ## v1.5.175
 
 - fix: A composite channel that is the only active channel of the Codex or Claude pool now uses the backups of its rules when a channel fails, and for Codex checks the accepted answer models. Before, both worked only while another channel was active too. When every channel of a rule cannot be reached, the client now gets 503 instead of 500, as with several active channels.

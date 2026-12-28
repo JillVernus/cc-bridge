@@ -3644,14 +3644,33 @@ func responsesModelCheckFor(selection *scheduler.SelectionResult, channelSchedul
 		return nil
 	}
 
-	check := &responsesModelCheck{Mapping: selection.CompositeMapping, SentModel: selection.ResolvedModel}
-	if channelScheduler != nil && selection.Upstream != nil {
-		channelID, model := selection.Upstream.ID, selection.ResolvedModel
+	channelID := ""
+	if selection.Upstream != nil {
+		channelID = selection.Upstream.ID
+	}
+	return newResponsesModelCheck(selection.CompositeMapping, selection.ResolvedModel, channelID, channelScheduler)
+}
+
+// newResponsesModelCheck builds the check for one rule and the channel it routed to.
+func newResponsesModelCheck(mapping *config.CompositeMapping, sentModel, channelID string, channelScheduler *scheduler.ChannelScheduler) *responsesModelCheck {
+	check := &responsesModelCheck{Mapping: mapping, SentModel: sentModel}
+	if channelScheduler != nil && channelID != "" {
 		check.onMismatch = func(string) {
-			channelScheduler.ModelCooldown().Record(channelID, model, channelScheduler.ModelMismatchCooldown())
+			channelScheduler.ModelCooldown().Record(channelID, sentModel, channelScheduler.ModelMismatchCooldown())
 		}
 	}
 	return check
+}
+
+// accepts judges the model an upstream reported, and records a substitution.
+func (m *responsesModelCheck) accepts(served string) bool {
+	if !m.enabled() || config.ResponseModelAccepted(m.Mapping, m.SentModel, served) {
+		return true
+	}
+	if m.onMismatch != nil {
+		m.onMismatch(served)
+	}
+	return false
 }
 
 // responsesModelAccepted reports the model an upstream served and whether the rule that
@@ -3671,13 +3690,7 @@ func responsesModelAccepted(check *responsesModelCheck, resp *http.Response, isS
 		served = peekResponsesBodyModel(resp)
 	}
 
-	if config.ResponseModelAccepted(check.Mapping, check.SentModel, served) {
-		return served, true
-	}
-	if check.onMismatch != nil {
-		check.onMismatch(served)
-	}
-	return served, false
+	return served, check.accepts(served)
 }
 
 // responsesModelMismatchFailover builds the failover error for a substituted model. The
