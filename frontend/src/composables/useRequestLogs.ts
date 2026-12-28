@@ -157,14 +157,16 @@ export const useRequestLogs = ({
     }
   }
 
+  // Later pages and past periods stay as they were loaded. Only the rows on them change.
+  const takesNewRows = () => showsNow.value && offset.value === 0
+
   const onLogCreated = (payload: LogCreatedPayload) => {
     onLogEvent('created', payload)
     const row = createdLogRow(payload)
-    if (!showsNow.value || !matchesChannelFilter(row, channelFilter.value)) return
+    if (!takesNewRows() || !matchesChannelFilter(row, channelFilter.value)) return
     if (logs.value.some(log => log.id === row.id)) return
     total.value++
-    hasMore.value = offset.value + PAGE_SIZE < total.value
-    if (offset.value > 0) return
+    hasMore.value = total.value > PAGE_SIZE
     const afterInsert = beforeRowInsert()
     logs.value = [row, ...logs.value.slice(0, PAGE_SIZE - 1)]
     if (afterInsert) nextTick(afterInsert)
@@ -180,7 +182,7 @@ export const useRequestLogs = ({
     const before = logs.value.find(log => log.id === payload.id)
     if (!before) {
       // Claude's organization arrives after creation, so a row can match the filter only now.
-      if (channelFilter.value && matchesChannelFilter(payload, channelFilter.value)) refresh()
+      if (takesNewRows() && channelFilter.value && matchesChannelFilter(payload, channelFilter.value)) refresh()
       return
     }
     const row = updatedLogRow(before, payload)

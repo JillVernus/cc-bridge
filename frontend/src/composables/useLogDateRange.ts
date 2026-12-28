@@ -24,9 +24,14 @@ const firstAndLastDay = (date: Date, unit: DateUnit): [Date, Date] => {
 export const useLogDateRange = () => {
   const unit = ref<DateUnit>('day')
   const date = ref(new Date())
+  const openedOn = ref(date.value) // a period that was current when it was opened stays so after midnight
+  const open = (newDate: Date) => {
+    date.value = newDate
+    openedOn.value = new Date()
+  }
   const setUnit = (newUnit: DateUnit) => {
     unit.value = newUnit
-    date.value = new Date()
+    open(new Date())
   }
 
   const days = computed(() => firstAndLastDay(date.value, unit.value))
@@ -35,15 +40,15 @@ export const useLogDateRange = () => {
     to: `${toDateString(days.value[1])}T23:59:59+08:00`
   }))
   const isCurrent = computed(() => {
-    const [firstToday] = firstAndLastDay(new Date(), unit.value)
+    const [firstToday] = firstAndLastDay(openedOn.value, unit.value)
     return toDateString(days.value[0]) === toDateString(firstToday)
   })
 
   const move = (step: 1 | -1) => {
     const current = date.value
     // From the first day: the 31st does not exist in every month.
-    if (unit.value === 'month') date.value = new Date(current.getFullYear(), current.getMonth() + step, 1)
-    else date.value = addDays(current, step * (unit.value === 'week' ? 7 : 1))
+    if (unit.value === 'month') open(new Date(current.getFullYear(), current.getMonth() + step, 1))
+    else open(addDays(current, step * (unit.value === 'week' ? 7 : 1)))
   }
 
   return {

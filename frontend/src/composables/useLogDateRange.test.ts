@@ -58,3 +58,16 @@ test('another unit starts at today again', async () => {
   await nextTick()
   expect(shown()).toBe('2026-12-01 2026-12-31 01-31')
 })
+
+test('a day opened as today stays the current one after midnight, until another is opened', async () => {
+  const { dates } = await open('2026-12-28', 'day')
+  setSystemTime(new Date('2026-12-29T00:30:00'))
+  expect(dates.isCurrent.value).toBe(true)
+  dates.previous()
+  dates.next()
+  expect(dates.days.value).toBe('28')
+  expect(dates.isCurrent.value).toBe(false)
+  dates.next()
+  expect(dates.days.value).toBe('29')
+  expect(dates.isCurrent.value).toBe(true)
+})

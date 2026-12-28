@@ -231,7 +231,7 @@ describe('useRequestLogs', () => {
     await settle()
     emit('log:created', log('new1'))
     expect(names(page.logs.value)).toBe('a b')
-    expect(page.total.value).toBe(3)
+    expect(page.total.value).toBe(2)
 
     page.openFirstPage()
     await settle()
@@ -252,6 +252,26 @@ describe('useRequestLogs', () => {
     expect(requests).toHaveLength(before)
     emit('log:updated', log('other'))
     await settle()
+    expect(requests).toHaveLength(before + 1)
+  })
+
+  test('does not reload a later page or a past period for requests that belong elsewhere', async () => {
+    const { page, server, requests, showsNow } = await setup()
+    server.hasMore = true
+    page.filterByChannel('Relay')
+    await settle()
+    page.nextPage()
+    await settle()
+    const before = requests.length
+    emit('log:updated', log('new1'))
+    emit('log:updated', log('a', { price: 1 }))
+    expect(page.logs.value[0].price).toBe(1)
+    expect(requests).toHaveLength(before)
+
+    page.openFirstPage()
+    await settle()
+    showsNow.value = false
+    emit('log:updated', log('new2'))
     expect(requests).toHaveLength(before + 1)
   })
 
