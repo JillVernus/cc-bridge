@@ -14,10 +14,13 @@ func TestCheckedAndRoutedSessions(t *testing.T) {
 	}
 	defer m.Close()
 
-	now := time.Now()
+	now, purpose := time.Now(), ""
 	add := func(age time.Duration, client, conversation, session, label string) {
 		t.Helper()
-		row := &RequestLog{InitialTime: now.Add(-age), Type: "responses", ProviderName: "up", Model: "m", Endpoint: "/v1/responses", ChannelName: "up", ClientID: client, SessionID: conversation}
+		row := &RequestLog{InitialTime: now.Add(-age), Type: "responses", ProviderName: "up", Model: "m", Endpoint: "/v1/responses", ChannelName: "up", ClientID: client, SessionID: conversation, FailoverInfo: purpose}
+		if purpose != "" {
+			row.Model = "cheap"
+		}
 		if err := m.Add(row); err != nil {
 			t.Fatal(err)
 		}
@@ -32,6 +35,11 @@ func TestCheckedAndRoutedSessions(t *testing.T) {
 	add(20*time.Minute, DegradeCheckClient, "", "good", DegradePass)
 	add(10*time.Minute, DegradeCheckClient, "", "good", DegradeInconclusive)
 	add(2*time.Hour, DegradeCheckClient, "", "old", DegradePass)
+	add(20*time.Minute, DegradeCheckClient, "", "first-probe-failed", DegradePass)
+	purpose = DegradeSearchFor + "m"
+	add(30*time.Minute, DegradeCheckClient, "", "first-probe-failed", DegradeFail)
+	add(5*time.Minute, DegradeCheckClient, "", "first-probe-only", DegradePass)
+	purpose = ""
 	add(10*time.Minute, "codex", "c1", "good", DegradeRouted)
 	add(5*time.Minute, "codex", "c1", "client-row", "pass") // from an older version
 

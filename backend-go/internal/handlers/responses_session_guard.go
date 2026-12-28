@@ -52,6 +52,8 @@ const (
 	// sessionSearchRepeats is how many probes with one ID may land on accounts that already failed
 	// before the ID is given up.
 	sessionSearchRepeats = 3
+	// sessionSharedIDs is how many new IDs must reach one failed account to take it for the shared one.
+	sessionSharedIDs = 2
 	// sessionOpenRequests is how many small requests may go into getting an ID off the account that new
 	// sessions share. One upstream moves new IDs on once that account has had 20 requests in a minute;
 	// more than 20 are needed when that minute ends in between.
@@ -172,7 +174,7 @@ func (pool *sessionPool) leastUsed(now time.Time) (best degradecheck.Session, us
 
 // load adds the checked sessions in the request log, such as those from before a restart and those
 // the keep-alive found.
-func (pool *sessionPool) load(p *sessionProber, now time.Time) {
+func (g *SessionGuard) load(pool *sessionPool, p *sessionProber, now time.Time) {
 	if p.reqLogManager == nil {
 		return
 	}
@@ -181,10 +183,21 @@ func (pool *sessionPool) load(p *sessionProber, now time.Time) {
 		log.Printf("⚠️ [Degrade Check] %v", err)
 	}
 	for _, s := range stored {
-		if session := degradecheck.ParseSession(s.Session); pool.sessions[session] == nil {
+		// The log does not tell the API key. Two pools with one session would use it at the same time.
+		if session := degradecheck.ParseSession(s.Session); !g.holds(session) {
 			pool.sessions[session] = &checkedSession{account: s.Account, checkedAt: s.CheckedAt}
 		}
 	}
+}
+
+// holds reports whether any pool has a session.
+func (g *SessionGuard) holds(session degradecheck.Session) bool {
+	for _, pool := range g.pools {
+		if pool.sessions[session] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // acquire returns a checked session for a conversation. It waits for a check that is due, and for a
@@ -213,7 +226,7 @@ func (g *SessionGuard) tryAcquire(p *sessionProber, client string) (session degr
 	pool := g.pool(p)
 	pool.prune(now)
 	if len(pool.sessions) == 0 {
-		pool.load(p, now)
+		g.load(pool, p, now)
 	}
 	pool.usedAt = now
 	if pool.prober == nil {
@@ -226,7 +239,7 @@ func (g *SessionGuard) tryAcquire(p *sessionProber, client string) (session degr
 		session = use.session
 	} else if client != "" && len(pool.sessions) > 0 && p.reqLogManager != nil {
 		// A conversation from before a restart.
-		stored, err := p.reqLogManager.LastRoutedSession(p.upstream.Name, p.model, client)
+		stored, err := p.reqLogManager.LastRoutedSession(p.upstream.Name, p.clientModel, client)
 		if err != nil {
 			log.Printf("⚠️ [Degrade Check] %v", err)
 		}
@@ -339,8 +352,9 @@ func (g *SessionGuard) startSearch(pool *sessionPool, p *sessionProber, now time
 			time.AfterFunc(sessionSearchPause, func() {
 				g.mu.Lock()
 				defer g.mu.Unlock()
-				if now := time.Now(); len(pool.sessions) == 0 && now.Sub(pool.turnedAway) < sessionSearchDemand {
-					g.startSearch(pool, hunt.prober, now)
+				now := time.Now()
+				if current := hunt.prober.current(p.cfgManager.GetConfig().ResponsesUpstream); current != nil && len(pool.sessions) == 0 && now.Sub(pool.turnedAway) < sessionSearchDemand {
+					g.startSearch(pool, current, now)
 				}
 			})
 		}
@@ -390,14 +404,14 @@ func (h *sessionHunt) run() {
 		}
 	}
 	if h.found == (degradecheck.Session{}) {
-		h.try(ctx, "", limit)
+		h.try(ctx, "", max(limit, h.tried+sessionSharedIDs)) // enough to recognize the shared account
 	}
 	if h.found != (degradecheck.Session{}) || h.shared == "" || !h.mayOpen {
 		return
 	}
 	if id := p.openID(ctx, h.shared); id != "" {
 		h.try(ctx, id, h.tried+limit)
-	} else {
+	} else if ctx.Err() == nil {
 		h.openFailed = true
 	}
 }
@@ -407,14 +421,11 @@ func (h *sessionHunt) run() {
 func (h *sessionHunt) try(ctx context.Context, id string, limit int) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	allowed, repeats := sessionSearchRepeats, 0
-	if id == "" {
-		allowed = 1 // two new IDs on one failed account: it is the shared one
-	}
+	repeats, landed := 0, make(map[string]int) // failed probes by account
 	next := func() (degradecheck.Session, bool) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if ctx.Err() != nil || h.tried >= limit || repeats >= allowed {
+		if ctx.Err() != nil || h.tried >= limit || repeats >= sessionSearchRepeats || h.shared != "" && id == "" {
 			return degradecheck.Session{}, false
 		}
 		h.tried++
@@ -433,17 +444,20 @@ func (h *sessionHunt) try(ctx context.Context, id string, limit int) {
 			return false
 		}
 		h.answered = true
-		if _, bad := h.failed[result.account]; bad && result.account != "" {
-			repeats++
-			if id == "" {
-				h.shared = result.account
-			}
-			return false
+		_, bad := h.failed[result.account]
+		bad = bad && result.account != ""
+		if !bad && result.label == requestlog.DegradePass {
+			return true
 		}
-		if result.label == requestlog.DegradeFail {
+		if bad {
+			repeats++
+		} else {
 			h.failed[result.account] = time.Now()
 		}
-		return result.label == requestlog.DegradePass
+		if landed[result.account]++; id == "" && result.account != "" && landed[result.account] == sessionSharedIDs {
+			h.shared = result.account
+		}
+		return false
 	}
 
 	var wg sync.WaitGroup
@@ -497,11 +511,12 @@ func (p *sessionProber) openID(ctx context.Context, shared string) string {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
-		mu     sync.Mutex // guards the rest
-		sender = p.with(sessionOpenModel)
-		opened string
-		sent   int
-		errs   int
+		cheap      = p.with(sessionOpenModel)
+		mu         sync.Mutex // guards the rest
+		cheapWorks bool
+		opened     string
+		sent       int
+		errs       int
 	)
 	next := func() *sessionProber {
 		mu.Lock()
@@ -509,7 +524,10 @@ func (p *sessionProber) openID(ctx context.Context, shared string) string {
 		if sent++; ctx.Err() != nil || sent > sessionOpenRequests || errs >= sessionSearchRepeats {
 			return nil
 		}
-		return sender
+		if errs > 0 && !cheapWorks {
+			return p // the upstream may not offer the cheap model
+		}
+		return cheap
 	}
 	var wg sync.WaitGroup
 	for range sessionSearchParallel {
@@ -520,10 +538,12 @@ func (p *sessionProber) openID(ctx context.Context, shared string) string {
 				mu.Lock()
 				if result.account == "" {
 					errs++
-					sender = p // the upstream may not offer the cheap model
-				} else if result.account != shared && opened == "" {
-					opened = id
-					cancel()
+				} else {
+					cheapWorks = cheapWorks || with == cheap
+					if result.account != shared && opened == "" {
+						opened = id
+						cancel()
+					}
 				}
 				mu.Unlock()
 			}
@@ -580,6 +600,7 @@ func routeResponsesSession(c *gin.Context, provider *providers.ResponsesProvider
 	if !ok || isTitleRequest(body) || !prober.upstream.ShouldCheckDegrade(config.RedirectModel(gjson.GetBytes(body, "model").String(), prober.upstream)) {
 		return nil, true
 	}
+	prober.clientModel, prober.model = prober.model, gjson.GetBytes(body, "model").String()
 	prober.client = c.Request
 	if id, ok := c.Value(middleware.ContextKeyAPIKeyID).(int64); ok {
 		prober.apiKeyID = &id

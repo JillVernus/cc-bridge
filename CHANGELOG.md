@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v1.5.174
+
+Fixes for model degrade detection, from a review of v1.5.173:
+
+- fix: A search that ran out of time no longer blocks getting a new session for 10 minutes, and a "New sessions to try" setting of 1 no longer prevents it.
+- fix: One failed request no longer switches the rest of a search to the expensive model, and a broad model mapping of the channel no longer turns the cheap models into it.
+- fix: An account that failed before and is reached once by chance is no longer taken for the one that new sessions share.
+- fix: Behind a composite channel, sessions are checked with the model that is really sent.
+- fix: After a restart, two API keys of one channel no longer use the same upstream session, and accounts that failed the first test of a search are left out.
+- fix: Repeated searches stop when the detection is turned off or the API key is removed.
+
 ## v1.5.173
 
 - feat: When model degrade detection knows no usable session, it now gets a new one on demand. Upstreams that keep new sessions on one shared account move them on once that account reaches its limit per minute, so a search sends up to 40 small requests to `gpt-6-luna` to reach it. Before, this happened only by chance, and requests could be stopped for a long time. A search may now take 90 seconds instead of 60.

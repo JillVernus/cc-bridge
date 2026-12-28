@@ -92,10 +92,10 @@ type CheckedSession struct {
 func (m *Manager) CheckedSessions(upstreamName, model string, since time.Time) ([]CheckedSession, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	rows, err := m.db.Query(m.convertQuery(`SELECT upstream_session, COALESCE(upstream_account, ''), degrade_check, initial_time FROM request_logs
-		WHERE initial_time >= ? AND client_id = ? AND provider_name = ? AND model = ? AND upstream_session <> '' AND degrade_check IN (?, ?)
-			AND COALESCE(failover_info, '') NOT LIKE ?
-		ORDER BY initial_time DESC`), since, DegradeCheckClient, upstreamName, model, DegradePass, DegradeFail, DegradeSearchFor+"%")
+	rows, err := m.db.Query(m.convertQuery(`SELECT upstream_session, COALESCE(upstream_account, ''), degrade_check, initial_time, COALESCE(failover_info, '') FROM request_logs
+		WHERE initial_time >= ? AND client_id = ? AND provider_name = ? AND upstream_session <> '' AND degrade_check IN (?, ?)
+			AND (model = ? AND COALESCE(failover_info, '') NOT LIKE ? OR failover_info = ?)
+		ORDER BY initial_time DESC`), since, DegradeCheckClient, upstreamName, DegradePass, DegradeFail, model, DegradeSearchFor+"%", DegradeSearchFor+model)
 	if err != nil {
 		return nil, fmt.Errorf("find checked upstream sessions: %w", err)
 	}
@@ -104,14 +104,17 @@ func (m *Manager) CheckedSessions(upstreamName, model string, since time.Time) (
 	seen, failed := make(map[string]bool), make(map[string]bool)
 	for rows.Next() {
 		var s CheckedSession
-		var label string
-		if err := rows.Scan(&s.Session, &s.Account, &label, &s.CheckedAt); err != nil {
+		var label, purpose string
+		if err := rows.Scan(&s.Session, &s.Account, &label, &s.CheckedAt, &purpose); err != nil {
 			return nil, fmt.Errorf("find checked upstream sessions: %w", err)
 		}
-		if !seen[s.Session] && label == DegradePass {
-			sessions = append(sessions, s)
+		// The first probe of a search is not enough to use a session, but its failure counts.
+		if purpose != DegradeSearchFor+model {
+			if !seen[s.Session] && label == DegradePass {
+				sessions = append(sessions, s)
+			}
+			seen[s.Session] = true
 		}
-		seen[s.Session] = true
 		if label == DegradeFail && s.Account != "" {
 			failed[s.Account] = true
 		}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,7 +30,8 @@ type sessionProber struct {
 	usageManager  *quota.UsageManager
 	upstream      *config.UpstreamConfig
 	apiKey        string
-	model         string // as the client named it
+	model         string // before the model mapping of the channel
+	clientModel   string // as the client named it: a composite channel sends another one
 	channelIndex  int
 	channelName   string
 	// apiKeyID is the API key whose request needed the check, nil for a keep-alive. Its user pays.
@@ -48,11 +50,25 @@ func (p *sessionProber) probe(ctx context.Context, session degradecheck.Session,
 	return p.ask(ctx, session, purpose, true)
 }
 
-// with returns a prober that sends another model.
+// with returns a prober that sends exactly the model given: a mapping like gpt-6 to gpt-6.3-astra would
+// make a cheap model an expensive one.
 func (p *sessionProber) with(model string) *sessionProber {
-	other := *p
-	other.model = model
+	other, upstream := *p, *p.upstream
+	upstream.ModelMapping = nil
+	other.model, other.upstream = model, &upstream
 	return &other
+}
+
+// current returns a prober with the settings that the channel has now, or nil when it no longer checks
+// the model or has lost the API key.
+func (p *sessionProber) current(upstreams []config.UpstreamConfig) *sessionProber {
+	i := slices.IndexFunc(upstreams, func(u config.UpstreamConfig) bool { return u.ID == p.upstream.ID })
+	if i < 0 || !slices.Contains(upstreams[i].APIKeys, p.apiKey) || !upstreams[i].ShouldCheckDegrade(config.RedirectModel(p.model, &upstreams[i])) {
+		return nil
+	}
+	now := p.detach()
+	now.upstream, now.channelIndex, now.channelName = &upstreams[i], i, upstreams[i].Name
+	return now
 }
 
 // ask sends a probe, or without judge a smaller request that only shows the account.

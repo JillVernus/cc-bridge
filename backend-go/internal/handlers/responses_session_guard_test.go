@@ -16,6 +16,7 @@ import (
 	"github.com/JillVernus/cc-bridge/internal/metrics"
 	"github.com/JillVernus/cc-bridge/internal/middleware"
 	"github.com/JillVernus/cc-bridge/internal/pricing"
+	"github.com/JillVernus/cc-bridge/internal/providers"
 	"github.com/JillVernus/cc-bridge/internal/requestlog"
 	"github.com/JillVernus/cc-bridge/internal/scheduler"
 	"github.com/JillVernus/cc-bridge/internal/session"
@@ -44,6 +45,7 @@ type sessionUpstream struct {
 	running  map[string]int // requests by session
 	overlaps int
 	openings int    // requests that only show the account
+	failOpen int    // the number of the one that gets an error
 	only     string // the one model it offers, if set
 	requests []sessionRequest
 }
@@ -72,8 +74,10 @@ func newSessionUpstream(t *testing.T, behave func(id, key string) (bool, string)
 			t.Error("the probe carries the client's turn metadata")
 		}
 		u.mu.Lock()
+		failed := false
 		if strings.Contains(string(body), "Say hi.") {
 			u.openings++
+			failed = u.openings == u.failOpen
 		} else {
 			u.requests = append(u.requests, sessionRequest{probe, id + "/" + key, string(body)})
 		}
@@ -85,7 +89,7 @@ func newSessionUpstream(t *testing.T, behave func(id, key string) (bool, string)
 		u.mu.Unlock()
 		time.Sleep(u.delay)
 		u.set(func() { u.running[key]-- })
-		if probe && broken || u.only != "" && gjson.GetBytes(body, "model").String() != u.only {
+		if failed || probe && broken || u.only != "" && gjson.GetBytes(body, "model").String() != u.only {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -291,35 +295,38 @@ func TestSessionGuard(t *testing.T) {
 		})
 
 		run("gets an ID off a busy shared account", func(t *testing.T) {
-			// Like an upstream whose shared account serves 20 requests a minute: later IDs go elsewhere.
-			served, moved, fresh := 0, map[string]bool{}, 0
-			u := newSessionUpstream(t, nil)
-			u.behave = func(id, key string) (bool, string) {
-				if !moved[id] {
-					if served++; served <= 20 {
-						return false, "shared"
+			for _, limit := range []int{1, 3} {
+				// Like an upstream whose shared account serves 20 requests a minute: later IDs go elsewhere.
+				served, moved, fresh := 0, map[string]bool{}, 0
+				u := newSessionUpstream(t, nil)
+				u.failOpen = 5
+				u.behave = func(id, key string) (bool, string) {
+					if !moved[id] {
+						if served++; served <= 20 {
+							return false, "shared"
+						}
+						moved[id] = true
 					}
-					moved[id] = true
+					if id != key {
+						fresh++
+					}
+					return fresh > 1 || limit == 1, "pool-" + key // the first one is bad
 				}
-				if id != key {
-					fresh++
+				b := restart(t, u, newTestRequestLogManager(t), channels, limit)
+				if body := b.post("one"); stopped(body) {
+					t.Fatalf("got %q", body)
 				}
-				return fresh > 1, "pool-" + key // the first one is bad
-			}
-			b := restart(t, u, newTestRequestLogManager(t), channels, 3)
-			if body := b.post("one"); stopped(body) {
-				t.Fatalf("got %q", body)
-			}
-			id, key, _ := strings.Cut(u.sent(false)[0], "/")
-			if !moved[id] || id == key || u.openings > 21 {
-				t.Errorf("sent in %q after %d openings", u.sent(false), u.openings)
-			}
-			for _, row := range rows(t, b.logs, true) {
-				if strings.HasSuffix(row.FailoverInfo, "new ID") != (row.Model == sessionOpenModel) {
-					t.Errorf("sent %s for %q", row.Model, row.FailoverInfo)
+				id, key, _ := strings.Cut(u.sent(false)[0], "/")
+				if !moved[id] || id == key || u.openings > 21 {
+					t.Errorf("sent in %q after %d openings", u.sent(false), u.openings)
 				}
-				if strings.HasSuffix(row.FailoverInfo, "new ID") && (row.DegradeCheck != "" || row.UpstreamAccount == "" || row.Price == 0 || row.APIKeyID == nil) {
-					t.Errorf("row %+v", row)
+				for _, row := range rows(t, b.logs, true) {
+					if strings.HasSuffix(row.FailoverInfo, "new ID") != (row.Model == sessionOpenModel) {
+						t.Errorf("sent %s for %q", row.Model, row.FailoverInfo)
+					}
+					if strings.HasSuffix(row.FailoverInfo, "new ID") && row.Status == requestlog.StatusCompleted && (row.DegradeCheck != "" || row.UpstreamAccount == "" || row.Price == 0 || row.APIKeyID == nil) {
+						t.Errorf("row %+v", row)
+					}
 				}
 			}
 		})
@@ -526,6 +533,72 @@ func TestSessionGuard(t *testing.T) {
 				t.Errorf("sent in %q", sent)
 			}
 		})
+	}
+}
+
+func newTestProber(t *testing.T, u *sessionUpstream) *sessionProber {
+	t.Helper()
+	return &sessionProber{envCfg: &config.EnvConfig{RequestTimeout: 30000}, cfgManager: newTestConfigManagerWithConfig(t, config.Config{}), reqLogManager: newTestRequestLogManager(t),
+		upstream: &config.UpstreamConfig{ID: "a", Name: "on", BaseURL: u.URL, ServiceType: "responses", Status: "active", APIKeys: []string{"sk"},
+			DegradeCheck: &config.DegradeCheck{Enabled: true, CheckMinutes: 5, SearchLimit: 8, Rules: []config.DegradeCheckRule{{Model: "gpt-6.3-astra"}}}},
+		apiKey: "sk", model: "gpt-6.3-astra", client: httptest.NewRequest(http.MethodPost, "/v1/responses", nil)}
+}
+
+func TestSharedAccountNeedsTwoNewIDs(t *testing.T) {
+	setProbeTestPricing(t)
+	answers := 0
+	u := newSessionUpstream(t, func(string, string) (bool, string) {
+		if answers++; answers == 1 {
+			return false, "pool" // failed before, and reached by chance
+		}
+		return false, "shared"
+	})
+	hunt := &sessionHunt{prober: newTestProber(t, u), failed: map[string]time.Time{"pool": time.Now()}}
+	hunt.try(t.Context(), "", 8)
+	if hunt.shared != "shared" {
+		t.Errorf("took %q for the shared account", hunt.shared)
+	}
+}
+
+func TestPoolsDoNotShareSessions(t *testing.T) {
+	setProbeTestPricing(t)
+	first := newTestProber(t, newSessionUpstream(t, func(string, string) (bool, string) { return true, "good" }))
+	first.probe(t.Context(), degradecheck.Session{ID: "s", CacheKey: "k"}, "session check")
+	second := first.detach()
+	second.apiKey = "sk-2"
+	guard := NewSessionGuard()
+	for i, p := range []*sessionProber{first, second} {
+		pool := guard.pool(p)
+		guard.load(pool, p, time.Now())
+		if len(pool.sessions) != 1-i {
+			t.Errorf("pool %d has %d sessions", i, len(pool.sessions))
+		}
+	}
+}
+
+// The model a client names can differ from the one sent, and the channel can map it once more.
+func TestProbesUseTheModelThatIsSent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setProbeTestPricing(t)
+	u := newSessionUpstream(t, func(_, key string) (bool, string) { return true, key })
+	prober := newTestProber(t, u)
+	prober.model, prober.upstream.ModelMapping = "alias", map[string]string{"gpt-6": "gpt-6.3-astra"}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Set(contextKeySessionGuard, NewSessionGuard())
+	route, ok := routeResponsesSession(c, &providers.ResponsesProvider{}, prober, []byte(`{"model":"gpt-6.3","prompt_cache_key":"one"}`), "")
+	if !ok || route == nil {
+		t.Fatalf("route %v, %v", route, ok)
+	}
+	route.release()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	models := map[string]bool{}
+	for _, r := range u.requests {
+		models[gjson.Get(r.body, "model").String()] = true
+	}
+	if len(models) != 2 || !models[sessionSearchModel] || !models["gpt-6.3-astra"] || prober.clientModel != "alias" {
+		t.Errorf("probed with %v for a client that named %q", models, prober.clientModel)
 	}
 }
 

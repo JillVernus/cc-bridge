@@ -102,13 +102,21 @@ then. The steps are:
    been and stayed in the past 24 hours counts as the shared one, and an ID that is on it now is no seed. IDs that have
    been on more accounts come first. After 3 probes on failed accounts the ID is given up.
 2. New IDs. When two of them reach the same failed account, that is the shared one. Steps 1 and 2 together try at most
-   `searchLimit` sessions.
+   `searchLimit` sessions, but step 2 always tries at least 2, since step 3 needs to know the shared account.
 3. Up to 40 requests to `gpt-6-luna` that only say hi, each with a new ID, until one is served by another account. That
    uses up what the shared account serves in a minute. This took about 25 seconds. That ID is then tried like a seed,
-   again up to `searchLimit` sessions. When no ID gets off the account, this step is left out for 10 minutes.
+   again up to `searchLimit` sessions. When no ID gets off the account, this step is left out for 10 minutes, but not
+   when the search only ran out of time. If the upstream has not answered `gpt-6-luna` and gives an error, the model of
+   the conversation is used.
 
+- `gpt-6.2-sol` and `gpt-6-luna` are sent without the model mapping of the channel, because a broad rule could turn them
+  into an expensive model. An upstream that knows them only by other names gets the model of the conversation.
+- Behind a composite channel, probes use the model that is sent to the target channel, not the one the client named.
 - Requests for the same channel, model and key share one search. After one that found nothing there is none for 2
-  minutes; then, for 30 minutes after a request was turned away, searches go on by themselves.
+  minutes; then, for 30 minutes after a request was turned away, searches go on by themselves with the settings the
+  channel has by then, and stop when it no longer checks the model.
+- The log does not tell the API key, so after a restart a session goes to the first key that needs one. Two keys never
+  use the same session.
 - If no probe gets any answer, the request is sent as usual, so normal errors and failover apply.
 
 ### Keep-alive
@@ -212,6 +220,7 @@ Because good accounts stay good, a check every few minutes is enough and none of
 - [x] New IDs on demand, and a keep-alive for the sessions themselves. From nothing, a local bridge on the real upstream
   found a session in 37 seconds and a spare in 16 more, for $0.028 in all. Two sessions idle for 33 minutes passed their
   keep-alive on the same account
+- [x] Independent review of v1.5.173: 9 findings, all fixed in v1.5.174
 
 ## Commits
 
@@ -222,3 +231,4 @@ Because good accounts stay good, a check every few minutes is enough and none of
 - `2e39fa0d` - Naming request, charges and visibility of checks (v1.5.170)
 - `2b8405a6` - Marker, countdown and list of healthy accounts (v1.5.171)
 - `b70f06ba` - No mark on ordinary requests (v1.5.172)
+- `7845d768` - New IDs on demand and keep-alive of sessions (v1.5.173)

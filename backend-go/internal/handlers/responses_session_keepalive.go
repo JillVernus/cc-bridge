@@ -42,10 +42,11 @@ func (g *SessionGuard) checkIdle(upstreams []config.UpstreamConfig, now time.Tim
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, pool := range g.pools {
-		i := slices.IndexFunc(upstreams, func(u config.UpstreamConfig) bool { return u.ID == pool.channelID })
-		// The channel may have changed since the pool was used.
-		if i < 0 || pool.prober == nil || now.Sub(pool.usedAt) > sessionKeepAliveFor || !slices.Contains(upstreams[i].APIKeys, pool.prober.apiKey) ||
-			!upstreams[i].ShouldCheckDegrade(config.RedirectModel(pool.model, &upstreams[i])) {
+		if pool.prober == nil || now.Sub(pool.usedAt) > sessionKeepAliveFor {
+			continue
+		}
+		p := pool.prober.current(upstreams)
+		if p == nil {
 			continue
 		}
 		pool.prune(now)
@@ -54,8 +55,6 @@ func (g *SessionGuard) checkIdle(upstreams []config.UpstreamConfig, now time.Tim
 			if s.check != nil || s.inFlight > 0 || now.Before(s.nextCheck) || now.Sub(s.checkedAt) < sessionKeepAliveAfter {
 				continue
 			}
-			p := pool.prober.detach()
-			p.upstream, p.channelIndex, p.channelName = &upstreams[i], i, upstreams[i].Name
 			g.startCheck(pool, p, session, "session keep-alive")
 		}
 	}
