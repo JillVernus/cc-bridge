@@ -46,17 +46,20 @@ export const useModelMappingInput = ({ pool, channel, modelMapping }: UseModelMa
   const upstreamModels = ref<{ title: string; value: string }[]>([])
   const isFetching = ref(false)
   const fetchError = ref('')
-  // The server asks the upstream with the saved channel.
+  let resets = 0
+  // The server asks the upstream with the saved channel. Another channel can be open when the answer arrives.
   const fetchUpstreamModels = async () => {
     if (!channel.value) {
       fetchError.value = t('addChannel.saveChannelFirst')
       return
     }
+    const startedAt = resets
     isFetching.value = true
     fetchError.value = ''
     try {
       const { id, index } = channel.value
       const { success, models, error } = await api.fetchUpstreamModels(pool.value, { id, index })
+      if (startedAt !== resets) return
       if (success && models) {
         upstreamModels.value = models.map(model => ({
           title: model.owned_by ? `${model.id} (${model.owned_by})` : model.id,
@@ -66,13 +69,15 @@ export const useModelMappingInput = ({ pool, channel, modelMapping }: UseModelMa
         fetchError.value = error || t('addChannel.fetchModelsFailed')
       }
     } catch (error) {
+      if (startedAt !== resets) return
       fetchError.value = error instanceof Error ? error.message : t('addChannel.fetchModelsFailed')
     } finally {
-      isFetching.value = false
+      if (startedAt === resets) isFetching.value = false
     }
   }
 
   const reset = () => {
+    resets++
     Object.assign(typed, { source: '', target: '' })
     upstreamModels.value = []
     isFetching.value = false

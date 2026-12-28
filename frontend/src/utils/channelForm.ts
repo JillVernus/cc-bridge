@@ -116,7 +116,7 @@ export const channelToForm = (channel: Channel): ChannelForm => {
     importFromResponsesChannelId: '',
     modelMapping: { ...channel.modelMapping },
     priceMultipliers: { ...channel.priceMultipliers },
-    oauthTokens: channel.oauthTokens && { ...channel.oauthTokens },
+    oauthTokens: channel.oauthTokens ? { ...channel.oauthTokens } : undefined,
     codexPriorityStandardBilling: !!channel.codexPriorityStandardBilling,
     codexServiceTierOverride: channel.codexServiceTierOverride || empty.codexServiceTierOverride,
     responsesEncryptedReasoningMode: channel.responsesEncryptedReasoningMode || empty.responsesEncryptedReasoningMode,

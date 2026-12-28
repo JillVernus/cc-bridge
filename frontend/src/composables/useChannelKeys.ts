@@ -54,7 +54,9 @@ export const useChannelKeys = ({ pool, channel, newKeys }: UseChannelKeysOptions
     typedKeyError.value = ''
     duplicateIndex.value = -1
   }
+  let loads = 0
   const load = (edited: Channel | null) => {
+    loads++
     existingKeys.value = edited?.maskedKeys ?? []
     existingCount.value = edited?.apiKeyCount ?? 0
     removedIndexes.value = new Set()
@@ -99,18 +101,20 @@ export const useChannelKeys = ({ pool, channel, newKeys }: UseChannelKeysOptions
     existingKeys.value = existingKeys.value.filter(key => key.index !== index)
     existingCount.value = existingKeys.value.length
   }
-  // Moved at once, without a save.
+  // Moved at once, without a save. Another channel can be open when the answer arrives.
   const moveExisting = async (index: number, to: 'top' | 'bottom') => {
     const position = existingKeys.value.findIndex(key => key.index === index)
     if (!channel.value || !isFullChannelPool(pool.value) || position === -1) return
+    const startedAt = loads
     movingIndex.value = index
     try {
       await api.moveApiKey(pool.value, channel.value.index, index, to)
+      if (startedAt !== loads) return
       existingKeys.value = moved(existingKeys.value, position, to).map((key, i) => ({ ...key, index: i }))
     } catch (error) {
       console.error(`Failed to move key to ${to}:`, error)
     } finally {
-      movingIndex.value = null
+      if (startedAt === loads) movingIndex.value = null
     }
   }
 

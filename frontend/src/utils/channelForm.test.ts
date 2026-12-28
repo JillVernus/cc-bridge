@@ -133,6 +133,21 @@ describe('a channel that is opened and saved', () => {
     expect(resaved({ ...EVERYTHING, serviceType }, pool)).toEqual({ ...COMMON_SAVED, serviceType, ...extra })
   })
 
+  test('keeps the backups and accepted models of a composite rule', () => {
+    const rule = {
+      pattern: 'gpt',
+      matchType: 'prefix' as const,
+      targetChannelId: 'c1',
+      targetPool: 'responses' as const,
+      targetModel: 'gpt-x',
+      failoverTargets: [{ pool: 'responses' as const, channelId: 'c2' }],
+      failoverChain: ['c2'],
+      acceptedResponseModels: ['gpt-x']
+    }
+    const { compositeMappings } = resaved({ serviceType: 'composite', compositeMappings: [rule] }, 'responses')
+    expect(compositeMappings).toEqual([rule])
+  })
+
   test('has no quota settings in the Chat pool', () => {
     expect(channelOptions(emptyChannelForm(), 'chat').quota).toBe(false)
     expect(channelOptions(emptyChannelForm(), 'gemini').quota).toBe(true)

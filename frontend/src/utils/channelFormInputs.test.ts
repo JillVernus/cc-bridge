@@ -86,6 +86,7 @@ describe('parseOAuthTokens', () => {
     ['{}', 'noAccessToken'],
     ['{"accounts":[]}', 'noEligibleAccount'],
     ['{"access_token":"a"}', 'noAccountId'],
+    ['{"access_token":"a","account_id":42,"refresh_token":"c"}', 'noAccountId'],
     ['{"access_token":"a","account_id":"b"}', 'noRefreshToken']
   ] as const)('refuses %s', (text, error) => expect(parseOAuthTokens(text)).toEqual({ error }))
 })

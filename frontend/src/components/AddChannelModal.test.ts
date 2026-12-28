@@ -103,21 +103,31 @@ test('adds a channel from a pasted address and keys', async () => {
   expect(options).toEqual({ isQuickAdd: true })
 })
 
-test('saves no second time while a save is running', async () => {
-  const { props, saves, save, saveButton } = await open('messages', channel({}))
-  props.saving = true
-  await nextTick()
-  expect(saveButton().props).toMatchObject({ disabled: true, loading: true })
-  await save()
-  expect(saves).toHaveLength(0)
+test('saves no second time while a save is running, in both forms', async () => {
+  for (const edited of [channel({}), null]) {
+    const { props, saves, save, saveButton, shown } = await open('messages', edited)
+    const pasted = 'https://relay.example sk-1'
+    if (!edited) await shown.find('v-textarea.quick-input-textarea').emit('update:modelValue', pasted)
+    expect(saveButton().props.disabled).toBe(false)
+    props.saving = true
+    await nextTick()
+    expect(saveButton().props).toMatchObject({ disabled: true, loading: true })
+    await save()
+    expect(saves).toHaveLength(0)
+    shown.close()
+    page = null
+  }
 })
 
 test('removes existing keys only with the save', async () => {
+  const removals = spyOn(api, 'removeApiKey').mockImplementation(async () => {})
+  spies.push(removals)
   const { button, save, shown } = await open('messages', channel({}))
   await button('mdi-close', 1).click()
   expect(shown.text).toContain('sk-1***')
   expect(shown.text).not.toContain('sk-0***')
   expect((await save()).options).toEqual({ removeExistingKeyIndexes: [0] })
+  expect(removals).not.toHaveBeenCalled()
 })
 
 test('imports address and keys of a Responses channel instead of using its own', async () => {
@@ -223,4 +233,23 @@ test('leaves out a price multiplier that was typed and cleared again', async () 
   await fill('addChannel.outputMultiplier', '')
   await button('Add', 1).click()
   expect((await save()).channel.priceMultipliers).toEqual({ opus: { inputMultiplier: 2 } })
+})
+
+test('an answer for the channel before does not touch the one that is open now', async () => {
+  const move = Promise.withResolvers<void>()
+  const models = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchUpstreamModels>>>()
+  spies.push(spyOn(api, 'moveApiKey').mockImplementation(() => move.promise))
+  spies.push(spyOn(api, 'fetchUpstreamModels').mockImplementation(() => models.promise))
+  const maskedKeys = [0, 1, 2].map(index => ({ index, masked: `sk-${index}***` }))
+  const { button, reopen, save, field } = await open('messages', channel({ maskedKeys }))
+  await button('mdi-arrow-up-bold').click()
+  await button('mdi-refresh').click()
+
+  await reopen(channel({ id: 'next', index: 5 }))
+  move.resolve()
+  models.resolve({ success: true, models: [{ id: 'other' }] })
+  for (let i = 0; i < 5; i++) await nextTick()
+  expect(field('addChannel.targetModel').props.items).toEqual([])
+  await button('mdi-close', 1).click()
+  expect((await save()).options).toEqual({ removeExistingKeyIndexes: [0] })
 })

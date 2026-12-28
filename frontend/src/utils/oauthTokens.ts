@@ -48,7 +48,7 @@ const parse = (text: string): OAuthImport => {
   }
 
   if (!tokens?.access_token) return { error: 'noAccessToken' }
-  if (!tokens.account_id) return { error: 'noAccountId' }
+  if (!tokens.account_id || typeof tokens.account_id !== 'string') return { error: 'noAccountId' }
   // An export can leave out the refresh token. The channel then works until the access token expires.
   if (!tokens.refresh_token && !isExport) return { error: 'noRefreshToken' }
   return {
