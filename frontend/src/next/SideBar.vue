@@ -23,6 +23,15 @@
       >
         <v-icon size="18">{{ isCollapsed ? 'mdi-chevron-double-right' : 'mdi-chevron-double-left' }}</v-icon>
       </button>
+      <button
+        type="button"
+        class="icon-button menu-close"
+        :title="t('next.closeMenu')"
+        :aria-label="t('next.closeMenu')"
+        @click="menuOpen = false"
+      >
+        <v-icon size="18">mdi-chevron-double-left</v-icon>
+      </button>
     </div>
     <template v-for="group in sectionGroups" :key="group.id">
       <h2>
@@ -189,6 +198,10 @@ h2 {
 }
 
 @media (min-width: 1101px) {
+  .top .menu-close {
+    display: none;
+  }
+
   .collapsed {
     width: 57px;
     scrollbar-width: none;
@@ -231,7 +244,7 @@ h2 {
 }
 
 @media (max-width: 1100px) {
-  .sidebar-toggle {
+  .top .sidebar-toggle {
     display: none;
   }
 
