@@ -16,7 +16,6 @@ import (
 const (
 	sessionKeepAliveAfter = 30 * time.Minute
 	sessionKeepAliveCheck = 5 * time.Minute
-	sessionKeepAliveCount = 2 // one in use and a spare
 	// sessionKeepAliveFor is how long after the last request this goes on. It covers a meal or a
 	// meeting; after a night a search costs less than keeping the sessions.
 	sessionKeepAliveFor = 3 * time.Hour
@@ -50,9 +49,12 @@ func (g *SessionGuard) checkIdle(upstreams []config.UpstreamConfig, now time.Tim
 			continue
 		}
 		pool.prune(now)
-		for _, session := range pool.usedLast(sessionKeepAliveCount) {
-			s := pool.sessions[session]
-			if s.check != nil || s.inFlight > 0 || now.Before(s.nextCheck) || now.Sub(s.checkedAt) < sessionKeepAliveAfter {
+		last := pool.usedLast(sessionMinimum)
+		for session, s := range pool.sessions {
+			if s.checking || s.busy || len(s.queue) > 0 || now.Before(s.nextCheck) {
+				continue
+			}
+			if s.away == 0 && (now.Sub(s.checkedAt) < sessionKeepAliveAfter || !slices.Contains(last, session)) {
 				continue
 			}
 			g.startCheck(pool, p, session, "session keep-alive")

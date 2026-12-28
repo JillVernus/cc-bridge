@@ -64,7 +64,7 @@ func (g *SessionGuard) describe(channels []*checkedSessionsChannel, now time.Tim
 		users := pool.users(now)
 		for session, s := range pool.sessions {
 			age := now.Sub(s.checkedAt)
-			if age > checkedSessionMaxAge {
+			if age > checkedSessionMaxAge || s.away > 0 {
 				continue
 			}
 			next := s.checkedAt.Add(time.Duration(channel.CheckMinutes) * time.Minute)
@@ -75,7 +75,7 @@ func (g *SessionGuard) describe(channels []*checkedSessionsChannel, now time.Tim
 				next = s.nextCheck
 			}
 			channel.Sessions = append(channel.Sessions, checkedSessionView{
-				Session: session.String(), Account: s.account, Model: pool.model, Conversations: users[session], Checking: s.check != nil,
+				Session: session.String(), Account: s.account, Model: pool.model, Conversations: users[session], Checking: s.checking,
 				CheckedAgo: int(age.Seconds()), NextCheckIn: int(max(next.Sub(now), 0).Seconds()), ExpiresIn: int((checkedSessionMaxAge - age).Seconds()),
 			})
 		}

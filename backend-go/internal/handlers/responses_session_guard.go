@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,12 +29,27 @@ import (
 
 const (
 	contextKeySessionGuard = "responses_session_guard"
+	contextKeySessionRoute = "responses_session_route" // of the last attempt of the request
 
 	// checkedSessionMaxAge is when a check no longer says anything: the upstream may have forgotten
 	// the session. Sessions in use are checked long before.
 	checkedSessionMaxAge = time.Hour
-	// sessionBusyWindow decides which conversations count as using a session now.
-	sessionBusyWindow = 10 * time.Minute
+	// sessionBusyWindow decides which conversations count as using a session now. Between requests a
+	// working one pauses for less than a second as a rule, and one that comes back later can share.
+	sessionBusyWindow = 2 * time.Minute
+	// sessionSwitchGap is between the end of a request and the start of one from another conversation
+	// in the same session, in case the upstream takes a moment to notice the end.
+	sessionSwitchGap = time.Second
+	// sessionWaitLimit is how long a conversation may wait for others in all before it gets a session
+	// of its own. A search takes about as long. Codex requests take 5 seconds, 99% less than 18.
+	sessionWaitLimit = 30 * time.Second
+	// sessionMinimum is how many sessions to have: one in use and a spare, should it fail.
+	sessionMinimum = 2
+	// sessionAwayPause and sessionAwayChecks are for a session whose check reached another account and
+	// failed there. One upstream sent two sessions to a bad account for some seconds or minutes and
+	// then back. The pause is a little less than sessionKeepAliveCheck, which looks for due checks.
+	sessionAwayPause  = 4 * time.Minute
+	sessionAwayChecks = 3
 	// sessionCheckTimeout is short because a request waits for the check.
 	sessionCheckTimeout = 30 * time.Second
 	// sessionRecheckPause is how long a session goes on without a check after one that got no answer.
@@ -78,7 +94,8 @@ const degradeCheckFailureStatus = http.StatusBadGateway
 // those again while they are in use. It is a cache of what the request log holds.
 //
 // Requests at the same time in one session may be spread over other accounts and stay there. So a
-// check never overlaps a request of its session, and conversations get a session each if possible.
+// session serves one request or check at a time and the others wait. Conversations may share a session
+// that way, and get one of their own only once they have waited too long for each other.
 type SessionGuard struct {
 	mu    sync.Mutex
 	pools map[string]*sessionPool // by channel, model and API key
@@ -90,6 +107,7 @@ type sessionPool struct {
 	clients          map[string]*sessionUse // by the client's own session
 	failed           map[string]time.Time   // accounts that failed a check
 	search           *sessionSearch
+	changed          chan struct{} // closed and replaced when a waiting request may go on
 	// turnedAway is when a request last found no session.
 	turnedAway time.Time
 	usedAt     time.Time      // last request
@@ -101,9 +119,14 @@ type checkedSession struct {
 	account   string // that passed the check
 	served    string // the account of the last response since then, if known
 	checkedAt time.Time
-	nextCheck time.Time     // not before this
-	check     chan struct{} // closed when the running check ends, nil without one
-	inFlight  int           // requests being served
+	nextCheck time.Time // not before this
+	checking  bool
+	away      int // checks in a row that failed on another account. No request is sent meanwhile.
+
+	busy       bool   // a request is being served
+	client     string // the conversation of that request, or of the last one
+	releasedAt time.Time
+	queue      []*sessionTicket // requests that wait, first come first served
 }
 
 // accountChanged reports whether the upstream has moved the session since its check.
@@ -111,16 +134,26 @@ func (s *checkedSession) accountChanged() bool { return s.served != "" && s.serv
 
 // due reports whether the session needs a check before the next request.
 func (s *checkedSession) due(now time.Time, maxAge time.Duration) bool {
-	return s.inFlight == 0 && !now.Before(s.nextCheck) && (s.accountChanged() || now.Sub(s.checkedAt) >= maxAge)
+	return !s.busy && !now.Before(s.nextCheck) && (s.accountChanged() || now.Sub(s.checkedAt) >= maxAge)
 }
 
 type sessionUse struct {
 	session degradecheck.Session
 	at      time.Time
+	waited  time.Duration // in this session for other conversations
+}
+
+// sessionTicket is a request that waits for a session.
+type sessionTicket struct {
+	session degradecheck.Session // whose queue it is in
+	waited  time.Duration        // for other conversations
+	blocked time.Time            // since when it waits for one now, or zero
+	// home is the session of the conversation before a restart, if looked is set.
+	home   degradecheck.Session
+	looked bool
 }
 
 type sessionSearch struct {
-	done  chan struct{}
 	ended time.Time // zero while running
 	// inconclusive: no probe got an answer, so nothing is known about the accounts.
 	inconclusive bool
@@ -133,7 +166,7 @@ func (g *SessionGuard) pool(p *sessionProber) *sessionPool {
 	key := strings.Join([]string{p.upstream.ID, p.model, p.apiKey}, "\x00")
 	pool := g.pools[key]
 	if pool == nil {
-		pool = &sessionPool{channelID: p.upstream.ID, model: p.model, sessions: make(map[degradecheck.Session]*checkedSession), clients: make(map[string]*sessionUse), failed: make(map[string]time.Time)}
+		pool = &sessionPool{channelID: p.upstream.ID, model: p.model, sessions: make(map[degradecheck.Session]*checkedSession), clients: make(map[string]*sessionUse), failed: make(map[string]time.Time), changed: make(chan struct{})}
 		g.pools[key] = pool
 	}
 	return pool
@@ -142,7 +175,7 @@ func (g *SessionGuard) pool(p *sessionProber) *sessionPool {
 // prune forgets what is too old to matter.
 func (pool *sessionPool) prune(now time.Time) {
 	maps.DeleteFunc(pool.sessions, func(_ degradecheck.Session, s *checkedSession) bool {
-		return now.Sub(s.checkedAt) > checkedSessionMaxAge
+		return !s.busy && now.Sub(s.checkedAt) > checkedSessionMaxAge
 	})
 	maps.DeleteFunc(pool.clients, func(_ string, use *sessionUse) bool { return now.Sub(use.at) > checkedSessionMaxAge })
 	maps.DeleteFunc(pool.failed, func(_ string, at time.Time) bool { return now.Sub(at) > sessionSearchPause })
@@ -159,17 +192,75 @@ func (pool *sessionPool) users(now time.Time) map[degradecheck.Session]int {
 	return count
 }
 
-// leastUsed returns the checked session that the fewest conversations use now, then the one checked
-// last, and how many use it.
-func (pool *sessionPool) leastUsed(now time.Time) (best degradecheck.Session, users int) {
-	count := pool.users(now)
+// signal lets waiting requests look again.
+func (pool *sessionPool) signal() {
+	close(pool.changed)
+	pool.changed = make(chan struct{})
+}
+
+// usable counts the sessions that requests may be sent in.
+func (pool *sessionPool) usable() (n int) {
+	for _, s := range pool.sessions {
+		if s.away == 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// ahead counts the requests that go before one in a session.
+func (s *checkedSession) ahead(ticket *sessionTicket) int {
+	n := slices.Index(s.queue, ticket)
+	if n < 0 {
+		n = len(s.queue)
+	}
+	if s.busy {
+		n++
+	}
+	return n
+}
+
+// leave takes a request out of its queue.
+func (pool *sessionPool) leave(ticket *sessionTicket) {
+	if s := pool.sessions[ticket.session]; s != nil {
+		if i := slices.Index(s.queue, ticket); i >= 0 {
+			s.queue = slices.Delete(s.queue, i, i+1)
+			pool.signal()
+		}
+	}
+}
+
+// best returns the usable session with the shortest queue, then the fewest conversations, then the
+// one the request already waits for, then the one checked last. free tells that no other conversation
+// uses it.
+func (pool *sessionPool) best(now time.Time, client string, ticket *sessionTicket) (best degradecheck.Session, free bool) {
+	users := pool.users(now)
+	if use := pool.clients[client]; use != nil && users[use.session] > 0 {
+		users[use.session]--
+	}
 	for session, s := range pool.sessions {
-		if best == (degradecheck.Session{}) || count[session] < count[best] ||
-			count[session] == count[best] && s.checkedAt.After(pool.sessions[best].checkedAt) {
+		if s.away > 0 {
+			continue
+		}
+		b := pool.sessions[best]
+		if b == nil || cmp.Or(cmp.Compare(s.ahead(ticket), b.ahead(ticket)), cmp.Compare(users[session], users[best]),
+			compareBool(best == ticket.session, session == ticket.session), b.checkedAt.Compare(s.checkedAt)) < 0 {
 			best = session
 		}
 	}
-	return best, count[best]
+	s := pool.sessions[best]
+	return best, s != nil && users[best] == 0 && s.ahead(ticket) == 0
+}
+
+// compareBool orders false before true.
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1
+	}
+	return 1
 }
 
 // load adds the checked sessions in the request log, such as those from before a restart and those
@@ -200,26 +291,43 @@ func (g *SessionGuard) holds(session degradecheck.Session) bool {
 	return false
 }
 
-// acquire returns a checked session for a conversation. It waits for a check that is due, and for a
-// search when every known session is in use or none is known. It returns a zero Session and true when
-// the upstream could not be checked at all, and false when no session passed.
+// acquire returns a checked session for a conversation. It waits for the requests before it, for a
+// check that is due, and for a search when no session is known. It returns a zero Session and true
+// when the upstream could not be checked at all, and false when no session passed.
 func (g *SessionGuard) acquire(ctx context.Context, p *sessionProber, client string) (degradecheck.Session, bool) {
+	ticket := &sessionTicket{}
+	defer func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.pool(p).leave(ticket)
+	}()
 	for {
-		session, ok, wait := g.tryAcquire(p, client)
+		session, ok, wait := g.tryAcquire(p, client, ticket)
 		if wait == nil {
 			return session, ok
 		}
+		var timer <-chan time.Time
+		if wait.limit > 0 {
+			timer = time.After(wait.limit)
+		}
 		select {
-		case <-wait:
+		case <-wait.changed:
+		case <-timer:
 		case <-ctx.Done():
 			return degradecheck.Session{}, false
 		}
 	}
 }
 
-// tryAcquire returns what to wait for when there is no answer yet. A session it returns counts as in
-// flight until release.
-func (g *SessionGuard) tryAcquire(p *sessionProber, client string) (session degradecheck.Session, ok bool, wait <-chan struct{}) {
+// sessionWait tells a request to look again when the pool changes, or after a time if limit is set.
+type sessionWait struct {
+	changed <-chan struct{}
+	limit   time.Duration
+}
+
+// tryAcquire returns what to wait for when there is no answer yet. A session it returns is busy until
+// release.
+func (g *SessionGuard) tryAcquire(p *sessionProber, client string, ticket *sessionTicket) (session degradecheck.Session, ok bool, wait *sessionWait) {
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -233,67 +341,100 @@ func (g *SessionGuard) tryAcquire(p *sessionProber, client string) (session degr
 		pool.prober = p.detach()
 		pool.prober.apiKeyID = nil
 	}
+	if !ticket.blocked.IsZero() {
+		ticket.waited, ticket.blocked = ticket.waited+now.Sub(ticket.blocked), time.Time{}
+	}
+	again := func(limit time.Duration) (degradecheck.Session, bool, *sessionWait) {
+		return degradecheck.Session{}, false, &sessionWait{pool.changed, limit}
+	}
 
-	use := pool.clients[client]
+	use, waited := pool.clients[client], ticket.waited
 	if use != nil {
 		session = use.session
+		waited += use.waited
 	} else if client != "" && len(pool.sessions) > 0 && p.reqLogManager != nil {
-		// A conversation from before a restart.
-		stored, err := p.reqLogManager.LastRoutedSession(p.upstream.Name, p.clientModel, client)
-		if err != nil {
-			log.Printf("⚠️ [Degrade Check] %v", err)
+		if !ticket.looked {
+			// A conversation from before a restart.
+			stored, err := p.reqLogManager.LastRoutedSession(p.upstream.Name, p.clientModel, client)
+			if err != nil {
+				log.Printf("⚠️ [Degrade Check] %v", err)
+			}
+			ticket.home, ticket.looked = degradecheck.ParseSession(stored), true
 		}
-		session = degradecheck.ParseSession(stored)
+		session = ticket.home
 	}
-	if pool.sessions[session] == nil {
-		var users int
-		session, users = pool.leastUsed(now)
-		if none := len(pool.sessions) == 0; none || users > 0 && client != "" {
+	best, free := pool.best(now, client, ticket)
+	if s := pool.sessions[session]; s == nil || s.away > 0 {
+		if best == (degradecheck.Session{}) {
 			search := g.startSearch(pool, p, now)
 			if search.ended.IsZero() {
-				return degradecheck.Session{}, false, search.done
+				return again(0)
 			}
 			// It found nothing a moment ago.
-			if none {
-				if !search.inconclusive {
-					pool.turnedAway = now
-				}
-				return degradecheck.Session{}, search.inconclusive, nil
+			if !search.inconclusive {
+				pool.turnedAway = now
 			}
+			return degradecheck.Session{}, search.inconclusive, nil
 		}
+		session = best
+	} else if free && waited >= sessionWaitLimit && s.ahead(ticket) > 0 {
+		session = best // the prompt cache is lost once, but the waiting ends
 	}
 
 	s := pool.sessions[session]
-	if s.check == nil && s.due(now, time.Duration(p.upstream.DegradeCheck.CheckMinutes)*time.Minute) {
+	if !slices.Contains(s.queue, ticket) {
+		pool.leave(ticket)
+		ticket.session, s.queue = session, append(s.queue, ticket)
+	}
+	switch gap := sessionSwitchGap - now.Sub(s.releasedAt); {
+	case s.ahead(ticket) > 0:
+		if own := s.busy && s.client == client && client != "" && s.ahead(ticket) == 1; !own {
+			ticket.blocked = now
+		}
+		if waited >= sessionWaitLimit {
+			g.startSearch(pool, p, now)
+			return again(0)
+		}
+		return again(sessionWaitLimit - waited)
+	case s.checking:
+		return again(0)
+	case s.due(now, time.Duration(p.upstream.DegradeCheck.CheckMinutes)*time.Minute):
 		g.startCheck(pool, p.detach(), session, "session check")
+		return again(0)
+	case gap > 0 && (client == "" || s.client != client):
+		ticket.blocked = now
+		return again(gap)
 	}
-	if s.check != nil {
-		return degradecheck.Session{}, false, s.check
-	}
-	s.inFlight++
+	s.queue, s.busy, s.client = s.queue[1:], true, client
 	if client != "" {
-		pool.clients[client] = &sessionUse{session: session, at: now}
-		if _, users := pool.leastUsed(now); users > 0 && (use == nil || use.session != session) {
-			g.startSearch(pool, p, now) // so that the next conversation need not wait
+		moved := use == nil || use.session != session
+		if moved {
+			waited = 0
+		}
+		pool.clients[client] = &sessionUse{session: session, at: now, waited: waited}
+		if moved && pool.usable() < sessionMinimum {
+			g.startSearch(pool, p, now)
 		}
 	}
 	return session, true, nil
 }
 
-// release ends what tryAcquire counted as in flight.
+// release ends the request that tryAcquire let through.
 func (g *SessionGuard) release(p *sessionProber, session degradecheck.Session) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if s := g.pool(p).sessions[session]; s != nil && s.inFlight > 0 {
-		s.inFlight--
+	pool := g.pool(p)
+	if s := pool.sessions[session]; s != nil {
+		s.busy, s.releasedAt = false, time.Now()
 	}
+	pool.signal()
 }
 
 // startCheck checks a session again. It outlives the request, since others may wait for it too, so p
 // must be detached. The caller holds g.mu.
 func (g *SessionGuard) startCheck(pool *sessionPool, p *sessionProber, session degradecheck.Session, purpose string) {
 	s := pool.sessions[session]
-	s.check = make(chan struct{})
+	s.checking = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), sessionCheckTimeout)
 		defer cancel()
@@ -308,6 +449,12 @@ func (g *SessionGuard) startCheck(pool *sessionPool, p *sessionProber, session d
 		switch {
 		case result.label == requestlog.DegradeInconclusive:
 			s.nextCheck = time.Now().Add(sessionRecheckPause)
+		case result.label == requestlog.DegradeFail && s.account != "" && result.account != "" && result.account != s.account && s.away+1 < sessionAwayChecks:
+			// This says nothing about the account of the session, which may be back there soon.
+			log.Printf("🧪 [Degrade Check] channel '%s' model %s: session %s is away from its account, on %q", p.channelName, p.model, session, result.account)
+			s.away++
+			s.nextCheck, s.served = time.Now().Add(sessionAwayPause), ""
+			pool.failed[result.account] = time.Now()
 		case result.label == requestlog.DegradeFail:
 			log.Printf("🧪 [Degrade Check] channel '%s' model %s: session %s failed its check (account %q)", p.channelName, p.model, session, result.account)
 			delete(pool.sessions, session)
@@ -317,10 +464,10 @@ func (g *SessionGuard) startCheck(pool *sessionPool, p *sessionProber, session d
 			log.Printf("🧪 [Degrade Check] channel '%s' model %s: session %s moved to account %q", p.channelName, p.model, session, s.served)
 			delete(pool.sessions, session)
 		default:
-			s.checkedAt, s.account, s.served = time.Now(), result.account, ""
+			s.checkedAt, s.account, s.served, s.away = time.Now(), result.account, "", 0
 		}
-		close(s.check)
-		s.check = nil
+		s.checking = false
+		pool.signal()
 	}()
 }
 
@@ -330,7 +477,7 @@ func (g *SessionGuard) startSearch(pool *sessionPool, p *sessionProber, now time
 	if search := pool.search; search != nil && (search.ended.IsZero() || now.Sub(search.ended) < sessionSearchPause) {
 		return search
 	}
-	search := &sessionSearch{done: make(chan struct{})}
+	search := &sessionSearch{}
 	pool.search = search
 	hunt := &sessionHunt{prober: p.detach(), failed: maps.Clone(pool.failed), mayOpen: now.Sub(pool.openFailed) >= sessionOpenPause}
 	// The search outlives the request, since its result is shared.
@@ -353,12 +500,12 @@ func (g *SessionGuard) startSearch(pool *sessionPool, p *sessionProber, now time
 				g.mu.Lock()
 				defer g.mu.Unlock()
 				now := time.Now()
-				if current := hunt.prober.current(p.cfgManager.GetConfig().ResponsesUpstream); current != nil && len(pool.sessions) == 0 && now.Sub(pool.turnedAway) < sessionSearchDemand {
+				if current := hunt.prober.current(p.cfgManager.GetConfig().ResponsesUpstream); current != nil && pool.usable() == 0 && now.Sub(pool.turnedAway) < sessionSearchDemand {
 					g.startSearch(pool, current, now)
 				}
 			})
 		}
-		close(search.done)
+		pool.signal()
 	}()
 	return search
 }
@@ -594,8 +741,11 @@ func isTitleRequest(body []byte) bool {
 // for it. It returns false when no session passed; the request must not be sent then. The route is
 // nil when the request goes out as it is.
 func routeResponsesSession(c *gin.Context, provider *providers.ResponsesProvider, prober *sessionProber, body []byte, requestID string) (*sessionRoute, bool) {
-	// The provider also serves the channel tried before this one.
+	// The provider also serves the attempt before this one, which is over.
 	provider.UpstreamSession = degradecheck.Session{}
+	if before, ok := c.Value(contextKeySessionRoute).(*sessionRoute); ok {
+		before.release()
+	}
 	guard, ok := c.Value(contextKeySessionGuard).(*SessionGuard)
 	if !ok || isTitleRequest(body) || !prober.upstream.ShouldCheckDegrade(config.RedirectModel(gjson.GetBytes(body, "model").String(), prober.upstream)) {
 		return nil, true
@@ -613,6 +763,7 @@ func routeResponsesSession(c *gin.Context, provider *providers.ResponsesProvider
 	route := &sessionRoute{guard: guard, prober: prober.detach(), session: session, requestID: requestID}
 	route.release = sync.OnceFunc(func() { guard.release(route.prober, session) })
 	context.AfterFunc(c.Request.Context(), route.release) // for requests that get no response
+	c.Set(contextKeySessionRoute, route)
 	route.record("")
 	return route, true
 }

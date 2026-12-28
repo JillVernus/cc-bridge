@@ -30,7 +30,7 @@ func TestSessionKeepAlive(t *testing.T) {
 			pool.sessions[session("used")].checkedAt = time.Now().Add(-28 * time.Minute)
 		}, true, []string{"id/spare"}, 3},
 		{"leaves a session with a running request alone", func(_ *config.UpstreamConfig, pool *sessionPool) {
-			pool.sessions[session("used")].inFlight = 1
+			pool.sessions[session("used")].busy = true
 		}, true, []string{"id/spare"}, 3},
 		{"stops 3 hours after the last request", func(_ *config.UpstreamConfig, pool *sessionPool) { pool.usedAt = time.Now().Add(-181 * time.Minute) }, true, nil, 3},
 		{"stops with the detection", func(u *config.UpstreamConfig, _ *sessionPool) { u.DegradeCheck.Enabled = false }, true, nil, 3},
@@ -61,7 +61,7 @@ func TestSessionKeepAlive(t *testing.T) {
 				guard.mu.Lock()
 				defer guard.mu.Unlock()
 				for _, s := range pool.sessions {
-					if s.check != nil {
+					if s.checking {
 						return false
 					}
 				}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v1.5.178
+
+- feat: With model degrade detection, an upstream session now serves one request at a time, and requests of other conversations wait for their turn. So conversations can share a healthy account without being moved to another one.
+- feat: A new conversation no longer makes cc-bridge look for one more healthy account. It keeps two, and gets another one only for a conversation that has waited 30 seconds in all for others. Before, several short conversations at once left many accounts behind that nobody used. An account counts as in use for 2 minutes after a request instead of 10.
+- fix: A healthy session is no longer dropped when the upstream sends its check to another account for a moment. It is set aside and checked again after about 5 minutes, and dropped only after three such checks in a row.
+
 ## v1.5.177
 
 - fix: Deleting a channel no longer deletes another one when the list changed before the confirmation, for example because another admin removed a channel. Keys added or removed while editing a channel also stay with that channel.

@@ -71,11 +71,16 @@ the session ID and `prompt_cache_key` sent upstream.
 
 - A conversation, known by its own `prompt_cache_key`, stays in the session it used last. So its prompt cache is lost once
   per change of session.
-- Conversations get a session each, because requests at the same time in one session may move to other accounts. A new
-  conversation takes a checked session that nobody used in the last 10 minutes. When it takes the last one, a search for
-  a spare starts in the background, so that the next conversation need not wait.
-- When no free session is known, the request waits for a search. If that finds nothing, it shares the session with the
-  fewest conversations.
+- A session serves one request or check at a time, because requests at the same time may move to other accounts. The
+  others wait, first come first served, and 1 second longer when the last request was from another conversation. A
+  request is over when its response ends or its client gives up. There is no other limit on the wait.
+- A new conversation takes the session with the shortest queue, then the one that the fewest conversations used in the
+  last 2 minutes. It does not start a search while 2 sessions are known: one in use and a spare, should it fail.
+- A conversation that has waited 30 seconds in all for others, and would have to wait again, moves to a session that
+  nobody uses, or starts a search for one and moves when it is found. So the number of sessions follows the work that
+  really runs at the same time, not the number of conversations. Of 3,170 Codex requests half took less than 5.2 seconds
+  and 99% less than 17.4, so short conversations rarely wait that long.
+- When no session is known, the request waits for a search.
 - The request with which Codex names a new conversation is left alone: it is recognized by an output schema with only a
   `title`. Codex sends it beside the first turn with a cache key of its own, so it took a second session, started a second
   search, and failed when that took longer than the 30 seconds Codex waits.
@@ -86,7 +91,11 @@ the session ID and `prompt_cache_key` sent upstream.
 - When a request uses a session whose last pass is older than `checkMinutes`, a check runs first and the request waits
   for it, 7 seconds on average. Nothing is checked while nobody uses the channel.
 - A check never overlaps a request of its session: it is put off while one is being served.
-- A failed check is repeated at once. If both fail, the session is dropped and the waiting request gets another one.
+- A failed check is repeated at once. If both fail on the account of the session, it is dropped and the waiting request
+  gets another one.
+- If they fail on another account, the session is set aside: no request is sent in it, and the keep-alive checks it again
+  after about 5 minutes. It is back when it passes, and dropped at the third such check in a row. On 2026-12-28 an
+  upstream served two sessions from its shared account for some seconds at least, and 20 minutes later both were back.
 - Responses name the account in `safety_identifier`. When it differs from the checked one, the next request waits for a
   check. If that does not reach the account of the conversation, the session is dropped.
 - A check without an answer after 30 seconds, or with an upstream error, decides nothing. The next one is a minute later.
@@ -123,7 +132,7 @@ then. The steps are:
 
 Every 5 minutes cc-bridge looks at the 2 sessions used last of each channel, model and API key, and checks those whose
 last check is 30 minutes old. This keeps them on their account during a break, unless the upstream drops the ID. A
-session that fails twice is dropped, and none is searched until a request needs it. This ends 3 hours after the last
+session is dropped or set aside as above, and none is searched until a request needs it. This ends 3 hours after the last
 request, so at most about 12 requests go into a break. It starts with the first request after a restart.
 
 ### Stopping
@@ -183,7 +192,7 @@ Because good accounts stay good, a check every few minutes is enough and none of
 | Check every few minutes | Check in every request | See above. The price: answers can be degraded until the next check |
 | The request waits for the check | Check beside it | Overlapping requests change accounts, so such a check may move the conversation to an unchecked account and report on the old one. The price is about 7 seconds per check, a tenth of the time of a busy conversation at the default |
 | Check only when a request arrives | A timer | Nothing is spent while the channel is idle |
-| A session per conversation, with a spare | Share sessions | The same reason. The price is about 5 more probes per new conversation |
+| Share sessions and take turns | A session per conversation, as up to v1.5.176 | Short conversations started together each got an account that nobody used afterwards. The price is a wait of some seconds while two conversations work at the same time, up to 30 seconds in all |
 | Search before the first request | Send it and search beside it | New sessions are mostly degraded, so the first answer would be too. The price is a wait of up to 90 seconds |
 | Get a new ID when it is needed | Look for spare IDs all day | It takes about 25 seconds and costs nothing while the channel is idle |
 | Stop, no channel failover | Try the next channel | The owner wants to be told; failover can be added later |
@@ -198,8 +207,7 @@ Because good accounts stay good, a check every few minutes is enough and none of
 - On an upstream that does not pick the account by session, only the account watch and the periodic checks remain, and
   a new session may be served by any account. If the response names no account, only the checks remain.
 - A turn can still stop when no try passes.
-- Conversations share a session when no other is found, and one conversation can send requests at the same time. The
-  account watch then starts a check once nothing is in flight.
+- A request that waits for a session already holds its slot of the channel's concurrency limit.
 - A model that is not degraded but does not know the facts fails every check. Try a new model on a healthy account
   before adding it. Some weaker models also know the facts, so a downgrade to those is not caught.
 - Re-measure when the upstream models change.
@@ -221,6 +229,10 @@ Because good accounts stay good, a check every few minutes is enough and none of
   found a session in 37 seconds and a spare in 16 more, for $0.028 in all. Two sessions idle for 33 minutes passed their
   keep-alive on the same account
 - [x] Independent review of v1.5.173: 9 findings, all fixed in v1.5.174
+- [x] Turns in a session, sessions on demand, and sessions away from their account
+- [x] The same with real Codex conversations, 3 at a time: 96 requests, every answer right, none overlapped in a session,
+  none changed account. Two that shared a session took turns more than 20 times and kept their prompt caches. The third
+  got a session of its own after about 30 seconds of waiting, and two later ones used the known sessions without a search
 
 ## Commits
 
@@ -232,3 +244,4 @@ Because good accounts stay good, a check every few minutes is enough and none of
 - `2b8405a6` - Marker, countdown and list of healthy accounts (v1.5.171)
 - `b70f06ba` - No mark on ordinary requests (v1.5.172)
 - `7845d768` - New IDs on demand and keep-alive of sessions (v1.5.173)
+- `b1c83a49` - Fixes from a review of v1.5.173 (v1.5.174)

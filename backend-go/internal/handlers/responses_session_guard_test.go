@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -440,26 +441,22 @@ func TestSessionGuard(t *testing.T) {
 			}
 		})
 
-		run("gives each conversation a session of its own", func(t *testing.T) {
+		run("lets conversations take turns in few sessions", func(t *testing.T) {
 			u, logs := newSessionUpstream(t, own(true)), newTestRequestLogManager(t)
 			u.delay = 10 * time.Millisecond
-			checked(t, logs, "s/k", "account-sk", 10*time.Minute)
+			checked(t, logs, "s/k", "account-sk", 4*time.Minute)
 			b := restart(t, u, logs, channels, 8)
 			b.post("one")
 			var wg sync.WaitGroup
-			for _, client := range []string{"one", "two", "three"} {
-				wg.Go(func() {
-					for range 3 {
-						b.post(client)
-					}
-				})
+			for _, client := range []string{"one", "two", "three", "four"} {
+				wg.Go(func() { b.post(client); b.post(client) })
 			}
 			wg.Wait()
 			used := map[string]int{}
 			for _, session := range u.sent(false) {
 				used[session]++
 			}
-			if len(used) != 3 || used["s/k"] != 4 || u.overlaps != 0 {
+			if len(used) > 2 || used["s/k"] < 3 || u.overlaps != 0 {
 				t.Errorf("used %v with %d overlaps", used, u.overlaps)
 			}
 			b = restart(t, u, logs, channels, 8)
@@ -544,6 +541,189 @@ func newTestProber(t *testing.T, u *sessionUpstream) *sessionProber {
 		apiKey: "sk", model: "gpt-6.3-astra", client: httptest.NewRequest(http.MethodPost, "/v1/responses", nil)}
 }
 
+// testPool returns a guard that knows sessions "s/<key>", each on an account named like its key.
+func testPool(t *testing.T, u *sessionUpstream, keys ...string) (*SessionGuard, *sessionProber, *sessionPool, func(key string) *checkedSession) {
+	guard, prober := NewSessionGuard(), newTestProber(t, u)
+	pool := guard.pool(prober)
+	for _, key := range keys {
+		pool.sessions[degradecheck.Session{ID: "s", CacheKey: key}] = &checkedSession{account: key, checkedAt: time.Now()}
+	}
+	return guard, prober, pool, func(key string) *checkedSession {
+		guard.mu.Lock()
+		defer guard.mu.Unlock()
+		return pool.sessions[degradecheck.Session{ID: "s", CacheKey: key}]
+	}
+}
+
+func TestSessionServesOneRequestAtATime(t *testing.T) {
+	setProbeTestPricing(t)
+	guard, prober, pool, _ := testPool(t, newSessionUpstream(t, func(string, string) (bool, string) { return false, "bad" }), "k")
+	queued := func(n int) {
+		t.Helper()
+		eventually(t, fmt.Sprintf("%d requests in the queue", n), func() bool {
+			guard.mu.Lock()
+			defer guard.mu.Unlock()
+			for _, s := range pool.sessions {
+				return len(s.queue) == n
+			}
+			return false
+		})
+	}
+	session, ok := guard.acquire(t.Context(), prober, "one")
+	if !ok || session.CacheKey != "k" {
+		t.Fatalf("got %q, %v", session, ok)
+	}
+	type turn struct {
+		client string
+		at     time.Time
+	}
+	turns := make(chan turn, 3)
+	take := func(client string) {
+		if _, ok := guard.acquire(t.Context(), prober, client); ok {
+			turns <- turn{client, time.Now()}
+		}
+	}
+	go take("two")
+	queued(1)
+	left, leave := context.WithCancel(t.Context())
+	gone := make(chan bool)
+	go func() { _, ok := guard.acquire(left, prober, "gone"); gone <- ok }()
+	queued(2)
+	go take("one") // it does not get ahead of the others
+	queued(3)
+	leave()
+	if <-gone {
+		t.Error("a request that was canceled got the session")
+	}
+	queued(2)
+	select {
+	case next := <-turns:
+		t.Fatalf("%q went on beside a request", next.client)
+	default:
+	}
+	for _, want := range []string{"two", "one"} {
+		released := time.Now()
+		guard.release(prober, session)
+		next := <-turns
+		if gap := next.at.Sub(released); next.client != want || gap < sessionSwitchGap-10*time.Millisecond || gap > 2*sessionSwitchGap {
+			t.Errorf("%q was next after %v, want %q after %v", next.client, gap, want, sessionSwitchGap)
+		}
+	}
+	guard.mu.Lock()
+	if waited := pool.clients["one"].waited; waited < sessionSwitchGap*3/2 {
+		t.Errorf("counted %v of waiting for others", waited) // although the last request before was its own
+	}
+	guard.mu.Unlock()
+	released := time.Now()
+	guard.release(prober, session)
+	if guard.acquire(t.Context(), prober, "one"); time.Since(released) > sessionSwitchGap/2 {
+		t.Errorf("the same conversation waited %v", time.Since(released))
+	}
+}
+
+func TestConversationGetsItsOwnSessionAfterWaiting(t *testing.T) {
+	setProbeTestPricing(t)
+	home := degradecheck.Session{ID: "s", CacheKey: "home"}
+	for _, tt := range []struct {
+		name         string
+		waited       time.Duration
+		alone, spare bool
+		want         string // key, "" for none, "new" for one from a search
+	}{
+		{"not yet", sessionWaitLimit / 2, false, true, ""},
+		{"takes the spare", sessionWaitLimit, false, true, "spare"},
+		{"stays when it need not wait", sessionWaitLimit, true, true, "home"},
+		{"searches without a spare", sessionWaitLimit, false, false, "new"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			keys := []string{"home"}
+			if tt.spare {
+				keys = append(keys, "spare")
+			}
+			guard, prober, pool, get := testPool(t, newSessionUpstream(t, func(_, key string) (bool, string) { return true, key }), keys...)
+			pool.clients["one"] = &sessionUse{session: home, at: time.Now(), waited: tt.waited}
+			if !tt.alone {
+				pool.clients["two"] = &sessionUse{session: home, at: time.Now()}
+				get("home").busy, get("home").client = true, "two"
+			}
+			limit := 100 * time.Millisecond
+			if tt.want == "new" {
+				limit = 10 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), limit)
+			defer cancel()
+			session, _ := guard.acquire(ctx, prober, "one")
+			got := session.CacheKey
+			if got != "" && !slices.Contains(keys, got) {
+				got = "new"
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSessionAwayFromItsAccount(t *testing.T) {
+	setProbeTestPricing(t)
+	u := newSessionUpstream(t, nil)
+	account := "shared"
+	u.behave = func(_, key string) (bool, string) {
+		if key == "k" && account != "k" {
+			return false, account
+		}
+		return true, key
+	}
+	guard, prober, pool, get := testPool(t, u, "k", "spare")
+	upstreams := []config.UpstreamConfig{*prober.upstream}
+	pool.prober, pool.usedAt = prober.detach(), time.Now()
+	pool.clients["one"] = &sessionUse{session: degradecheck.Session{ID: "s", CacheKey: "k"}, at: time.Now()}
+	get("k").checkedAt = time.Now().Add(-sessionKeepAliveAfter)
+	look := func(after time.Duration) {
+		t.Helper()
+		guard.checkIdle(upstreams, time.Now().Add(after))
+		eventually(t, "the check to end", func() bool {
+			s := get("k")
+			return s == nil || !func() bool { guard.mu.Lock(); defer guard.mu.Unlock(); return s.checking }()
+		})
+	}
+	look(0)
+	if s := get("k"); s == nil || s.away != 1 {
+		t.Fatalf("after one check on another account: %+v", s)
+	}
+	if session, ok := guard.acquire(t.Context(), prober, "one"); !ok || session.CacheKey != "spare" {
+		t.Errorf("meanwhile the conversation got %q, %v", session, ok)
+	}
+	channel := &checkedSessionsChannel{ChannelID: "a"}
+	if guard.describe([]*checkedSessionsChannel{channel}, time.Now()); len(channel.Sessions) != 1 {
+		t.Errorf("listed %+v", channel.Sessions)
+	}
+	before := len(u.sent(true))
+	if look(time.Minute); len(u.sent(true)) != before {
+		t.Error("checked again too soon")
+	}
+	u.set(func() { account = "k" })
+	if look(sessionKeepAliveCheck); get("k") == nil || get("k").away != 0 {
+		t.Errorf("back on its account: %+v", get("k"))
+	}
+
+	u.set(func() { account = "shared" })
+	for i := range sessionAwayChecks {
+		if get("k") == nil {
+			t.Fatalf("dropped after %d checks", i)
+		}
+		guard.mu.Lock()
+		pool.sessions[degradecheck.Session{ID: "s", CacheKey: "k"}].nextCheck = time.Time{}
+		pool.sessions[degradecheck.Session{ID: "s", CacheKey: "k"}].checkedAt = time.Now().Add(-sessionKeepAliveAfter)
+		pool.clients["two"] = &sessionUse{session: degradecheck.Session{ID: "s", CacheKey: "k"}, at: time.Now()}
+		guard.mu.Unlock()
+		look(0)
+	}
+	if s := get("k"); s != nil {
+		t.Errorf("still there after %d checks on another account: %+v", sessionAwayChecks, s)
+	}
+}
+
 func TestSharedAccountNeedsTwoNewIDs(t *testing.T) {
 	setProbeTestPricing(t)
 	answers := 0
@@ -590,14 +770,20 @@ func TestProbesUseTheModelThatIsSent(t *testing.T) {
 	if !ok || route == nil {
 		t.Fatalf("route %v, %v", route, ok)
 	}
-	route.release()
+	// The next attempt of the same request does not wait for the one before.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c.Request = c.Request.WithContext(ctx)
+	if again, ok := routeResponsesSession(c, &providers.ResponsesProvider{}, prober, []byte(`{"model":"gpt-6.3","prompt_cache_key":"one"}`), ""); !ok || again.session != route.session {
+		t.Errorf("the next attempt got %v, %v", again, ok)
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	models := map[string]bool{}
 	for _, r := range u.requests {
 		models[gjson.Get(r.body, "model").String()] = true
 	}
-	if len(models) != 2 || !models[sessionSearchModel] || !models["gpt-6.3-astra"] || prober.clientModel != "alias" {
+	if len(models) != 2 || !models[sessionSearchModel] || !models["gpt-6.3-astra"] || prober.clientModel == "" {
 		t.Errorf("probed with %v for a client that named %q", models, prober.clientModel)
 	}
 }
