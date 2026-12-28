@@ -27,7 +27,7 @@
           </template>
           <div v-if="groupBy === 'client'" class="id-tooltip">
             <div v-if="names.clients[id]" class="alias-tooltip-row">
-              <span class="alias-label">{{ t('requestLog.alias') }}:</span> {{ names.clients[id] }}
+              <span class="id-label">{{ t('requestLog.alias') }}:</span> {{ names.clients[id] }}
             </div>
             <div><span class="id-label">{{ t('requestLog.clientId') }}:</span> {{ plainUserId(id) }}</div>
           </div>
@@ -114,11 +114,6 @@ const editAlias = (id: string) => {
   height: 28px;
 }
 
-/* =========================================
-   Global Tooltip Theme Styles
-   Note: Tooltip styles are in src/assets/style.css
-   because tooltips are teleported to body.
-   ========================================= */
 .group-by-toggle .v-btn {
   height: 28px !important;
   min-width: 36px !important;

@@ -107,7 +107,6 @@
 }
 
 /* Alias tooltip labels */
-.alias-label,
 .id-label {
   color: rgba(255, 255, 255, 0.7);
   margin-right: 4px;
@@ -115,4 +114,73 @@
 
 .alias-tooltip-row {
   margin-bottom: 4px;
+}
+
+.id-cell {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skeleton-bar {
+  position: relative;
+  display: inline-block;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(var(--v-theme-on-surface), 0.08);
+}
+
+.skeleton-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(var(--v-theme-on-surface), 0.15) 50%, transparent 100%);
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.cache-create-color {
+  color: rgb(var(--v-theme-success)) !important; /* Same as text-success */
+}
+
+.cache-hit-color {
+  color: rgb(var(--v-theme-warning)) !important; /* Same as text-warning */
+}
+
+.v-theme--dark .cache-create-color {
+  color: rgb(var(--v-theme-success)) !important;
+}
+
+.v-theme--dark .cache-hit-color {
+  color: rgb(var(--v-theme-warning)) !important;
+}
+
+/* Stacked column cells */
+.stacked-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.3;
+  padding: 2px 0;
+}
+
+.stacked-secondary {
+  font-size: 0.7rem;
+  opacity: 0.7;
+  line-height: 1.2;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+
+  100% {
+    transform: translateX(100%);
+  }
 }

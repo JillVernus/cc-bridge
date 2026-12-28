@@ -58,7 +58,9 @@
                   v-if="compact && window.untilReset"
                   type="button"
                   class="quota-reset quota-secondary"
-                  :aria-label="`${account.name} · ${window.duration} · ${showResetTime ? window.reset : window.untilReset}`"
+                  :aria-label="
+                    [account.name, window.duration, showResetTime ? window.reset : window.untilReset].join(' · ')
+                  "
                   :aria-pressed="showResetTime"
                   :title="t(showResetTime ? 'forwardProxy.showCountdown' : 'forwardProxy.showResetTime')"
                   @click="showResetTime = !showResetTime"
@@ -85,7 +87,7 @@
           </template>
           <div class="forward-proxy-override-tooltip codex-usage-tooltip">
             <div>
-              {{ t(account.provider === 'codex' ? 'forwardProxy.codexUsageChipTooltip' : 'forwardProxy.claudeUsageChipTooltip') }}
+              {{ t(`forwardProxy.${account.provider}UsageChipTooltip`) }}
             </div>
             <div class="forward-proxy-override-tooltip-list">
               <div class="forward-proxy-override-tooltip-row">

@@ -1,4 +1,4 @@
-import { computed, nextTick, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch, type Ref, type UnwrapNestedRefs } from 'vue'
 import { api, type PortalDataScope, type RequestLog, type RequestLogStats } from '../services/api'
 import { resolveProviderGroupKey, isForwardProxyLogItem } from '../utils/channelDisplay'
 import { createdLogRow, updatedLogRow } from '../utils/requestLogEvents'
@@ -255,3 +255,5 @@ export const useRequestLogs = ({
     }
   }
 }
+
+export type RequestLogs = UnwrapNestedRefs<ReturnType<typeof useRequestLogs>>

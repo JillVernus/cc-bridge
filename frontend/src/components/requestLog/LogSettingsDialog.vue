@@ -190,7 +190,9 @@
       color="success"
     >
       <div class="text-body-1">
-        {{ t('requestLog.cleanupResultDesc', { count: cleanupResult.deletedCount, days: cleanupResult.retentionDays }) }}
+        {{
+          t('requestLog.cleanupResultDesc', { count: cleanupResult.deletedCount, days: cleanupResult.retentionDays })
+        }}
       </div>
     </LogDialog>
   </template>

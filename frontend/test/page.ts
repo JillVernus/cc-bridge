@@ -1,5 +1,5 @@
 // Shows components without a browser. Vuetify components are replaced by plain elements that show all their slots.
-import { createRenderer, h, nextTick, type Component, type Slots } from 'vue'
+import { createRenderer, h, nextTick, ref, type Component, type Slots } from 'vue'
 import i18n from '../src/plugins/i18n'
 
 type Props = Record<string, unknown>
@@ -105,7 +105,7 @@ const vuetifyComponent = (tag: string): Component => ({
   setup:
     (_props, { attrs, slots }) =>
     () => {
-      if (tag === 'v-dialog' && !attrs.modelValue) return null
+      if (tag === 'v-dialog' && !(attrs.modelValue ?? attrs['model-value'])) return null
       return h(tag, attrs, tag === 'v-data-table' ? tableNodes(slots, attrs) : slotNodes(slots, { props: {} }))
     }
 })
@@ -122,6 +122,7 @@ export const showPage = async (component: Component, props: Props = {}, slots: R
     setup: () => () => h(component, { ...props, ref: instance => (shown.instance = instance) }, slots)
   })
   app.use(i18n)
+  app.provide(Symbol.for('vuetify:display'), { width: ref(1440) })
   app._context.components = new Proxy(app._context.components, {
     get: (known, name) =>
       typeof name === 'string' && name.startsWith('v-') ? findVuetifyComponent(name) : Reflect.get(known, name)

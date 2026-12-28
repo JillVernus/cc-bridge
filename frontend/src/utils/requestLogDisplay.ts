@@ -5,6 +5,12 @@ import { displaySubscriptionAccount, getForwardProxyDomainAlias } from '../compo
 import { isForwardProxyLogItem, resolveRequestLogChannelDisplayName } from './channelDisplay'
 import { stripModelEffortSuffix } from './requestLogModel'
 import { UNKNOWN_GROUP, type SummaryGroupBy } from './requestLogSummary'
+import {
+  calculateRequestLogStreamingDurationMs,
+  calculateRequestLogTps,
+  formatRequestLogDurationCompact,
+  formatRequestLogTps
+} from './requestLogTps'
 
 const { t } = i18n.global
 
@@ -22,6 +28,13 @@ export interface LogNames {
 
 export const formatLogTime = (time: string) =>
   new Date(time).toLocaleString('en', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+
+export const formatTimings = (item: RequestLog) => ({
+  firstToken: item.firstTokenTime ? formatRequestLogDurationCompact(item.firstTokenDurationMs ?? 0) : '-',
+  duration: formatRequestLogDurationCompact(item.durationMs),
+  streaming: formatRequestLogDurationCompact(calculateRequestLogStreamingDurationMs(item)),
+  tps: formatRequestLogTps(calculateRequestLogTps(item))
+})
 
 // Padded, so that the values of a tooltip line up.
 export const formatPaddedDuration = (ms: number) =>
