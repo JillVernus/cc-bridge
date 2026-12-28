@@ -810,6 +810,10 @@ func main() {
 			apiGroup.GET("/channels/scheduler/stats", handlers.GetSchedulerStats(channelScheduler))
 			apiGroup.GET("/channels/concurrency", handlers.GetChannelConcurrency(cfgManager, channelRateLimiter))
 			apiGroup.DELETE("/channels/scheduler/model-cooldowns", handlers.ClearModelCooldown(channelScheduler))
+			if reqLogManager != nil {
+				apiGroup.GET("/channels/suspensions", handlers.GetChannelSuspensions(reqLogManager))
+				apiGroup.DELETE("/channels/suspensions", handlers.ClearChannelSuspension(reqLogManager))
+			}
 
 			apiGroup.GET("/responses/checked-sessions", handlers.GetCheckedSessions(cfgManager, sessionGuard))
 			apiGroup.GET("/responses/channels", handlers.GetResponsesUpstreams(cfgManager))
