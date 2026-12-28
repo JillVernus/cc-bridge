@@ -20,7 +20,7 @@
         @logout="logout"
       />
       <main>
-        <LogsPage v-if="section.id === 'logs'" v-model:scope="logScope" v-model:show-traffic="showTraffic" />
+        <LogsPage v-if="section.id === 'logs'" v-model:scope="logScope" />
         <ChannelsPage
           v-else-if="section.pool"
           :key="section.pool"
@@ -117,7 +117,6 @@ onUnmounted(() => window.removeEventListener('hashchange', followAddress))
 
 // Kept while other pages are open.
 const logScope = ref<PortalDataScope>('all')
-const showTraffic = ref(false)
 </script>
 
 <style scoped>

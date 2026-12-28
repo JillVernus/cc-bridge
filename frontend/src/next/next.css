@@ -30,6 +30,10 @@
   --bad: #ff7d7d;
   --bad-bg: #40202f;
   --shadow: #070b16;
+  --run-bg: #38406e;
+  --run-ink: #c9ccff;
+  --run-soft: #c3cbe2;
+  --run-edge: var(--brand);
   --ui: 'Instrument Sans', system-ui, sans-serif;
   --mono: 'Sometype Mono', ui-monospace, monospace;
   color-scheme: dark;
@@ -53,6 +57,10 @@
   --bad: #c42f3b;
   --bad-bg: #fde4e5;
   --shadow: #17203a;
+  --run-bg: #e8e8fa;
+  --run-ink: var(--brand);
+  --run-soft: #4a5777;
+  --run-edge: transparent;
   color-scheme: light;
 }
 
@@ -82,6 +90,32 @@
 [data-theme='new'] .icon-button:hover {
   background: var(--raise);
   color: var(--text);
+}
+
+[data-theme='new'] .icon-button:disabled {
+  background: none;
+  color: var(--faint);
+  cursor: default;
+  opacity: 0.4;
+}
+
+[data-theme='new'] .link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  color: var(--brand);
+  font: 13px var(--ui);
+}
+
+[data-theme='new'] .link-button:hover {
+  text-decoration: underline;
+}
+
+[data-theme='new'] .link-button:disabled {
+  color: var(--faint);
+  cursor: default;
+  text-decoration: none;
 }
 
 [data-theme='new'] .button {
@@ -187,18 +221,7 @@
 }
 
 /* Classic pages that are not redesigned yet: calm the borders and shadows they bring along. */
-:root[data-theme='new']
-  .shell
-  :is(
-    .log-table-card,
-    .action-bar,
-    .neo-btn,
-    .mobile-log-card,
-    .mobile-summary-card,
-    .channel-row,
-    .inactive-channel-row,
-    .inactive-pool
-  ) {
+:root[data-theme='new'] .shell :is(.neo-btn, .channel-row, .inactive-channel-row, .inactive-pool) {
   border: 1px solid var(--line) !important;
   border-radius: 4px !important;
   box-shadow: none !important;
