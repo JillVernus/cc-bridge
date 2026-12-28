@@ -469,7 +469,7 @@
       <div
         class="panel-wrapper date-filter-panel"
         :class="{ collapsed: isDateFilterCollapsed }"
-        :style="{ width: panelWidths.dateFilter + '%' }"
+        :style="{ width: dateFilterWidth + '%' }"
       >
         <v-card class="summary-card date-filter-card" density="compact">
           <!-- Collapsed state: just the expand button -->
@@ -2053,6 +2053,8 @@ import {
   type PortalDataScope,
   type ChannelConcurrencyEntry
 } from '../services/api'
+import { useColumnWidths } from '../composables/useColumnWidths'
+import { useLogPanels } from '../composables/useLogPanels'
 import RequestDebugModal from './RequestDebugModal.vue'
 import CheckedSessionChips from './CheckedSessionChips.vue'
 import SubscriptionAccountDialog from './SubscriptionAccountDialog.vue'
@@ -2076,14 +2078,8 @@ import {
   formatRequestLogTps
 } from '../utils/requestLogTps'
 import { sessionCheckKind } from '../utils/checkedSessions'
+import { migrateLogColumnWidths } from '../utils/requestLogColumns'
 import { stripModelEffortSuffix } from '../utils/requestLogModel'
-import {
-  POINTER_RESIZE_EVENTS,
-  calculatePointerResizeWidth,
-  capturePointerResize,
-  releasePointerResize,
-  type PointerCaptureTarget
-} from '../utils/pointerResize'
 import {
   forwardProxyConfig,
   applyForwardProxyConfig,
@@ -2149,20 +2145,6 @@ const loadForwardProxyConfig = async () => {
   } catch {
     return null
   }
-}
-
-const resizePointerTarget = ref<PointerCaptureTarget | null>(null)
-const resizePointerId = ref<number | null>(null)
-
-const beginPointerResize = (e: PointerEvent) => {
-  resizePointerTarget.value = capturePointerResize(e)
-  resizePointerId.value = e.pointerId
-}
-
-const finishPointerResize = () => {
-  releasePointerResize(resizePointerTarget.value, resizePointerId.value)
-  resizePointerTarget.value = null
-  resizePointerId.value = null
 }
 
 const emit = defineEmits<{
@@ -2789,21 +2771,6 @@ const currentUpdatedSet = computed(() => {
   }
 })
 
-// Computed total width for summary table
-const summaryTableWidth = computed(() => {
-  return (
-    summaryColumnWidths.value.name +
-    summaryColumnWidths.value.requests +
-    summaryColumnWidths.value.input +
-    summaryColumnWidths.value.output +
-    summaryColumnWidths.value.cacheCreation +
-    summaryColumnWidths.value.cacheHit +
-    summaryColumnWidths.value.cacheHitRate +
-    summaryColumnWidths.value.avgTps +
-    summaryColumnWidths.value.cost
-  )
-})
-
 // User alias API functions
 const loadUserAliases = async () => {
   if (!canManageLogAdminSettings.value) return
@@ -2908,256 +2875,37 @@ const getServiceTierOverrideLabel = (item: RequestLog): string => {
   return t('requestLog.serviceTierOverridden')
 }
 
-// Summary table column widths
-const defaultSummaryColumnWidths: Record<string, number> = {
-  name: 200,
-  requests: 70,
-  input: 80,
-  output: 80,
-  cacheCreation: 80,
-  cacheHit: 80,
-  cacheHitRate: 60,
-  avgTps: 70,
-  cost: 80
-}
+const {
+  widths: summaryColumnWidths,
+  startResize: startSummaryResize
+} = useColumnWidths({
+  storageKey: 'requestlog-summary-column-widths',
+  defaults: {
+    name: 200,
+    requests: 70,
+    input: 80,
+    output: 80,
+    cacheCreation: 80,
+    cacheHit: 80,
+    cacheHitRate: 60,
+    avgTps: 70,
+    cost: 80
+  },
+  minWidth: 50,
+  maxWidth: 400
+})
+const summaryTableWidth = computed(() =>
+  Object.values(summaryColumnWidths.value).reduce((sum, width) => sum + width, 0)
+)
 
-const summaryColumnWidths = ref<Record<string, number>>({ ...defaultSummaryColumnWidths })
-
-// Load summary column widths from localStorage
-const loadSummaryColumnWidths = () => {
-  try {
-    const saved = localStorage.getItem('requestlog-summary-column-widths')
-    if (saved) {
-      summaryColumnWidths.value = { ...defaultSummaryColumnWidths, ...JSON.parse(saved) }
-    }
-  } catch (e) {
-    console.error('Failed to load summary column widths:', e)
-  }
-}
-
-// Save summary column widths to localStorage
-const saveSummaryColumnWidths = () => {
-  try {
-    localStorage.setItem('requestlog-summary-column-widths', JSON.stringify(summaryColumnWidths.value))
-  } catch (e) {
-    console.error('Failed to save summary column widths:', e)
-  }
-}
-
-// Summary column resize logic
-const resizingSummaryColumn = ref<string | null>(null)
-const summaryResizeStartX = ref(0)
-const summaryResizeStartWidth = ref(0)
-
-const startSummaryResize = (e: PointerEvent, columnKey: string) => {
-  e.preventDefault()
-  beginPointerResize(e)
-  resizingSummaryColumn.value = columnKey
-  summaryResizeStartX.value = e.pageX
-  summaryResizeStartWidth.value = summaryColumnWidths.value[columnKey]
-
-  document.addEventListener(POINTER_RESIZE_EVENTS.move, onSummaryResize)
-  document.addEventListener(POINTER_RESIZE_EVENTS.stop, stopSummaryResize)
-  document.addEventListener(POINTER_RESIZE_EVENTS.cancel, stopSummaryResize)
-  document.body.style.cursor = 'col-resize'
-  document.body.style.userSelect = 'none'
-}
-
-const onSummaryResize = (e: PointerEvent) => {
-  if (!resizingSummaryColumn.value) return
-
-  const newWidth = calculatePointerResizeWidth({
-    startX: summaryResizeStartX.value,
-    startWidth: summaryResizeStartWidth.value,
-    currentX: e.pageX,
-    minWidth: 50,
-    maxWidth: 400
-  })
-  summaryColumnWidths.value[resizingSummaryColumn.value] = newWidth
-}
-
-const stopSummaryResize = () => {
-  if (resizingSummaryColumn.value) {
-    saveSummaryColumnWidths()
-  }
-  resizingSummaryColumn.value = null
-  document.removeEventListener(POINTER_RESIZE_EVENTS.move, onSummaryResize)
-  document.removeEventListener(POINTER_RESIZE_EVENTS.stop, stopSummaryResize)
-  document.removeEventListener(POINTER_RESIZE_EVENTS.cancel, stopSummaryResize)
-  finishPointerResize()
-  document.body.style.cursor = ''
-  document.body.style.userSelect = ''
-}
-
-// Panel widths (percentages) - default: 42% / 42% / 16%
-const defaultPanelWidths = {
-  summary: 42,
-  reserved: 42,
-  dateFilter: 16
-}
-
-const panelWidths = ref<{ summary: number; reserved: number; dateFilter: number }>({ ...defaultPanelWidths })
-const mainSummaryPanelWidth = computed(() => panelWidths.value.summary + panelWidths.value.reserved)
 const topPanelsContainer = ref<HTMLElement | null>(null)
-
-// Date filter collapsed state
-const isDateFilterCollapsed = ref(false)
-const expandedPanelWidths = ref<{ summary: number; reserved: number; dateFilter: number } | null>(null)
-
-// Load collapsed state and expanded widths from localStorage
-const loadDateFilterCollapsed = () => {
-  try {
-    const saved = localStorage.getItem('requestlog-datefilter-collapsed')
-    if (saved === 'true') {
-      isDateFilterCollapsed.value = true
-    }
-    // Load expanded widths separately (these are the widths when expanded)
-    const savedExpanded = localStorage.getItem('requestlog-panel-widths-expanded')
-    if (savedExpanded) {
-      const parsed = JSON.parse(savedExpanded)
-      // Validate widths
-      if (parsed.summary > 0 && parsed.reserved > 0 && parsed.dateFilter > 0) {
-        expandedPanelWidths.value = { ...defaultPanelWidths, ...parsed }
-      }
-    }
-  } catch (e) {
-    console.error('Failed to load date filter collapsed state:', e)
-  }
-}
-
-// Save collapsed state to localStorage
-const saveDateFilterCollapsed = () => {
-  try {
-    localStorage.setItem('requestlog-datefilter-collapsed', String(isDateFilterCollapsed.value))
-  } catch (e) {
-    console.error('Failed to save date filter collapsed state:', e)
-  }
-}
-
-// Save expanded widths separately
-const saveExpandedPanelWidths = () => {
-  try {
-    if (expandedPanelWidths.value) {
-      localStorage.setItem('requestlog-panel-widths-expanded', JSON.stringify(expandedPanelWidths.value))
-    }
-  } catch (e) {
-    console.error('Failed to save expanded panel widths:', e)
-  }
-}
-
-// Toggle date filter collapsed state
-const toggleDateFilterCollapsed = () => {
-  if (isDateFilterCollapsed.value) {
-    // Expanding: restore saved widths
-    if (expandedPanelWidths.value) {
-      panelWidths.value = { ...expandedPanelWidths.value }
-    }
-    isDateFilterCollapsed.value = false
-  } else {
-    // Collapsing: save current widths and redistribute
-    expandedPanelWidths.value = { ...panelWidths.value }
-    saveExpandedPanelWidths()
-    const collapsedWidth = 1
-    const freedWidth = panelWidths.value.dateFilter - collapsedWidth
-    const totalOther = panelWidths.value.summary + panelWidths.value.reserved
-    // Guard against division by zero
-    if (totalOther > 0) {
-      panelWidths.value.summary += freedWidth * (panelWidths.value.summary / totalOther)
-      panelWidths.value.reserved += freedWidth * (panelWidths.value.reserved / totalOther)
-    } else {
-      // Fallback: split evenly
-      panelWidths.value.summary = 49
-      panelWidths.value.reserved = 49
-    }
-    panelWidths.value.dateFilter = collapsedWidth
-    isDateFilterCollapsed.value = true
-  }
-  saveDateFilterCollapsed()
-}
-
-// Load panel widths from localStorage
-const loadPanelWidths = () => {
-  try {
-    const saved = localStorage.getItem('requestlog-panel-widths')
-    if (saved) {
-      panelWidths.value = { ...defaultPanelWidths, ...JSON.parse(saved) }
-    }
-  } catch (e) {
-    console.error('Failed to load panel widths:', e)
-  }
-}
-
-// Save panel widths to localStorage
-const savePanelWidths = () => {
-  try {
-    localStorage.setItem('requestlog-panel-widths', JSON.stringify(panelWidths.value))
-  } catch (e) {
-    console.error('Failed to save panel widths:', e)
-  }
-}
-
-// Panel resize logic
-const resizingPanels = ref(false)
-const panelResizeStartX = ref(0)
-const panelResizeStartWidths = ref<{ summary: number; reserved: number; dateFilter: number }>({ ...defaultPanelWidths })
-
-const startPanelResize = (e: PointerEvent) => {
-  e.preventDefault()
-  beginPointerResize(e)
-  resizingPanels.value = true
-  panelResizeStartX.value = e.pageX
-  panelResizeStartWidths.value = { ...panelWidths.value }
-
-  document.addEventListener(POINTER_RESIZE_EVENTS.move, onPanelResize)
-  document.addEventListener(POINTER_RESIZE_EVENTS.stop, stopPanelResize)
-  document.addEventListener(POINTER_RESIZE_EVENTS.cancel, stopPanelResize)
-  document.body.style.cursor = 'col-resize'
-  document.body.style.userSelect = 'none'
-}
-
-const onPanelResize = (e: PointerEvent) => {
-  if (!resizingPanels.value || !topPanelsContainer.value) return
-
-  const containerWidth = topPanelsContainer.value.offsetWidth
-  const diffPx = e.pageX - panelResizeStartX.value
-  const diffPercent = (diffPx / containerWidth) * 100
-
-  const minWidth = 10 // minimum 10% for any panel
-
-  let newReserved = panelResizeStartWidths.value.reserved + diffPercent
-  let newDateFilter = panelResizeStartWidths.value.dateFilter - diffPercent
-
-  // Enforce minimum widths
-  if (newReserved < minWidth) {
-    newReserved = minWidth
-    newDateFilter = panelResizeStartWidths.value.reserved + panelResizeStartWidths.value.dateFilter - minWidth
-  }
-  if (newDateFilter < minWidth) {
-    newDateFilter = minWidth
-    newReserved = panelResizeStartWidths.value.reserved + panelResizeStartWidths.value.dateFilter - minWidth
-  }
-
-  panelWidths.value.reserved = newReserved
-  panelWidths.value.dateFilter = newDateFilter
-}
-
-const stopPanelResize = () => {
-  if (resizingPanels.value) {
-    if (!isDateFilterCollapsed.value) {
-      // If not collapsed, expanded widths = current widths
-      expandedPanelWidths.value = { ...panelWidths.value }
-      saveExpandedPanelWidths()
-    }
-    savePanelWidths()
-  }
-  resizingPanels.value = false
-  document.removeEventListener(POINTER_RESIZE_EVENTS.move, onPanelResize)
-  document.removeEventListener(POINTER_RESIZE_EVENTS.stop, stopPanelResize)
-  document.removeEventListener(POINTER_RESIZE_EVENTS.cancel, stopPanelResize)
-  finishPointerResize()
-  document.body.style.cursor = ''
-  document.body.style.userSelect = ''
-}
+const {
+  summaryWidth: mainSummaryPanelWidth,
+  dateFilterWidth,
+  collapsed: isDateFilterCollapsed,
+  toggleCollapsed: toggleDateFilterCollapsed,
+  startResize: startPanelResize
+} = useLogPanels(topPanelsContainer)
 
 // Auto-refresh
 // Default: if SSE is enabled (default), start with polling disabled and only fall back after a grace period.
@@ -3555,21 +3303,28 @@ const {
   autoConnect: false
 })
 
-// Column widths with defaults
-const defaultColumnWidths: Record<string, number> = {
-  status: 70,
-  initialTime: 90,
-  firstTokenDurationMs: 156,
-  providerName: 220,
-  model: 200,
-  apiKeyId: 120,
-  clientId: 220,
-  sessionId: 240,
-  tokens: 160,
-  price: 80
-}
-
-const columnWidths = ref<Record<string, number>>({ ...defaultColumnWidths })
+const {
+  widths: columnWidths,
+  startResize,
+  reset: resetColumnWidths
+} = useColumnWidths({
+  storageKey: 'requestlog-column-widths',
+  defaults: {
+    status: 70,
+    initialTime: 90,
+    firstTokenDurationMs: 156,
+    providerName: 220,
+    model: 200,
+    apiKeyId: 120,
+    clientId: 220,
+    sessionId: 240,
+    tokens: 160,
+    price: 80
+  },
+  minWidth: 50,
+  maxWidth: 500,
+  migrate: migrateLogColumnWidths
+})
 
 // Column visibility settings
 const defaultColumnVisibility: Record<string, boolean> = {
@@ -3797,58 +3552,6 @@ const resetColumnVisibility = () => {
   saveColumnVisibility()
 }
 
-// Load column widths from localStorage
-const loadColumnWidths = () => {
-  try {
-    const saved = localStorage.getItem('requestlog-column-widths')
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      // Migration: convert old individual token columns to unified 'tokens' column
-      if ('inputTokens' in parsed || 'outputTokens' in parsed || 'cacheCreation' in parsed || 'cacheHit' in parsed) {
-        parsed.tokens = 160
-        delete parsed.inputTokens
-        delete parsed.outputTokens
-        delete parsed.cacheCreation
-        delete parsed.cacheHit
-      }
-      if ('durationMs' in parsed || 'tps' in parsed) {
-        parsed.firstTokenDurationMs = Math.max(
-          parsed.firstTokenDurationMs || 0,
-          parsed.durationMs || 0,
-          parsed.tps || 0,
-          156
-        )
-        delete parsed.durationMs
-        delete parsed.tps
-      }
-      // Migration: 140 was the default when the time column still showed AM/PM
-      if (parsed.initialTime === 140) {
-        delete parsed.initialTime
-      }
-      columnWidths.value = { ...defaultColumnWidths, ...parsed }
-      // Save migrated data
-      saveColumnWidths()
-    }
-  } catch (e) {
-    console.error('Failed to load column widths:', e)
-  }
-}
-
-// Save column widths to localStorage
-const saveColumnWidths = () => {
-  try {
-    localStorage.setItem('requestlog-column-widths', JSON.stringify(columnWidths.value))
-  } catch (e) {
-    console.error('Failed to save column widths:', e)
-  }
-}
-
-// Reset column widths to defaults
-const resetColumnWidths = () => {
-  columnWidths.value = { ...defaultColumnWidths }
-  saveColumnWidths()
-}
-
 const allHeaders = [
   { title: () => t('requestLog.time'), key: 'initialTime', sortable: false },
   { title: () => t('requestLog.timing'), key: 'firstTokenDurationMs', sortable: false },
@@ -3873,51 +3576,6 @@ const headers = computed(() =>
       width: `${columnWidths.value[h.key]}px`
     }))
 )
-
-// Column resize logic
-const resizingColumn = ref<string | null>(null)
-const resizeStartX = ref(0)
-const resizeStartWidth = ref(0)
-
-const startResize = (e: PointerEvent, columnKey: string) => {
-  e.preventDefault()
-  beginPointerResize(e)
-  resizingColumn.value = columnKey
-  resizeStartX.value = e.pageX
-  resizeStartWidth.value = columnWidths.value[columnKey]
-
-  document.addEventListener(POINTER_RESIZE_EVENTS.move, onResize)
-  document.addEventListener(POINTER_RESIZE_EVENTS.stop, stopResize)
-  document.addEventListener(POINTER_RESIZE_EVENTS.cancel, stopResize)
-  document.body.style.cursor = 'col-resize'
-  document.body.style.userSelect = 'none'
-}
-
-const onResize = (e: PointerEvent) => {
-  if (!resizingColumn.value) return
-
-  const newWidth = calculatePointerResizeWidth({
-    startX: resizeStartX.value,
-    startWidth: resizeStartWidth.value,
-    currentX: e.pageX,
-    minWidth: 50,
-    maxWidth: 500
-  })
-  columnWidths.value[resizingColumn.value] = newWidth
-}
-
-const stopResize = () => {
-  if (resizingColumn.value) {
-    saveColumnWidths()
-  }
-  resizingColumn.value = null
-  document.removeEventListener(POINTER_RESIZE_EVENTS.move, onResize)
-  document.removeEventListener(POINTER_RESIZE_EVENTS.stop, stopResize)
-  document.removeEventListener(POINTER_RESIZE_EVENTS.cancel, stopResize)
-  finishPointerResize()
-  document.body.style.cursor = ''
-  document.body.style.userSelect = ''
-}
 
 // Initial load, reconnect and polling fallback sync; live quota arrives directly over SSE.
 const refreshForwardProxyCodexUsage = async () => {
@@ -4614,32 +4272,8 @@ const removeAlias = async (userId?: string) => {
 }
 
 onMounted(() => {
-  loadColumnWidths()
   loadColumnVisibility()
   loadStackingPrefs()
-  loadSummaryColumnWidths()
-  loadPanelWidths()
-  loadDateFilterCollapsed()
-  // Apply collapsed state after loading panel widths
-  if (isDateFilterCollapsed.value) {
-    // Use persisted expanded widths if available, otherwise use loaded panel widths
-    if (!expandedPanelWidths.value) {
-      expandedPanelWidths.value = { ...panelWidths.value }
-    }
-    const collapsedWidth = 1
-    const freedWidth = expandedPanelWidths.value.dateFilter - collapsedWidth
-    const totalOther = expandedPanelWidths.value.summary + expandedPanelWidths.value.reserved
-    if (totalOther > 0) {
-      panelWidths.value.summary =
-        expandedPanelWidths.value.summary + freedWidth * (expandedPanelWidths.value.summary / totalOther)
-      panelWidths.value.reserved =
-        expandedPanelWidths.value.reserved + freedWidth * (expandedPanelWidths.value.reserved / totalOther)
-    } else {
-      panelWidths.value.summary = 49
-      panelWidths.value.reserved = 49
-    }
-    panelWidths.value.dateFilter = collapsedWidth
-  }
   if (canManageLogAdminSettings.value) {
     loadUserAliases()
   }
@@ -4670,9 +4304,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  stopResize()
-  stopSummaryResize()
-  stopPanelResize()
   stopAutoRefresh()
   stopSSEStatsRefresh()
   disconnectSSE()
