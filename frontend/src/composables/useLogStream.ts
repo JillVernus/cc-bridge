@@ -1,5 +1,10 @@
 import { ref, onUnmounted, type Ref } from 'vue'
-import api, { type ForwardProxyCodexUsageAccount, type ForwardProxyClaudeUsageAccount } from '../services/api'
+import api, {
+  type ForwardProxyClaudeUsageAccount,
+  type ForwardProxyCodexUsageAccount,
+  type PortalDataScope,
+  type RequestLog
+} from '../services/api'
 
 // SSE Event types (matching backend events.go)
 export type SSEEventType =
@@ -13,12 +18,12 @@ export type SubscriptionQuotaPayload = (
 
 export interface LogCreatedPayload {
   id: string
-  status: string
+  status: RequestLog['status']
   firstTokenTime?: string
-  firstTokenDurationMs?: number
-  durationMs?: number
-  httpStatus?: number
-  type?: string
+  firstTokenDurationMs: number
+  durationMs: number
+  httpStatus: number
+  type: string
   providerName: string
   model: string
   responseModel?: string
@@ -34,19 +39,19 @@ export interface LogCreatedPayload {
   domain?: string
   stream: boolean
   transport?: string
-  inputTokens?: number
-  outputTokens?: number
-  cacheCreationInputTokens?: number
-  cacheReadInputTokens?: number
-  totalTokens?: number
-  price?: number
-  inputCost?: number
-  outputCost?: number
-  cacheCreationCost?: number
-  cacheReadCost?: number
+  inputTokens: number
+  outputTokens: number
+  cacheCreationInputTokens: number
+  cacheReadInputTokens: number
+  totalTokens: number
+  price: number
+  inputCost: number
+  outputCost: number
+  cacheCreationCost: number
+  cacheReadCost: number
   pricedByTargetModel?: boolean
   apiKeyId?: number
-  hasDebugData?: boolean
+  hasDebugData: boolean
   clientId?: string
   sessionId?: string
   reasoningEffort?: string
@@ -54,14 +59,14 @@ export interface LogCreatedPayload {
   upstreamError?: string
   failoverInfo?: string
   initialTime: string
-  completeTime?: string
+  completeTime: string
 }
 
 export interface LogUpdatedPayload {
   id: string
-  status: string
+  status: RequestLog['status']
   firstTokenTime?: string
-  firstTokenDurationMs?: number
+  firstTokenDurationMs: number
   durationMs: number
   httpStatus: number
   type: string

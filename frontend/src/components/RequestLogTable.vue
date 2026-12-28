@@ -133,7 +133,7 @@
                     </span>
                   </div>
                   <div class="d-flex justify-space-between mt-1">
-                    <span>{{ t('requestLog.cacheHitRate') }}: {{ calcHitRate(data) }}%</span>
+                    <span>{{ t('requestLog.cacheHitRate') }}: {{ cacheHitRate(data) }}%</span>
                     <span>{{ t('requestLog.tps') }}: {{ formatRequestLogTps(data.avgTps) }}</span>
                     <span class="font-weight-bold">{{ formatPriceSummary(data.cost) }}</span>
                   </div>
@@ -162,7 +162,7 @@
                   <span>{{ t('requestLog.cacheHit') }}: {{ formatNumber(currentTotals.cacheReadInputTokens) }}</span>
                 </div>
                 <div class="d-flex justify-space-between">
-                  <span>{{ t('requestLog.cacheHitRate') }}: {{ calcHitRate(currentTotals) }}%</span>
+                  <span>{{ t('requestLog.cacheHitRate') }}: {{ cacheHitRate(currentTotals) }}%</span>
                   <span>{{ t('requestLog.tps') }}: {{ formatRequestLogTps(currentTotals.avgTps) }}</span>
                   <span class="font-weight-bold">{{ formatPriceSummary(currentTotals.cost) }}</span>
                 </div>
@@ -373,7 +373,7 @@
                     <td class="text-end text-caption" :style="{ width: summaryColumnWidths.cacheHitRate + 'px' }">
                       <v-tooltip :text="t('requestLog.cacheHitRateTooltip')" location="top">
                         <template #activator="{ props }">
-                          <span v-bind="props" class="hit-rate-value">{{ calcHitRate(data) }}%</span>
+                          <span v-bind="props" class="hit-rate-value">{{ cacheHitRate(data) }}%</span>
                         </template>
                       </v-tooltip>
                     </td>
@@ -434,7 +434,7 @@
                     >
                       <v-tooltip :text="t('requestLog.cacheHitRateTooltip')" location="top">
                         <template #activator="{ props }">
-                          <span v-bind="props" class="hit-rate-value">{{ calcHitRate(currentTotals) }}%</span>
+                          <span v-bind="props" class="hit-rate-value">{{ cacheHitRate(currentTotals) }}%</span>
                         </template>
                       </v-tooltip>
                     </td>
@@ -605,14 +605,14 @@
             <div class="text-subtitle-2 mb-2">{{ t('requestLog.autoRefreshInterval') }}</div>
             <div class="d-flex align-center ga-3">
               <v-slider
-                v-model="autoRefreshInterval"
+                :model-value="autoRefreshInterval"
                 :min="1"
                 :max="60"
                 :step="1"
                 thumb-label
                 hide-details
                 style="max-width: 300px"
-                @update:model-value="saveAutoRefreshInterval"
+                @update:model-value="setPollingInterval"
               />
               <span class="text-body-2" style="min-width: 60px">{{ autoRefreshInterval }}s</span>
             </div>
@@ -1305,7 +1305,7 @@
                           </template>
                           <div class="channel-filter-menu" @click.stop>
                             <v-autocomplete
-                              v-model="selectedChannelFilter"
+                              :model-value="selectedChannelFilter"
                               :items="channelFilterOptions"
                               item-title="label"
                               item-value="value"
@@ -2038,40 +2038,34 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, reactive, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDisplay } from 'vuetify'
 import {
   api,
   type RequestLog,
-  type RequestLogStats,
-  type RequestLogFilter,
-  type GroupStats,
   type APIKey,
-  type ForwardProxyCodexUsageAccount,
-  type ForwardProxyClaudeUsageAccount,
   type PortalDataScope,
   type ChannelConcurrencyEntry
 } from '../services/api'
 import { useLogColumns } from '../composables/useLogColumns'
 import { useColumnWidths } from '../composables/useColumnWidths'
+import { useLogDateRange } from '../composables/useLogDateRange'
+import { useRequestLogs } from '../composables/useRequestLogs'
+import { useSubscriptionQuota } from '../composables/useSubscriptionQuota'
 import { useLogPanels } from '../composables/useLogPanels'
 import RequestDebugModal from './RequestDebugModal.vue'
 import CheckedSessionChips from './CheckedSessionChips.vue'
 import SubscriptionAccountDialog from './SubscriptionAccountDialog.vue'
 import {
-  useLogStream,
-  type LogCreatedPayload,
-  type LogUpdatedPayload,
-  type ConnectionState,
-  type LogStreamScope,
-  type SubscriptionQuotaPayload
-} from '../composables/useLogStream'
-import {
-  isQuotaAccountHidden,
-  mergeHiddenQuotaAccounts,
-  mergeSubscriptionQuotaAccounts
-} from '../utils/subscriptionQuota'
+  cacheHitRate,
+  groupsOf,
+  sortGroups,
+  totalOfGroups,
+  type SortDirection,
+  type SummaryGroupBy,
+  type SummarySortColumn
+} from '../utils/requestLogSummary'
 import {
   calculateRequestLogStreamingDurationMs,
   calculateRequestLogTps,
@@ -2082,21 +2076,11 @@ import { sessionCheckKind } from '../utils/checkedSessions'
 import { stripModelEffortSuffix } from '../utils/requestLogModel'
 import {
   forwardProxyConfig,
-  applyForwardProxyConfig,
-  applySubscriptionAliases,
-  applySubscriptionAccountProfiles,
-  captureSubscriptionMetadata,
-  receiveForwardProxyConfig,
   getForwardProxyDomainAlias,
   displaySubscriptionAccount
 } from '../composables/useSubscriptionAccounts'
-import { canShowSubscriptionUsage, matchesChannelFilter } from '../utils/subscriptionAccounts'
-import { canLoadForwardProxyConfig } from '../utils/authNavigation'
-import {
-  isForwardProxyLogItem,
-  resolveProviderGroupKey,
-  resolveRequestLogChannelDisplayName
-} from '../utils/channelDisplay'
+import { canShowSubscriptionUsage } from '../utils/subscriptionAccounts'
+import { isForwardProxyLogItem, resolveRequestLogChannelDisplayName } from '../utils/channelDisplay'
 import {
   codexUsageColor,
   formatCodexExpiry,
@@ -2130,26 +2114,8 @@ const props = defineProps<{
 const canManageLogAdminSettings = computed(() => props.currentUserRole === 'admin')
 const canOpenDebugDetails = computed(() => props.currentUserRole === 'admin' || props.currentUserRole === 'user')
 
-const currentLogStreamScope = (): LogStreamScope | undefined =>
-  props.currentUserRole === 'admin' ? selectedAdminScope.value : undefined
-
-const connectLogStream = () => {
-  connectSSE(currentLogStreamScope())
-}
-
-const loadForwardProxyConfig = async () => {
-  if (!canLoadForwardProxyConfig(props.currentUserRole)) return null
-  const revision = captureSubscriptionMetadata()
-  try {
-    return { config: await api.getForwardProxyConfig(), revision }
-  } catch {
-    return null
-  }
-}
-
 const emit = defineEmits<{
   (e: 'dateRangeChange', payload: { from: string; to: string }): void
-  (e: 'sseStateChange', state: ConnectionState): void
   (e: 'pollingEnabledChange', enabled: boolean): void
   (e: 'update:adminScope', scope: PortalDataScope): void
 }>()
@@ -2159,27 +2125,63 @@ const selectedAdminScope = computed({
   set: (scope: PortalDataScope) => emit('update:adminScope', scope)
 })
 
-let logScopeGeneration = 0
-const currentLogScope = (): PortalDataScope | undefined =>
-  canManageLogAdminSettings.value ? selectedAdminScope.value : undefined
-const isRequestLogRefreshCurrent = (generation: number, scope: PortalDataScope | undefined) =>
-  generation === logScopeGeneration && scope === currentLogScope()
+const logScope = computed(() => (canManageLogAdminSettings.value ? selectedAdminScope.value : undefined))
 
-const logs = ref<RequestLog[]>([])
-const stats = ref<RequestLogStats | null>(null)
-const loading = ref(false)
-const total = ref(0)
-const hasMore = ref(false)
-const offset = ref(0)
-const pageSize = 50
-const updatedIds = ref<Set<string>>(new Set())
-// Newly created rows (slide-in + flash); distinct from updatedIds (flash only).
-const newIds = ref<Set<string>>(new Set())
-const updatedModels = ref<Set<string>>(new Set())
-const updatedProviders = ref<Set<string>>(new Set())
-const updatedClients = ref<Set<string>>(new Set())
-const updatedSessions = ref<Set<string>>(new Set())
-const updatedAPIKeys = ref<Set<string>>(new Set())
+const {
+  unit: dateUnit,
+  range: dateRange,
+  isCurrent: isCurrentPeriod,
+  year: displayYear,
+  month: displayMonth,
+  days: displayDays,
+  previous: prevPeriod,
+  next: nextPeriod
+} = useLogDateRange()
+
+const {
+  accounts: quotaAccounts,
+  hiding: hidingQuotaAccounts,
+  hideFailed: hideQuotaError,
+  receive: receiveSubscriptionQuota,
+  refresh: refreshSubscriptionQuota,
+  hide: hideQuotaAccount
+} = useSubscriptionQuota(canManageLogAdminSettings)
+const subscriptionAccountDialog = ref<InstanceType<typeof SubscriptionAccountDialog> | null>(null)
+
+const {
+  logs,
+  stats,
+  loading,
+  total,
+  offset,
+  pageSize,
+  hasMore,
+  newIds,
+  updatedIds,
+  updatedGroups,
+  channelFilter: selectedChannelFilter,
+  channels,
+  refresh: refreshLogs,
+  openFirstPage,
+  previousPage: prevPage,
+  nextPage,
+  filterByChannel,
+  streamEnabled: sseEnabled,
+  streamState: sseConnectionState,
+  isLive: isSSEConnected,
+  pollingEnabled: autoRefreshEnabled,
+  pollingInterval: autoRefreshInterval,
+  toggleStream: toggleSSEEnabled,
+  togglePolling: toggleAutoRefresh,
+  setPollingInterval
+} = useRequestLogs({
+  scope: logScope,
+  range: dateRange,
+  refreshQuota: refreshSubscriptionQuota,
+  onSubscriptionQuota: receiveSubscriptionQuota,
+  onLogEvent: (kind, payload) => subscriptionAccountDialog.value?.observe(kind, payload),
+  beforeRowInsert: () => trackRowShift()
+})
 
 // User alias state
 const userAliases = ref<Record<string, string>>({})
@@ -2195,30 +2197,6 @@ const selectedLogItem = ref<RequestLog | null>(null)
 
 // API keys state (for displaying key names by ID)
 const apiKeys = ref<APIKey[]>([])
-const codexUsageAccounts = ref<ForwardProxyCodexUsageAccount[]>([])
-const hiddenQuotaAccounts = ref<Record<string, string>>({})
-const hidingQuotaAccounts = ref(new Set<string>())
-const hideQuotaError = ref(false)
-const subscriptionAccountDialog = ref<InstanceType<typeof SubscriptionAccountDialog> | null>(null)
-
-const hideQuotaAccount = async (provider: 'codex' | 'claude', accountId: string) => {
-  if (!canLoadForwardProxyConfig(props.currentUserRole)) return
-  const key = `${provider}:${accountId}`
-  if (hidingQuotaAccounts.value.has(key)) return
-  hidingQuotaAccounts.value.add(key)
-  hideQuotaError.value = false
-  try {
-    const result = await api.hideForwardProxySubscriptionAccount(provider, accountId)
-    if (!canLoadForwardProxyConfig(props.currentUserRole)) return
-    hiddenQuotaAccounts.value = mergeHiddenQuotaAccounts(hiddenQuotaAccounts.value, result.hiddenAccounts)
-  } catch (error) {
-    console.error('Failed to hide subscription account:', error)
-    hideQuotaError.value = true
-  } finally {
-    hidingQuotaAccounts.value.delete(key)
-  }
-}
-
 // Concurrency-limited channels, polled while the page is visible. Admin only, like the
 // endpoint: the chips name channels, which normal users never see.
 const CONCURRENCY_REFRESH_INTERVAL = 3000
@@ -2255,7 +2233,6 @@ const concurrencyChips = computed(() =>
     }
   })
 )
-const claudeUsageAccounts = ref<ForwardProxyClaudeUsageAccount[]>([])
 const overrideClockNow = ref(Date.now())
 let overrideClockTimer: ReturnType<typeof setInterval> | null = null
 const apiKeyMap = computed(() => {
@@ -2267,79 +2244,23 @@ const apiKeyMap = computed(() => {
 })
 
 // Channel filter state
-const selectedChannelFilter = ref<string | null>(null)
 const channelFilterMenuOpen = ref(false)
-const addChannelFilterOption = (channels: Set<string>, value?: string | null) => {
-  const channel = value?.trim()
-  if (channel && channel !== '<unknown>' && channel !== '—') {
-    channels.add(channel)
-  }
+const channelFilterOptions = computed(() => [
+  { label: t('requestLog.allChannels'), value: null },
+  ...channels.value.map(channel => ({
+    label: getForwardProxyDomainAlias(channel) || displaySubscriptionAccount(channel),
+    value: channel
+  }))
+])
+const onChannelFilterChange = (channel: string | null) => {
+  channelFilterMenuOpen.value = false
+  filterByChannel(channel)
 }
-const channelFilterOptions = computed(() => {
-  const channels = new Set<string>()
-
-  if (stats.value?.byProvider) {
-    Object.keys(stats.value.byProvider).forEach(provider => {
-      addChannelFilterOption(channels, provider)
-    })
-  }
-
-  logs.value.forEach(item => {
-    if (item.subscriptionAccountKey) addChannelFilterOption(channels, item.subscriptionAccountKey)
-    else if (isForwardProxyLog(item)) {
-      addChannelFilterOption(channels, resolveProviderGroupKey(item))
-    } else {
-      addChannelFilterOption(channels, item.channelName)
-      addChannelFilterOption(channels, item.providerName)
-    }
-  })
-
-  const sorted = Array.from(channels).sort((a, b) => a.localeCompare(b))
-
-  return [
-    { label: t('requestLog.allChannels'), value: null },
-    ...sorted.map(ch => ({ label: getForwardProxyDomainAlias(ch) || displaySubscriptionAccount(ch), value: ch }))
-  ]
-})
 
 // Summary table group by state
-type SummaryGroupBy = 'model' | 'provider' | 'client' | 'session' | 'apiKey'
 const summaryGroupBy = ref<SummaryGroupBy>(canManageLogAdminSettings.value ? 'provider' : 'apiKey')
-const summaryGroupByOptions = computed(() => {
-  const options: { label: string; value: SummaryGroupBy }[] = [
-    { label: t('requestLog.groupByModel'), value: 'model' },
-    { label: t('requestLog.groupByProvider'), value: 'provider' },
-    { label: t('requestLog.groupByClient'), value: 'client' },
-    { label: t('requestLog.groupBySession'), value: 'session' },
-    { label: t('requestLog.groupByApiKey'), value: 'apiKey' }
-  ]
-  return canManageLogAdminSettings.value ? options : options.filter(option => option.value !== 'provider')
-})
-
-watch([canManageLogAdminSettings, summaryGroupByOptions], () => {
-  if (!canManageLogAdminSettings.value && summaryGroupBy.value === 'provider') {
-    summaryGroupBy.value = 'apiKey'
-    selectedChannelFilter.value = null
-    return
-  }
-
-  if (!summaryGroupByOptions.value.some(option => option.value === summaryGroupBy.value)) {
-    summaryGroupBy.value = summaryGroupByOptions.value[0]?.value ?? 'apiKey'
-  }
-
-  if (!canManageLogAdminSettings.value) {
-    selectedChannelFilter.value = null
-  }
-})
-
-watch(selectedAdminScope, () => {
-  if (!canManageLogAdminSettings.value) return
-  logScopeGeneration += 1
-  offset.value = 0
-  refreshLogs()
-  if (sseEnabled.value) {
-    connectLogStream()
-  }
+watch(canManageLogAdminSettings, isAdmin => {
+  if (!isAdmin && summaryGroupBy.value === 'provider') summaryGroupBy.value = 'apiKey'
 })
 
 const summaryColumnLabels = computed(() => ({
@@ -2364,9 +2285,6 @@ const summaryNameHeaderTitle = computed(() => {
 })
 
 // Summary table sorting state
-type SummarySortColumn =
-  'name' | 'requests' | 'input' | 'output' | 'avgTps' | 'cacheCreation' | 'cacheHit' | 'cacheHitRate' | 'cost'
-type SortDirection = 'asc' | 'desc'
 const summarySortColumn = ref<SummarySortColumn>('cost')
 const summarySortDirection = ref<SortDirection>('desc')
 
@@ -2402,374 +2320,12 @@ const retentionOptions = computed(() => [
   { label: t('requestLog.retention365'), value: 365 }
 ])
 
-// Date filter - use local date
-const getLocalDateString = (date: Date) => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-// Date unit and current reference date
-type DateUnit = 'day' | 'week' | 'month'
-const dateUnit = ref<DateUnit>('day')
-const currentDate = ref(new Date()) // Reference date for navigation
-
-// Display computed values
-const displayYear = computed(() => currentDate.value.getFullYear())
-
-// Line 2: Month (with navigation arrows)
-const displayMonth = computed(() => {
-  const d = currentDate.value
-  return String(d.getMonth() + 1).padStart(2, '0')
-})
-
-// Line 3: Day or day range
-const displayDays = computed(() => {
-  const d = currentDate.value
-  switch (dateUnit.value) {
-    case 'day': {
-      return String(d.getDate()).padStart(2, '0')
-    }
-    case 'week': {
-      // Get Monday and Sunday of the week
-      const monday = getWeekStart(d)
-      const sunday = new Date(monday)
-      sunday.setDate(monday.getDate() + 6)
-      const mDay = String(monday.getDate()).padStart(2, '0')
-      const sDay = String(sunday.getDate()).padStart(2, '0')
-      return `${mDay}-${sDay}`
-    }
-    case 'month': {
-      // First to last day of month
-      const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
-      return `01-${lastDay}`
-    }
-  }
-})
-
-// Get Monday of a given week
-const getWeekStart = (date: Date): Date => {
-  const d = new Date(date)
-  const dayOfWeek = d.getDay()
-  const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1
-  d.setDate(d.getDate() - diff)
-  return d
-}
-
-// Check if current period includes today
-const isCurrentPeriod = computed(() => {
-  const today = new Date()
-  const d = currentDate.value
-  switch (dateUnit.value) {
-    case 'day':
-      return getLocalDateString(d) === getLocalDateString(today)
-    case 'week': {
-      const todayWeekStart = getWeekStart(today)
-      const currentWeekStart = getWeekStart(d)
-      return getLocalDateString(todayWeekStart) === getLocalDateString(currentWeekStart)
-    }
-    case 'month':
-      return d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth()
-  }
-})
-
-// Navigate to previous period
-const prevPeriod = () => {
-  const d = new Date(currentDate.value)
-  switch (dateUnit.value) {
-    case 'day':
-      d.setDate(d.getDate() - 1)
-      break
-    case 'week':
-      d.setDate(d.getDate() - 7)
-      break
-    case 'month':
-      d.setMonth(d.getMonth() - 1)
-      break
-  }
-  currentDate.value = d
-}
-
-// Navigate to next period
-const nextPeriod = () => {
-  if (isCurrentPeriod.value) return
-  const d = new Date(currentDate.value)
-  switch (dateUnit.value) {
-    case 'day':
-      d.setDate(d.getDate() + 1)
-      break
-    case 'week':
-      d.setDate(d.getDate() + 7)
-      break
-    case 'month':
-      d.setMonth(d.getMonth() + 1)
-      break
-  }
-  currentDate.value = d
-}
-
-// Get date range based on current unit and date
-const getDateRange = () => {
-  const d = currentDate.value
-  let from: string
-  let to: string
-
-  switch (dateUnit.value) {
-    case 'day': {
-      const dateStr = getLocalDateString(d)
-      from = `${dateStr}T00:00:00+08:00`
-      to = `${dateStr}T23:59:59+08:00`
-      break
-    }
-    case 'week': {
-      const monday = getWeekStart(d)
-      const sunday = new Date(monday)
-      sunday.setDate(monday.getDate() + 6)
-      from = `${getLocalDateString(monday)}T00:00:00+08:00`
-      to = `${getLocalDateString(sunday)}T23:59:59+08:00`
-      break
-    }
-    case 'month': {
-      const firstDay = new Date(d.getFullYear(), d.getMonth(), 1)
-      const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0)
-      from = `${getLocalDateString(firstDay)}T00:00:00+08:00`
-      to = `${getLocalDateString(lastDay)}T23:59:59+08:00`
-      break
-    }
-  }
-
-  return { from, to }
-}
-
-// When unit changes, reset to current period
-watch(dateUnit, () => {
-  currentDate.value = new Date()
-})
-
-// Sorted stats by cost (descending), then by total tokens (descending)
-const getTotalTokens = (data: GroupStats) => {
-  return data.inputTokens + data.outputTokens + data.cacheCreationInputTokens + data.cacheReadInputTokens
-}
-
-const detectUpdatedGroups = (
-  oldData: Record<string, GroupStats> | undefined,
-  newData: Record<string, GroupStats> | undefined
-) => {
-  const updated = new Set<string>()
-  if (!newData) return updated
-
-  for (const key of Object.keys(newData)) {
-    const oldVal = oldData?.[key]
-    const newVal = newData[key]
-    if (
-      !oldVal ||
-      oldVal.count !== newVal.count ||
-      oldVal.cost !== newVal.cost ||
-      getTotalTokens(oldVal) !== getTotalTokens(newVal)
-    ) {
-      updated.add(key)
-    }
-  }
-
-  return updated
-}
-
-const sortedByModel = computed(() => {
-  if (!stats.value?.byModel) return []
-  return Object.entries(stats.value.byModel).sort(([, a], [, b]) => {
-    const costDiff = b.cost - a.cost
-    if (costDiff !== 0) return costDiff
-    return getTotalTokens(b) - getTotalTokens(a)
-  })
-})
-
-const sortedByProvider = computed(() => {
-  if (!stats.value?.byProvider) return []
-  return Object.entries(stats.value.byProvider).sort(([, a], [, b]) => {
-    const costDiff = b.cost - a.cost
-    if (costDiff !== 0) return costDiff
-    return getTotalTokens(b) - getTotalTokens(a)
-  })
-})
-
-const sortedByClient = computed(() => {
-  if (!stats.value?.byClient) return []
-  return Object.entries(stats.value.byClient).sort(([, a], [, b]) => {
-    const costDiff = b.cost - a.cost
-    if (costDiff !== 0) return costDiff
-    return getTotalTokens(b) - getTotalTokens(a)
-  })
-})
-
-const sortedBySession = computed(() => {
-  if (!stats.value?.bySession) return []
-  return Object.entries(stats.value.bySession).sort(([, a], [, b]) => {
-    const costDiff = b.cost - a.cost
-    if (costDiff !== 0) return costDiff
-    return getTotalTokens(b) - getTotalTokens(a)
-  })
-})
-
-const sortedByAPIKey = computed(() => {
-  if (!stats.value?.byApiKey) return []
-  return Object.entries(stats.value.byApiKey).sort(([, a], [, b]) => {
-    const costDiff = b.cost - a.cost
-    if (costDiff !== 0) return costDiff
-    return getTotalTokens(b) - getTotalTokens(a)
-  })
-})
-
-interface SummaryTotals {
-  count: number
-  inputTokens: number
-  outputTokens: number
-  cacheCreationInputTokens: number
-  cacheReadInputTokens: number
-  cost: number
-  avgTps: number
-  avgTpsSampleCount: number
-}
-
-const emptySummaryTotals = (): SummaryTotals => ({
-  count: 0,
-  inputTokens: 0,
-  outputTokens: 0,
-  cacheCreationInputTokens: 0,
-  cacheReadInputTokens: 0,
-  cost: 0,
-  avgTps: 0,
-  avgTpsSampleCount: 0
-})
-
-const averageSummaryTps = (weightedTpsSum: number, sampleCount: number) => {
-  if (sampleCount <= 0) return 0
-  return weightedTpsSum / sampleCount
-}
-
-const getSummaryTotals = (entries: [string, GroupStats][]) => {
-  const totals = emptySummaryTotals()
-  let weightedTpsSum = 0
-
-  for (const [, data] of entries) {
-    totals.count += data.count
-    totals.inputTokens += data.inputTokens
-    totals.outputTokens += data.outputTokens
-    totals.cacheCreationInputTokens += data.cacheCreationInputTokens
-    totals.cacheReadInputTokens += data.cacheReadInputTokens
-    totals.cost += data.cost
-    totals.avgTpsSampleCount += data.avgTpsSampleCount ?? 0
-    weightedTpsSum += (data.avgTps ?? 0) * (data.avgTpsSampleCount ?? 0)
-  }
-
-  totals.avgTps = averageSummaryTps(weightedTpsSum, totals.avgTpsSampleCount)
-  return totals
-}
-
-// Totals for summary tables
-const modelTotals = computed(() => getSummaryTotals(sortedByModel.value))
-const providerTotals = computed(() => getSummaryTotals(sortedByProvider.value))
-const clientTotals = computed(() => getSummaryTotals(sortedByClient.value))
-const sessionTotals = computed(() => getSummaryTotals(sortedBySession.value))
-const apiKeyTotals = computed(() => getSummaryTotals(sortedByAPIKey.value))
-
-// Unified summary computed properties
-const currentSortedData = computed(() => {
-  // Get raw data based on groupBy
-  let rawData: Record<string, GroupStats> | undefined
-  switch (summaryGroupBy.value) {
-    case 'model':
-      rawData = stats.value?.byModel
-      break
-    case 'provider':
-      rawData = stats.value?.byProvider
-      break
-    case 'client':
-      rawData = stats.value?.byClient
-      break
-    case 'session':
-      rawData = stats.value?.bySession
-      break
-    case 'apiKey':
-      rawData = stats.value?.byApiKey
-      break
-  }
-  if (!rawData) return []
-
-  // Convert to array and sort
-  const entries = Object.entries(rawData)
-  const col = summarySortColumn.value
-  const dir = summarySortDirection.value
-
-  return entries.sort(([keyA, a], [keyB, b]) => {
-    let diff = 0
-    switch (col) {
-      case 'name':
-        diff = keyA.localeCompare(keyB)
-        break
-      case 'requests':
-        diff = a.count - b.count
-        break
-      case 'input':
-        diff = a.inputTokens - b.inputTokens
-        break
-      case 'output':
-        diff = a.outputTokens - b.outputTokens
-        break
-      case 'avgTps':
-        diff = (a.avgTps ?? 0) - (b.avgTps ?? 0)
-        break
-      case 'cacheCreation':
-        diff = a.cacheCreationInputTokens - b.cacheCreationInputTokens
-        break
-      case 'cacheHit':
-        diff = a.cacheReadInputTokens - b.cacheReadInputTokens
-        break
-      case 'cacheHitRate':
-        diff = calcHitRate(a) - calcHitRate(b)
-        break
-      case 'cost':
-        diff = a.cost - b.cost
-        break
-    }
-    // Apply direction
-    return dir === 'asc' ? diff : -diff
-  })
-})
-
-const currentTotals = computed(() => {
-  switch (summaryGroupBy.value) {
-    case 'model':
-      return modelTotals.value
-    case 'provider':
-      return providerTotals.value
-    case 'client':
-      return clientTotals.value
-    case 'session':
-      return sessionTotals.value
-    case 'apiKey':
-      return apiKeyTotals.value
-    default:
-      return modelTotals.value
-  }
-})
-
-const currentUpdatedSet = computed(() => {
-  switch (summaryGroupBy.value) {
-    case 'model':
-      return updatedModels.value
-    case 'provider':
-      return updatedProviders.value
-    case 'client':
-      return updatedClients.value
-    case 'session':
-      return updatedSessions.value
-    case 'apiKey':
-      return updatedAPIKeys.value
-    default:
-      return new Set()
-  }
-})
+const currentGroups = computed(() => groupsOf(stats.value, summaryGroupBy.value))
+const currentSortedData = computed(() =>
+  sortGroups(currentGroups.value, summarySortColumn.value, summarySortDirection.value)
+)
+const currentTotals = computed(() => totalOfGroups(currentGroups.value))
+const currentUpdatedSet = computed(() => updatedGroups.value[summaryGroupBy.value])
 
 // User alias API functions
 const loadUserAliases = async () => {
@@ -2907,402 +2463,6 @@ const {
   startResize: startPanelResize
 } = useLogPanels(topPanelsContainer)
 
-// Auto-refresh
-// Default: if SSE is enabled (default), start with polling disabled and only fall back after a grace period.
-// If user disabled SSE previously, start polling immediately.
-const autoRefreshEnabled = ref(localStorage.getItem('requestlog-sse-enabled') === 'false')
-const autoRefreshInterval = ref(3) // seconds, persisted to localStorage
-let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
-
-// Avoid thrashing between SSE and polling when the SSE connection blips briefly.
-const POLLING_FALLBACK_DELAY_MS = 3000
-let pollingFallbackTimer: ReturnType<typeof setTimeout> | null = null
-const cancelPollingFallback = () => {
-  if (pollingFallbackTimer) {
-    clearTimeout(pollingFallbackTimer)
-    pollingFallbackTimer = null
-  }
-}
-const schedulePollingFallback = () => {
-  cancelPollingFallback()
-  pollingFallbackTimer = setTimeout(() => {
-    // Only enable polling if SSE is still not connected.
-    if (!sseEnabled.value) return
-    if (sseConnectionState.value === 'connected') return
-    autoRefreshEnabled.value = true
-    startAutoRefresh()
-  }, POLLING_FALLBACK_DELAY_MS)
-}
-
-// Stats refresh timer for SSE mode (low-frequency poll for summary tables)
-const SSE_STATS_REFRESH_INTERVAL = 15000 // 15 seconds
-let sseStatsRefreshTimer: ReturnType<typeof setInterval> | null = null
-
-const loadAutoRefreshInterval = () => {
-  const saved = localStorage.getItem('requestlog-auto-refresh-interval')
-  if (saved !== null) {
-    const val = parseInt(saved, 10)
-    if (val >= 1 && val <= 60) {
-      autoRefreshInterval.value = val
-    }
-  }
-}
-const saveAutoRefreshInterval = () => {
-  localStorage.setItem('requestlog-auto-refresh-interval', String(autoRefreshInterval.value))
-  // Restart auto-refresh with new interval if enabled
-  if (autoRefreshEnabled.value) {
-    stopAutoRefresh()
-    startAutoRefresh()
-  }
-}
-
-// SSE enabled setting (persisted to localStorage)
-const sseEnabled = ref(true)
-const loadSSEEnabled = () => {
-  const saved = localStorage.getItem('requestlog-sse-enabled')
-  if (saved !== null) {
-    sseEnabled.value = saved === 'true'
-  }
-}
-const saveSSEEnabled = () => {
-  localStorage.setItem('requestlog-sse-enabled', String(sseEnabled.value))
-}
-const toggleSSEEnabled = () => {
-  sseEnabled.value = !sseEnabled.value
-  saveSSEEnabled()
-  if (sseEnabled.value) {
-    // Enable SSE
-    // Prefer SSE: stop time-based polling immediately, then fall back after a short grace period.
-    cancelPollingFallback()
-    autoRefreshEnabled.value = false
-    stopAutoRefresh()
-    connectLogStream()
-    schedulePollingFallback()
-  } else {
-    // Disable SSE, fall back to polling
-    disconnectSSE()
-    sseConnectionState.value = 'disconnected'
-    stopSSEStatsRefresh()
-    cancelPollingFallback()
-    autoRefreshEnabled.value = true
-    startAutoRefresh()
-  }
-}
-
-// SSE connection state
-const sseConnectionState = ref<ConnectionState>('disconnected')
-const isSSEConnected = computed(() => sseConnectionState.value === 'connected')
-let ssePausedByVisibility = false
-
-// SSE event handlers
-const handleLogCreated = (payload: LogCreatedPayload) => {
-  subscriptionAccountDialog.value?.observe('created', payload)
-  const inputTokens = payload.inputTokens ?? 0
-  const outputTokens = payload.outputTokens ?? 0
-  const cacheCreationInputTokens = payload.cacheCreationInputTokens ?? 0
-  const cacheReadInputTokens = payload.cacheReadInputTokens ?? 0
-  const totalTokens = payload.totalTokens ?? inputTokens + outputTokens
-
-  // Add new log to the beginning of the list
-  const newLog: RequestLog = {
-    id: payload.id,
-    status: payload.status as 'pending' | 'completed' | 'error' | 'timeout',
-    initialTime: payload.initialTime,
-    firstTokenTime: payload.firstTokenTime,
-    firstTokenDurationMs: payload.firstTokenDurationMs ?? 0,
-    completeTime: payload.completeTime || '',
-    durationMs: payload.durationMs ?? 0,
-    type: payload.type || '',
-    providerName: payload.providerName,
-    model: payload.model,
-    responseModel: payload.responseModel,
-    reasoningEffort: payload.reasoningEffort,
-    serviceTier: payload.serviceTier,
-    serviceTierOverridden: payload.serviceTierOverridden ?? false,
-    originalXInitiator: payload.originalXInitiator,
-    effectiveXInitiator: payload.effectiveXInitiator,
-    inputTokens,
-    outputTokens,
-    cacheCreationInputTokens,
-    cacheReadInputTokens,
-    totalTokens,
-    price: payload.price ?? 0,
-    inputCost: payload.inputCost ?? 0,
-    outputCost: payload.outputCost ?? 0,
-    cacheCreationCost: payload.cacheCreationCost ?? 0,
-    cacheReadCost: payload.cacheReadCost ?? 0,
-    pricedByTargetModel: payload.pricedByTargetModel ?? false,
-    httpStatus: payload.httpStatus ?? 0,
-    stream: payload.stream,
-    transport: payload.transport,
-    channelId: payload.channelId,
-    channelUid: payload.channelUid,
-    subscriptionAccountKey: payload.subscriptionAccountKey,
-    channelName: payload.channelName,
-    domain: payload.domain,
-    endpoint: payload.endpoint,
-    apiKeyId: payload.apiKeyId,
-    hasDebugData: payload.hasDebugData ?? false,
-    clientId: payload.clientId,
-    sessionId: payload.sessionId,
-    error: payload.error,
-    upstreamError: payload.upstreamError,
-    failoverInfo: payload.failoverInfo,
-    createdAt: payload.initialTime
-  }
-
-  // Only add if not already in list
-  if (matchesChannelFilter(newLog, selectedChannelFilter.value) && !logs.value.find(l => l.id === newLog.id)) {
-    // Capture current row positions so existing rows can glide down (FLIP).
-    const oldTops = captureRowTops()
-    logs.value = [newLog, ...logs.value.slice(0, pageSize - 1)]
-    total.value++
-    nextTick(() => playRowShift(oldTops))
-  }
-
-  // Flash + slide-in the new row
-  newIds.value = new Set([payload.id])
-  setTimeout(() => {
-    newIds.value = new Set()
-  }, 1000)
-}
-
-const handleLogUpdated = (payload: LogUpdatedPayload) => {
-  subscriptionAccountDialog.value?.observe('updated', payload)
-  // Find and update the log
-  const index = logs.value.findIndex(l => l.id === payload.id)
-  // Claude's organization arrives after creation, so a newly matching pending row may be absent.
-  if (
-    index === -1 &&
-    selectedChannelFilter.value &&
-    matchesChannelFilter(
-      {
-        subscriptionAccountKey: payload.subscriptionAccountKey,
-        channelName: payload.channelName,
-        providerName: payload.providerName,
-        type: payload.type
-      },
-      selectedChannelFilter.value
-    )
-  ) {
-    void refreshLogs()
-  }
-  if (index !== -1) {
-    const oldLog = logs.value[index]
-    const updated = { ...oldLog }
-    updated.status = payload.status as 'pending' | 'completed' | 'error' | 'timeout'
-    updated.firstTokenTime = payload.firstTokenTime ?? oldLog.firstTokenTime
-    updated.firstTokenDurationMs = payload.firstTokenDurationMs ?? oldLog.firstTokenDurationMs ?? 0
-    updated.durationMs = payload.durationMs
-    updated.httpStatus = payload.httpStatus
-    updated.type = payload.type
-    updated.providerName = payload.providerName
-    updated.transport = payload.transport ?? oldLog.transport
-    updated.channelId = payload.channelId
-    updated.channelUid = payload.channelUid ?? oldLog.channelUid
-    updated.subscriptionAccountKey = payload.subscriptionAccountKey ?? oldLog.subscriptionAccountKey
-    updated.channelName = payload.channelName
-    updated.domain = payload.domain ?? oldLog.domain
-    updated.inputTokens = payload.inputTokens
-    updated.outputTokens = payload.outputTokens
-    updated.cacheCreationInputTokens = payload.cacheCreationInputTokens
-    updated.cacheReadInputTokens = payload.cacheReadInputTokens
-    updated.totalTokens = payload.totalTokens
-    updated.price = payload.price
-    // Cost breakdown
-    updated.inputCost = payload.inputCost
-    updated.outputCost = payload.outputCost
-    updated.cacheCreationCost = payload.cacheCreationCost
-    updated.cacheReadCost = payload.cacheReadCost
-    updated.pricedByTargetModel = payload.pricedByTargetModel ?? oldLog.pricedByTargetModel ?? false
-    // Other fields
-    updated.apiKeyId = payload.apiKeyId
-    updated.hasDebugData = payload.hasDebugData
-    updated.error = payload.error
-    updated.upstreamError = payload.upstreamError
-    updated.failoverInfo = payload.failoverInfo
-    updated.degradeCheck = payload.degradeCheck
-    updated.upstreamAccount = payload.upstreamAccount
-    updated.upstreamSession = payload.upstreamSession
-    updated.responseModel = payload.responseModel
-    updated.reasoningEffort = payload.reasoningEffort || oldLog.reasoningEffort
-    updated.serviceTier = payload.serviceTier ?? oldLog.serviceTier
-    updated.serviceTierOverridden = payload.serviceTierOverridden ?? oldLog.serviceTierOverridden ?? false
-    updated.originalXInitiator = payload.originalXInitiator ?? oldLog.originalXInitiator
-    updated.effectiveXInitiator = payload.effectiveXInitiator ?? oldLog.effectiveXInitiator
-    updated.completeTime = payload.completeTime
-    logs.value = [...logs.value.slice(0, index), updated, ...logs.value.slice(index + 1)]
-
-    // Update stats incrementally if request just completed (was pending, now has data)
-    if (oldLog.status === 'pending' && payload.status !== 'pending' && stats.value) {
-      const model = oldLog.model || payload.responseModel || 'unknown'
-      // Mirror providerGroupExpr: subscriptions group by stable account identity, while
-      // placeholder forward-proxy rows fall back to domain/provider.
-      const provider = resolveProviderGroupKey(updated)
-      const client = oldLog.clientId || 'unknown'
-      const session = oldLog.sessionId || 'unknown'
-
-      // Helper to update a group stats entry
-      const updateGroup = (group: Record<string, GroupStats> | undefined, key: string) => {
-        if (!group) return
-        if (!group[key]) {
-          group[key] = {
-            count: 0,
-            success: 0,
-            failure: 0,
-            inputTokens: 0,
-            outputTokens: 0,
-            cacheCreationInputTokens: 0,
-            cacheReadInputTokens: 0,
-            cost: 0,
-            avgLatencyMs: 0,
-            avgTps: 0,
-            avgTpsSampleCount: 0
-          }
-        }
-        group[key].count++
-        group[key].inputTokens += payload.inputTokens
-        group[key].outputTokens += payload.outputTokens
-        group[key].cacheCreationInputTokens += payload.cacheCreationInputTokens
-        group[key].cacheReadInputTokens += payload.cacheReadInputTokens
-        group[key].cost += payload.price
-        if (payload.outputTokens > 0 && payload.durationMs > 0) {
-          const requestTps = payload.outputTokens / (payload.durationMs / 1000)
-          const previousSampleCount = group[key].avgTpsSampleCount ?? 0
-          group[key].avgTps = (group[key].avgTps * previousSampleCount + requestTps) / (previousSampleCount + 1)
-          group[key].avgTpsSampleCount = previousSampleCount + 1
-        }
-      }
-
-      // Update all stat groups
-      updateGroup(stats.value.byModel, model)
-      updateGroup(stats.value.byProvider, provider)
-      updateGroup(stats.value.byClient, client)
-      updateGroup(stats.value.bySession, session)
-
-      // Update totals
-      stats.value.totalRequests++
-      stats.value.totalCost += payload.price
-      if (stats.value.totalTokens) {
-        stats.value.totalTokens.inputTokens += payload.inputTokens
-        stats.value.totalTokens.outputTokens += payload.outputTokens
-        stats.value.totalTokens.cacheCreationInputTokens += payload.cacheCreationInputTokens
-        stats.value.totalTokens.cacheReadInputTokens += payload.cacheReadInputTokens
-        stats.value.totalTokens.totalTokens += payload.totalTokens
-      }
-
-      // Trigger reactivity by reassigning
-      stats.value = { ...stats.value }
-
-      // Flash updated summary groups
-      updatedModels.value = new Set([model])
-      updatedProviders.value = new Set([provider])
-      updatedClients.value = new Set([client])
-      updatedSessions.value = new Set([session])
-      setTimeout(() => {
-        updatedModels.value = new Set()
-        updatedProviders.value = new Set()
-        updatedClients.value = new Set()
-        updatedSessions.value = new Set()
-      }, 1000)
-    }
-
-    // Flash the updated row
-    updatedIds.value = new Set([payload.id])
-    setTimeout(() => {
-      updatedIds.value = new Set()
-    }, 1000)
-  }
-}
-
-const handleSubscriptionQuota = (payload: SubscriptionQuotaPayload) => {
-  if (!canLoadForwardProxyConfig(props.currentUserRole)) return
-  applySubscriptionAliases(payload.aliases)
-  hiddenQuotaAccounts.value = mergeHiddenQuotaAccounts(hiddenQuotaAccounts.value, payload.hiddenAccounts)
-  if (payload.provider === 'codex') {
-    applySubscriptionAccountProfiles(payload.accounts)
-    codexUsageAccounts.value = mergeSubscriptionQuotaAccounts(
-      codexUsageAccounts.value,
-      payload.accounts,
-      account => account.accountId,
-      16 // Match the backend's Codex account cap.
-    )
-  } else if (payload.provider === 'claude') {
-    claudeUsageAccounts.value = mergeSubscriptionQuotaAccounts(
-      claudeUsageAccounts.value,
-      payload.accounts,
-      account => account.organizationId,
-      8 // Match the backend's Claude organization cap.
-    )
-  }
-}
-
-const handleLogDebugData = (payload: { id: string; hasDebugData: boolean }) => {
-  // Find and update the log's hasDebugData field
-  const index = logs.value.findIndex(l => l.id === payload.id)
-  if (index !== -1) {
-    const updated = { ...logs.value[index] }
-    updated.hasDebugData = payload.hasDebugData
-    logs.value = [...logs.value.slice(0, index), updated, ...logs.value.slice(index + 1)]
-  }
-}
-
-const handleSSEConnectionChange = (state: ConnectionState) => {
-  sseConnectionState.value = state
-  console.log(`📡 SSE connection state: ${state}`)
-  emit('sseStateChange', state)
-
-  // If the tab isn't visible, keep everything paused (no polling fallback).
-  if (document.visibilityState === 'hidden') {
-    stopAutoRefresh()
-    stopSSEStatsRefresh()
-    cancelPollingFallback()
-    return
-  }
-
-  if (state === 'connected') {
-    // SSE connected - disable row polling, but keep low-frequency side refreshes for
-    // runtime state that is not fully carried by log SSE payloads.
-    cancelPollingFallback()
-    autoRefreshEnabled.value = false
-    stopAutoRefresh()
-    startSSEStatsRefresh()
-    silentRefresh()
-    return
-  }
-
-  // For brief SSE disconnects/connection blips, delay enabling polling to avoid flapping.
-  if (state === 'connecting') {
-    cancelPollingFallback()
-    autoRefreshEnabled.value = false
-    stopAutoRefresh()
-    schedulePollingFallback()
-    return
-  }
-
-  if (state === 'disconnected' || state === 'error') {
-    stopSSEStatsRefresh()
-    cancelPollingFallback()
-    autoRefreshEnabled.value = false
-    stopAutoRefresh()
-    schedulePollingFallback()
-  }
-}
-
-// Initialize SSE
-const {
-  connect: connectSSE,
-  disconnect: disconnectSSE
-} = useLogStream({
-  onLogCreated: handleLogCreated,
-  onLogUpdated: handleLogUpdated,
-  onLogDebugData: handleLogDebugData,
-  onSubscriptionQuota: handleSubscriptionQuota,
-  onConnectionChange: handleSSEConnectionChange,
-  maxRetries: 5,
-  autoConnect: false
-})
-
 const columns = reactive(useLogColumns({ showChannel: canManageLogAdminSettings, viewportWidth }))
 
 const OPENAI_FAMILY_TYPES = new Set(['openai', 'openaiold', 'openai_chat', 'openai-oauth', 'codex', 'responses'])
@@ -3347,37 +2507,6 @@ const getLegacyProviderName = (item: RequestLog): string => {
   return providerName
 }
 
-// Initial load, reconnect and polling fallback sync; live quota arrives directly over SSE.
-const refreshForwardProxyCodexUsage = async () => {
-  if (!canLoadForwardProxyConfig(props.currentUserRole)) {
-    // Drop anything fetched before the role changed, so a demoted session keeps no copy.
-    codexUsageAccounts.value = []
-    claudeUsageAccounts.value = []
-    hiddenQuotaAccounts.value = {}
-    applyForwardProxyConfig(null)
-    return
-  }
-  const revision = captureSubscriptionMetadata()
-  try {
-    const usage = await api.getForwardProxyCodexUsage()
-    if (!canLoadForwardProxyConfig(props.currentUserRole)) return
-    applySubscriptionAliases(usage.aliases, revision.aliases)
-    handleSubscriptionQuota({
-      provider: 'codex',
-      accounts: usage.accounts ?? [],
-      hiddenAccounts: usage.hiddenAccounts
-    })
-    handleSubscriptionQuota({ provider: 'claude', accounts: usage.claudeAccounts ?? [] })
-  } catch (error) {
-    console.warn('Failed to load forward proxy subscription usage:', error)
-  }
-}
-
-// Admin-only, like the endpoint behind it: these are a whole subscription's limits, not the
-// caller's own traffic, so a normal user has no business seeing them even though their requests
-// contribute to the numbers.
-const canViewCodexUsage = computed(() => canLoadForwardProxyConfig(props.currentUserRole))
-
 const showResetTime = ref(false)
 const quotaLayoutKey = 'requestlog-subscription-compact'
 const quotaCompact = ref(localStorage.getItem(quotaLayoutKey) === 'true')
@@ -3387,31 +2516,9 @@ const toggleQuotaLayout = () => {
 }
 
 const quotaRows = computed(() => {
-  if (!canViewCodexUsage.value) return []
-  const accounts = [
-    ...codexUsageAccounts.value.map(account => ({
-      ...account,
-      provider: 'codex' as const,
-      plan: account.planType || account.quota?.plan_type
-    })),
-    ...claudeUsageAccounts.value.map(account => ({
-      ...account,
-      provider: 'claude' as const,
-      accountId: account.organizationId,
-      maskedAccountId: account.maskedOrganizationId,
-      plan: undefined
-    }))
-  ]
-  return accounts
-    .filter(
-      account =>
-        account.quota &&
-        !isQuotaAccountHidden(account.updatedAt, hiddenQuotaAccounts.value[`${account.provider}:${account.accountId}`])
-    )
-    .sort((a, b) => b.provider.localeCompare(a.provider) || a.accountId.localeCompare(b.accountId))
+  return quotaAccounts.value
     .map(account => {
-      const key = `${account.provider}:${account.accountId}`
-      const name = displaySubscriptionAccount(key, account.provider === 'claude')
+      const name = displaySubscriptionAccount(account.key, account.provider === 'claude')
       const summary = summarizeCodexUsage(account.quota, overrideClockNow.value)
       const windowRow = (key: 'primary' | 'secondary', labelKey: string) => {
         const window = summary[key]
@@ -3473,7 +2580,7 @@ const quotaRows = computed(() => {
 
       return {
         accountId: account.accountId,
-        key,
+        key: account.key,
         provider: account.provider,
         name,
         plan: account.plan,
@@ -3492,97 +2599,19 @@ const quotaRows = computed(() => {
 })
 
 const showSubscriptionUsage = computed(() =>
-  canShowSubscriptionUsage(forwardProxyConfig.value, canViewCodexUsage.value, quotaRows.value.length)
+  canShowSubscriptionUsage(forwardProxyConfig.value, canManageLogAdminSettings.value, quotaRows.value.length)
 )
 
-const refreshLogs = async () => {
-  const generation = logScopeGeneration
-  const scope = currentLogScope()
-  loading.value = true
-  try {
-    const { from, to } = getDateRange()
-    const filter: RequestLogFilter = {
-      limit: pageSize,
-      offset: offset.value,
-      from,
-      to
-    }
-
-    if (canManageLogAdminSettings.value && selectedChannelFilter.value) {
-      filter.channel = selectedChannelFilter.value
-    }
-    if (scope) {
-      filter.scope = scope
-    }
-
-    const [logsRes, statsRes, proxyCfg] = await Promise.all([
-      api.getRequestLogs(filter),
-      api.getRequestLogStats({
-        from,
-        to,
-        scope
-      }),
-      loadForwardProxyConfig(),
-      refreshForwardProxyCodexUsage()
-    ])
-
-    if (!isRequestLogRefreshCurrent(generation, scope)) return
-
-    logs.value = logsRes.requests || []
-    total.value = logsRes.total
-    hasMore.value = logsRes.hasMore
-    stats.value = statsRes
-    if (proxyCfg) {
-      receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)
-    }
-  } catch (error) {
-    if (isRequestLogRefreshCurrent(generation, scope)) {
-      console.error('Failed to load logs:', error)
-    }
-  } finally {
-    if (isRequestLogRefreshCurrent(generation, scope)) {
-      loading.value = false
-    }
-  }
-}
-
-// Watch date/unit changes - debounced to avoid rapid re-fetches
-let dateChangeTimeout: ReturnType<typeof setTimeout> | null = null
-watch(
-  [currentDate, dateUnit],
-  () => {
-    if (dateChangeTimeout) clearTimeout(dateChangeTimeout)
-    dateChangeTimeout = setTimeout(() => {
-      offset.value = 0
-      emit('dateRangeChange', getDateRange())
-      refreshLogs()
-    }, 100)
-  },
-  { immediate: false }
-)
-
-// Channel filter change handler
-const onChannelFilterChange = () => {
-  if (!canManageLogAdminSettings.value) return
-
-  channelFilterMenuOpen.value = false
-  offset.value = 0
-  refreshLogs()
-}
-
-const prevPage = () => {
-  if (offset.value > 0) {
-    offset.value = Math.max(0, offset.value - pageSize)
-    refreshLogs()
-  }
-}
-
-const nextPage = () => {
-  if (hasMore.value) {
-    offset.value += pageSize
-    refreshLogs()
-  }
-}
+// The parent follows the shown period and the polling, for example for its charts.
+onMounted(() => emit('dateRangeChange', dateRange.value))
+watch(dateRange, (range, _previous, onCleanup) => {
+  const timer = setTimeout(() => {
+    emit('dateRangeChange', range)
+    openFirstPage()
+  }, 100)
+  onCleanup(() => clearTimeout(timer))
+})
+watch(autoRefreshEnabled, enabled => emit('pollingEnabledChange', enabled), { immediate: true })
 
 const formatTime = (time: string) => {
   const d = new Date(time)
@@ -3814,21 +2843,6 @@ const formatSummaryKey = (key: string) => {
   }
 }
 
-// Cache hit rate formula (Option A):
-// cache_read / (input + cache_read + cache_creation)
-// This includes cache_creation in denominator because frequent cache creation
-// indicates cache mechanism issues (expiry, poor prefix consistency, etc.)
-interface TokenStats {
-  inputTokens: number
-  cacheReadInputTokens: number
-  cacheCreationInputTokens: number
-}
-const calcHitRate = (data: TokenStats) => {
-  const total = data.inputTokens + data.cacheReadInputTokens + data.cacheCreationInputTokens
-  if (total === 0) return 0
-  return Math.round((data.cacheReadInputTokens / total) * 100)
-}
-
 const getDurationColor = (ms: number) => {
   if (ms <= 5000) return 'success'
   if (ms <= 15000) return 'warning'
@@ -3859,51 +2873,35 @@ const getRequestStatusLabel = (status: string) => {
 
 const logTableRef = ref<{ $el?: HTMLElement } | null>(null)
 
-// FLIP animation: smoothly slide existing rows down when a new row is prepended.
-// 1. captureRowTops() records each row's vertical position (keyed by log id) BEFORE
-//    the DOM mutation. 2. playRowShift() runs AFTER Vue patches the DOM: it measures
-//    the new positions, applies an inverted transform so each row visually stays put,
-//    then transitions the transform back to 0 — the rows appear to glide into place.
+// Existing rows glide down when a new one is added: they are first moved back to where they were, then released.
 const getLogRowEls = (): HTMLElement[] => {
   const root = logTableRef.value?.$el
   if (!root) return []
   return Array.from(root.querySelectorAll<HTMLElement>('tbody > tr.v-data-table__tr'))
 }
 
-const captureRowTops = (): Map<string, number> => {
-  const tops = new Map<string, number>()
-  const els = getLogRowEls()
-  // Rows render in the same order as logs.value, so pair them up by index.
-  els.forEach((el, i) => {
-    const log = logs.value[i]
-    if (log) tops.set(log.id, el.getBoundingClientRect().top)
-  })
-  return tops
-}
-
 const ROW_SHIFT_MS = 300
-const playRowShift = (oldTops: Map<string, number>) => {
-  const els = getLogRowEls()
-  els.forEach((el, i) => {
-    const log = logs.value[i]
-    if (!log) return
-    const oldTop = oldTops.get(log.id)
-    if (oldTop === undefined) return // newly inserted row — handled by row-enter
-    const delta = oldTop - el.getBoundingClientRect().top
-    if (!delta) return
-    // Invert: jump the row back to where it was, with no transition...
-    el.style.transition = 'none'
-    el.style.transform = `translateY(${delta}px)`
-    // ...then play: release to its real position on the next frame.
-    requestAnimationFrame(() => {
-      el.style.transition = `transform ${ROW_SHIFT_MS}ms ease-out`
-      el.style.transform = ''
+const trackRowShift = () => {
+  // Rows render in the same order as the logs.
+  const oldTops = new Map(getLogRowEls().map((el, i) => [logs.value[i]?.id, el.getBoundingClientRect().top]))
+  return () => {
+    getLogRowEls().forEach((el, i) => {
+      const oldTop = oldTops.get(logs.value[i]?.id)
+      if (oldTop === undefined) return // the new row, which has an animation of its own
+      const delta = oldTop - el.getBoundingClientRect().top
+      if (!delta) return
+      el.style.transition = 'none'
+      el.style.transform = `translateY(${delta}px)`
+      requestAnimationFrame(() => {
+        el.style.transition = `transform ${ROW_SHIFT_MS}ms ease-out`
+        el.style.transform = ''
+      })
+      window.setTimeout(() => {
+        el.style.transition = ''
+        el.style.transform = ''
+      }, ROW_SHIFT_MS + 50)
     })
-    window.setTimeout(() => {
-      el.style.transition = ''
-      el.style.transform = ''
-    }, ROW_SHIFT_MS + 50)
-  })
+  }
 }
 
 const getRowProps = ({ item }: { item: RequestLog }) => {
@@ -4046,21 +3044,6 @@ onMounted(() => {
     loadUserAliases()
   }
   loadAPIKeys()
-  loadSSEEnabled()
-  loadAutoRefreshInterval()
-  emit('dateRangeChange', getDateRange())
-  refreshLogs()
-  if (sseEnabled.value) {
-    // Try SSE first, fall back to polling if it fails
-    connectLogStream()
-    // Start polling as backup only if SSE doesn't connect quickly.
-    autoRefreshEnabled.value = false
-    stopAutoRefresh()
-    schedulePollingFallback()
-  } else {
-    // SSE disabled, use polling only
-    startAutoRefresh()
-  }
   overrideClockTimer = setInterval(() => {
     overrideClockNow.value = Date.now()
   }, 1000)
@@ -4068,14 +3051,9 @@ onMounted(() => {
     refreshChannelConcurrency()
     concurrencyRefreshTimer = setInterval(refreshChannelConcurrency, CONCURRENCY_REFRESH_INTERVAL)
   }
-  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onUnmounted(() => {
-  stopAutoRefresh()
-  stopSSEStatsRefresh()
-  disconnectSSE()
-  cancelPollingFallback()
   if (overrideClockTimer) {
     clearInterval(overrideClockTimer)
     overrideClockTimer = null
@@ -4084,268 +3062,7 @@ onUnmounted(() => {
     clearInterval(concurrencyRefreshTimer)
     concurrencyRefreshTimer = null
   }
-  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
-
-// Let parent components (e.g. charts) follow the same "effective polling" state.
-watch(
-  autoRefreshEnabled,
-  enabled => {
-    emit('pollingEnabledChange', enabled)
-  },
-  { immediate: true }
-)
-
-const startAutoRefresh = () => {
-  if (autoRefreshTimer) {
-    clearInterval(autoRefreshTimer)
-  }
-  if (autoRefreshEnabled.value) {
-    autoRefreshTimer = setInterval(() => {
-      if (document.visibilityState === 'hidden') return
-      if (autoRefreshEnabled.value) {
-        silentRefresh()
-      }
-    }, autoRefreshInterval.value * 1000)
-  }
-}
-
-const stopAutoRefresh = () => {
-  if (autoRefreshTimer) {
-    clearInterval(autoRefreshTimer)
-    autoRefreshTimer = null
-  }
-}
-
-const handleVisibilityChange = () => {
-  if (document.visibilityState === 'hidden') {
-    stopAutoRefresh()
-    cancelPollingFallback()
-    // Disconnect SSE to avoid keeping a live connection open when user isn't watching.
-    // We'll reconnect when the tab becomes visible again.
-    if (sseEnabled.value && sseConnectionState.value !== 'disconnected') {
-      ssePausedByVisibility = true
-      disconnectSSE()
-      sseConnectionState.value = 'disconnected'
-      stopSSEStatsRefresh()
-    }
-    return
-  }
-
-  // Visible again: follow the same effective rules as the SSE/polling state machine.
-  if (sseEnabled.value) {
-    // Prefer SSE, only poll if SSE stays down past the grace period.
-    stopAutoRefresh()
-    cancelPollingFallback()
-    if (ssePausedByVisibility) {
-      ssePausedByVisibility = false
-      connectLogStream()
-    }
-    if (sseConnectionState.value !== 'connected') {
-      schedulePollingFallback()
-    }
-    return
-  }
-
-  // SSE disabled: resume polling only if user left auto-refresh enabled.
-  if (autoRefreshEnabled.value) {
-    startAutoRefresh()
-  }
-}
-
-const toggleAutoRefresh = () => {
-  autoRefreshEnabled.value = !autoRefreshEnabled.value
-  if (autoRefreshEnabled.value) {
-    // Disable SSE when enabling auto-refresh (mutual exclusivity)
-    if (sseEnabled.value) {
-      sseEnabled.value = false
-      saveSSEEnabled()
-      disconnectSSE()
-      sseConnectionState.value = 'disconnected'
-      stopSSEStatsRefresh()
-    }
-    startAutoRefresh()
-  } else {
-    stopAutoRefresh()
-  }
-}
-
-// Stats-only refresh for SSE mode (summary tables)
-const refreshStatsOnly = async () => {
-  const generation = logScopeGeneration
-  const scope = currentLogScope()
-  try {
-    const { from, to } = getDateRange()
-    const [statsRes, proxyCfg] = await Promise.all([
-      api.getRequestLogStats({ from, to, scope }),
-      loadForwardProxyConfig()
-    ])
-
-    if (!isRequestLogRefreshCurrent(generation, scope)) return
-
-    // Detect updated groups in stats
-    const newUpdatedModels = detectUpdatedGroups(stats.value?.byModel, statsRes?.byModel)
-    const newUpdatedProviders = detectUpdatedGroups(stats.value?.byProvider, statsRes?.byProvider)
-    const newUpdatedClients = detectUpdatedGroups(stats.value?.byClient, statsRes?.byClient)
-    const newUpdatedSessions = detectUpdatedGroups(stats.value?.bySession, statsRes?.bySession)
-    const newUpdatedAPIKeys = detectUpdatedGroups(stats.value?.byApiKey, statsRes?.byApiKey)
-
-    stats.value = statsRes
-    if (proxyCfg) {
-      receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)
-    }
-
-    // Flash updated summary groups
-    if (newUpdatedModels.size > 0) {
-      updatedModels.value = newUpdatedModels
-      setTimeout(() => {
-        updatedModels.value = new Set()
-      }, 1000)
-    }
-    if (newUpdatedProviders.size > 0) {
-      updatedProviders.value = newUpdatedProviders
-      setTimeout(() => {
-        updatedProviders.value = new Set()
-      }, 1000)
-    }
-    if (newUpdatedClients.size > 0) {
-      updatedClients.value = newUpdatedClients
-      setTimeout(() => {
-        updatedClients.value = new Set()
-      }, 1000)
-    }
-    if (newUpdatedSessions.size > 0) {
-      updatedSessions.value = newUpdatedSessions
-      setTimeout(() => {
-        updatedSessions.value = new Set()
-      }, 1000)
-    }
-    if (newUpdatedAPIKeys.size > 0) {
-      updatedAPIKeys.value = newUpdatedAPIKeys
-      setTimeout(() => {
-        updatedAPIKeys.value = new Set()
-      }, 1000)
-    }
-  } catch (e) {
-    console.warn('Failed to refresh stats:', e)
-  }
-}
-
-const startSSEStatsRefresh = () => {
-  if (sseStatsRefreshTimer) {
-    clearInterval(sseStatsRefreshTimer)
-  }
-  sseStatsRefreshTimer = setInterval(refreshStatsOnly, SSE_STATS_REFRESH_INTERVAL)
-}
-
-const stopSSEStatsRefresh = () => {
-  if (sseStatsRefreshTimer) {
-    clearInterval(sseStatsRefreshTimer)
-    sseStatsRefreshTimer = null
-  }
-}
-
-// Silent refresh without loading indicator
-const silentRefresh = async () => {
-  const generation = logScopeGeneration
-  const scope = currentLogScope()
-  try {
-    const { from, to } = getDateRange()
-    const [logsRes, statsRes, proxyCfg] = await Promise.all([
-      api.getRequestLogs({ limit: pageSize, offset: offset.value, from, to, scope }),
-      api.getRequestLogStats({ from, to, scope }),
-      loadForwardProxyConfig(),
-      refreshForwardProxyCodexUsage()
-    ])
-
-    if (!isRequestLogRefreshCurrent(generation, scope)) return
-
-    // When SSE is connected, skip flash animations.
-    // SSE event handlers already flash rows/groups for real changes.
-    // The silentRefresh here only syncs authoritative data from the server
-    // (e.g. after reconnect), so flashing would be misleading.
-    const skipFlash = isSSEConnected.value
-
-    if (!skipFlash) {
-      // Detect updated/new records
-      const oldLogsMap = new Map(logs.value.map(l => [l.id, l]))
-      const newUpdatedIds = new Set<string>()
-      const newNewIds = new Set<string>()
-
-      for (const newLog of logsRes.requests || []) {
-        const oldLog = oldLogsMap.get(newLog.id)
-        if (!oldLog) {
-          // Genuinely new row: slide-in + flash.
-          newNewIds.add(newLog.id)
-        } else if (oldLog.status !== newLog.status) {
-          // Existing row changed: flash only.
-          newUpdatedIds.add(newLog.id)
-        }
-      }
-
-      // Detect updated groups in stats
-      const newUpdatedModels = detectUpdatedGroups(stats.value?.byModel, statsRes?.byModel)
-      const newUpdatedProviders = detectUpdatedGroups(stats.value?.byProvider, statsRes?.byProvider)
-      const newUpdatedClients = detectUpdatedGroups(stats.value?.byClient, statsRes?.byClient)
-      const newUpdatedSessions = detectUpdatedGroups(stats.value?.bySession, statsRes?.bySession)
-      const newUpdatedAPIKeys = detectUpdatedGroups(stats.value?.byApiKey, statsRes?.byApiKey)
-
-      if (newUpdatedIds.size > 0) {
-        updatedIds.value = newUpdatedIds
-        setTimeout(() => {
-          updatedIds.value = new Set()
-        }, 1000)
-      }
-      if (newNewIds.size > 0) {
-        newIds.value = newNewIds
-        setTimeout(() => {
-          newIds.value = new Set()
-        }, 1000)
-      }
-      if (newUpdatedModels.size > 0) {
-        updatedModels.value = newUpdatedModels
-        setTimeout(() => {
-          updatedModels.value = new Set()
-        }, 1000)
-      }
-      if (newUpdatedProviders.size > 0) {
-        updatedProviders.value = newUpdatedProviders
-        setTimeout(() => {
-          updatedProviders.value = new Set()
-        }, 1000)
-      }
-      if (newUpdatedClients.size > 0) {
-        updatedClients.value = newUpdatedClients
-        setTimeout(() => {
-          updatedClients.value = new Set()
-        }, 1000)
-      }
-      if (newUpdatedSessions.size > 0) {
-        updatedSessions.value = newUpdatedSessions
-        setTimeout(() => {
-          updatedSessions.value = new Set()
-        }, 1000)
-      }
-      if (newUpdatedAPIKeys.size > 0) {
-        updatedAPIKeys.value = newUpdatedAPIKeys
-        setTimeout(() => {
-          updatedAPIKeys.value = new Set()
-        }, 1000)
-      }
-    }
-
-    // Always update the data (authoritative sync from server)
-    logs.value = logsRes.requests || []
-    total.value = logsRes.total
-    hasMore.value = logsRes.hasMore
-    stats.value = statsRes
-    if (proxyCfg) {
-      receiveForwardProxyConfig(proxyCfg.config, proxyCfg.revision)
-    }
-  } catch (error) {
-    console.error('Failed to refresh logs:', error)
-  }
-}
 </script>
 
 <style scoped>

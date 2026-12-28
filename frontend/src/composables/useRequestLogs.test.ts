@@ -1,0 +1,274 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { nextTick, ref, type App } from 'vue'
+import { FakeEventSource, installBrowser, mountComposable } from '../../test/browser'
+import { api, type GroupStats, type PortalDataScope, type RequestLog, type RequestLogStats } from '../services/api'
+import { forwardProxyConfig } from './useSubscriptionAccounts'
+import { useRequestLogs } from './useRequestLogs'
+
+let browser: ReturnType<typeof installBrowser>
+let app: App | null = null
+let spies: Array<{ mockRestore: () => void }>
+
+beforeEach(() => {
+  browser = installBrowser()
+  spies = []
+})
+afterEach(() => {
+  app?.unmount()
+  app = null
+  spies.forEach(spy => spy.mockRestore())
+  browser.restore()
+})
+
+const log = (id: string, extra: Partial<RequestLog> = {}) =>
+  ({
+    id,
+    status: 'completed',
+    model: 'm',
+    providerName: 'Relay',
+    channelName: 'Relay',
+    channelId: 1,
+    type: 'responses',
+    clientId: 'client',
+    sessionId: 'session',
+    apiKeyId: 3,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheCreationInputTokens: 0,
+    cacheReadInputTokens: 0,
+    totalTokens: 0,
+    price: 0,
+    durationMs: 0,
+    initialTime: '2026-12-28T01:00:00Z',
+    ...extra
+  }) as RequestLog
+const group = (count: number): GroupStats => ({
+  count,
+  success: 0,
+  failure: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheCreationInputTokens: 0,
+  cacheReadInputTokens: 0,
+  cost: 0,
+  avgLatencyMs: 0,
+  avgTps: 0,
+  avgTpsSampleCount: 0
+})
+const statsWith = (extra: Partial<RequestLogStats> = {}) =>
+  ({
+    totalRequests: 0,
+    totalCost: 0,
+    totalTokens: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheCreationInputTokens: 0,
+      cacheReadInputTokens: 0,
+      totalTokens: 0
+    },
+    byModel: {},
+    byProvider: {},
+    byClient: {},
+    bySession: {},
+    byApiKey: {},
+    ...extra
+  }) as RequestLogStats
+const names = (rows: RequestLog[]) => rows.map(row => row.id).join(' ')
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  await nextTick()
+}
+
+const setup = async (rows: RequestLog[] = [log('a'), log('b')], role: PortalDataScope | null = 'all') => {
+  const server = { rows, stats: statsWith(), hasMore: false }
+  const requests: Record<string, unknown>[] = []
+  spies.push(
+    spyOn(api, 'getRequestLogs').mockImplementation(async filter => {
+      requests.push({ ...filter })
+      return { requests: server.rows, total: server.rows.length, hasMore: server.hasMore }
+    }),
+    spyOn(api, 'getRequestLogStats').mockImplementation(async () => server.stats),
+    spyOn(api, 'getForwardProxyConfig').mockImplementation(
+      async () => ({ enabled: true }) as Awaited<ReturnType<typeof api.getForwardProxyConfig>>
+    )
+  )
+  const scope = ref<PortalDataScope | undefined>(role ?? undefined)
+  const range = ref({ from: 'F', to: 'T' })
+  const events: string[] = []
+  const [page, mounted] = mountComposable(() =>
+    useRequestLogs({
+      scope,
+      range,
+      refreshQuota: async () => {
+        events.push('quota')
+      },
+      onSubscriptionQuota: () => events.push('quota event'),
+      onLogEvent: (kind, payload) => events.push(`${kind} ${payload.id}`),
+      beforeRowInsert: () => {
+        events.push('before insert')
+        return () => events.push('after insert')
+      }
+    })
+  )
+  app = mounted
+  await settle()
+  const live = async () => {
+    FakeEventSource.current.onopen?.()
+    await settle()
+  }
+  return { page, server, requests, scope, range, events, live }
+}
+const emit = (type: string, data: unknown) => FakeEventSource.current.emit(type, data)
+
+describe('useRequestLogs', () => {
+  test('loads the first page with statistics, proxy settings and quota', async () => {
+    const { page, requests, events } = await setup()
+    expect(names(page.logs.value)).toBe('a b')
+    expect(page.total.value).toBe(2)
+    expect(page.loading.value).toBe(false)
+    expect(requests).toEqual([{ limit: 50, offset: 0, from: 'F', to: 'T', scope: 'all', channel: undefined }])
+    expect(events).toEqual(['quota'])
+    expect(forwardProxyConfig.value).toMatchObject({ enabled: true })
+  })
+
+  test('asks for no scope and no proxy settings when the user is not an admin', async () => {
+    const { requests } = await setup([], null)
+    expect(requests[0].scope).toBeUndefined()
+    expect(api.getForwardProxyConfig).not.toHaveBeenCalled()
+  })
+
+  test('pages, and starts at the first page after a filter or another scope', async () => {
+    const { page, server, requests, scope } = await setup()
+    const offsets = () => requests.map(request => request.offset)
+    page.previousPage()
+    page.nextPage()
+    expect(offsets()).toEqual([0])
+    server.hasMore = true
+    await page.refresh()
+    page.nextPage()
+    await settle()
+    page.previousPage()
+    await settle()
+    page.nextPage()
+    await settle()
+    expect(offsets()).toEqual([0, 0, 50, 0, 50])
+
+    page.filterByChannel('Relay')
+    await settle()
+    expect(requests[requests.length - 1]).toMatchObject({ offset: 0, channel: 'Relay' })
+    page.nextPage()
+    await settle()
+    scope.value = 'admin'
+    await settle()
+    expect(requests[requests.length - 1]).toMatchObject({ offset: 0, scope: 'admin' })
+  })
+
+  test('drops an answer for a scope that is no longer selected', async () => {
+    const { page, scope } = await setup()
+    const slow = Promise.withResolvers<Awaited<ReturnType<typeof api.getRequestLogs>>>()
+    spyOn(api, 'getRequestLogs').mockImplementationOnce(() => slow.promise)
+    page.refresh()
+    scope.value = 'admin'
+    await settle()
+    slow.resolve({ requests: [log('late')], total: 1, hasMore: false })
+    await settle()
+    expect(names(page.logs.value)).toBe('a b')
+    expect(page.loading.value).toBe(false)
+  })
+
+  test('keeps the rows and stops loading when a request fails', async () => {
+    const { page } = await setup()
+    spyOn(api, 'getRequestLogs').mockImplementationOnce(async () => {
+      throw new Error('offline')
+    })
+    await page.refresh()
+    expect(page.loading.value).toBe(false)
+    expect(names(page.logs.value)).toBe('a b')
+  })
+
+  test('adds a new request on top once, and drops the last row of a full page', async () => {
+    const { page, events } = await setup(Array.from({ length: 50 }, (_, i) => log(`r${i}`)))
+    events.length = 0
+    emit('log:created', log('new', { status: 'pending' }))
+    emit('log:created', log('new', { status: 'pending' }))
+    expect(page.logs.value).toHaveLength(50)
+    expect(page.logs.value[0].id).toBe('new')
+    expect(page.logs.value[49].id).toBe('r48')
+    expect(page.total.value).toBe(51)
+    expect(page.newIds.value).toEqual(new Set(['new']))
+    await settle()
+    expect(events).toEqual(['created new', 'before insert', 'created new', 'after insert'])
+  })
+
+  test('adds only requests that match the channel filter, and reloads when one matches later', async () => {
+    const { page, requests } = await setup()
+    page.filterByChannel('Relay')
+    await settle()
+    emit('log:created', log('other', { providerName: 'Else', channelName: 'Else' }))
+    expect(names(page.logs.value)).toBe('a b')
+    const before = requests.length
+    emit('log:updated', log('other', { providerName: 'Else', channelName: 'Else' }))
+    expect(requests).toHaveLength(before)
+    emit('log:updated', log('other'))
+    await settle()
+    expect(requests).toHaveLength(before + 1)
+  })
+
+  test('counts a request in the statistics when it finishes, not again after that', async () => {
+    const { page, server } = await setup([log('a', { status: 'pending' }), log('b')])
+    server.stats = statsWith({ byModel: { m: group(4) } })
+    await page.refresh()
+    const finished = log('a', { price: 0.5, inputTokens: 10, outputTokens: 30, durationMs: 2000 })
+    emit('log:updated', finished)
+    expect(page.logs.value[0]).toMatchObject({ status: 'completed', price: 0.5 })
+    expect(page.updatedIds.value).toEqual(new Set(['a']))
+    expect(page.stats.value?.byModel.m).toMatchObject({ count: 5, cost: 0.5, inputTokens: 10, avgTps: 15 })
+    expect(page.stats.value?.byProvider).toHaveProperty('Relay')
+    expect(page.stats.value).toMatchObject({ totalRequests: 1, totalCost: 0.5 })
+    expect(page.updatedGroups.value.model).toEqual(new Set(['m']))
+    emit('log:updated', finished)
+    expect(page.stats.value?.byModel.m.count).toBe(5)
+  })
+
+  test('marks changed rows and groups while polling, but not when it only syncs a live page', async () => {
+    const { page, server, live } = await setup([log('a', { status: 'pending' })])
+    server.rows = [log('n'), log('a')]
+    server.stats = statsWith({ byModel: { m: group(1) } })
+    await live()
+    expect(names(page.logs.value)).toBe('n a')
+    expect(page.newIds.value.size + page.updatedIds.value.size + page.updatedGroups.value.model.size).toBe(0)
+
+    page.toggleStream()
+    page.setPollingInterval(0.01)
+    server.rows = [log('n2'), log('n', { status: 'error' }), log('a')]
+    server.stats = statsWith({ byModel: { m: group(1), x: group(1) } })
+    await Bun.sleep(15)
+    page.togglePolling()
+    await settle()
+    expect(page.newIds.value).toEqual(new Set(['n2']))
+    expect(page.updatedIds.value).toEqual(new Set(['n']))
+    expect(page.updatedGroups.value.model).toEqual(new Set(['x']))
+    expect(page.loading.value).toBe(false)
+  })
+
+  test('shows when debug data of a row arrives, and passes on quota events', async () => {
+    const { page, events } = await setup()
+    emit('log:debugdata', { id: 'b', hasDebugData: true })
+    expect(page.logs.value.map(row => row.hasDebugData)).toEqual([undefined, true])
+    emit('subscription:quota', { provider: 'codex', accounts: [] })
+    expect(events).toContain('quota event')
+  })
+
+  test('offers every channel of the period and of the shown rows as a filter', async () => {
+    const { page, server } = await setup()
+    server.stats = statsWith({ byProvider: { Zeta: group(1), '<unknown>': group(1) } })
+    server.rows = [
+      log('a', { providerName: ' Alpha ', channelName: 'Beta' }),
+      log('b', { subscriptionAccountKey: 'codex:1', channelName: 'ChatGPT' }),
+      log('c', { channelUid: 'subscription:forward-proxy', channelName: 'Forward Proxied', domain: 'x.example' }),
+      log('d', { providerName: '—', channelName: '' })
+    ]
+    await page.refresh()
+    expect(page.channels.value).toEqual(['Alpha', 'Beta', 'codex:1', 'x.example', 'Zeta'])
+  })
+})
