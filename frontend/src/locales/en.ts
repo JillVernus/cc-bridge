@@ -13,13 +13,9 @@ export default {
     loading: 'Loading...',
     noData: 'No data',
     settings: 'Settings',
-    total: 'Total',
     enabled: 'Enabled',
-    disabled: 'Disabled',
     success: 'Success',
     error: 'Error',
-    warning: 'Warning',
-    info: 'Info',
     unknown: 'Unknown',
     copy: 'Copy',
     copied: 'Copied!',
@@ -48,10 +44,7 @@ export default {
 
   // App
   app: {
-    title: 'CC-Bridge Management',
-    verifyingAccess: 'Verifying Access',
     verifyingSession: 'Verifying Session',
-    authenticatingWithSavedKey: 'Authenticating with saved access key...',
     checkingPortalSession: 'Checking your portal session...',
     pricingSettings: 'Pricing Settings',
     rateLimitSettings: 'Rate Limit Settings',
@@ -70,7 +63,6 @@ export default {
     username: 'Username',
     password: 'Password',
     login: 'Login',
-    logout: 'Logout',
     enterUsername: 'Please enter username',
     enterPassword: 'Please enter password',
     invalidCredentials: 'Invalid username or password',
@@ -80,20 +72,6 @@ export default {
     roleUser: 'User',
     scopeAdmin: 'Admin keys',
     scopeAll: 'All logs',
-    accessKey: 'Access Key (PROXY_ACCESS_KEY)',
-    enterAccessKey: 'Please enter access key',
-    accessManagement: 'Access Management',
-    securityTips: 'Security Tips:',
-    tip1: "Access key is set in server's PROXY_ACCESS_KEY environment variable",
-    tip2: 'Key will be saved locally for automatic login next time',
-    tip3: 'Do not share your access key with others',
-    tip4: 'If key is compromised, change server configuration immediately',
-    tip5: '{count} consecutive auth failures will lock for 5 minutes',
-    authFailed: 'Access key verification failed (remaining attempts: {remaining})',
-    tooManyAttempts: 'Too many auth attempts, please try again in 5 minutes',
-    waitAndRetry: 'Too many auth attempts, please try again in {seconds} seconds',
-    savedKeyInvalid: 'Saved access key is invalid, please re-enter',
-    enterKeyToContinue: 'Please enter access key to continue'
   },
 
   // Stats
@@ -102,15 +80,11 @@ export default {
     configuredChannels: 'Configured API channels',
     activeChannels: 'Active Channels',
     failoverScheduling: 'In failover scheduling',
-    systemStatus: 'System Status',
-    running: 'Running',
-    serviceNormal: 'Service running normally'
   },
 
   // Actions
   actions: {
     addChannel: 'Add Channel',
-    testLatency: 'Test Latency',
     addFirstChannel: 'Add First Channel'
   },
 
@@ -156,12 +130,7 @@ export default {
     apiKeyDeleteSuccess: 'API key deleted successfully',
     apiKeyDeleteFailed: 'Failed to delete API key: {error}',
     apiKeyDeleteConfirm: 'Are you sure you want to delete this API key?',
-    latencyTestComplete: 'Latency test complete: {latency}ms',
-    latencyTestFailed: 'Latency test failed: {error}',
-    allLatencyTestComplete: 'All channel latency tests complete',
-    batchLatencyTestFailed: 'Batch latency test failed: {error}',
     prioritySet: 'Channel {name} set to highest priority for 5 minutes',
-    prioritySetFailed: 'Failed to set quick add priority'
   },
 
   // Channel Orchestration
@@ -184,14 +153,7 @@ export default {
     compositePoolDesc: 'Aggregator channels with failover chains',
     enableToAppend: 'Enabled channels will be appended to active sequence',
     allActive: 'All channels are active',
-    noCompositeChannels: 'No composite channels in reserve',
     openWebsite: 'Open website',
-    requests: 'requests',
-    requestStats: 'Request Statistics',
-    minutes15: '15 minutes:',
-    hour1: '1 hour:',
-    hours6: '6 hours:',
-    hours24: '24 hours:',
     pause: 'Pause',
     resume: 'Resume',
     resumeReset: 'Resume (reset metrics)',
@@ -214,7 +176,6 @@ export default {
     disabled: 'Disabled',
     error: 'Error',
     unknown: 'Unknown',
-    undetected: 'Undetected',
     requestCount: 'Requests',
     successRate: 'Success Rate',
     consecutiveFailures: 'Consecutive Failures',
@@ -224,9 +185,6 @@ export default {
     justNow: 'Just now',
     minutesAgo: '{count} min ago',
     hoursAgo: '{count} hours ago',
-    connectionNormal: 'Connection normal: last check passed',
-    connectionError: 'Connection error: check base URL, network, or API key',
-    notDetected: 'Not detected: click "Test Latency" to check'
   },
 
   // Add Channel Modal
@@ -259,8 +217,6 @@ export default {
     serviceTypeOpenAI: 'OpenAI (New API)',
     serviceTypeOpenAIChat: 'OPENAI (Chat)',
     serviceTypeOpenAIOld: 'OpenAI (Legacy Compatible)',
-    serviceTypeClaude: 'Claude',
-    serviceTypeGemini: 'Gemini',
     serviceTypeComposite: 'Composite Channel',
     importResponsesChannel: 'Reuse Responses Channel',
     importResponsesChannelHint:
@@ -344,7 +300,6 @@ export default {
     noDiscount: '(no discount)',
     apiKeyManagement: 'API Key Management *',
     atLeastOneKeyRequired: 'At least one key required',
-    existingKeysInfo: '{count} existing key(s) configured (keys are write-only for security)',
     existingKeysLabel: 'Existing Keys ({count})',
     newKeysToAdd: 'New keys to add:',
     multiKeyLoadBalance: 'Add multiple keys for load balancing',
@@ -356,8 +311,6 @@ export default {
     moveToBottom: 'Move to bottom',
     copyKey: 'Copy key',
     deleteKey: 'Delete key',
-    createChannel: 'Create Channel',
-    updateChannel: 'Update Channel',
     requiredField: 'This field is required',
     invalidUrl: 'Please enter a valid URL',
     // OAuth
@@ -381,43 +334,16 @@ export default {
     // Composite channel
     compositeMappings: 'Model Mappings',
     modelRouting: 'Model Routing',
-    compositeMappingsHint:
-      'Configure which channel should handle each model. Patterns are matched in order from top to bottom.',
     compositeFailoverHint:
       'Configure failover chains for each model. First channel is primary, rest are failovers tried in order.',
-    noCompositeMappings: 'At least one mapping is required. Add a model pattern and select a target channel.',
-    modelPattern: 'Model Pattern',
-    modelPatternPlaceholder: 'e.g., haiku, opus, *',
-    targetChannel: 'Target Channel',
-    targetModelOptional: 'Override Model',
-    targetModelOptionalPlaceholder: 'Optional',
-    noClaudeChannels: 'No Claude-compatible channels available',
-    availableChannels: 'Available Channels',
-    addMapping: 'Add Mapping',
-    selectModel: 'Select model',
-    mappingOrder: 'Mapping Order (drag to reorder)',
-    mappingsCount: 'mappings',
-    clickModelToAdd: 'Click a model chip to add a mapping',
-    targetChannelNotActive: 'Target channel is not active',
-    noWildcardWarning: 'No fallback (*) pattern configured. Unmatched models will fail.',
-    addWildcard: 'Add fallback',
-    // New failover chain keys
-    modelMappings: 'Model Failover Chains',
-    channelsConfigured: 'channels configured',
-    channels: 'channels',
     primary: 'Primary',
     failoverN: 'Failover {n}',
-    addFallback: 'Add Fallback',
-    noChannelsConfigured: 'No channels configured',
-    addChannelToChain: 'Add channel to failover chain...',
     // Composite validation errors
     compositeEmptyPattern: 'Pattern cannot be empty',
     compositeTargetRequired: 'Target channel is required',
     compositeMissingTargetChannel: 'Target channel not found',
-    compositeInvalidTargetChannel: 'Target channel must be a Claude channel',
     compositeDuplicatePattern: 'Duplicate pattern: {pattern}',
     compositeWildcardMultiple: 'Only one wildcard (*) mapping is allowed',
-    compositeWildcardLast: 'Wildcard (*) must be the last mapping',
     compositePatternRequired: 'Pattern "{pattern}" must be configured',
     compositeMinFailover: 'Pattern "{pattern}" requires at least 2 channels (1 primary + 1 failover)',
     compositeInvalidServiceType: 'Channel "{channel}" is not Claude-compatible',
@@ -616,20 +542,14 @@ export default {
     rulesHint:
       'Rules are checked top-to-bottom. First matched rule wins. Keyword matching is case-insensitive substring.',
     keywords: 'Error Keywords (Legacy)',
-    keywordsPlaceholder: 'Type a keyword and press Enter',
-    keywordsHint: 'Case-insensitive substring match. Press Enter to add each keyword.',
     statusCode: 'Error Status Code (Legacy)',
-    statusCodeHint: 'Legacy shared status code for keywords.',
     behaviorTitle: 'Behavior',
     behaviorDesc:
       "When a rule is matched, the response is converted to that rule's HTTP status code and handled by configured failover rules.",
-    tabLabel: 'Content Filter'
   },
 
   // Request Log
   requestLog: {
-    byModel: 'By Model',
-    byChannel: 'By Channel',
     groupByModel: 'Model Name',
     groupByProvider: 'Provider (Upstream)',
     groupByClient: 'Client ID',
@@ -637,7 +557,6 @@ export default {
     groupByApiKey: 'API Key',
     filterByChannel: 'Filter by Channel',
     allChannels: 'All Channels',
-    dateFilter: 'Date Filter',
     unitDay: 'Day',
     unitWeek: 'Week',
     unitMonth: 'Month',
@@ -680,8 +599,6 @@ export default {
     upstreamSession: 'Upstream session',
     providerType: 'Provider Type',
     legacyProviderName: 'Legacy Provider Name',
-    filters: 'Filters',
-    clearFilters: 'Clear Filters',
     requests: 'Requests',
     input: 'Input',
     output: 'Output',
@@ -712,7 +629,6 @@ export default {
     cleanup: 'Cleanup',
     confirmCleanup: 'Confirm Cleanup',
     confirmCleanupDesc: 'Delete all logs older than {days} days? This cannot be undone.',
-    confirmCleanupBtn: 'Cleanup',
     cleanupComplete: 'Cleanup Complete',
     cleanupResultDesc: 'Deleted {count} records older than {days} days.',
     databaseOps: 'Database Operations',
@@ -722,7 +638,6 @@ export default {
     confirmClearDesc: 'Are you sure you want to delete all log data? This cannot be undone.',
     confirmClearArchiveWarning:
       'Warning: Clearing request_logs also deletes the ownership and metadata index needed to view archived debug logs in the UI.',
-    confirmDelete: 'Confirm Delete',
     autoRefreshing: 'Auto-refreshing...',
     autoRefreshOff: 'Auto-refresh off',
     totalRecords: '{count} records total',
@@ -735,7 +650,6 @@ export default {
     tps: 'TPS',
     tokens: 'Tokens',
     price: 'Price',
-    http: 'HTTP',
     pending: 'Pending',
     completed: 'Completed',
     timeout: 'Timeout',
@@ -747,19 +661,9 @@ export default {
     fastMode: 'Fast mode',
     serviceTierOverridden: 'Service tier forced by proxy',
     priorityDisabledByProxy: 'Accelerated tier disabled by proxy',
-    costBreakdown: 'Cost Breakdown',
-    inputCost: 'Input:',
-    outputCost: 'Output:',
-    cacheCreateCost: 'Cache Create:',
-    cacheHitCost: 'Cache Hit:',
-    totalCost: 'Total:',
     prevPage: 'Previous',
     nextPage: 'Next',
     noData: 'No request logs',
-    activeSessions: 'Active Sessions',
-    sessions: 'sessions',
-    live: 'Live',
-    noActiveSessions: 'No active sessions',
     hasDebugData: 'Debug data available (headers + body)',
     // Column stacking
     columnStacking: 'Column Stacking',
@@ -938,9 +842,6 @@ export default {
     saveFailed: 'Failed to save rate limit configuration',
     resetFailed: 'Failed to reset rate limit configuration',
     thresholdOrderError: 'Thresholds must be in ascending order by failure count',
-    perKeyRateLimit: 'Rate Limit (RPM)',
-    perKeyRateLimitHint: '0 = use global limit',
-    useGlobal: 'Global'
   },
 
   // Charts
@@ -962,7 +863,6 @@ export default {
     view: {
       traffic: 'Traffic',
       tokens: 'Tokens',
-      cache: 'Cache',
       latency: 'Latency',
       cost: 'Cost'
     },
@@ -1042,7 +942,6 @@ export default {
     keyCreated: 'API Key Created',
     keyRotated: 'API Key Rotated',
     keyCreatedWarning: "Copy this key now. You won't be able to see it again!",
-    understood: "I've copied the key",
     keyCopied: 'Key copied to clipboard',
     copyError: 'Failed to copy key',
     confirmRotate: 'Rotate API Key',
@@ -1101,12 +1000,6 @@ export default {
     allowedChannelsGeminiHint: 'Select channels this key can use for Gemini API',
     allowedChannelsChat: 'Allowed Channels (Chat)',
     allowedChannelsChatHint: 'Select channels this key can use for Chat Completions API',
-    allChannels: 'All Channels',
-    allModels: 'All Models',
-    allEndpoints: 'All Endpoints',
-    restrictedEndpoints: '{count} endpoint(s)',
-    restrictedModels: '{count} pattern(s)',
-    restrictedChannels: '{count} channel(s)'
   },
 
   users: {
@@ -1223,12 +1116,10 @@ export default {
     status: 'OAuth Status',
     viewStatus: 'View OAuth Status',
     notConfigured: 'OAuth tokens not configured',
-    configured: 'OAuth Configured',
     email: 'Email',
     accountId: 'Account ID',
     planType: 'Plan Type',
     subscriptionActiveUntil: 'Subscription Active Until',
-    subscriptionLastChecked: 'Last Checked',
     tokenExpiry: 'Token Expires',
     lastRefresh: 'Last Refresh',
     tokenStatus: {
@@ -1238,7 +1129,6 @@ export default {
     },
     expiresIn: 'Expires in {seconds}s',
     loadError: 'Failed to load OAuth status',
-    notOAuthChannel: 'Not an OAuth channel',
     // Quota related
     usageQuota: 'Usage Quota',
     activeLimit: 'Active: {limit}',
@@ -1309,12 +1199,8 @@ export default {
       months: 'Months'
     },
     manualReset: 'Reset Now',
-    manualResetConfirm: 'Reset Quota',
-    manualResetDesc: 'This will reset the used quota to 0. Continue?',
     activate: 'Activate',
     suspend: 'Suspend',
-    resetSuccess: 'Quota reset successfully',
-    resetFailed: 'Failed to reset quota',
     quotaModels: 'Model Filter',
     quotaModelsLabel: 'Model Patterns',
     quotaModelsPlaceholder: 'Type pattern and press Enter',
@@ -1338,8 +1224,6 @@ export default {
     disabled: 'Disabled',
     enableDescription: 'Headers are always saved. Enable this to also capture request and response bodies.',
     retentionSection: 'Log Retention',
-    retentionHours: 'Retention Hours',
-    retentionDescription: 'Debug logs older than this will be automatically cleaned up.',
     fullRetentionHours: 'Full Retention (Headers + Bodies)',
     fullRetentionDescription: 'After this period, request/response bodies will be deleted but headers will be kept.',
     headerRetentionHours: 'Header Retention (Headers Only)',
@@ -1446,11 +1330,8 @@ export default {
     rulesDescription: 'Define actions for different error types. Rules are matched in order from top to bottom.',
     rulesDescriptionNew:
       'Define action chains for different error patterns. Each rule executes steps in order until completion.',
-    errorCodes: 'Error Pattern',
     errorPattern: 'Error Pattern',
     action: 'Action',
-    threshold: 'Threshold',
-    waitSeconds: 'Wait (s)',
     autoDetect: 'Auto',
     codesPlaceholder: 'e.g. 429:QUOTA_EXHAUSTED',
     addRule: 'Add Rule',
@@ -1478,7 +1359,6 @@ export default {
     loadFailed: 'Failed to load failover configuration',
     saveFailed: 'Failed to save failover configuration',
     emptyCodesError: 'Error codes cannot be empty',
-    invalidThresholdError: 'Threshold must be at least 1',
     emptyActionChainError: 'Action chain cannot be empty',
     invalidMaxAttemptsError: 'Max attempts must be at least 1 for retry actions',
     // Action types
@@ -1491,15 +1371,6 @@ export default {
     actionFailoverDesc: 'Switch to next key/channel',
     actionSuspendDesc: 'Suspend channel until quota resets',
     actionNoneDesc: 'Return error to client without retry or failover',
-    // Legacy action types (for backward compatibility display)
-    actionFailoverImmediate: 'Immediate',
-    actionFailoverThreshold: 'Threshold',
-    actionRetryWait: 'Retry Wait',
-    actionSuspendChannel: 'Suspend',
-    actionFailoverImmediateDesc: 'Immediately switch to next key/channel',
-    actionFailoverThresholdDesc: 'Switch after N consecutive errors (set threshold)',
-    actionRetryWaitDesc: 'Wait and retry with same key (set wait seconds, 0=auto)',
-    actionSuspendChannelDesc: 'Suspend channel until quota resets',
     // Error code reference tooltip
     errorCodeReference: 'Error Code Patterns',
     errorCode401: 'Unauthorized (invalid API key)',
@@ -1534,9 +1405,7 @@ export default {
     modifiedTo: 'sent as: {value}',
     showSensitiveHeaders: 'Show sensitive headers',
     hideSensitiveHeaders: 'Hide sensitive headers',
-    noData: 'No debug data available for this request',
     noMetadata: 'No metadata available',
-    loadFailed: 'Failed to load debug data',
     debugDisabled: 'Debug logging was disabled for this request',
     bodyExpired: 'Body expired (retention policy)',
     off: 'OFF',
@@ -1667,11 +1536,7 @@ export default {
     addDomain: 'Add Domain',
     domainsDescription:
       'Domains to inspect via TLS MITM. Other proxied domains still go through this proxy as blind tunnels.',
-    domainAliasesSection: 'Domain Aliases',
     domainAliasPlaceholder: 'e.g. OpenAI',
-    addDomainAlias: 'Add Alias',
-    domainAliasesDescription:
-      'Optional display aliases for intercepted domains. These aliases are reused across forward-proxy log and discovery views.',
     xInitiatorOverrideSection: 'X-Initiator Override',
     xInitiatorOverrideEnabled: 'X-Initiator Override Enabled',
     xInitiatorOverrideDisabled: 'X-Initiator Override Disabled',
@@ -1719,7 +1584,6 @@ export default {
     codexUsageLoadFailed: 'Failed to load Codex subscription usage',
     codexUsageBankedResets: 'Banked resets',
     codexUsageBankedResetsValue: '{available} of {total}',
-    codexUsageBankedResetsAvailable: '{available} available',
     codexUsageBankedResetsExpiry: 'expires {time}',
     codexUsageBankedResetsExpiryRow: 'Expires',
     codexUsageBankedResetsNoExpiry: 'No expiry date reported for these',
@@ -1746,7 +1610,6 @@ export default {
     codexUsageAliasPlaceholder: 'e.g. Personal',
     codexUsageAliasDescription:
       'Give each account a recognizable label. Save labels separately from proxy settings; they appear in subscription usage, request logs, filters and statistics.',
-    codexUsageAccountWithPlan: '{account} ({plan})',
     quotaRemaining: 'Remaining quota',
     quotaResetsIn: 'Resets in {countdown}',
     showResetTime: 'Show local reset times',
@@ -1754,8 +1617,6 @@ export default {
     quotaActions: 'Account actions: {account}',
     hideAccount: 'Hide account',
     codexUsageChipTooltip: 'Codex subscription available, from forward-proxied traffic',
-    codexUsageChipAccounts: '{count} accounts observed',
-    claudeUsageAccountLabel: 'Claude',
     claudeUsageChipTooltip: 'Claude subscription available, from forward-proxied traffic',
     hideQuotaAccountHint: 'Hide for all admins until fresh quota data arrives',
     hideQuotaAccountFailed: 'Could not save the hidden account. Please try again.',

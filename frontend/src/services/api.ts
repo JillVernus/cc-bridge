@@ -552,13 +552,6 @@ const channelRefPath = (channel: ChannelRef, suffix = ''): string => {
 const mutationHeaders = (options?: ChannelMutationOptions): HeadersInit | undefined =>
   options?.ifMatch ? { 'If-Match': options.ifMatch } : undefined
 
-export interface PingResult {
-  success: boolean
-  latency: number
-  status: string
-  error?: string
-}
-
 const asFiniteNumber = (value: unknown, fallback = 0): number => {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
@@ -603,19 +596,10 @@ const normalizeChannelMetricsResponse = (payload: unknown): ChannelMetrics[] => 
 }
 
 class ApiService {
-  private apiKey: string | null = null
   private csrfToken: string | null = null
   private currentUser: CurrentUser | null = null
   private authInvalidatedListeners = new Set<AuthInvalidatedListener>()
   private channelConfigEtags: Partial<Record<ChannelPool, string>> = {}
-
-  setApiKey(key: string | null) {
-    this.apiKey = key
-  }
-
-  getApiKey(): string | null {
-    return this.apiKey
-  }
 
   private clearPortalAuth() {
     this.csrfToken = null
@@ -624,7 +608,6 @@ class ApiService {
 
   clearAuth() {
     this.clearPortalAuth()
-    this.apiKey = null
   }
 
   getCurrentUser(): CurrentUser | null {
@@ -708,10 +691,6 @@ class ApiService {
       ...(options.headers as Record<string, string>)
     }
 
-    if (this.apiKey) {
-      headers['x-api-key'] = this.apiKey
-    }
-
     if (this.csrfToken && this.isMutatingRequest(options.method) && !headers['X-CSRF-Token']) {
       headers['X-CSRF-Token'] = this.csrfToken
     }
@@ -760,14 +739,6 @@ class ApiService {
   async getMe(): Promise<CurrentUser> {
     const data = await this.request('/auth/me')
     return this.storeAuthResponse(data)
-  }
-
-  async changePassword(oldPassword: string, newPassword: string): Promise<void> {
-    await this.request('/auth/change-password', {
-      method: 'POST',
-      body: JSON.stringify({ oldPassword, newPassword })
-    })
-    this.clearPortalAuth()
   }
 
   async listUsers(): Promise<PortalUser[]> {
@@ -972,14 +943,6 @@ class ApiService {
     })
   }
 
-  async pingChannel(id: number): Promise<PingResult> {
-    return this.request(`/ping/${id}`)
-  }
-
-  async pingAllChannels(): Promise<Array<{ id: number; name: string; latency: number; status: string }>> {
-    return this.request('/ping')
-  }
-
   // Fetch models from upstream provider
   async fetchUpstreamModels(
     channelId: ChannelRef
@@ -1107,22 +1070,8 @@ class ApiService {
     })
   }
 
-  async moveApiKeyToTop(channelId: number, apiKey: string): Promise<void> {
-    // Deprecated: Use moveApiKeyToTopByIndex instead
-    await this.request(`/channels/${channelId}/keys/${encodeURIComponent(apiKey)}/top`, {
-      method: 'POST'
-    })
-  }
-
   async moveApiKeyToTopByIndex(channelId: number, keyIndex: number): Promise<void> {
     await this.request(`/channels/${channelId}/keys/index/${keyIndex}/top`, {
-      method: 'POST'
-    })
-  }
-
-  async moveApiKeyToBottom(channelId: number, apiKey: string): Promise<void> {
-    // Deprecated: Use moveApiKeyToBottomByIndex instead
-    await this.request(`/channels/${channelId}/keys/${encodeURIComponent(apiKey)}/bottom`, {
       method: 'POST'
     })
   }
@@ -1133,22 +1082,8 @@ class ApiService {
     })
   }
 
-  async moveResponsesApiKeyToTop(channelId: number, apiKey: string): Promise<void> {
-    // Deprecated: Use moveResponsesApiKeyToTopByIndex instead
-    await this.request(`/responses/channels/${channelId}/keys/${encodeURIComponent(apiKey)}/top`, {
-      method: 'POST'
-    })
-  }
-
   async moveResponsesApiKeyToTopByIndex(channelId: number, keyIndex: number): Promise<void> {
     await this.request(`/responses/channels/${channelId}/keys/index/${keyIndex}/top`, {
-      method: 'POST'
-    })
-  }
-
-  async moveResponsesApiKeyToBottom(channelId: number, apiKey: string): Promise<void> {
-    // Deprecated: Use moveResponsesApiKeyToBottomByIndex instead
-    await this.request(`/responses/channels/${channelId}/keys/${encodeURIComponent(apiKey)}/bottom`, {
       method: 'POST'
     })
   }
@@ -1586,13 +1521,6 @@ class ApiService {
     })
   }
 
-  async updatePricing(config: PricingConfig): Promise<{ message: string; config: PricingConfig }> {
-    return this.request('/pricing', {
-      method: 'PUT',
-      body: JSON.stringify(config)
-    })
-  }
-
   async setModelPricing(
     model: string,
     pricing: ModelPricing
@@ -1765,10 +1693,6 @@ class ApiService {
     })
   }
 
-  async getAPIKey(id: number): Promise<APIKey> {
-    return this.request(`/keys/${id}`)
-  }
-
   async updateAPIKey(id: number, req: UpdateAPIKeyRequest): Promise<APIKey> {
     return this.request(`/keys/${id}`, {
       method: 'PUT',
@@ -1889,10 +1813,6 @@ class ApiService {
     return this.request('/channels/usage')
   }
 
-  async getChannelUsageQuota(channelId: number): Promise<ChannelUsageStatus> {
-    return this.request(`/channels/${channelId}/usage`)
-  }
-
   async resetChannelUsageQuota(channelId: number): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
     return this.request(`/channels/${channelId}/usage/reset`, {
       method: 'POST'
@@ -1903,10 +1823,6 @@ class ApiService {
     return this.request('/responses/channels/usage')
   }
 
-  async getResponsesChannelUsageQuota(channelId: number): Promise<ChannelUsageStatus> {
-    return this.request(`/responses/channels/${channelId}/usage`)
-  }
-
   async resetResponsesChannelUsageQuota(channelId: number): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
     return this.request(`/responses/channels/${channelId}/usage/reset`, {
       method: 'POST'
@@ -1915,10 +1831,6 @@ class ApiService {
 
   async getAllGeminiChannelUsageQuotas(): Promise<Record<number, ChannelUsageStatus>> {
     return this.request('/gemini/channels/usage')
-  }
-
-  async getGeminiChannelUsageQuota(channelId: number): Promise<ChannelUsageStatus> {
-    return this.request(`/gemini/channels/${channelId}/usage`)
   }
 
   async resetGeminiChannelUsageQuota(channelId: number): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
@@ -1946,9 +1858,6 @@ class ApiService {
   async downloadForwardProxyCACert(): Promise<Blob> {
     const baseUrl = API_BASE
     const headers: Record<string, string> = { Accept: 'application/x-pem-file' }
-    if (this.apiKey) {
-      headers['x-api-key'] = this.apiKey
-    }
     const response = await fetch(`${baseUrl}/forward-proxy/ca-cert`, { headers, credentials: 'include' })
     if (!response.ok) {
       const error = await this.responseErrorPayload(response)
