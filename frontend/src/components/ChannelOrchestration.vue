@@ -70,7 +70,7 @@
         :item-key="getChannelItemKey"
         handle=".drag-handle"
         ghost-class="ghost"
-        @change="onDragChange"
+        @change="saveOrder"
         class="channel-list"
       >
         <template #item="{ element, index }">
@@ -167,20 +167,20 @@
                       <v-tooltip location="top" :open-delay="300">
                         <template #activator="{ props: tooltipProps }">
                           <div v-bind="{ ...menuProps, ...tooltipProps }" class="quota-bar-container">
-                            <template v-if="getUsageQuota(element.index)">
+                            <template v-if="usageQuotaOf(element)">
                               <div class="quota-bar-wrapper">
                                 <div
                                   class="quota-bar"
                                   :style="{
-                                    width: `${getUsageQuota(element.index)!.remainingPercent}%`,
+                                    width: `${usageQuotaOf(element)!.remainingPercent}%`,
                                     backgroundColor: getUsageQuotaBarColor(
-                                      getUsageQuota(element.index)!.remainingPercent
+                                      usageQuotaOf(element)!.remainingPercent
                                     )
                                   }"
                                 />
                               </div>
                               <span class="quota-text"
-                                >{{ getUsageQuota(element.index)!.remainingPercent.toFixed(0) }}%</span
+                                >{{ usageQuotaOf(element)!.remainingPercent.toFixed(0) }}%</span
                               >
                             </template>
                             <span v-else class="text-caption text-medium-emphasis">--</span>
@@ -188,37 +188,37 @@
                         </template>
                         <!-- Hover tooltip (no reset button) -->
                         <div class="quota-tooltip">
-                          <template v-if="getUsageQuota(element.index)">
+                          <template v-if="usageQuotaOf(element)">
                             <div class="text-caption font-weight-bold mb-1">
                               {{ element.quotaType === 'credit' ? t('quota.creditQuota') : t('quota.requestQuota') }}
                             </div>
                             <div class="quota-tooltip-row">
                               <span>{{ t('quota.used') }}:</span>
                               <span>{{
-                                formatQuotaValue(getUsageQuota(element.index)!.used, element.quotaType || '')
+                                formatQuotaValue(usageQuotaOf(element)!.used, element.quotaType || '')
                               }}</span>
                             </div>
                             <div class="quota-tooltip-row">
                               <span>{{ t('quota.remaining') }}:</span>
                               <span
                                 >{{
-                                  formatQuotaValue(getUsageQuota(element.index)!.remaining, element.quotaType || '')
+                                  formatQuotaValue(usageQuotaOf(element)!.remaining, element.quotaType || '')
                                 }}
-                                ({{ getUsageQuota(element.index)!.remainingPercent.toFixed(0) }}%)</span
+                                ({{ usageQuotaOf(element)!.remainingPercent.toFixed(0) }}%)</span
                               >
                             </div>
                             <div class="quota-tooltip-row">
                               <span>{{ t('quota.limit') }}:</span>
                               <span>{{
-                                formatQuotaValue(getUsageQuota(element.index)!.limit, element.quotaType || '')
+                                formatQuotaValue(usageQuotaOf(element)!.limit, element.quotaType || '')
                               }}</span>
                             </div>
                             <div
-                              v-if="getUsageQuota(element.index)!.nextResetAt"
+                              v-if="usageQuotaOf(element)!.nextResetAt"
                               class="text-caption text-medium-emphasis mt-1"
                             >
                               {{ t('quota.nextReset') }}:
-                              {{ new Date(getUsageQuota(element.index)!.nextResetAt!).toLocaleString() }}
+                              {{ new Date(usageQuotaOf(element)!.nextResetAt!).toLocaleString() }}
                             </div>
                             <div
                               v-if="element.quotaModels && element.quotaModels.length > 0"
@@ -232,37 +232,37 @@
                     </template>
                     <!-- Click menu (with reset button) -->
                     <v-card min-width="200" class="pa-3">
-                      <template v-if="getUsageQuota(element.index)">
+                      <template v-if="usageQuotaOf(element)">
                         <div class="text-caption font-weight-bold mb-1">
                           {{ element.quotaType === 'credit' ? t('quota.creditQuota') : t('quota.requestQuota') }}
                         </div>
                         <div class="quota-tooltip-row">
                           <span>{{ t('quota.used') }}:</span>
                           <span>{{
-                            formatQuotaValue(getUsageQuota(element.index)!.used, element.quotaType || '')
+                            formatQuotaValue(usageQuotaOf(element)!.used, element.quotaType || '')
                           }}</span>
                         </div>
                         <div class="quota-tooltip-row">
                           <span>{{ t('quota.remaining') }}:</span>
                           <span
                             >{{
-                              formatQuotaValue(getUsageQuota(element.index)!.remaining, element.quotaType || '')
+                              formatQuotaValue(usageQuotaOf(element)!.remaining, element.quotaType || '')
                             }}
-                            ({{ getUsageQuota(element.index)!.remainingPercent.toFixed(0) }}%)</span
+                            ({{ usageQuotaOf(element)!.remainingPercent.toFixed(0) }}%)</span
                           >
                         </div>
                         <div class="quota-tooltip-row">
                           <span>{{ t('quota.limit') }}:</span>
                           <span>{{
-                            formatQuotaValue(getUsageQuota(element.index)!.limit, element.quotaType || '')
+                            formatQuotaValue(usageQuotaOf(element)!.limit, element.quotaType || '')
                           }}</span>
                         </div>
                         <div
-                          v-if="getUsageQuota(element.index)!.nextResetAt"
+                          v-if="usageQuotaOf(element)!.nextResetAt"
                           class="text-caption text-medium-emphasis mt-1"
                         >
                           {{ t('quota.nextReset') }}:
-                          {{ new Date(getUsageQuota(element.index)!.nextResetAt!).toLocaleString() }}
+                          {{ new Date(usageQuotaOf(element)!.nextResetAt!).toLocaleString() }}
                         </div>
                         <div
                           v-if="element.quotaModels && element.quotaModels.length > 0"
@@ -275,7 +275,7 @@
                           variant="tonal"
                           color="warning"
                           class="mt-2"
-                          @click="resetUsageQuota(element.index)"
+                          @click="resetUsageQuota(element)"
                         >
                           <v-icon start size="small">mdi-refresh</v-icon>
                           {{ t('quota.manualReset') }}
@@ -287,7 +287,7 @@
                           variant="tonal"
                           color="success"
                           class="mt-2 ml-2"
-                          @click="resumeChannel(element.index)"
+                          @click="resume(element)"
                         >
                           <v-icon start size="small">mdi-play-circle</v-icon>
                           {{ t('quota.activate') }}
@@ -298,7 +298,7 @@
                           variant="tonal"
                           color="warning"
                           class="mt-2 ml-2"
-                          @click="setChannelStatus(element.index, 'suspended')"
+                          @click="setStatus(element, 'suspended')"
                         >
                           <v-icon start size="small">mdi-pause-circle</v-icon>
                           {{ t('quota.suspend') }}
@@ -316,7 +316,7 @@
                     <v-tooltip location="top" :open-delay="200">
                       <template #activator="{ props: tooltipProps }">
                         <div v-bind="tooltipProps" class="oauth-quota-dual-bar" @click="openOAuthStatus(element)">
-                          <template v-if="getChannelQuota(element)?.codex_quota">
+                          <template v-if="accountQuotaOf(element)">
                             <!-- 5h quota bar -->
                             <div class="oauth-quota-row">
                               <span class="oauth-quota-label">5h</span>
@@ -354,7 +354,7 @@
                         </div>
                       </template>
                       <div class="quota-tooltip">
-                        <template v-if="getChannelQuota(element)?.codex_quota">
+                        <template v-if="accountQuotaOf(element)">
                           <div class="text-caption font-weight-bold mb-1">{{ t('oauth.usageQuota') }}</div>
                           <div class="quota-tooltip-row">
                             <span>{{ t('oauth.primaryWindow') }}:</span>
@@ -512,7 +512,7 @@
                     size="small"
                     variant="text"
                     color="success"
-                    @click="resumeChannel(element.index)"
+                    @click="resume(element)"
                     :title="t('orchestration.resume')"
                   >
                     <v-icon size="18">mdi-play-circle</v-icon>
@@ -523,7 +523,7 @@
                     size="small"
                     variant="text"
                     color="warning"
-                    @click="setChannelStatus(element.index, 'suspended')"
+                    @click="setStatus(element, 'suspended')"
                     :title="t('orchestration.pause')"
                   >
                     <v-icon size="18">mdi-pause-circle</v-icon>
@@ -534,7 +534,7 @@
                     size="small"
                     variant="text"
                     color="error"
-                    @click="setChannelStatus(element.index, 'disabled')"
+                    @click="setStatus(element, 'disabled')"
                     :title="t('orchestration.moveToPool')"
                   >
                     <v-icon size="18">mdi-stop-circle</v-icon>
@@ -567,7 +567,7 @@
                     <v-list-item
                       v-if="element.status === 'suspended'"
                       class="menu-item-narrow"
-                      @click="resumeChannel(element.index)"
+                      @click="resume(element)"
                     >
                       <template #prepend>
                         <v-icon size="small" color="success">mdi-play-circle</v-icon>
@@ -577,34 +577,34 @@
                     <v-list-item
                       v-if="element.status !== 'suspended'"
                       class="menu-item-narrow"
-                      @click="setChannelStatus(element.index, 'suspended')"
+                      @click="setStatus(element, 'suspended')"
                     >
                       <template #prepend>
                         <v-icon size="small" color="warning">mdi-pause-circle</v-icon>
                       </template>
                       <v-list-item-title>{{ t('orchestration.pause') }}</v-list-item-title>
                     </v-list-item>
-                    <v-list-item class="menu-item-narrow" @click="setChannelStatus(element.index, 'disabled')">
+                    <v-list-item class="menu-item-narrow" @click="setStatus(element, 'disabled')">
                       <template #prepend>
                         <v-icon size="small" color="error">mdi-stop-circle</v-icon>
                       </template>
                       <v-list-item-title>{{ t('orchestration.moveToPool') }}</v-list-item-title>
                     </v-list-item>
                     <v-divider class="menu-item-narrow" />
-                    <v-list-item @click="setPromotion(element)">
+                    <v-list-item @click="boost(element)">
                       <template #prepend>
                         <v-icon size="small" color="info">mdi-rocket-launch</v-icon>
                       </template>
                       <v-list-item-title>{{ t('orchestration.boostPriority') }}</v-list-item-title>
                     </v-list-item>
                     <v-divider />
-                    <v-list-item @click="handleDeleteChannel(element)" :disabled="!canDeleteChannel(element)">
+                    <v-list-item @click="handleDeleteChannel(element)" :disabled="!canDelete(element)">
                       <template #prepend>
-                        <v-icon size="small" :color="canDeleteChannel(element) ? 'error' : 'grey'">mdi-delete</v-icon>
+                        <v-icon size="small" :color="canDelete(element) ? 'error' : 'grey'">mdi-delete</v-icon>
                       </template>
                       <v-list-item-title>
                         {{ t('common.delete') }}
-                        <span v-if="!canDeleteChannel(element)" class="text-caption text-disabled ml-1">
+                        <span v-if="!canDelete(element)" class="text-caption text-disabled ml-1">
                           {{ t('orchestration.keepAtLeastOne') }}
                         </span>
                       </v-list-item-title>
@@ -660,7 +660,7 @@
           </div>
 
           <div class="channel-actions">
-            <v-btn size="small" color="success" variant="tonal" @click="enableChannel(channel.index)">
+            <v-btn size="small" color="success" variant="tonal" @click="setStatus(channel, 'active')">
               <v-icon start size="18">mdi-play-circle</v-icon>
               {{ t('common.enable') }}
             </v-btn>
@@ -679,7 +679,7 @@
                   <v-list-item-title>{{ t('common.edit') }}</v-list-item-title>
                 </v-list-item>
                 <v-divider />
-                <v-list-item @click="enableChannel(channel.index)">
+                <v-list-item @click="setStatus(channel, 'active')">
                   <template #prepend>
                     <v-icon size="small" color="success">mdi-play-circle</v-icon>
                   </template>
@@ -727,7 +727,7 @@
           </div>
 
           <div class="channel-actions">
-            <v-btn size="small" color="success" variant="tonal" @click="enableChannel(channel.index)">
+            <v-btn size="small" color="success" variant="tonal" @click="setStatus(channel, 'active')">
               <v-icon start size="18">mdi-play-circle</v-icon>
               {{ t('common.enable') }}
             </v-btn>
@@ -746,7 +746,7 @@
                   <v-list-item-title>{{ t('common.edit') }}</v-list-item-title>
                 </v-list-item>
                 <v-divider />
-                <v-list-item @click="enableChannel(channel.index)">
+                <v-list-item @click="setStatus(channel, 'active')">
                   <template #prepend>
                     <v-icon size="small" color="success">mdi-play-circle</v-icon>
                   </template>
@@ -809,29 +809,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { computed, ref, toRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import draggable from 'vuedraggable'
-import {
-  api,
-  isFullChannelPool,
-  type Channel,
-  type ChannelMetrics,
-  type ModelCooldownEntry,
-  type ChannelStatus,
-  type RecentCallStat,
-  type QuotaInfo,
-  type ChannelUsageStatus,
-  type CodexQuotaInfo,
-  type CodexQuotaLimitInfo
-} from '../services/api'
-import ChannelStatusBadge from './ChannelStatusBadge.vue'
-import ChannelStatsChart from './ChannelStatsChart.vue'
-import OAuthStatusDialog from './OAuthStatusDialog.vue'
-import { effectiveCodexUsedPercent, formatCodexPercent, parseCodexResetTimestamp } from '../utils/codexQuotaDisplay'
+import { useChannelMetrics } from '../composables/useChannelMetrics'
+import { useChannelQuotas } from '../composables/useChannelQuotas'
+import { useChannelSequence } from '../composables/useChannelSequence'
+import type { Channel, CodexQuotaLimitInfo, RecentCallStat } from '../services/api'
+import { formatCodexPercent } from '../utils/codexQuotaDisplay'
 import { formatDateTime } from '../utils/format'
+import ChannelStatsChart from './ChannelStatsChart.vue'
+import ChannelStatusBadge from './ChannelStatusBadge.vue'
+import OAuthStatusDialog from './OAuthStatusDialog.vue'
 
-// i18n
 const { t } = useI18n()
 
 const props = defineProps<{
@@ -848,22 +838,43 @@ const emit = defineEmits<{
   (e: 'success', message: string): void
 }>()
 
-const metrics = ref<ChannelMetrics[]>([])
-const schedulerStats = ref<{
-  multiChannelMode: boolean
-  activeChannelCount: number
-  traceAffinityCount: number
-  traceAffinityTTL: string
-  failureThreshold: number
-  windowSize: number
-  modelCooldowns?: ModelCooldownEntry[]
-} | null>(null)
-const isClearingCooldown = ref(false)
+const pool = toRef(props, 'channelType')
+const channels = toRef(props, 'channels')
+const notify = (message: string, type: 'success' | 'error') =>
+  type === 'success' ? emit('success', message) : emit('error', message)
 
-const modelCooldowns = computed<ModelCooldownEntry[]>(() => schedulerStats.value?.modelCooldowns || [])
+const {
+  modelCooldowns,
+  isLoading: isLoadingMetrics,
+  isLoaded: hasMetrics,
+  refresh: refreshMetrics,
+  metricsOf: getChannelMetrics,
+  isClearingCooldown,
+  clearModelCooldown
+} = useChannelMetrics({ pool, onError: message => emit('error', message) })
+const {
+  loadAccountQuotas,
+  accountQuotaOf,
+  usedPercent: getEffectiveUsedPercent,
+  refreshAccountQuota: refreshOAuthQuota,
+  isRefreshing: isOAuthQuotaRefreshing,
+  resetAccountQuota,
+  isResetting: isOAuthQuotaResetting,
+  resetCreditsOf,
+  usageQuotaOf,
+  resetUsageQuota
+} = useChannelQuotas({ pool, channels, notify })
+const {
+  inUse: activeChannels,
+  reserve,
+  isSavingOrder,
+  saveOrder,
+  setStatus,
+  resume,
+  boost,
+  canDelete
+} = useChannelSequence({ pool, channels, refresh: () => emit('refresh'), notify })
 
-// Falls back to the raw id: a cooldown can outlive the channel it names, and showing the id
-// is more useful than hiding the row or showing nothing.
 const cooldownChannelName = (channelId: string): string =>
   props.channels.find(channel => channel.id === channelId)?.name || channelId
 
@@ -874,92 +885,32 @@ const formatCooldownRemaining = (seconds: number): string => {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-// No channel clears everything; a channel and model clears just that pair.
-const clearModelCooldown = async (channelId?: string, model?: string) => {
-  isClearingCooldown.value = true
-  try {
-    await api.clearModelCooldown(channelId, model)
-    await refreshMetrics()
-  } catch (error) {
-    emit('error', error instanceof Error ? error.message : String(error))
-  } finally {
-    isClearingCooldown.value = false
-  }
-}
-const isLoadingMetrics = ref(false)
-const showGreyPlaceholder = ref(true)
-const metricsRefreshQueued = ref(false)
-const isSavingOrder = ref(false)
 const expandedChartChannelId = ref<number | null>(null)
 
-// OAuth status dialog state
 const showOAuthStatusDialog = ref(false)
 const oauthStatusChannelId = ref<string | null>(null)
 const oauthStatusChannelIndex = ref<number | null>(null)
 
-// Quota data for OAuth channels (keyed by stable channel id when available)
-const channelQuotas = ref<Record<string, QuotaInfo>>({})
-const refreshingOAuthQuotaKeys = ref<Record<string, boolean>>({})
-const resettingOAuthQuotaKeys = ref<Record<string, boolean>>({})
-const showResetCreditConfirmDialog = ref(false)
-const pendingResetCreditChannel = ref<Channel | null>(null)
-const oauthQuotaClock = ref(Date.now())
-let oauthQuotaResetTimer: ReturnType<typeof setTimeout> | null = null
-let oauthQuotaRequestSequence = 0
-let oauthQuotaRefreshTimer: ReturnType<typeof setInterval> | null = null
-let usageQuotaRefreshTimer: ReturnType<typeof setInterval> | null = null
-
-const clearOAuthQuotaResetTimer = () => {
-  if (oauthQuotaResetTimer) {
-    clearTimeout(oauthQuotaResetTimer)
-    oauthQuotaResetTimer = null
-  }
-}
-
-const clearOAuthQuotaRefreshTimer = () => {
-  if (oauthQuotaRefreshTimer) {
-    clearInterval(oauthQuotaRefreshTimer)
-    oauthQuotaRefreshTimer = null
-  }
-}
-
-const clearUsageQuotaRefreshTimer = () => {
-  if (usageQuotaRefreshTimer) {
-    clearInterval(usageQuotaRefreshTimer)
-    usageQuotaRefreshTimer = null
-  }
-}
-
 const formatPercent = (percent: number): string => `${formatCodexPercent(percent)}%`
 
-const getEffectiveUsedPercent = (usedPercent: number, resetAt?: string): number =>
-  effectiveCodexUsedPercent(usedPercent, resetAt, oauthQuotaClock.value)
+const getChannelItemKey = (channel: Channel) => (channel.id?.trim() ? `id:${channel.id}` : `idx:${channel.index}`)
 
 const getOAuthWindowUsedPercent = (channel: Channel, window: 'primary' | 'secondary'): number => {
-  const codexQuota = getChannelQuota(channel)?.codex_quota
-  if (!codexQuota) return 0
-
-  if (window === 'primary') {
-    return getEffectiveUsedPercent(codexQuota.primary_used_percent, codexQuota.primary_reset_at)
-  }
-  return getEffectiveUsedPercent(codexQuota.secondary_used_percent, codexQuota.secondary_reset_at)
+  const quota = accountQuotaOf(channel)
+  if (!quota) return 0
+  return window === 'primary'
+    ? getEffectiveUsedPercent(quota.primary_used_percent, quota.primary_reset_at)
+    : getEffectiveUsedPercent(quota.secondary_used_percent, quota.secondary_reset_at)
 }
 
-const getOAuthWindowRemainingPercent = (channel: Channel, window: 'primary' | 'secondary'): number => {
-  return 100 - getOAuthWindowUsedPercent(channel, window)
-}
+const getOAuthWindowRemainingPercent = (channel: Channel, window: 'primary' | 'secondary'): number =>
+  100 - getOAuthWindowUsedPercent(channel, window)
 
-const getDetailedOAuthLimits = (channel: Channel): CodexQuotaLimitInfo[] => {
-  return getChannelQuota(channel)?.codex_quota?.detailed_limits ?? []
-}
+const getDetailedOAuthLimits = (channel: Channel): CodexQuotaLimitInfo[] => accountQuotaOf(channel)?.detailed_limits ?? []
 
-const getOAuthResetCredits = (channel: Channel) => {
-  return getChannelQuota(channel)?.codex_quota?.rate_limit_reset_credits
-}
+const getOAuthResetCredits = (channel: Channel) => accountQuotaOf(channel)?.rate_limit_reset_credits
 
-const getOAuthResetCreditItems = (channel: Channel) => {
-  return getOAuthResetCredits(channel)?.credits ?? []
-}
+const getOAuthResetCreditItems = (channel: Channel) => getOAuthResetCredits(channel)?.credits ?? []
 
 const getOAuthResetCreditCreatedAt = (channel: Channel): string | undefined => {
   const credits = getOAuthResetCredits(channel)
@@ -991,96 +942,6 @@ const getOAuthLimitRemainingPercent = (limit: CodexQuotaLimitInfo, window: 'prim
   return 100 - getOAuthLimitUsedPercent(limit, window)
 }
 
-const getNextOAuthResetTimestamp = (codexQuota?: CodexQuotaInfo): number | null => {
-  if (!codexQuota) return null
-
-  const now = Date.now()
-  const candidates = [
-    parseCodexResetTimestamp(codexQuota.primary_reset_at),
-    parseCodexResetTimestamp(codexQuota.secondary_reset_at),
-    ...(codexQuota.detailed_limits ?? []).flatMap(limit => [
-      parseCodexResetTimestamp(limit.primary_reset_at),
-      parseCodexResetTimestamp(limit.secondary_reset_at)
-    ])
-  ].filter((timestamp): timestamp is number => timestamp !== null && timestamp > now)
-
-  if (candidates.length === 0) return null
-  return Math.min(...candidates)
-}
-
-const scheduleOAuthQuotaAutoReset = () => {
-  clearOAuthQuotaResetTimer()
-
-  if (props.channelType !== 'responses') return
-
-  let nearestReset: number | null = null
-  for (const quotaInfo of Object.values(channelQuotas.value)) {
-    const nextReset = getNextOAuthResetTimestamp(quotaInfo.codex_quota)
-    if (nextReset === null) continue
-    if (nearestReset === null || nextReset < nearestReset) {
-      nearestReset = nextReset
-    }
-  }
-
-  if (nearestReset === null) return
-
-  const delay = Math.max(0, nearestReset - Date.now()) + 50
-  oauthQuotaResetTimer = setTimeout(() => {
-    oauthQuotaClock.value = Date.now()
-    scheduleOAuthQuotaAutoReset()
-  }, delay)
-}
-
-const getQuotaKey = (channel: Channel): string => {
-  if (channel.id && channel.id.trim().length > 0) {
-    return `id:${channel.id}`
-  }
-  return `idx:${channel.index}`
-}
-
-const getChannelItemKey = (channel: Channel): string => {
-  return getQuotaKey(channel)
-}
-
-// Get quota for a channel
-const getChannelQuota = (channel: Channel): QuotaInfo | undefined => {
-  return channelQuotas.value[getQuotaKey(channel)]
-}
-
-const isOAuthQuotaRefreshing = (channel: Channel): boolean => {
-  return refreshingOAuthQuotaKeys.value[getQuotaKey(channel)] === true
-}
-
-const isOAuthQuotaResetting = (channel: Channel): boolean => {
-  return resettingOAuthQuotaKeys.value[getQuotaKey(channel)] === true
-}
-
-const setOAuthQuotaRefreshing = (channel: Channel, refreshing: boolean) => {
-  const key = getQuotaKey(channel)
-  if (refreshing) {
-    refreshingOAuthQuotaKeys.value = { ...refreshingOAuthQuotaKeys.value, [key]: true }
-    return
-  }
-  const next = { ...refreshingOAuthQuotaKeys.value }
-  delete next[key]
-  refreshingOAuthQuotaKeys.value = next
-}
-
-const setOAuthQuotaResetting = (channel: Channel, resetting: boolean) => {
-  const key = getQuotaKey(channel)
-  if (resetting) {
-    resettingOAuthQuotaKeys.value = { ...resettingOAuthQuotaKeys.value, [key]: true }
-    return
-  }
-  const next = { ...resettingOAuthQuotaKeys.value }
-  delete next[key]
-  resettingOAuthQuotaKeys.value = next
-}
-
-const getOAuthResetCreditCount = (channel: Channel): number => {
-  return getChannelQuota(channel)?.codex_quota?.rate_limit_reset_credits?.available_count ?? 0
-}
-
 const formatOAuthResetCreditCount = (channel: Channel): string => {
   const credits = getOAuthResetCredits(channel)
   if (!credits) return '0'
@@ -1091,14 +952,13 @@ const formatOAuthResetCreditCount = (channel: Channel): string => {
   return String(credits.available_count)
 }
 
-const canResetOAuthQuotaCredit = (channel: Channel): boolean => {
-  return getOAuthResetCreditCount(channel) > 0
-}
+const canResetOAuthQuotaCredit = (channel: Channel): boolean => resetCreditsOf(channel) > 0
 
-const pendingResetCreditCount = computed(() => {
-  if (!pendingResetCreditChannel.value) return 0
-  return getOAuthResetCreditCount(pendingResetCreditChannel.value)
-})
+const showResetCreditConfirmDialog = ref(false)
+const pendingResetCreditChannel = ref<Channel | null>(null)
+const pendingResetCreditCount = computed(() =>
+  pendingResetCreditChannel.value ? resetCreditsOf(pendingResetCreditChannel.value) : 0
+)
 
 const openResetCreditConfirm = (channel: Channel) => {
   if (!canResetOAuthQuotaCredit(channel) || isOAuthQuotaResetting(channel)) return
@@ -1111,151 +971,21 @@ const closeResetCreditConfirm = () => {
   pendingResetCreditChannel.value = null
 }
 
-const confirmResetOAuthQuotaCredit = () => {
-  if (!pendingResetCreditChannel.value) return
-  resetOAuthQuotaCredit(pendingResetCreditChannel.value)
+const confirmResetOAuthQuotaCredit = async () => {
+  const channel = pendingResetCreditChannel.value
+  if (channel && canResetOAuthQuotaCredit(channel) && (await resetAccountQuota(channel))) closeResetCreditConfirm()
 }
 
-const refreshOAuthQuota = async (channel: Channel) => {
-  if (isOAuthQuotaRefreshing(channel)) return
-
-  setOAuthQuotaRefreshing(channel, true)
-  try {
-    const status = channel.id
-      ? await api.refreshResponsesChannelOAuthQuotaByStableId(channel.id)
-      : await api.refreshResponsesChannelOAuthQuota(channel.index)
-
-    if (status.quota) {
-      channelQuotas.value = {
-        ...channelQuotas.value,
-        [getQuotaKey(channel)]: status.quota
-      }
-      oauthQuotaClock.value = Date.now()
-      scheduleOAuthQuotaAutoReset()
-    }
-    emit('success', t('oauth.quotaRefreshSuccess'))
-  } catch (error) {
-    console.error('Failed to refresh OAuth quota:', error)
-    const errorMessage = error instanceof Error ? error.message : t('common.unknown')
-    emit('error', t('oauth.quotaRefreshFailed', { error: errorMessage }))
-  } finally {
-    setOAuthQuotaRefreshing(channel, false)
-  }
-}
-
-const resetOAuthQuotaCredit = async (channel: Channel) => {
-  if (!canResetOAuthQuotaCredit(channel) || isOAuthQuotaResetting(channel)) return
-
-  setOAuthQuotaResetting(channel, true)
-  try {
-    const status = channel.id
-      ? await api.resetResponsesChannelOAuthQuotaCreditByStableId(channel.id)
-      : await api.resetResponsesChannelOAuthQuotaCredit(channel.index)
-
-    if (status.quota) {
-      channelQuotas.value = {
-        ...channelQuotas.value,
-        [getQuotaKey(channel)]: status.quota
-      }
-      oauthQuotaClock.value = Date.now()
-      scheduleOAuthQuotaAutoReset()
-    }
-    emit('success', t('oauth.resetCreditSuccess'))
-    closeResetCreditConfirm()
-  } catch (error) {
-    console.error('Failed to reset OAuth quota:', error)
-    const errorMessage = error instanceof Error ? error.message : t('common.unknown')
-    emit('error', t('oauth.resetCreditFailedWithError', { error: errorMessage }))
-  } finally {
-    setOAuthQuotaResetting(channel, false)
-  }
-}
-
-// Fetch quota for OAuth channels
-const fetchOAuthQuotas = async () => {
-  const requestSequence = ++oauthQuotaRequestSequence
-
-  // Only fetch for responses channels with openai-oauth service type
-  if (props.channelType !== 'responses') {
-    channelQuotas.value = {}
-    oauthQuotaClock.value = Date.now()
-    scheduleOAuthQuotaAutoReset()
-    return
-  }
-
-  const oauthChannels = props.channels.filter(ch => ch.serviceType === 'openai-oauth')
-  if (oauthChannels.length === 0) {
-    channelQuotas.value = {}
-    oauthQuotaClock.value = Date.now()
-    scheduleOAuthQuotaAutoReset()
-    return
-  }
-
-  // Fetch quota for each OAuth channel in parallel
-  const results = await Promise.allSettled(
-    oauthChannels.map(async ch => {
-      try {
-        const status = ch.id
-          ? await api.getResponsesChannelOAuthStatusByStableId(ch.id)
-          : await api.getResponsesChannelOAuthStatus(ch.index)
-        if (status.quota) {
-          return { key: getQuotaKey(ch), quota: status.quota }
-        }
-        return null
-      } catch {
-        return null
-      }
-    })
-  )
-
-  // Preserve the last known quota snapshot for currently visible OAuth channels.
-  // During reorders/status transitions, one or more fetches can fail transiently;
-  // replacing the whole map would make the bar disappear even though we still
-  // have valid quota data from moments earlier.
-  const activeQuotaKeys = new Set(oauthChannels.map(getQuotaKey))
-  const newQuotas: Record<string, QuotaInfo> = {}
-  for (const [key, quota] of Object.entries(channelQuotas.value)) {
-    if (activeQuotaKeys.has(key)) {
-      newQuotas[key] = quota
-    }
-  }
-
-  for (const result of results) {
-    if (result.status === 'fulfilled' && result.value) {
-      newQuotas[result.value.key] = result.value.quota
-    }
-  }
-
-  if (requestSequence !== oauthQuotaRequestSequence) {
-    return
-  }
-
-  channelQuotas.value = newQuotas
-  oauthQuotaClock.value = Date.now()
-  scheduleOAuthQuotaAutoReset()
-}
-
-// User-configured usage quotas (keyed by channel index)
-const usageQuotas = ref<Record<number, ChannelUsageStatus>>({})
-
-// Get usage quota for a channel
-const getUsageQuota = (channelIndex: number): ChannelUsageStatus | undefined => {
-  return usageQuotas.value[channelIndex]
-}
-
-// Check if a channel has usage quota configured
 const hasUsageQuota = (channel: Channel): boolean => {
   return channel.quotaType === 'requests' || channel.quotaType === 'credit'
 }
 
-// Get usage quota bar color based on remaining percent
 const getUsageQuotaBarColor = (remainingPercent: number): string => {
   if (remainingPercent >= 50) return 'rgb(76, 175, 80)' // success - green
   if (remainingPercent >= 20) return 'rgb(255, 193, 7)' // warning - yellow
   return 'rgb(244, 67, 54)' // error - red
 }
 
-// Format usage quota value for display
 const formatQuotaValue = (value: number, quotaType: string): string => {
   if (quotaType === 'credit') {
     return `$${value.toFixed(2)}`
@@ -1263,28 +993,6 @@ const formatQuotaValue = (value: number, quotaType: string): string => {
   return Math.round(value).toString()
 }
 
-// Fetch usage quotas for all channels
-const fetchUsageQuotas = async () => {
-  try {
-    // The server keeps no quota usage for the Chat pool.
-    usageQuotas.value = props.channelType === 'chat' ? {} : await api.getAllChannelUsageQuotas(props.channelType)
-  } catch (error) {
-    console.warn('Failed to fetch usage quotas:', error)
-  }
-}
-
-// Reset usage quota for a channel
-const resetUsageQuota = async (channelIndex: number) => {
-  if (props.channelType === 'chat') return
-  try {
-    await api.resetChannelUsageQuota(props.channelType, channelIndex)
-    await fetchUsageQuotas()
-  } catch (error) {
-    console.error('Failed to reset usage quota:', error)
-  }
-}
-
-// Open OAuth status dialog for a channel
 const openOAuthStatus = (channel: Channel) => {
   oauthStatusChannelId.value = channel.id?.trim() || null
   oauthStatusChannelIndex.value = channel.index
@@ -1299,44 +1007,13 @@ const toggleChannelChart = (channelId: number) => {
   }
 }
 
-const activeChannels = ref<Channel[]>([])
-
-const disabledCompositeChannels = computed(() => {
-  return props.channels
-    .filter(ch => ch.status === 'disabled' && ch.serviceType === 'composite')
-    .sort((a, b) => a.name.localeCompare(b.name) || a.index - b.index)
-})
-
-const inactiveChannels = computed(() => {
-  return props.channels
-    .filter(ch => ch.status === 'disabled' && ch.serviceType !== 'composite')
-    .sort((a, b) => a.name.localeCompare(b.name) || a.index - b.index)
-})
+const disabledCompositeChannels = computed(() => reserve.value.filter(channel => channel.serviceType === 'composite'))
+const inactiveChannels = computed(() => reserve.value.filter(channel => channel.serviceType !== 'composite'))
 
 const isMultiChannelMode = computed(() => {
   const activeCount = props.channels.filter(ch => ch.status === 'active' || ch.status === undefined).length
   return activeCount > 1
 })
-
-const initActiveChannels = () => {
-  const active = props.channels
-    .filter(ch => ch.status !== 'disabled')
-    .sort((a, b) => (a.priority ?? a.index) - (b.priority ?? b.index))
-  activeChannels.value = [...active]
-}
-
-watch(() => props.channels, initActiveChannels, { immediate: true, deep: true })
-
-const getChannelMetrics = (channel: Channel): ChannelMetrics | undefined => {
-  if (channel.id && channel.id.trim().length > 0) {
-    const byStableID = metrics.value.find(m => m.channelId === channel.id)
-    if (byStableID) {
-      return byStableID
-    }
-  }
-
-  return metrics.value.find(m => m.channelIndex === channel.index)
-}
 
 const recentCallsLimit = 20
 
@@ -1350,7 +1027,7 @@ type RecentCallSlot = {
 }
 
 const getRecentCalls = (channel: Channel): RecentCallSlot[] => {
-  if (showGreyPlaceholder.value) {
+  if (!hasMetrics.value) {
     return Array.from({ length: recentCallsLimit }, () => ({
       state: 'unused' as const
     }))
@@ -1438,195 +1115,15 @@ const getWebsiteUrl = (channel: Channel): string => {
   }
 }
 
-const refreshMetrics = async () => {
-  if (isLoadingMetrics.value) {
-    metricsRefreshQueued.value = true
-    return
-  }
-  isLoadingMetrics.value = true
-  const requestedType = props.channelType
-  try {
-    const [metricsData, statsData] = await Promise.all([
-      api.getChannelMetrics(requestedType),
-      api.getSchedulerStats(requestedType)
-    ])
-    if (requestedType !== props.channelType) {
-      return
-    }
-    metrics.value = metricsData
-    schedulerStats.value = statsData
-    showGreyPlaceholder.value = false
-  } catch (error) {
-    console.error('Failed to load metrics:', error)
-  } finally {
-    isLoadingMetrics.value = false
-    if (metricsRefreshQueued.value) {
-      metricsRefreshQueued.value = false
-      void refreshMetrics()
-    }
-  }
-}
-
-const onDragChange = () => {
-  saveOrder()
-}
-
-const saveOrder = async () => {
-  isSavingOrder.value = true
-  try {
-    const order = activeChannels.value.map(ch => ch.index)
-    await api.reorderChannels(props.channelType, order)
-  } catch (error) {
-    console.error('Failed to save order:', error)
-    const errorMessage = error instanceof Error ? error.message : t('common.unknown')
-    emit('error', t('orchestration.saveOrderFailed', { error: errorMessage }))
-    initActiveChannels()
-  } finally {
-    isSavingOrder.value = false
-  }
-}
-
-const setChannelStatus = async (channelId: number, status: ChannelStatus, pool = props.channelType) => {
-  try {
-    await api.setChannelStatus(pool, channelId, status)
-    emit('refresh')
-  } catch (error) {
-    console.error('Failed to set channel status:', error)
-    const errorMessage = error instanceof Error ? error.message : t('common.unknown')
-    emit('error', t('orchestration.setStatusFailed', { error: errorMessage }))
-  }
-}
-
-const enableChannel = async (channelId: number) => {
-  await setChannelStatus(channelId, 'active')
-}
-
-const resumeChannel = async (channelId: number) => {
-  const pool = props.channelType // another tab can be open when the first request is answered
-  try {
-    // Gemini and Chat channels have nothing to resume, setting the status is enough.
-    if (isFullChannelPool(pool)) {
-      await api.resumeChannel(pool, channelId)
-    }
-    await setChannelStatus(channelId, 'active', pool)
-  } catch (error) {
-    console.error('Failed to resume channel:', error)
-  }
-}
-
-const setPromotion = async (channel: Channel) => {
-  if (!isFullChannelPool(props.channelType)) {
-    // Gemini/Chat doesn't support promotion period
-    emit('error', 'Promotion not supported for Gemini/Chat channels')
-    return
-  }
-  try {
-    const PROMOTION_DURATION = 300
-    await api.setChannelPromotion(props.channelType, channel.index, PROMOTION_DURATION)
-    emit('refresh')
-    emit('success', t('channel.prioritySet', { name: channel.name }))
-  } catch (error) {
-    console.error('Failed to set promotion:', error)
-    const errorMessage = error instanceof Error ? error.message : t('common.unknown')
-    emit('error', t('orchestration.setPriorityFailed', { error: errorMessage }))
-  }
-}
-
-const canDeleteChannel = (channel: Channel): boolean => {
-  const activeCount = activeChannels.value.filter(ch => ch.status === 'active' || ch.status === undefined).length
-
-  const isActive = channel.status === 'active' || channel.status === undefined
-  if (isActive && activeCount <= 1) {
-    return false
-  }
-
-  return true
-}
-
 const handleDeleteChannel = (channel: Channel) => {
-  if (!canDeleteChannel(channel)) {
+  if (!canDelete(channel)) {
     emit('error', t('orchestration.cannotDelete'))
     return
   }
   emit('delete', channel)
 }
 
-onMounted(() => {
-  refreshMetrics()
-  fetchOAuthQuotas()
-  fetchUsageQuotas()
-
-  // Auto-refresh OAuth quota snapshots after backend updates them from request headers.
-  oauthQuotaRefreshTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') {
-      fetchOAuthQuotas()
-    }
-  }, 10000)
-
-  // Auto-refresh usage quotas every 10 seconds
-  usageQuotaRefreshTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') {
-      fetchUsageQuotas()
-    }
-  }, 10000)
-})
-
-onUnmounted(() => {
-  clearOAuthQuotaResetTimer()
-  clearOAuthQuotaRefreshTimer()
-  clearUsageQuotaRefreshTimer()
-})
-
-// Re-fetch quotas when tab changes
-watch(
-  () => props.channelType,
-  () => {
-    // Prevent briefly showing previous tab's metrics while new data is loading.
-    showGreyPlaceholder.value = true
-    metrics.value = []
-    schedulerStats.value = null
-
-    // Clear and restart quota refresh timers for new tab
-    clearOAuthQuotaRefreshTimer()
-    clearUsageQuotaRefreshTimer()
-
-    void refreshMetrics()
-    fetchOAuthQuotas()
-    fetchUsageQuotas()
-
-    // Restart timer for new tab
-    oauthQuotaRefreshTimer = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchOAuthQuotas()
-      }
-    }, 10000)
-
-    usageQuotaRefreshTimer = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchUsageQuotas()
-      }
-    }, 10000)
-  }
-)
-
-const channelQuotaCacheKey = computed(() =>
-  props.channels
-    .map(ch => `${ch.id ?? ''}:${ch.index}:${ch.priority ?? ''}:${ch.status ?? ''}:${ch.serviceType}`)
-    .join('|')
-)
-
-// Channel indices can change after DB polling / reorder operations.
-// Re-fetch quota snapshots whenever the channel mapping changes.
-watch(channelQuotaCacheKey, () => {
-  fetchOAuthQuotas()
-  fetchUsageQuotas()
-})
-
-defineExpose({
-  refreshMetrics,
-  fetchOAuthQuotas,
-  fetchUsageQuotas
-})
+defineExpose({ refreshMetrics, fetchOAuthQuotas: loadAccountQuotas })
 </script>
 
 <style scoped>
