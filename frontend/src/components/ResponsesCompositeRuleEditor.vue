@@ -370,6 +370,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../services/api'
 import type { Channel, CompositeMapping, CompositeMatchType, CompositeRoutingPreview } from '../services/api'
+import { COMPOSITE_TARGET_TYPES } from '../utils/compositeMappings'
 import { isCompositePreviewCurrent } from './compositePreviewGuard'
 
 const { t } = useI18n()
@@ -389,9 +390,6 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   'update:modelValue': [value: CompositeMapping[]]
 }>()
-
-// Responses composites route inside the Responses pool only.
-const responsesCompatibleTypes = ['responses', 'openai-oauth']
 
 const UNMATCHED_REJECT = ''
 
@@ -437,7 +435,7 @@ const targetNameCollator = new Intl.Collator(undefined, { numeric: true, sensiti
 // admin as channels are reprioritised. A name is the only stable thing to hunt a channel by.
 const availableTargets = computed(() =>
   props.responsesChannels
-    .filter(channel => !!channel.id && responsesCompatibleTypes.includes(channel.serviceType))
+    .filter(channel => !!channel.id && COMPOSITE_TARGET_TYPES.responses.includes(channel.serviceType))
     .map(channel => ({
       channelId: channel.id as string,
       name: channel.name,

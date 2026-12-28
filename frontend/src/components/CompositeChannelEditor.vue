@@ -15,7 +15,7 @@
 
       <!-- 3-Column Model Routing -->
       <div class="model-columns">
-        <div v-for="pattern in requiredPatterns" :key="pattern" class="model-column">
+        <div v-for="pattern in COMPOSITE_PATTERNS" :key="pattern" class="model-column">
           <!-- Model Header -->
           <div class="column-header">
             <span class="model-name">{{ pattern }}</span>
@@ -131,6 +131,12 @@ import { computed, watch, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import draggable from 'vuedraggable'
 import type { Channel, CompositeMapping, CompositeTargetPool, CompositeTargetRef } from '../services/api'
+import {
+  COMPOSITE_PATTERNS,
+  COMPOSITE_TARGET_TYPES,
+  failoverTargetsOf,
+  toCompositePool
+} from '../utils/compositeMappings'
 
 const { t } = useI18n()
 
@@ -150,17 +156,6 @@ const emit = defineEmits<{
   'update:modelValue': [value: CompositeMapping[]]
 }>()
 
-// Required patterns (no wildcard)
-const requiredPatterns = ['haiku', 'sonnet', 'opus'] as const
-
-// messages pool service types that can receive /v1/messages traffic
-const messagesCompatibleTypes = ['claude', 'openai_chat', 'openai', 'gemini', 'openaiold', 'responses']
-
-// responses pool service types allowed for messages composite bridging
-const responsesCompatibleTypes = ['responses', 'openai-oauth']
-
-const normalizePool = (pool?: string): CompositeTargetPool => (pool === 'responses' ? 'responses' : 'messages')
-
 const buildTargetKey = (pool: CompositeTargetPool, channelId: string): string => `${pool}|${channelId}`
 
 const parseTargetKey = (key: string): CompositeTargetRef | null => {
@@ -168,27 +163,9 @@ const parseTargetKey = (key: string): CompositeTargetRef | null => {
   const channelId = String(channelIdPart || '').trim()
   if (!channelId) return null
   return {
-    pool: normalizePool(poolPart),
+    pool: toCompositePool(poolPart),
     channelId
   }
-}
-
-const getFailoverTargets = (mapping: CompositeMapping): CompositeTargetRef[] => {
-  const primaryPool = normalizePool(mapping.targetPool)
-  if (Array.isArray(mapping.failoverTargets) && mapping.failoverTargets.length > 0) {
-    return mapping.failoverTargets
-      .map(target => ({
-        pool: normalizePool(target.pool || primaryPool),
-        channelId: String(target.channelId || '').trim()
-      }))
-      .filter(target => target.channelId !== '')
-  }
-  return (mapping.failoverChain || [])
-    .map(channelId => ({
-      pool: primaryPool,
-      channelId: String(channelId || '').trim()
-    }))
-    .filter(target => target.channelId !== '')
 }
 
 type CompositeTargetOption = {
@@ -214,17 +191,17 @@ const modelChains = reactive<Record<string, string[]>>({
 watch(
   () => props.modelValue,
   newMappings => {
-    for (const pattern of requiredPatterns) {
+    for (const pattern of COMPOSITE_PATTERNS) {
       const mapping = newMappings.find(m => m.pattern === pattern)
       if (mapping) {
         const chain: string[] = []
         const targetChannelId = String(mapping.targetChannelId || '').trim()
-        const targetPool = normalizePool(mapping.targetPool)
+        const targetPool = toCompositePool(mapping.targetPool)
         if (targetChannelId) {
           chain.push(buildTargetKey(targetPool, targetChannelId))
         }
-        for (const target of getFailoverTargets(mapping)) {
-          chain.push(buildTargetKey(normalizePool(target.pool || targetPool), target.channelId))
+        for (const target of failoverTargetsOf(mapping)) {
+          chain.push(buildTargetKey(toCompositePool(target.pool || targetPool), target.channelId))
         }
         // Ensure at least one slot
         if (chain.length === 0) {
@@ -241,7 +218,7 @@ watch(
 
 // Emit changes to parent
 const emitChanges = () => {
-  const mappings: CompositeMapping[] = requiredPatterns.map(pattern => {
+  const mappings: CompositeMapping[] = COMPOSITE_PATTERNS.map(pattern => {
     const chain = modelChains[pattern]
       .filter(key => key !== '')
       .map(parseTargetKey)
@@ -253,9 +230,9 @@ const emitChanges = () => {
     return {
       pattern,
       targetChannelId: primary?.channelId || '',
-      targetPool: normalizePool(primary?.pool),
+      targetPool: toCompositePool(primary?.pool),
       failoverTargets: failovers.map(target => ({
-        pool: normalizePool(target.pool),
+        pool: toCompositePool(target.pool),
         channelId: target.channelId
       })),
       failoverChain: failovers.map(target => target.channelId),
@@ -269,7 +246,7 @@ const emitChanges = () => {
 
 const availableCompositeTargets = computed<CompositeTargetOption[]>(() => {
   const messagesTargets = props.allChannels
-    .filter(ch => !!ch.id && messagesCompatibleTypes.includes(ch.serviceType))
+    .filter(ch => !!ch.id && COMPOSITE_TARGET_TYPES.messages.includes(ch.serviceType))
     .map(ch => {
       const channelId = ch.id as string
       return {
@@ -286,7 +263,7 @@ const availableCompositeTargets = computed<CompositeTargetOption[]>(() => {
     })
 
   const responsesTargets = props.responsesChannels
-    .filter(ch => !!ch.id && responsesCompatibleTypes.includes(ch.serviceType))
+    .filter(ch => !!ch.id && COMPOSITE_TARGET_TYPES.responses.includes(ch.serviceType))
     .map(ch => {
       const channelId = ch.id as string
       return {
@@ -373,7 +350,7 @@ const getModelError = (model: string): string => {
 }
 
 const validationError = computed(() => {
-  for (const pattern of requiredPatterns) {
+  for (const pattern of COMPOSITE_PATTERNS) {
     const error = getModelError(pattern)
     if (error) return error
 
