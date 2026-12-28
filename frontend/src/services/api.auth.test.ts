@@ -86,7 +86,7 @@ describe('portal auth API service', () => {
     const unsubscribe = api.onAuthInvalidated(reason => reasons.push(reason))
     globalThis.fetch = mock(async () => jsonResponse({ error: 'Unauthorized' }, { status: 401 })) as typeof fetch
 
-    await expect(api.getChannels()).rejects.toMatchObject({ status: 401 })
+    await expect(api.getChannels('messages')).rejects.toMatchObject({ status: 401 })
     expect(reasons).toEqual(['unauthorized'])
     unsubscribe()
   })
@@ -98,12 +98,12 @@ describe('portal auth API service', () => {
     globalThis.fetch = mock(async () =>
       jsonResponse({ error: 'Forbidden', message: 'Invalid or missing CSRF token' }, { status: 403 })
     ) as typeof fetch
-    await expect(api.getChannels()).rejects.toMatchObject({ status: 403 })
+    await expect(api.getChannels('messages')).rejects.toMatchObject({ status: 403 })
 
     globalThis.fetch = mock(async () =>
       jsonResponse({ error: 'Forbidden', message: 'Admin privileges required' }, { status: 403 })
     ) as typeof fetch
-    await expect(api.getChannels()).rejects.toMatchObject({ status: 403 })
+    await expect(api.getChannels('messages')).rejects.toMatchObject({ status: 403 })
 
     expect(reasons).toEqual(['csrf'])
     unsubscribe()

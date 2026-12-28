@@ -662,10 +662,10 @@ const loadKeys = async () => {
 const loadChannels = async () => {
   try {
     const [msgResp, respResp, gemResp, chatResp] = await Promise.all([
-      api.getChannels(),
-      api.getResponsesChannels(),
-      api.getGeminiChannels(),
-      api.getChatChannels()
+      api.getChannels('messages'),
+      api.getChannels('responses'),
+      api.getChannels('gemini'),
+      api.getChannels('chat')
     ])
     messagesChannels.value = msgResp.channels || []
     responsesChannels.value = respResp.channels || []

@@ -529,6 +529,24 @@ export interface ChannelMutationOptions {
 
 export type ChannelPool = 'messages' | 'responses' | 'gemini' | 'chat'
 
+// The server supports the order of keys, promotion and resuming only for these pools ...
+export type FullChannelPool = 'messages' | 'responses'
+
+// ... and keeps the quota usage only for these.
+export type QuotaChannelPool = Exclude<ChannelPool, 'chat'>
+
+export const isFullChannelPool = (pool: ChannelPool): pool is FullChannelPool =>
+  pool === 'messages' || pool === 'responses'
+
+const POOL_PATHS: Record<ChannelPool, string> = {
+  messages: '',
+  responses: '/responses',
+  gemini: '/gemini',
+  chat: '/chat'
+}
+
+const channelsPath = (pool: ChannelPool): string => `${POOL_PATHS[pool]}/channels`
+
 type ChannelRef = number | string | ChannelIdentity
 
 const channelRefPath = (channel: ChannelRef, suffix = ''): string => {
@@ -650,7 +668,7 @@ class ApiService {
     return data.user
   }
 
-  getChannelMutationOptions(pool: ChannelPool): ChannelMutationOptions | undefined {
+  private getChannelMutationOptions(pool: ChannelPool): ChannelMutationOptions | undefined {
     const ifMatch = this.channelConfigEtags[pool]
     return ifMatch ? { ifMatch } : undefined
   }
@@ -670,13 +688,6 @@ class ApiService {
     if (currentRevision !== undefined && nextRevision <= currentRevision) return
 
     this.channelConfigEtags[pool] = etag
-  }
-
-  private channelMutationOptions(
-    pool: ChannelPool,
-    options?: ChannelMutationOptions
-  ): ChannelMutationOptions | undefined {
-    return options ?? this.getChannelMutationOptions(pool)
   }
 
   private isMutatingRequest(method?: string) {
@@ -877,161 +888,111 @@ class ApiService {
     })
   }
 
-  async getChannels(): Promise<ChannelsResponse> {
-    return this.request('/channels', {}, 'messages')
+  // ============== Channels, per pool ==============
+
+  async getChannels(pool: ChannelPool): Promise<ChannelsResponse> {
+    return this.request(channelsPath(pool), {}, pool)
   }
 
   async addChannel(
-    channel: Omit<Channel, 'index' | 'latency' | 'status'>,
-    options?: ChannelMutationOptions
+    pool: ChannelPool,
+    channel: Omit<Channel, 'index' | 'latency' | 'status'>
   ): Promise<ChannelMutationResponse> {
-    return this.request(
-      '/channels',
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('messages', options)),
-        body: JSON.stringify(channel)
-      },
-      'messages'
-    )
+    return this.changeChannelConfig(pool, '', 'POST', channel)
   }
 
   async updateChannel(
+    pool: ChannelPool,
     channelRef: ChannelRef,
-    channel: Partial<Channel>,
-    options?: ChannelMutationOptions
+    channel: Partial<Channel>
   ): Promise<ChannelMutationResponse> {
+    return this.changeChannelConfig(pool, `/${channelRefPath(channelRef)}`, 'PUT', channel)
+  }
+
+  async deleteChannel(pool: ChannelPool, channelRef: ChannelRef): Promise<ChannelMutationResponse> {
+    return this.changeChannelConfig(pool, `/${channelRefPath(channelRef)}`, 'DELETE')
+  }
+
+  async reorderChannels(pool: ChannelPool, order: number[]): Promise<void> {
+    await this.changeChannelConfig(pool, '/reorder', 'POST', { order })
+  }
+
+  async setChannelPromotion(pool: FullChannelPool, channelId: number, durationSeconds: number): Promise<void> {
+    await this.changeChannelConfig(pool, `/${channelId}/promotion`, 'POST', { duration: durationSeconds })
+  }
+
+  // A change that the server refuses with 409 when the channels changed since they were loaded.
+  private changeChannelConfig(pool: ChannelPool, path: string, method: string, body?: unknown) {
     return this.request(
-      `/channels/${channelRefPath(channelRef)}`,
+      `${channelsPath(pool)}${path}`,
       {
-        method: 'PUT',
-        headers: mutationHeaders(this.channelMutationOptions('messages', options)),
-        body: JSON.stringify(channel)
+        method,
+        headers: mutationHeaders(this.getChannelMutationOptions(pool)),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) })
       },
-      'messages'
+      pool
     )
   }
 
-  async deleteChannel(channelRef: ChannelRef, options?: ChannelMutationOptions): Promise<ChannelMutationResponse> {
-    return this.request(
-      `/channels/${channelRefPath(channelRef)}`,
-      {
-        method: 'DELETE',
-        headers: mutationHeaders(this.channelMutationOptions('messages', options))
-      },
-      'messages'
-    )
+  async setChannelStatus(pool: ChannelPool, channelId: number, status: ChannelStatus): Promise<void> {
+    await this.request(`${channelsPath(pool)}/${channelId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status })
+    })
   }
 
-  async addApiKey(channelId: number, apiKey: string): Promise<void> {
-    await this.request(`/channels/${channelId}/keys`, {
+  async resumeChannel(pool: FullChannelPool, channelId: number): Promise<void> {
+    await this.request(`${channelsPath(pool)}/${channelId}/resume`, { method: 'POST' })
+  }
+
+  async updateLoadBalance(pool: ChannelPool, strategy: string): Promise<void> {
+    await this.request(`${POOL_PATHS[pool]}/loadbalance`, {
+      method: 'PUT',
+      body: JSON.stringify({ strategy })
+    })
+  }
+
+  async addApiKey(pool: ChannelPool, channelId: number, apiKey: string): Promise<void> {
+    await this.request(`${channelsPath(pool)}/${channelId}/keys`, {
       method: 'POST',
       body: JSON.stringify({ apiKey })
     })
   }
 
-  async removeApiKeyByIndex(channelId: number, keyIndex: number): Promise<void> {
-    await this.request(`/channels/${channelId}/keys/index/${keyIndex}`, {
-      method: 'DELETE'
-    })
+  async removeApiKey(pool: ChannelPool, channelId: number, keyIndex: number): Promise<void> {
+    await this.request(`${channelsPath(pool)}/${channelId}/keys/index/${keyIndex}`, { method: 'DELETE' })
   }
 
-  // Fetch models from upstream provider
+  async moveApiKey(
+    pool: FullChannelPool,
+    channelId: number,
+    keyIndex: number,
+    position: 'top' | 'bottom'
+  ): Promise<void> {
+    await this.request(`${channelsPath(pool)}/${channelId}/keys/index/${keyIndex}/${position}`, { method: 'POST' })
+  }
+
+  // The models the upstream of a channel offers
   async fetchUpstreamModels(
-    channelId: ChannelRef
+    pool: ChannelPool,
+    channelRef: ChannelRef
   ): Promise<{ success: boolean; models?: Array<{ id: string; object?: string; owned_by?: string }>; error?: string }> {
-    return this.request(`/channels/${channelRefPath(channelId, '/models')}`)
+    return this.request(`${channelsPath(pool)}/${channelRefPath(channelRef, '/models')}`)
   }
 
-  // Fetch models from Responses upstream provider
-  async fetchResponsesUpstreamModels(
-    channelId: ChannelRef
-  ): Promise<{ success: boolean; models?: Array<{ id: string; object?: string; owned_by?: string }>; error?: string }> {
-    return this.request(`/responses/channels/${channelRefPath(channelId, '/models')}`)
+  async getChannelMetrics(pool: ChannelPool): Promise<ChannelMetrics[]> {
+    return normalizeChannelMetricsResponse(await this.request(`${channelsPath(pool)}/metrics`))
   }
 
-  // Fetch models from Gemini upstream provider
-  async fetchGeminiUpstreamModels(
-    channelId: ChannelRef
-  ): Promise<{ success: boolean; models?: Array<{ id: string; object?: string; owned_by?: string }>; error?: string }> {
-    return this.request(`/gemini/channels/${channelRefPath(channelId, '/models')}`)
+  async getAllChannelUsageQuotas(pool: QuotaChannelPool): Promise<Record<number, ChannelUsageStatus>> {
+    return this.request(`${channelsPath(pool)}/usage`)
   }
 
-  // Fetch models from Chat upstream provider
-  async fetchChatUpstreamModels(
-    channelId: ChannelRef
-  ): Promise<{ success: boolean; models?: Array<{ id: string; object?: string; owned_by?: string }>; error?: string }> {
-    return this.request(`/chat/channels/${channelRefPath(channelId, '/models')}`)
-  }
-
-  async updateLoadBalance(strategy: string): Promise<void> {
-    await this.request('/loadbalance', {
-      method: 'PUT',
-      body: JSON.stringify({ strategy })
-    })
-  }
-
-  async updateResponsesLoadBalance(strategy: string): Promise<void> {
-    await this.request('/responses/loadbalance', {
-      method: 'PUT',
-      body: JSON.stringify({ strategy })
-    })
-  }
-
-  async updateGeminiLoadBalance(strategy: string): Promise<void> {
-    await this.request('/gemini/loadbalance', {
-      method: 'PUT',
-      body: JSON.stringify({ strategy })
-    })
-  }
-
-  async getResponsesChannels(): Promise<ChannelsResponse> {
-    return this.request('/responses/channels', {}, 'responses')
-  }
-
-  async addResponsesChannel(
-    channel: Omit<Channel, 'index' | 'latency' | 'status'>,
-    options?: ChannelMutationOptions
-  ): Promise<ChannelMutationResponse> {
-    return this.request(
-      '/responses/channels',
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('responses', options)),
-        body: JSON.stringify(channel)
-      },
-      'responses'
-    )
-  }
-
-  async updateResponsesChannel(
-    channelRef: ChannelRef,
-    channel: Partial<Channel>,
-    options?: ChannelMutationOptions
-  ): Promise<ChannelMutationResponse> {
-    return this.request(
-      `/responses/channels/${channelRefPath(channelRef)}`,
-      {
-        method: 'PUT',
-        headers: mutationHeaders(this.channelMutationOptions('responses', options)),
-        body: JSON.stringify(channel)
-      },
-      'responses'
-    )
-  }
-
-  async deleteResponsesChannel(
-    channelRef: ChannelRef,
-    options?: ChannelMutationOptions
-  ): Promise<ChannelMutationResponse> {
-    return this.request(
-      `/responses/channels/${channelRefPath(channelRef)}`,
-      {
-        method: 'DELETE',
-        headers: mutationHeaders(this.channelMutationOptions('responses', options))
-      },
-      'responses'
-    )
+  async resetChannelUsageQuota(
+    pool: QuotaChannelPool,
+    channelId: number
+  ): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
+    return this.request(`${channelsPath(pool)}/${channelId}/usage/reset`, { method: 'POST' })
   }
 
   // Admin-only: previews which rule and channel chain a model would use.
@@ -1041,72 +1002,6 @@ class ApiService {
       {},
       'responses'
     )
-  }
-
-  async addResponsesApiKey(channelId: number, apiKey: string): Promise<void> {
-    await this.request(`/responses/channels/${channelId}/keys`, {
-      method: 'POST',
-      body: JSON.stringify({ apiKey })
-    })
-  }
-
-  async removeResponsesApiKeyByIndex(channelId: number, keyIndex: number): Promise<void> {
-    await this.request(`/responses/channels/${channelId}/keys/index/${keyIndex}`, {
-      method: 'DELETE'
-    })
-  }
-
-  async moveApiKeyToTopByIndex(channelId: number, keyIndex: number): Promise<void> {
-    await this.request(`/channels/${channelId}/keys/index/${keyIndex}/top`, {
-      method: 'POST'
-    })
-  }
-
-  async moveApiKeyToBottomByIndex(channelId: number, keyIndex: number): Promise<void> {
-    await this.request(`/channels/${channelId}/keys/index/${keyIndex}/bottom`, {
-      method: 'POST'
-    })
-  }
-
-  async moveResponsesApiKeyToTopByIndex(channelId: number, keyIndex: number): Promise<void> {
-    await this.request(`/responses/channels/${channelId}/keys/index/${keyIndex}/top`, {
-      method: 'POST'
-    })
-  }
-
-  async moveResponsesApiKeyToBottomByIndex(channelId: number, keyIndex: number): Promise<void> {
-    await this.request(`/responses/channels/${channelId}/keys/index/${keyIndex}/bottom`, {
-      method: 'POST'
-    })
-  }
-
-  async reorderChannels(order: number[]): Promise<void> {
-    await this.request(
-      '/channels/reorder',
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('messages')),
-        body: JSON.stringify({ order })
-      },
-      'messages'
-    )
-  }
-
-  async setChannelStatus(channelId: number, status: ChannelStatus): Promise<void> {
-    await this.request(`/channels/${channelId}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status })
-    })
-  }
-
-  async resumeChannel(channelId: number): Promise<void> {
-    await this.request(`/channels/${channelId}/resume`, {
-      method: 'POST'
-    })
-  }
-
-  async getChannelMetrics(): Promise<ChannelMetrics[]> {
-    return normalizeChannelMetricsResponse(await this.request('/channels/metrics'))
   }
 
   async getSchedulerStats(type?: 'messages' | 'responses' | 'gemini' | 'chat'): Promise<{
@@ -1146,35 +1041,6 @@ class ApiService {
     return this.request(`/channels/scheduler/model-cooldowns${query ? `?${query}` : ''}`, { method: 'DELETE' })
   }
 
-  async reorderResponsesChannels(order: number[]): Promise<void> {
-    await this.request(
-      '/responses/channels/reorder',
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('responses')),
-        body: JSON.stringify({ order })
-      },
-      'responses'
-    )
-  }
-
-  async setResponsesChannelStatus(channelId: number, status: ChannelStatus): Promise<void> {
-    await this.request(`/responses/channels/${channelId}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status })
-    })
-  }
-
-  async resumeResponsesChannel(channelId: number): Promise<void> {
-    await this.request(`/responses/channels/${channelId}/resume`, {
-      method: 'POST'
-    })
-  }
-
-  async getResponsesChannelMetrics(): Promise<ChannelMetrics[]> {
-    return normalizeChannelMetricsResponse(await this.request('/responses/channels/metrics'))
-  }
-
   async getResponsesChannelOAuthStatus(channelId: number): Promise<OAuthStatusResponse> {
     return this.request(`/responses/channels/${channelId}/oauth/status`)
   }
@@ -1204,204 +1070,6 @@ class ApiService {
   async resetResponsesChannelOAuthQuotaCreditByStableId(channelId: string): Promise<OAuthResetCreditResponse> {
     return this.request(`/responses/channels/by-id/${encodeURIComponent(channelId)}/oauth/quota/reset-credit`, {
       method: 'POST'
-    })
-  }
-
-  async setChannelPromotion(channelId: number, durationSeconds: number): Promise<void> {
-    await this.request(
-      `/channels/${channelId}/promotion`,
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('messages')),
-        body: JSON.stringify({ duration: durationSeconds })
-      },
-      'messages'
-    )
-  }
-
-  async setResponsesChannelPromotion(channelId: number, durationSeconds: number): Promise<void> {
-    await this.request(
-      `/responses/channels/${channelId}/promotion`,
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('responses')),
-        body: JSON.stringify({ duration: durationSeconds })
-      },
-      'responses'
-    )
-  }
-
-  async getGeminiChannels(): Promise<ChannelsResponse> {
-    return this.request('/gemini/channels', {}, 'gemini')
-  }
-
-  async addGeminiChannel(
-    channel: Omit<Channel, 'index' | 'latency' | 'status'>,
-    options?: ChannelMutationOptions
-  ): Promise<ChannelMutationResponse> {
-    return this.request(
-      '/gemini/channels',
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('gemini', options)),
-        body: JSON.stringify(channel)
-      },
-      'gemini'
-    )
-  }
-
-  async updateGeminiChannel(
-    channelRef: ChannelRef,
-    channel: Partial<Channel>,
-    options?: ChannelMutationOptions
-  ): Promise<ChannelMutationResponse> {
-    return this.request(
-      `/gemini/channels/${channelRefPath(channelRef)}`,
-      {
-        method: 'PUT',
-        headers: mutationHeaders(this.channelMutationOptions('gemini', options)),
-        body: JSON.stringify(channel)
-      },
-      'gemini'
-    )
-  }
-
-  async deleteGeminiChannel(
-    channelRef: ChannelRef,
-    options?: ChannelMutationOptions
-  ): Promise<ChannelMutationResponse> {
-    return this.request(
-      `/gemini/channels/${channelRefPath(channelRef)}`,
-      {
-        method: 'DELETE',
-        headers: mutationHeaders(this.channelMutationOptions('gemini', options))
-      },
-      'gemini'
-    )
-  }
-
-  async addGeminiApiKey(channelId: number, apiKey: string): Promise<void> {
-    await this.request(`/gemini/channels/${channelId}/keys`, {
-      method: 'POST',
-      body: JSON.stringify({ apiKey })
-    })
-  }
-
-  async removeGeminiApiKeyByIndex(channelId: number, keyIndex: number): Promise<void> {
-    await this.request(`/gemini/channels/${channelId}/keys/index/${keyIndex}`, {
-      method: 'DELETE'
-    })
-  }
-
-  async reorderGeminiChannels(order: number[]): Promise<void> {
-    await this.request(
-      '/gemini/channels/reorder',
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('gemini')),
-        body: JSON.stringify({ order })
-      },
-      'gemini'
-    )
-  }
-
-  async setGeminiChannelStatus(channelId: number, status: ChannelStatus): Promise<void> {
-    await this.request(`/gemini/channels/${channelId}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status })
-    })
-  }
-
-  async getGeminiChannelMetrics(): Promise<ChannelMetrics[]> {
-    return normalizeChannelMetricsResponse(await this.request('/gemini/channels/metrics'))
-  }
-
-  async getChatChannels(): Promise<ChannelsResponse> {
-    return this.request('/chat/channels', {}, 'chat')
-  }
-
-  async addChatChannel(
-    channel: Omit<Channel, 'index' | 'latency' | 'status'>,
-    options?: ChannelMutationOptions
-  ): Promise<ChannelMutationResponse> {
-    return this.request(
-      '/chat/channels',
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('chat', options)),
-        body: JSON.stringify(channel)
-      },
-      'chat'
-    )
-  }
-
-  async updateChatChannel(
-    channelRef: ChannelRef,
-    channel: Partial<Channel>,
-    options?: ChannelMutationOptions
-  ): Promise<ChannelMutationResponse> {
-    return this.request(
-      `/chat/channels/${channelRefPath(channelRef)}`,
-      {
-        method: 'PUT',
-        headers: mutationHeaders(this.channelMutationOptions('chat', options)),
-        body: JSON.stringify(channel)
-      },
-      'chat'
-    )
-  }
-
-  async deleteChatChannel(channelRef: ChannelRef, options?: ChannelMutationOptions): Promise<ChannelMutationResponse> {
-    return this.request(
-      `/chat/channels/${channelRefPath(channelRef)}`,
-      {
-        method: 'DELETE',
-        headers: mutationHeaders(this.channelMutationOptions('chat', options))
-      },
-      'chat'
-    )
-  }
-
-  async addChatApiKey(channelId: number, apiKey: string): Promise<void> {
-    await this.request(`/chat/channels/${channelId}/keys`, {
-      method: 'POST',
-      body: JSON.stringify({ apiKey })
-    })
-  }
-
-  async removeChatApiKeyByIndex(channelId: number, keyIndex: number): Promise<void> {
-    await this.request(`/chat/channels/${channelId}/keys/index/${keyIndex}`, {
-      method: 'DELETE'
-    })
-  }
-
-  async reorderChatChannels(order: number[]): Promise<void> {
-    await this.request(
-      '/chat/channels/reorder',
-      {
-        method: 'POST',
-        headers: mutationHeaders(this.channelMutationOptions('chat')),
-        body: JSON.stringify({ order })
-      },
-      'chat'
-    )
-  }
-
-  async setChatChannelStatus(channelId: number, status: ChannelStatus): Promise<void> {
-    await this.request(`/chat/channels/${channelId}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status })
-    })
-  }
-
-  async getChatChannelMetrics(): Promise<ChannelMetrics[]> {
-    return normalizeChannelMetricsResponse(await this.request('/chat/channels/metrics'))
-  }
-
-  async updateChatLoadBalance(strategy: string): Promise<void> {
-    await this.request('/chat/loadbalance', {
-      method: 'PUT',
-      body: JSON.stringify({ strategy })
     })
   }
 
@@ -1793,36 +1461,6 @@ class ApiService {
     params.set('duration', duration)
     if (endpoint) params.set('endpoint', endpoint)
     return this.request(`/logs/channels/${channelId}/stats/history?${params.toString()}`)
-  }
-
-  async getAllChannelUsageQuotas(): Promise<Record<number, ChannelUsageStatus>> {
-    return this.request('/channels/usage')
-  }
-
-  async resetChannelUsageQuota(channelId: number): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
-    return this.request(`/channels/${channelId}/usage/reset`, {
-      method: 'POST'
-    })
-  }
-
-  async getAllResponsesChannelUsageQuotas(): Promise<Record<number, ChannelUsageStatus>> {
-    return this.request('/responses/channels/usage')
-  }
-
-  async resetResponsesChannelUsageQuota(channelId: number): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
-    return this.request(`/responses/channels/${channelId}/usage/reset`, {
-      method: 'POST'
-    })
-  }
-
-  async getAllGeminiChannelUsageQuotas(): Promise<Record<number, ChannelUsageStatus>> {
-    return this.request('/gemini/channels/usage')
-  }
-
-  async resetGeminiChannelUsageQuota(channelId: number): Promise<{ success: boolean; usage: ChannelUsageStatus }> {
-    return this.request(`/gemini/channels/${channelId}/usage/reset`, {
-      method: 'POST'
-    })
   }
 
   // ============== Forward Proxy API ==============

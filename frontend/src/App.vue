@@ -638,6 +638,7 @@ import { useI18n } from 'vue-i18n'
 import {
   api,
   ApiError,
+  isFullChannelPool,
   type Channel,
   type ChannelIdentity,
   type ChannelMutationResponse,
@@ -705,6 +706,12 @@ const channelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBala
 const responsesChannelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
 const geminiChannelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
 const chatChannelsData = ref<ChannelsResponse>({ channels: [], current: -1, loadBalance: 'round-robin' })
+const channelsByPool = {
+  messages: channelsData,
+  responses: responsesChannelsData,
+  gemini: geminiChannelsData,
+  chat: chatChannelsData
+}
 const showAddChannelModal = ref(false)
 const editingChannel = ref<Channel | null>(null)
 const isSavingChannel = ref(false)
@@ -853,13 +860,6 @@ const currentChannelPool = (): ChannelPool => {
   return 'messages'
 }
 
-const currentChannelsDataRef = () => {
-  if (activeTab.value === 'responses') return responsesChannelsData
-  if (activeTab.value === 'gemini') return geminiChannelsData
-  if (activeTab.value === 'chat') return chatChannelsData
-  return channelsData
-}
-
 const buildCreatedChannel = (
   channel: Omit<Channel, 'index' | 'latency' | 'status'>,
   mutationResponse: ChannelMutationResponse
@@ -876,8 +876,8 @@ const buildCreatedChannel = (
   }
 }
 
-const mergeSavedChannel = (savedChannel: Channel) => {
-  const dataRef = currentChannelsDataRef()
+const mergeSavedChannel = (pool: ChannelPool, savedChannel: Channel) => {
+  const dataRef = channelsByPool[pool]
   const channels = dataRef.value.channels || []
   const existingIndex = channels.findIndex(ch =>
     savedChannel.id && ch.id ? ch.id === savedChannel.id : ch.index === savedChannel.index
@@ -894,27 +894,11 @@ const mergeSavedChannel = (savedChannel: Channel) => {
   }
 }
 
-const createChannel = async (
-  channel: Omit<Channel, 'index' | 'latency' | 'status'>
-): Promise<ChannelMutationResponse> => {
-  const pool = currentChannelPool()
-  if (pool === 'chat') return api.addChatChannel(channel)
-  if (pool === 'gemini') return api.addGeminiChannel(channel)
-  if (pool === 'responses') return api.addResponsesChannel(channel)
-  return api.addChannel(channel)
-}
-
 const refreshChannels = async () => {
+  if (!isChannelTab()) return
+  const pool = currentChannelPool()
   try {
-    if (activeTab.value === 'messages') {
-      channelsData.value = await api.getChannels()
-    } else if (activeTab.value === 'responses') {
-      responsesChannelsData.value = await api.getResponsesChannels()
-    } else if (activeTab.value === 'gemini') {
-      geminiChannelsData.value = await api.getGeminiChannels()
-    } else if (activeTab.value === 'chat') {
-      chatChannelsData.value = await api.getChatChannels()
-    }
+    channelsByPool[pool].value = await api.getChannels(pool)
   } catch (error) {
     handleAuthError(error)
   }
@@ -928,21 +912,11 @@ const saveChannel = async (
   isSavingChannel.value = true
 
   try {
-    const isResponses = activeTab.value === 'responses'
-    const isGemini = activeTab.value === 'gemini'
-    const isChat = activeTab.value === 'chat'
+    const pool = currentChannelPool()
     if (editingChannel.value) {
       const { apiKeys, ...channelUpdate } = channel
 
-      if (isChat) {
-        await api.updateChatChannel(channelIdentityRef(editingChannel.value), channelUpdate)
-      } else if (isGemini) {
-        await api.updateGeminiChannel(channelIdentityRef(editingChannel.value), channelUpdate)
-      } else if (isResponses) {
-        await api.updateResponsesChannel(channelIdentityRef(editingChannel.value), channelUpdate)
-      } else {
-        await api.updateChannel(channelIdentityRef(editingChannel.value), channelUpdate)
-      }
+      await api.updateChannel(pool, channelIdentityRef(editingChannel.value), channelUpdate)
 
       const keysToAdd = (apiKeys || []).map(k => k.trim()).filter(Boolean)
       const removeExistingKeyIndexes = [...new Set(options?.removeExistingKeyIndexes ?? [])]
@@ -951,15 +925,7 @@ const saveChannel = async (
       const keyAddErrors: string[] = []
       for (const key of keysToAdd) {
         try {
-          if (isChat) {
-            await api.addChatApiKey(editingChannel.value.index, key)
-          } else if (isGemini) {
-            await api.addGeminiApiKey(editingChannel.value.index, key)
-          } else if (isResponses) {
-            await api.addResponsesApiKey(editingChannel.value.index, key)
-          } else {
-            await api.addApiKey(editingChannel.value.index, key)
-          }
+          await api.addApiKey(pool, editingChannel.value.index, key)
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err)
           if (message.includes('authentication failed')) {
@@ -972,15 +938,7 @@ const saveChannel = async (
       const keyRemoveErrors: string[] = []
       for (const keyIndex of removeExistingKeyIndexes) {
         try {
-          if (isChat) {
-            await api.removeChatApiKeyByIndex(editingChannel.value.index, keyIndex)
-          } else if (isGemini) {
-            await api.removeGeminiApiKeyByIndex(editingChannel.value.index, keyIndex)
-          } else if (isResponses) {
-            await api.removeResponsesApiKeyByIndex(editingChannel.value.index, keyIndex)
-          } else {
-            await api.removeApiKeyByIndex(editingChannel.value.index, keyIndex)
-          }
+          await api.removeApiKey(pool, editingChannel.value.index, keyIndex)
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err)
           keyRemoveErrors.push(message)
@@ -996,20 +954,14 @@ const saveChannel = async (
       // Refresh channels to get updated data from server
       await refreshChannels()
     } else {
-      const mutationResponse = await createChannel(channel)
+      const mutationResponse = await api.addChannel(pool, channel)
       const createdChannel = buildCreatedChannel(channel, mutationResponse)
-      mergeSavedChannel(createdChannel)
+      mergeSavedChannel(pool, createdChannel)
       showToast(t('channel.addSuccess'), 'success')
 
       if (options?.isQuickAdd) {
         const quickAddChannel = createdChannel
-        const data = isChat
-          ? chatChannelsData.value
-          : isGemini
-            ? geminiChannelsData.value
-            : isResponses
-              ? responsesChannelsData.value
-              : channelsData.value
+        const data = channelsByPool[pool].value
 
         const activeChannels = data.channels?.filter(ch => ch.status !== 'disabled') || []
         if (activeChannels.length > 0) {
@@ -1020,22 +972,9 @@ const saveChannel = async (
               .map(ch => ch.index)
             const newOrder = [quickAddChannel.index, ...otherIndexes]
 
-            if (isChat) {
-              await api.reorderChatChannels(newOrder)
-            } else if (isGemini) {
-              await api.reorderGeminiChannels(newOrder)
-            } else if (isResponses) {
-              await api.reorderResponsesChannels(newOrder)
-            } else {
-              await api.reorderChannels(newOrder)
-            }
-
-            if (!isGemini && !isChat) {
-              if (isResponses) {
-                await api.setResponsesChannelPromotion(quickAddChannel.index, 300)
-              } else {
-                await api.setChannelPromotion(quickAddChannel.index, 300)
-              }
+            await api.reorderChannels(pool, newOrder)
+            if (isFullChannelPool(pool)) {
+              await api.setChannelPromotion(pool, quickAddChannel.index, 300)
             }
 
             showToast(t('channel.prioritySet', { name: channel.name }), 'info')
@@ -1068,7 +1007,7 @@ const ensureResponsesChannelsLoaded = async () => {
   if (responsesChannelsData.value.channels.length > 0) return
 
   try {
-    responsesChannelsData.value = await api.getResponsesChannels()
+    responsesChannelsData.value = await api.getChannels('responses')
   } catch (err) {
     console.warn('Failed to preload Responses channels for import picker:', err)
   }
@@ -1092,15 +1031,7 @@ const confirmDeleteChannel = async () => {
 
   isDeleting.value = true
   try {
-    if (activeTab.value === 'chat') {
-      await api.deleteChatChannel(pendingDeleteChannelId.value)
-    } else if (activeTab.value === 'gemini') {
-      await api.deleteGeminiChannel(pendingDeleteChannelId.value)
-    } else if (activeTab.value === 'responses') {
-      await api.deleteResponsesChannel(pendingDeleteChannelId.value)
-    } else {
-      await api.deleteChannel(pendingDeleteChannelId.value)
-    }
+    await api.deleteChannel(currentChannelPool(), pendingDeleteChannelId.value)
     showToast(t('channel.deleteSuccess'), 'success')
     await refreshChannels()
   } catch (error) {
@@ -1122,19 +1053,9 @@ const openAddChannelModal = async () => {
 
 const updateLoadBalance = async (strategy: string) => {
   try {
-    if (activeTab.value === 'messages') {
-      await api.updateLoadBalance(strategy)
-      channelsData.value.loadBalance = strategy
-    } else if (activeTab.value === 'responses') {
-      await api.updateResponsesLoadBalance(strategy)
-      responsesChannelsData.value.loadBalance = strategy
-    } else if (activeTab.value === 'gemini') {
-      await api.updateGeminiLoadBalance(strategy)
-      geminiChannelsData.value.loadBalance = strategy
-    } else if (activeTab.value === 'chat') {
-      await api.updateChatLoadBalance(strategy)
-      chatChannelsData.value.loadBalance = strategy
-    }
+    const pool = currentChannelPool()
+    await api.updateLoadBalance(pool, strategy)
+    channelsByPool[pool].value.loadBalance = strategy
     showToast(t('loadBalance.updated', { strategy }), 'success')
   } catch (error) {
     showToast(

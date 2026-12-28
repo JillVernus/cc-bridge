@@ -1594,7 +1594,7 @@ import type {
   DegradeCheck,
   ContentFilterRule as ApiContentFilterRule
 } from '../services/api'
-import { api } from '../services/api'
+import { api, isFullChannelPool } from '../services/api'
 import CompositeChannelEditor from './CompositeChannelEditor.vue'
 import DegradeCheckEditor from './DegradeCheckEditor.vue'
 import ResponsesCompositeRuleEditor from './ResponsesCompositeRuleEditor.vue'
@@ -2282,14 +2282,7 @@ const fetchUpstreamModels = async () => {
       id: props.channel.id,
       index: props.channel.index
     }
-    const result =
-      props.channelType === 'responses'
-        ? await api.fetchResponsesUpstreamModels(channelRef)
-        : props.channelType === 'gemini'
-          ? await api.fetchGeminiUpstreamModels(channelRef)
-          : props.channelType === 'chat'
-            ? await api.fetchChatUpstreamModels(channelRef)
-            : await api.fetchUpstreamModels(channelRef)
+    const result = await api.fetchUpstreamModels(props.channelType, channelRef)
 
     if (result.success && result.models) {
       upstreamModels.value = result.models
@@ -2991,19 +2984,15 @@ const deleteExistingKey = (keyIndex: number) => {
 }
 
 // The Gemini and Chat pools have no endpoint for changing the order of keys.
-const canMoveExistingKeys = computed(() => props.channelType === 'messages' || props.channelType === 'responses')
+const canMoveExistingKeys = computed(() => isFullChannelPool(props.channelType))
 
 // Move an existing key to top
 const moveExistingKeyToTop = async (keyIndex: number) => {
-  if (!props.channel || keyIndex === 0) return
+  if (!props.channel || keyIndex === 0 || !isFullChannelPool(props.channelType)) return
   existingKeyLoading.value = keyIndex
 
   try {
-    if (props.channelType === 'responses') {
-      await api.moveResponsesApiKeyToTopByIndex(props.channel.index, keyIndex)
-    } else {
-      await api.moveApiKeyToTopByIndex(props.channel.index, keyIndex)
-    }
+    await api.moveApiKey(props.channelType, props.channel.index, keyIndex, 'top')
     // Reorder local state
     const keyToMove = existingMaskedKeys.value.find(k => k.index === keyIndex)
     if (keyToMove) {
@@ -3022,15 +3011,12 @@ const moveExistingKeyToTop = async (keyIndex: number) => {
 // Move an existing key to bottom
 const moveExistingKeyToBottom = async (keyIndex: number) => {
   const currentIndex = existingMaskedKeys.value.findIndex(k => k.index === keyIndex)
-  if (!props.channel || currentIndex === -1 || currentIndex === existingMaskedKeys.value.length - 1) return
+  if (!props.channel || !isFullChannelPool(props.channelType)) return
+  if (currentIndex === -1 || currentIndex === existingMaskedKeys.value.length - 1) return
   existingKeyLoading.value = keyIndex
 
   try {
-    if (props.channelType === 'responses') {
-      await api.moveResponsesApiKeyToBottomByIndex(props.channel.index, keyIndex)
-    } else {
-      await api.moveApiKeyToBottomByIndex(props.channel.index, keyIndex)
-    }
+    await api.moveApiKey(props.channelType, props.channel.index, keyIndex, 'bottom')
     // Reorder local state
     const keyToMove = existingMaskedKeys.value.find(k => k.index === keyIndex)
     if (keyToMove) {

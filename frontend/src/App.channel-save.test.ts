@@ -26,9 +26,9 @@ describe('channel save sequencing', () => {
 
     expect(appSource).toContain('const buildCreatedChannel =')
     expect(appSource).toContain('const mergeSavedChannel =')
-    expect(appSource).toContain('const mutationResponse = await createChannel')
+    expect(appSource).toContain('const mutationResponse = await api.addChannel')
     expect(appSource).toContain('const createdChannel = buildCreatedChannel(channel, mutationResponse)')
-    expect(appSource).toContain('mergeSavedChannel(createdChannel)')
+    expect(appSource).toContain('mergeSavedChannel(pool, createdChannel)')
     expect(appSource).toContain('const quickAddChannel = createdChannel')
     expect(appSource).not.toContain('await refreshChannels() // refresh before editing the created channel')
   })

@@ -814,6 +814,7 @@ import { useI18n } from 'vue-i18n'
 import draggable from 'vuedraggable'
 import {
   api,
+  isFullChannelPool,
   type Channel,
   type ChannelMetrics,
   type ModelCooldownEntry,
@@ -1265,15 +1266,8 @@ const formatQuotaValue = (value: number, quotaType: string): string => {
 // Fetch usage quotas for all channels
 const fetchUsageQuotas = async () => {
   try {
-    if (props.channelType === 'messages') {
-      usageQuotas.value = await api.getAllChannelUsageQuotas()
-    } else if (props.channelType === 'responses') {
-      usageQuotas.value = await api.getAllResponsesChannelUsageQuotas()
-    } else if (props.channelType === 'chat') {
-      usageQuotas.value = {} // the server keeps no quota usage for the Chat pool
-    } else {
-      usageQuotas.value = await api.getAllGeminiChannelUsageQuotas()
-    }
+    // The server keeps no quota usage for the Chat pool.
+    usageQuotas.value = props.channelType === 'chat' ? {} : await api.getAllChannelUsageQuotas(props.channelType)
   } catch (error) {
     console.warn('Failed to fetch usage quotas:', error)
   }
@@ -1281,14 +1275,9 @@ const fetchUsageQuotas = async () => {
 
 // Reset usage quota for a channel
 const resetUsageQuota = async (channelIndex: number) => {
+  if (props.channelType === 'chat') return
   try {
-    if (props.channelType === 'messages') {
-      await api.resetChannelUsageQuota(channelIndex)
-    } else if (props.channelType === 'responses') {
-      await api.resetResponsesChannelUsageQuota(channelIndex)
-    } else if (props.channelType === 'gemini') {
-      await api.resetGeminiChannelUsageQuota(channelIndex)
-    }
+    await api.resetChannelUsageQuota(props.channelType, channelIndex)
     await fetchUsageQuotas()
   } catch (error) {
     console.error('Failed to reset usage quota:', error)
@@ -1457,17 +1446,10 @@ const refreshMetrics = async () => {
   isLoadingMetrics.value = true
   const requestedType = props.channelType
   try {
-    let metricsPromise
-    if (requestedType === 'messages') {
-      metricsPromise = api.getChannelMetrics()
-    } else if (requestedType === 'responses') {
-      metricsPromise = api.getResponsesChannelMetrics()
-    } else if (requestedType === 'chat') {
-      metricsPromise = api.getChatChannelMetrics()
-    } else {
-      metricsPromise = api.getGeminiChannelMetrics()
-    }
-    const [metricsData, statsData] = await Promise.all([metricsPromise, api.getSchedulerStats(requestedType)])
+    const [metricsData, statsData] = await Promise.all([
+      api.getChannelMetrics(requestedType),
+      api.getSchedulerStats(requestedType)
+    ])
     if (requestedType !== props.channelType) {
       return
     }
@@ -1493,15 +1475,7 @@ const saveOrder = async () => {
   isSavingOrder.value = true
   try {
     const order = activeChannels.value.map(ch => ch.index)
-    if (props.channelType === 'messages') {
-      await api.reorderChannels(order)
-    } else if (props.channelType === 'responses') {
-      await api.reorderResponsesChannels(order)
-    } else if (props.channelType === 'chat') {
-      await api.reorderChatChannels(order)
-    } else {
-      await api.reorderGeminiChannels(order)
-    }
+    await api.reorderChannels(props.channelType, order)
   } catch (error) {
     console.error('Failed to save order:', error)
     const errorMessage = error instanceof Error ? error.message : t('common.unknown')
@@ -1514,15 +1488,7 @@ const saveOrder = async () => {
 
 const setChannelStatus = async (channelId: number, status: ChannelStatus) => {
   try {
-    if (props.channelType === 'messages') {
-      await api.setChannelStatus(channelId, status)
-    } else if (props.channelType === 'responses') {
-      await api.setResponsesChannelStatus(channelId, status)
-    } else if (props.channelType === 'chat') {
-      await api.setChatChannelStatus(channelId, status)
-    } else {
-      await api.setGeminiChannelStatus(channelId, status)
-    }
+    await api.setChannelStatus(props.channelType, channelId, status)
     emit('refresh')
   } catch (error) {
     console.error('Failed to set channel status:', error)
@@ -1537,12 +1503,10 @@ const enableChannel = async (channelId: number) => {
 
 const resumeChannel = async (channelId: number) => {
   try {
-    if (props.channelType === 'messages') {
-      await api.resumeChannel(channelId)
-    } else if (props.channelType === 'responses') {
-      await api.resumeResponsesChannel(channelId)
+    // Gemini and Chat channels have nothing to resume, setting the status is enough.
+    if (isFullChannelPool(props.channelType)) {
+      await api.resumeChannel(props.channelType, channelId)
     }
-    // Gemini doesn't have resumeChannel, just set status directly
     await setChannelStatus(channelId, 'active')
   } catch (error) {
     console.error('Failed to resume channel:', error)
@@ -1550,18 +1514,14 @@ const resumeChannel = async (channelId: number) => {
 }
 
 const setPromotion = async (channel: Channel) => {
-  if (props.channelType === 'gemini' || props.channelType === 'chat') {
+  if (!isFullChannelPool(props.channelType)) {
     // Gemini/Chat doesn't support promotion period
     emit('error', 'Promotion not supported for Gemini/Chat channels')
     return
   }
   try {
     const PROMOTION_DURATION = 300
-    if (props.channelType === 'messages') {
-      await api.setChannelPromotion(channel.index, PROMOTION_DURATION)
-    } else {
-      await api.setResponsesChannelPromotion(channel.index, PROMOTION_DURATION)
-    }
+    await api.setChannelPromotion(props.channelType, channel.index, PROMOTION_DURATION)
     emit('refresh')
     emit('success', t('channel.prioritySet', { name: channel.name }))
   } catch (error) {
