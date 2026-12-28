@@ -140,7 +140,14 @@ test('imports address and keys of a Responses channel instead of using its own',
   expect(saved).toMatchObject({ importFromResponsesChannelId: 'relay', baseUrl: 'https://relay.example', apiKeys: [] })
   expect(options).toEqual({ removeExistingKeys: [] })
   await fill('addChannel.importResponsesChannel', '')
-  expect((await save()).channel.apiKeys).toEqual([])
+  expect((await save()).channel).toMatchObject({ apiKeys: [], baseUrl: 'https://own.example' })
+})
+
+test('an import that was chosen for one channel does not change the address of the next', async () => {
+  const { fill, save, reopen } = await open('messages', channel({ serviceType: 'responses' }))
+  await fill('addChannel.importResponsesChannel', 'relay')
+  await reopen(channel({ id: 'next', serviceType: 'responses', baseUrl: 'https://next.example' }))
+  expect((await save()).channel.baseUrl).toBe('https://next.example')
 })
 
 test('refuses a key twice, and marks the one it already has', async () => {

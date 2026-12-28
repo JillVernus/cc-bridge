@@ -50,9 +50,11 @@ export const useChannelForm = ({ pool, channel, messagesChannels, responsesChann
   const multipliers = usePriceMultiplierInput(toRef(form, 'priceMultipliers'))
   const oauth = useOAuthImport(toRef(form, 'oauthTokens'))
 
+  let ownBaseUrl = '' // while that of another channel is shown
   const load = () => {
     const edited = channel.value ?? null
     Object.assign(form, edited ? channelToForm(edited) : emptyChannelForm())
+    ownBaseUrl = form.baseUrl
     keys.load(edited)
     mapping.reset()
     multipliers.reset()
@@ -76,7 +78,10 @@ export const useChannelForm = ({ pool, channel, messagesChannels, responsesChann
   )
   watch(
     () => form.importFromResponsesChannelId,
-    id => {
+    (id, before) => {
+      if (!before) ownBaseUrl = form.baseUrl
+      // The keys of the channel do not belong to the address that was copied.
+      if (!id && before) form.baseUrl = ownBaseUrl
       if (!importsKeys.value) return
       const source = findTarget('responses', id)
       if (source?.baseUrl) form.baseUrl = source.baseUrl
