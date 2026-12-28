@@ -20,6 +20,7 @@ export const useOAuthImport = (tokens: Ref<OAuthTokens | undefined>) => {
   const warning = ref('')
   const account = ref<{ email?: string; accountId: string } | null>(null)
 
+  let saved: OAuthTokens | undefined
   const show = (login?: OAuthTokens, email = emailOfIdToken(login?.id_token)) => {
     account.value = login ? { email, accountId: maskAccountId(login.account_id) } : null
   }
@@ -27,13 +28,18 @@ export const useOAuthImport = (tokens: Ref<OAuthTokens | undefined>) => {
     text.value = ''
     error.value = ''
     warning.value = ''
-    show(channel?.oauthTokens)
+    saved = channel?.oauthTokens
+    show(saved)
   }
 
   const read = () => {
     error.value = ''
     warning.value = ''
-    if (!text.value.trim()) return
+    if (!text.value.trim()) {
+      tokens.value = saved && { ...saved }
+      show(saved)
+      return
+    }
     const result = parseOAuthTokens(text.value)
     if ('error' in result) {
       error.value = t(ERROR_TEXTS[result.error])

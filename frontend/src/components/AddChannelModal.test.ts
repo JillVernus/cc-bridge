@@ -214,6 +214,18 @@ test('a new OAuth channel needs a login', async () => {
   expect((await save()).channel.oauthTokens).toMatchObject({ access_token: 'at', refresh_token: 'rt' })
 })
 
+test('a pasted login that is cleared again is not saved', async () => {
+  const oauthTokens = { access_token: 'old', account_id: 'account-old-1', refresh_token: 'r' }
+  const { shown, save } = await open('responses', channel({ serviceType: 'openai-oauth', oauthTokens }))
+  const input = shown.find('v-textarea.oauth-json-textarea')
+  for (const text of ['{"access_token":"at","account_id":"account-12345","refresh_token":"rt"}', '']) {
+    await input.emit('update:modelValue', text)
+    await input.emit('input', {})
+  }
+  expect(shown.text).toContain('account-old-...')
+  expect((await save()).channel.oauthTokens).toEqual(oauthTokens)
+})
+
 test('moves an existing key at once, only in pools that support it', async () => {
   const moves = spyOn(api, 'moveApiKey').mockImplementation(async () => {})
   spies.push(moves)
