@@ -66,7 +66,14 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type CheckedSession, type CheckedSessionsChannel } from '../services/api'
-import { advanceSessions, formatClock, nextSessionCheck, sessionUsers, type NextCheck } from '../utils/checkedSessions'
+import {
+  advanceSessions,
+  alignSessions,
+  formatClock,
+  nextSessionCheck,
+  sessionUsers,
+  type NextCheck
+} from '../utils/checkedSessions'
 
 const REFRESH_INTERVAL = 3000
 
@@ -75,15 +82,19 @@ defineProps<{ apiKeyNames: Record<string, string> }>()
 const { t } = useI18n()
 
 const loaded = ref<CheckedSessionsChannel[]>([])
-const loadedAt = ref(0)
-const now = ref(0)
+const startedAt = Date.now()
+const tick = ref(0) // whole seconds since then
 const openChannelId = ref<string | null>(null)
 
 const refresh = async () => {
   if (document.visibilityState === 'hidden') return
   try {
-    loaded.value = (await api.getCheckedSessions()).channels
-    loadedAt.value = now.value = Date.now()
+    const { channels } = await api.getCheckedSessions()
+    const sinceStart = (Date.now() - startedAt) / 1000
+    loaded.value = channels.map(channel => {
+      const previous = loaded.value.find(({ channelId }) => channelId === channel.channelId)?.sessions ?? []
+      return { ...channel, sessions: alignSessions(channel.sessions, sinceStart, previous) }
+    })
   } catch (error) {
     console.error('Failed to load checked sessions:', error)
   }
@@ -97,10 +108,9 @@ const chipStyles: Record<NextCheck['state'], { icon: string; color?: string }> =
   none: { icon: 'mdi-shield-outline' }
 }
 
-const channels = computed(() => {
-  const elapsed = Math.max(0, Math.floor((now.value - loadedAt.value) / 1000))
-  return loaded.value.map(channel => {
-    const sessions = advanceSessions(channel.sessions, elapsed)
+const channels = computed(() =>
+  loaded.value.map(channel => {
+    const sessions = advanceSessions(channel.sessions, tick.value)
     const next = nextSessionCheck({ searching: channel.searching, sessions })
     const time = next.state === 'countdown' ? formatClock(next.seconds) : ''
     const count = sessions.filter(session => session.conversations > 0).length
@@ -108,7 +118,7 @@ const channels = computed(() => {
     const label = inUse + t(`checkedSessions.chip.${next.state}`, { time })
     return { ...channel, sessions, ...chipStyles[next.state], label }
   })
-})
+)
 
 const openChannel = computed(() => channels.value.find(channel => channel.channelId === openChannelId.value))
 const open = computed({
@@ -130,7 +140,7 @@ onMounted(() => {
   refresh()
   refreshTimer = setInterval(refresh, REFRESH_INTERVAL)
   clockTimer = setInterval(() => {
-    now.value = Date.now()
+    tick.value = Math.round((Date.now() - startedAt) / 1000)
   }, 1000)
 })
 

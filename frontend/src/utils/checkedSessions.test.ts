@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { CheckedSession } from '../services/api'
-import { advanceSessions, formatClock, nextSessionCheck, sessionCheckKind, sessionUsers } from './checkedSessions'
+import {
+  advanceSessions,
+  alignSessions,
+  formatClock,
+  nextSessionCheck,
+  sessionCheckKind,
+  sessionUsers
+} from './checkedSessions'
 
 const session = (fields: Partial<CheckedSession> = {}): CheckedSession => ({
   session: 'id/key',
@@ -63,6 +70,39 @@ describe('nextSessionCheck', () => {
     })
     expect(nextSessionCheck({ searching: true, sessions: [] })).toEqual({ state: 'searching' })
     expect(nextSessionCheck({ searching: false, sessions: [] })).toEqual({ state: 'none' })
+  })
+})
+
+describe('alignSessions', () => {
+  // What the list shows at each second when a response comes every 3 seconds, some time after a tick.
+  const shown = (delay: number, answer: (at: number) => Partial<CheckedSession>) => {
+    let sessions: CheckedSession[] = []
+    return Array.from({ length: 13 }, (_, second) => {
+      const seen = advanceSessions(sessions, second)[0]
+      if (second % 3 === 0) sessions = alignSessions([session(answer(second + delay))], second + delay, sessions)
+      return seen
+    }).slice(1)
+  }
+
+  test('the times move by one each second', () => {
+    for (const delay of [0.05, 0.4, 0.95]) {
+      const seen = shown(delay, at => ({
+        checkedAgo: Math.floor(60.4 + at),
+        nextCheckIn: Math.floor(239.6 - at),
+        expiresIn: Math.floor(3539.6 - at)
+      }))
+      for (const key of ['checkedAgo', 'nextCheckIn', 'expiresIn'] as const) {
+        const steps = seen.slice(1).map((item, i) => Math.abs(item[key] - seen[i][key]))
+        expect(steps).toEqual(steps.map(() => 1))
+      }
+    }
+  })
+
+  test('follows a new check at once, and one that is due stays due', () => {
+    const first = alignSessions([session({ checkedAgo: 290, nextCheckIn: 10 })], 0.2, [])
+    const second = alignSessions([session({ checkedAgo: 1, nextCheckIn: 299 })], 3.2, first)
+    expect(advanceSessions(second, 4)[0]).toMatchObject({ checkedAgo: 1, nextCheckIn: 298 })
+    expect(shown(0.95, () => ({ nextCheckIn: 0 })).map(item => item.nextCheckIn)).toEqual(Array(12).fill(0))
   })
 })
 

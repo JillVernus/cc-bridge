@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v1.5.181
+
+- fix: The times in the list of healthy accounts and the countdown above the request log move by one each second. They stopped for almost two seconds and then jumped.
+
 ## v1.5.180
 
 - feat: The list of healthy accounts of model degrade detection shows which CC-Bridge API key uses an account instead of only a number.

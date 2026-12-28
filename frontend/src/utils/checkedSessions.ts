@@ -10,14 +10,34 @@ export const sessionCheckKind = (item: Pick<RequestLog, 'clientId' | 'failoverIn
   return 'check'
 }
 
-// Moves the times of a response on by the seconds since it arrived, and drops expired sessions.
+// Moves the times of a response back to when the clock of the list started, so that advanceSessions can
+// count from there. A response has whole seconds and arrives between two ticks. Times that differ from
+// the previous ones only by that keep their old value, or the countdown would stop and jump.
+export const alignSessions = (
+  sessions: CheckedSession[],
+  sinceStart: number,
+  previous: CheckedSession[]
+): CheckedSession[] =>
+  sessions.map(session => {
+    const old = previous.find(({ session: id, model }) => id === session.session && model === session.model)
+    const steady = (key: 'checkedAgo' | 'nextCheckIn' | 'expiresIn', value: number) =>
+      old && Math.abs(old[key] - value) < 1.5 ? old[key] : value
+    return {
+      ...session,
+      checkedAgo: steady('checkedAgo', session.checkedAgo - sinceStart),
+      nextCheckIn: steady('nextCheckIn', session.nextCheckIn + sinceStart),
+      expiresIn: steady('expiresIn', session.expiresIn + sinceStart)
+    }
+  })
+
+// Moves times on by seconds, and drops expired sessions.
 export const advanceSessions = (sessions: CheckedSession[], elapsed: number): CheckedSession[] =>
   sessions
     .map(session => ({
       ...session,
-      checkedAgo: session.checkedAgo + elapsed,
-      nextCheckIn: Math.max(0, session.nextCheckIn - elapsed),
-      expiresIn: session.expiresIn - elapsed
+      checkedAgo: Math.max(0, Math.floor(session.checkedAgo + elapsed)),
+      nextCheckIn: Math.max(0, Math.floor(session.nextCheckIn - elapsed)),
+      expiresIn: Math.floor(session.expiresIn - elapsed)
     }))
     .filter(session => session.expiresIn > 0)
 
