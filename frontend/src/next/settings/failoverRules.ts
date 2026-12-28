@@ -81,14 +81,16 @@ export const toConfig = ({ skipsUnhealthy, cooldown, rules }: FailoverDraft): Fa
   }))
 })
 
-export const setAction = (step: StepDraft, action: FailoverActionType) => {
+export const setAction = ({ steps }: RuleDraft, index: number, action: FailoverActionType) => {
+  const step = steps[index]
+  if (action !== 'retry') steps.splice(index + 1) // only a retry has a next step
   step.action = action
   delete step.maxAttempts
   delete step.waitSeconds
   if (action === 'retry') Object.assign(step, { maxAttempts: 3, waitSeconds: 5 })
 }
 
-// Only a retry has a next step, so a new one goes before the step that ends the rule.
+// A new step goes before the step that ends the rule.
 export const addStep = ({ steps }: RuleDraft) => {
   const endsAt = steps.findIndex(step => step.action !== 'retry')
   steps.splice(endsAt < 0 ? steps.length : endsAt, 0, { action: 'retry', maxAttempts: 3, waitSeconds: 5 })

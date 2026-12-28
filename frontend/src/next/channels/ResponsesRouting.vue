@@ -29,6 +29,17 @@
         @update:model-value="setPattern(index, $event ?? '')"
       />
       <span class="space" />
+      <!-- Only these rules are tried in their order. -->
+      <button
+        v-if="!rule.matchType && index"
+        type="button"
+        class="icon-button"
+        :title="t('nextForm.moveUp')"
+        :aria-label="t('nextForm.moveUp')"
+        @click="moveRule(index, -1)"
+      >
+        <v-icon size="18">mdi-arrow-up</v-icon>
+      </button>
       <button
         type="button"
         class="icon-button"
@@ -40,7 +51,7 @@
       </button>
     </div>
     <p v-if="!rule.matchType" class="note">
-      {{ targetLabel(rule.targetChannelId) }}. {{ t('responsesComposite.legacyReadOnly') }}
+      {{ oldTarget(rule.targetChannelId) }}. {{ t('responsesComposite.legacyReadOnly') }}
     </p>
     <template v-else>
       <div class="step">
@@ -166,7 +177,12 @@ import type { Channel, CompositeMapping } from '../../services/api'
 import ChipsInput from '../form/ChipsInput.vue'
 import SuggestInput from '../form/SuggestInput.vue'
 
-const props = defineProps<{ channels: Channel[]; channelIndex?: number; models: string[] }>()
+const props = defineProps<{
+  channels: Channel[]
+  messagesChannels: Channel[] // that rules from before the match types can send to
+  channelIndex?: number
+  models: string[]
+}>()
 const mappings = defineModel<CompositeMapping[]>({ required: true })
 
 const { t } = useI18n()
@@ -180,6 +196,7 @@ const {
   targetOptions,
   addRule,
   removeRule,
+  moveRule,
   setMatchType,
   setPattern,
   setAcceptedModels,
@@ -207,6 +224,7 @@ const {
   onChange: changed => (mappings.value = changed)
 })
 
+const oldTarget = (id: string) => props.messagesChannels.find(channel => channel.id === id)?.name ?? targetLabel(id)
 const isMissing = (id: string) => !!id && !targetOptions.value.some(target => target.channelId === id)
 </script>
 

@@ -201,13 +201,16 @@ const { draft, isBusy, reload, run } = useSettings<{ config: PricingConfig; show
   }
 })
 
-const change = async (action: () => Promise<unknown>, done = t('nextSettings.prices.saved')) => {
-  const isDone = await run(async () => {
-    await action()
+// The next change has to wait for the reload, because some of them send the whole price.
+const change = (action: () => Promise<unknown>, done = t('nextSettings.prices.saved')) => {
+  return run(async () => {
+    try {
+      await action()
+    } finally {
+      await reload() // also after an error, so that the switches show what is stored
+    }
     return done
   })
-  await reload() // also after an error, so that the switches show what is stored
-  return isDone
 }
 const chargeBy = (byRequest: boolean) => change(() => api.setPricingModelPolicy(byRequest))
 const show = (on: boolean) => change(() => api.updateDebugLogConfig({ showResponseModelToUsers: on }))
@@ -261,9 +264,9 @@ const update = async () => {
   asksUpdate.value = false
   await run(async () => {
     const { added, updated } = await api.refreshPricing()
+    await reload()
     return t('nextSettings.prices.updateDone', { added, updated })
   })
-  await reload()
 }
 </script>
 

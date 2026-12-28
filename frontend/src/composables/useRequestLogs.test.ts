@@ -427,6 +427,34 @@ describe('useRequestLogs', () => {
     expect(page.waitingRows.value).toEqual([])
   })
 
+  test('says when the asked rows could not be loaded, until they are', async () => {
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    spies.push(error)
+    const { page } = await setup()
+    const works = (api.getRequestLogs as unknown as ReturnType<typeof spyOn>).getMockImplementation()
+    spyOn(api, 'getRequestLogs').mockImplementation(async () => Promise.reject(new Error('No')))
+    page.setFilters({ channel: 'B' })
+    await settle()
+    expect([page.hasFailed.value, page.loading.value]).toEqual([true, false])
+    spyOn(api, 'getRequestLogs').mockImplementation(works as never)
+    await page.refresh()
+    expect(page.hasFailed.value).toBe(false)
+  })
+
+  test('the next page starts after the shown rows, also when newer ones wait above them', async () => {
+    const rows = Array.from({ length: 50 }, (_, index) => log(`r${index}`))
+    const { page, server, isReading, requests } = await setup(rows)
+    server.hasMore = true
+    await page.refresh()
+    page.total.value = 100
+    isReading.value = true
+    emit('log:created', log('new-1'))
+    emit('log:created', log('new-2'))
+    page.nextPage()
+    await settle()
+    expect(requests.at(-1)?.offset).toBe(52)
+  })
+
   test('sends the filters, and clears them', async () => {
     const { page, requests } = await setup(undefined, 'all', true)
     page.setFilters({ search: 'x', model: 'm', view: 'slow' })

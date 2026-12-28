@@ -95,6 +95,8 @@ describe('LogDetail', () => {
   test('explains a request that was given up, which did not stream', async () => {
     const detail = await show({ status: 'failover', firstTokenTime: undefined, failoverInfo: '429 > next channel' })
     expect(detail.text).toContain('What happened 429 > next channel')
+    expect(detail.text).toContain('Afterwards Went on to the next key or channel')
+    expect((await show({ status: 'retry_wait' })).text).toContain('Tried again on the same channel')
     expect(detail.text).not.toContain('Streaming')
   })
 

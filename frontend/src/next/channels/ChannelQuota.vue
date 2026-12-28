@@ -13,7 +13,7 @@
       <span>{{ window.reset }}</span>
     </span>
   </button>
-  <div v-else-if="usage" class="quota" :title="usage.title">
+  <div v-if="usage" class="quota" :title="usage.title">
     <span class="row" :class="{ low: usage.left < LOW_PERCENT }">
       <span>{{ usage.sign }}</span>
       <MeterBlocks :percent="usage.left" />

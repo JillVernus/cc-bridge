@@ -96,7 +96,9 @@ beforeEach(() => {
     updateInvoiceSettings: (settings: object) => ({ ...invoice, ...settings }),
     uploadInvoiceAsset: () => ({ ...invoice, companyName: 'From the server', hasStamp: true }),
     listBackups: () => ({ backups: [{ filename: 'a.json', createdAt: '2026-12-20T06:00:00Z', size: 2048 }] }),
-    deleteBackup: () => ({})
+    deleteBackup: () => ({}),
+    restoreBackup: () => ({}),
+    updateUserAgentConfig: (config: never) => config
   }
   spies = Object.keys(answers).map(name =>
     spyOn(api, name as keyof typeof api).mockImplementation((async (...args: never[]) => {
@@ -320,4 +322,62 @@ test('a backup is deleted only after a question', async () => {
   expect(calls).toEqual([])
   await click(button('Delete backup'))
   expect(calls).toEqual([['deleteBackup', 'a.json']])
+})
+
+test('a restored backup is not overwritten by changes from before', async () => {
+  await open('limits')
+  await type('API requests per minute', 500)
+  await open('backups')
+  expect(page!.find('nav').all('i')).toHaveLength(1)
+  await click(button('Restore'))
+  expect(page!.text).toContain('Unsaved changes in the settings are lost')
+  await click(button('Restore backup'))
+  expect(calls).toEqual([['restoreBackup', 'a.json']])
+  expect(page!.find('nav').all('i')).toHaveLength(0)
+})
+
+test('only the user agent that was changed is sent, and the one of the Codex TUI is fine', async () => {
+  const agents = { messages: { latest: 'claude-cli/2.1' }, responses: { latest: 'codex-tui/0.180.0' } }
+  answers.getUserAgentConfig = () => agents
+  answers.updateUserAgentConfig = (config: object) => ({ ...agents, ...config })
+  await open('agents')
+  await page!.find('input').emit('update:modelValue', 'claude-cli/2.2')
+  await click(button('Save changes'))
+  expect(calls).toEqual([['updateUserAgentConfig', { messages: { latest: 'claude-cli/2.2' } }]])
+  expect(page!.has('.save-bar')).toBe(false)
+})
+
+test('what is typed during a save stays as an unsaved change', async () => {
+  const answer = Promise.withResolvers<void>()
+  answers.updateRateLimitConfig = async (config: never) => {
+    await answer.promise
+    return { config }
+  }
+  await open('limits')
+  await type('API requests per minute', 500)
+  await click(button('Save changes'))
+  await type('API requests per minute', 600)
+  answer.resolve()
+  await settle()
+  expect(page!.has('.save-bar')).toBe(true)
+  await click(button('Discard'))
+  await type('API requests per minute', 500)
+  expect(page!.has('.save-bar')).toBe(false) // what was sent is what is stored
+})
+
+test('the next change of a price waits until the current prices are loaded', async () => {
+  await open('prices')
+  const reload = Promise.withResolvers<void>()
+  const prices = answers.getPricing
+  answers.getPricing = async () => {
+    await reload.promise
+    return prices()
+  }
+  const listed = () => page!.find('tbody').find('tr').find('input')
+  await listed().emit('update:modelValue', false)
+  await settle()
+  expect(listed().props.disabled).toBe(true)
+  reload.resolve()
+  await settle()
+  expect(listed().props.disabled).toBe(false)
 })

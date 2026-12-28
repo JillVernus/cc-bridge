@@ -46,8 +46,9 @@
               {{ account.bankedResets.expiringSoon ? account.bankedResets.countdown : '' }}
             </div>
           </td>
-          <td v-for="window in account.windows" :key="window.key" :class="window.level">
+          <td v-for="(window, position) in account.windows" :key="window.key" :class="window.level">
             <MeterBlocks class="blocks" :percent="window.remaining" />
+            <small v-if="window.duration !== USUAL_WINDOWS[position]">{{ window.duration }}</small>
             <span class="percent">{{ window.percent }}%</span>
             <button
               v-if="window.timeLeft"
@@ -106,6 +107,7 @@ import { describeSubscriptionUsage } from '../../utils/subscriptionUsage'
 import MeterBlocks from '../MeterBlocks.vue'
 
 const LOW_PERCENT = 25
+const USUAL_WINDOWS = ['5h', '7d'] // the titles of the columns
 const OLD_MS = 24 * 3_600_000
 
 const props = defineProps<{ accounts: SubscriptionQuotaAccount[]; hiding: Set<string>; connected: boolean }>()

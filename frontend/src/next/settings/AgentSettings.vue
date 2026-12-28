@@ -30,21 +30,28 @@ import { dateTime } from '../time'
 import { useSettings } from './useSettings'
 
 const AGENTS = [
-  { key: 'messages', prefix: 'claude-cli/' },
-  { key: 'responses', prefix: 'codex_cli_rs/' }
+  { key: 'messages', prefix: 'claude-cli/', other: '' },
+  { key: 'responses', prefix: 'codex_cli_rs/', other: 'codex-tui/' }
 ] as const
 type AgentKey = (typeof AGENTS)[number]['key']
 
 const { t } = useI18n()
 
 const isValid = (key: AgentKey, text: string) => {
-  const { prefix } = AGENTS.find(agent => agent.key === key)!
-  return text.trim().toLowerCase().startsWith(prefix) && /^\d/.test(text.trim().slice(prefix.length))
+  const { prefix, other } = AGENTS.find(agent => agent.key === key)!
+  const agent = text.trim().toLowerCase()
+  return [prefix, other].some(name => name && agent.startsWith(name) && /^\d/.test(agent.slice(name.length)))
 }
 
 const { draft } = useSettings<UserAgentConfig>('agents', {
   load: () => api.getUserAgentConfig(),
-  save: value => api.updateUserAgentConfig(value),
+  // Only what was changed: the server may have seen a newer version of the other one.
+  save: (value, before) =>
+    api.updateUserAgentConfig(
+      Object.fromEntries(
+        AGENTS.filter(({ key }) => value[key].latest !== before[key].latest).map(({ key }) => [key, value[key]])
+      )
+    ),
   problem: value => {
     const wrong = AGENTS.find(({ key }) => !isValid(key, value[key].latest))
     return wrong ? t('nextSettings.agents.wrong', { name: t(`nextSettings.agents.${wrong.key}`), ...wrong }) : ''

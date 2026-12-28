@@ -81,16 +81,17 @@ export const useChannelEditor = (options: UseChannelEditorOptions) => {
 
   // A new channel can be the first one that gets requests.
   const putFirst = ref(false)
-  let suggestedName = ''
+  const nothing = { url: '', keys: '', name: '' }
+  let filled = nothing // what came from the pasted text, and goes with it
   watch(
     () => quick.text,
-    text => {
-      if (!text) return
-      const { baseUrl, apiKeys } = quick
-      if (baseUrl) form.baseUrl = baseUrl
-      if (apiKeys.length) newKeys.value = apiKeys.join('\n')
-      if (baseUrl && (!form.name || form.name === suggestedName)) form.name = suggestedName = quick.name
-      putFirst.value = true
+    (text, before) => {
+      const found = { url: quick.baseUrl, keys: quick.apiKeys.join('\n'), name: quick.baseUrl && quick.name }
+      if (found.url || form.baseUrl === filled.url) form.baseUrl = found.url
+      if (found.keys || newKeys.value === filled.keys) newKeys.value = found.keys
+      if (!form.name || form.name === filled.name) form.name = found.name
+      if (!text !== !before) putFirst.value = !!text
+      filled = found
     }
   )
   // The server does the same for every new account.
@@ -117,7 +118,7 @@ export const useChannelEditor = (options: UseChannelEditorOptions) => {
     quick.reset()
     newKeys.value = ''
     putFirst.value = false
-    suggestedName = ''
+    filled = nothing
     if (!channel.value) form.serviceType = quick.serviceType
     renames.value = Object.entries(form.modelMapping).map(([from, to]) => ({ from, to }))
     prices.value = Object.entries(form.priceMultipliers).map(([model, multipliers]) => ({ model, ...multipliers }))
@@ -134,7 +135,7 @@ export const useChannelEditor = (options: UseChannelEditorOptions) => {
     }
     if (isOAuth.value) {
       if (shared.oauth.error) return { tab: 'connection', text: shared.oauth.error }
-      if (!channel.value && !form.oauthTokens) return at('connection', 'login')
+      if (channel.value?.serviceType !== 'openai-oauth' && !form.oauthTokens) return at('connection', 'login')
     } else {
       if (!isUrl(form.baseUrl)) return at('connection', 'url')
       if (!importsKeys.value && shared.keys.total === 0) return at('connection', 'key')
@@ -144,6 +145,11 @@ export const useChannelEditor = (options: UseChannelEditorOptions) => {
     if (hasDuplicates(usedRenames.value.map(({ from }) => from.trim()))) return at('models', 'renameTwice')
     if (usedPrices.value.some(({ model }) => !model.trim())) return at('models', 'price')
     if (hasDuplicates(usedPrices.value.map(({ model }) => model.trim()))) return at('models', 'priceTwice')
+    if (usedPrices.value.some(row => PRICE_KINDS.some(kind => Number(row[kind]) < 0))) return at('models', 'negative')
+    const { responseHeaderTimeout: timeout, quotaLimit, quotaResetInterval } = form
+    if (form.quotaType && [quotaLimit, quotaResetInterval].some(value => Number(value) < 0))
+      return at('limits', 'limit')
+    if (timeout && (timeout < 10 || timeout > 300)) return at('advanced', 'timeout')
     if (!shared.isValid.value) return at('advanced', 'check')
     return null
   })

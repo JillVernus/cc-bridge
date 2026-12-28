@@ -71,3 +71,10 @@ test('a day opened as today stays the current one after midnight, until another 
   expect(dates.days.value).toBe('29')
   expect(dates.isCurrent.value).toBe(true)
 })
+
+test('today is the day in Singapore, wherever the browser is', () => {
+  setSystemTime(new Date('2026-12-28T17:30:00Z'))
+  const dates = useLogDateRange()
+  expect(dates.range.value.from).toBe('2026-12-29T00:00:00+08:00')
+  expect(dates.isCurrent.value).toBe(true)
+})

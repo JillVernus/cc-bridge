@@ -122,12 +122,15 @@ const costs = computed(() => {
   ]
 })
 
+const AFTERWARDS: Partial<Record<RequestLog['status'], string>> = { retry_wait: 'sameChannel', failover: 'nextChannel' }
 const facts = computed(() => {
   const { item, names } = props
   const checkKind = sessionCheckKind(item)
   const alias = item.clientId && names.clients[item.clientId]
   const { apiKeyId } = item
+  const afterwards = AFTERWARDS[item.status]
   return [
+    { label: t('nextLogs.afterwards'), value: afterwards && t(`nextLogs.${afterwards}`) },
     { label: t('requestLog.channel'), value: channelDisplayName(item) },
     { label: t('requestLog.legacyProviderName'), value: legacyProviderName(item) },
     { label: t('forwardProxy.title'), value: isForwardProxied(item) && item.domain },

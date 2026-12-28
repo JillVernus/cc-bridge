@@ -78,7 +78,7 @@
           <option value="rolling">{{ t('nextChannels.resetModes.rolling') }}</option>
         </select>
       </FormField>
-      <FormField :label="t('nextChannels.firstReset')">
+      <FormField :label="t('nextChannels.firstReset')" :hint="t('nextChannels.firstResetHint')">
         <input
           v-model="form.quotaResetAt"
           class="input"

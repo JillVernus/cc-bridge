@@ -180,7 +180,9 @@ const { draft, isBusy, keep, run } = useSettings<DebugDraft>('debug', {
         fullRetentionHours: Number(value.fullRetentionHours),
         headerRetentionHours: value.headerRetentionForever ? 0 : Number(value.headerRetentionHours),
         headerRetentionForever: value.headerRetentionForever,
-        maxBodySize: Number(value.maxBodyKB) * 1024
+        // The stored size need not be whole KB.
+        maxBodySize:
+          value.maxBodyKB === toDraft(current).maxBodyKB ? current.maxBodySize : Number(value.maxBodyKB) * 1024
       },
       value.archiveUserIds,
       value.archiveKeyIds

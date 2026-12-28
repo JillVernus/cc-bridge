@@ -14,7 +14,7 @@
         </tr>
       </thead>
       <TransitionGroup tag="tbody" :name="requests.newIds.size > 0 ? 'glide' : 'still'">
-        <template v-for="item in requests.logs" :key="item.id">
+        <template v-for="item in requests.hasFailed ? [] : requests.logs" :key="item.id">
           <LogRow
             :item="item"
             :columns="columns"
@@ -33,9 +33,13 @@
             @edit-alias="emit('editAlias', $event)"
           />
         </template>
-        <tr v-if="requests.logs.length === 0" key="none" class="none">
+        <tr v-if="requests.hasFailed || requests.logs.length === 0" key="none" class="none">
           <td :colspan="columns.length">
             <template v-if="requests.loading">{{ t('nextLogs.loading') }}</template>
+            <template v-else-if="requests.hasFailed">
+              {{ t('nextLogs.loadFailed') }}
+              <button type="button" class="link-button" @click="requests.refresh">{{ t('nextSettings.retry') }}</button>
+            </template>
             <template v-else-if="isFiltered">
               {{ t('nextLogs.noMatch') }}
               <button type="button" class="link-button" @click="requests.clearFilters">
@@ -47,7 +51,7 @@
         </tr>
       </TransitionGroup>
     </table>
-    <div v-if="requests.logs.length > 0" class="pages">
+    <div v-if="requests.logs.length > 0 && !requests.hasFailed" class="pages">
       <span>{{ t('nextLogs.shownOf', shown) }}</span>
       <button
         type="button"

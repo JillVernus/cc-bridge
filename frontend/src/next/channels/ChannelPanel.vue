@@ -7,18 +7,20 @@
     <template #tabs>
       <TabList v-model="tab" :tabs="tabs" />
     </template>
-    <form :id="formId" @submit.prevent="save">
-      <RoutingTab
-        v-if="tab === 'routing'"
-        :key="opened"
-        :editor="editor"
-        :pool="pool"
-        :channel="edited"
-        :messages-channels="messagesChannels"
-        :responses-channels="responsesChannels"
-      />
+    <!-- Only one tab is there at a time, so `problem` checks the inputs instead of the browser. -->
+    <form :id="formId" novalidate @submit.prevent="save">
+      <!-- Stays while another tab is open: it knows which rules are saved. -->
+      <div v-if="editor.isComposite.value" v-show="tab === 'routing'" :key="opened">
+        <RoutingTab
+          :editor="editor"
+          :pool="pool"
+          :channel="edited"
+          :messages-channels="messagesChannels"
+          :responses-channels="responsesChannels"
+        />
+      </div>
       <ConnectionTab
-        v-else-if="tab === 'connection'"
+        v-if="tab === 'connection'"
         :editor="editor"
         :pool="pool"
         :channel="edited"
@@ -26,7 +28,7 @@
       />
       <ModelsTab v-else-if="tab === 'models'" :editor="editor" :pool="pool" />
       <LimitsTab v-else-if="tab === 'limits'" :editor="editor" />
-      <AdvancedTab v-else :editor="editor" :pool="pool" :channel="edited" />
+      <AdvancedTab v-else-if="tab === 'advanced'" :editor="editor" :pool="pool" :channel="edited" />
     </form>
     <template #footer>
       <button v-if="editor.problem.value" type="button" class="problem" @click="tab = editor.problem.value.tab">
@@ -99,9 +101,9 @@ watch(
 )
 
 const tabs = computed(() => {
-  const ids: ChannelTab[] = editor.isComposite.value
-    ? ['connection', 'routing']
-    : ['connection', 'models', 'limits', 'advanced']
+  const ids: ChannelTab[] = !editor.isComposite.value
+    ? ['connection', 'models', 'limits', 'advanced']
+    : ['connection', 'routing', ...(editor.options.value.webSocket ? (['advanced'] as const) : [])]
   return ids.map(id => ({ id, label: t(`nextChannels.tabs.${id}`), marked: editor.problem.value?.tab === id }))
 })
 watch(tabs, shown => {

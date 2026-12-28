@@ -63,7 +63,7 @@ import LimitSettings from './settings/LimitSettings.vue'
 import PriceSettings from './settings/PriceSettings.vue'
 import ProxySettings from './settings/ProxySettings.vue'
 import { settingsGroups, type SettingsPart } from './settings/settingsGroups'
-import { settingsStateKey, type SettingsState } from './settings/useSettings'
+import { discardSettingsKey, settingsStateKey, type SettingsState } from './settings/useSettings'
 
 const PARTS: Record<SettingsPart, Component> = {
   failover: FailoverSettings,
@@ -85,6 +85,7 @@ const nameOf = (part: SettingsPart) => t(`nextSettings.parts.${part}.name`)
 
 const states = shallowReactive<Partial<Record<SettingsPart, SettingsState>>>({})
 provide(settingsStateKey, (part, state) => (states[part] = state))
+provide(discardSettingsKey, () => Object.values(states).forEach(part => part.isDirty && part.discard()))
 const state = computed(() => states[props.part])
 
 const open = (event: Event) => {

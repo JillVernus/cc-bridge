@@ -53,13 +53,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type BackupInfo } from '../../services/api'
 import { formatFileSize } from '../../utils/format'
 import ConfirmDialog from '../ConfirmDialog.vue'
 import { dateTime } from '../time'
-import { useSettings } from './useSettings'
+import { discardSettingsKey, useSettings } from './useSettings'
 
 const { t } = useI18n()
 
@@ -78,6 +78,7 @@ const create = async () => {
   await reload()
 }
 
+const discardSettings = inject(discardSettingsKey)
 const asks = ref(false)
 const action = ref<'restore' | 'delete'>('restore')
 const chosen = ref<BackupInfo | null>(null)
@@ -90,8 +91,10 @@ const confirm = async () => {
   asks.value = false
   const { filename } = chosen.value!
   await run(async () => {
-    if (action.value === 'restore') await api.restoreBackup(filename)
-    else await api.deleteBackup(filename)
+    if (action.value === 'restore') {
+      await api.restoreBackup(filename)
+      discardSettings?.()
+    } else await api.deleteBackup(filename)
     return t(`nextSettings.backups.${action.value}Done`)
   })
   await reload()

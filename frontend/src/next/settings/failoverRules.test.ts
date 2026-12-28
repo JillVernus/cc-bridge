@@ -51,8 +51,14 @@ describe('failover rules', () => {
     const rule = draftWith([{ action: 'failover' }]).rules[0]
     addStep(rule)
     expect(rule.steps.map(step => step.action)).toEqual(['retry', 'failover'])
-    setAction(rule.steps[0], 'suspend')
-    expect(rule.steps[0]).toEqual({ action: 'suspend' })
+  })
+
+  test('nothing comes after a step that ends the rule', () => {
+    const rule = draftWith([retry(3, 5), { action: 'failover' }]).rules[0]
+    setAction(rule, 1, 'suspend')
+    expect(rule.steps.map(step => step.action)).toEqual(['retry', 'suspend'])
+    setAction(rule, 0, 'none')
+    expect(rule.steps).toEqual([{ action: 'none' }])
   })
 
   test('say how long they wait', () => {

@@ -105,6 +105,7 @@ export const useRequestLogs = ({
     view: withViews ? 'all' : undefined
   })
   const filters = ref(noFilters())
+  const hasFailed = ref(false) // to load what is asked for, so the shown rows are not it
   const finished = ref<FinishedRequests>({ requests: 0, failed: 0 })
   const viewCounts = ref<Record<LogView, number> | null>(null)
   const [newIds, flashNew] = useFlash()
@@ -191,6 +192,7 @@ export const useRequestLogs = ({
     total.value = page.total + missing.length
     hasMore.value = page.hasMore || rows.length > PAGE_SIZE
     viewCounts.value = page.views ?? null
+    hasFailed.value = false
 
     if (mayWait && isReading?.value && takesNewRows() && logs.value.length > 0) {
       const firstShown = rows.findIndex(row => logs.value.some(({ id }) => id === row.id))
@@ -223,7 +225,9 @@ export const useRequestLogs = ({
         applyStats(answer)
       })
     } catch (error) {
-      if (isCurrent()) console.error('Failed to load logs:', error)
+      if (!isCurrent()) return
+      console.error('Failed to load logs:', error)
+      hasFailed.value = true
     } finally {
       if (isCurrent()) loading.value = false
     }
@@ -348,6 +352,11 @@ export const useRequestLogs = ({
     if (row) replaceRow({ ...row, hasDebugData })
   }
 
+  // The page after the shown rows. Those are further down when newer ones wait above them.
+  const nextOffset = computed(() => offset.value + waitingRows.value.length + PAGE_SIZE)
+  const hasNextPage = computed(
+    () => hasMore.value && (waitingRows.value.length === 0 || nextOffset.value < total.value)
+  )
   const openPage = (newOffset: number) => {
     openedViews++
     offset.value = newOffset
@@ -395,7 +404,8 @@ export const useRequestLogs = ({
     total,
     offset,
     pageSize: PAGE_SIZE,
-    hasMore,
+    hasMore: hasNextPage,
+    hasFailed,
     newIds,
     updatedIds,
     updatedGroups,
@@ -414,7 +424,7 @@ export const useRequestLogs = ({
       if (offset.value > 0) openPage(Math.max(0, offset.value - PAGE_SIZE))
     },
     nextPage: () => {
-      if (hasMore.value) openPage(offset.value + PAGE_SIZE)
+      if (hasNextPage.value) openPage(nextOffset.value)
     },
     filterByChannel: (channel: string | null) => setFilters({ channel })
   }

@@ -62,25 +62,19 @@ describe('codexQuotaDisplay', () => {
   })
 
   test('names the reset instant, with the date only when it is not today', () => {
-    // Asserted against the same formatter rather than a literal, because the output is
-    // locale-dependent and the test would otherwise only pass in one timezone.
-    const sameDay = new Date(Date.parse('2026-09-16T17:40:00Z'))
-    const nextWeek = new Date(Date.parse('2026-09-23T17:40:00Z'))
+    // Days and times of Singapore. The format itself depends on the locale.
+    const timeZone = 'Asia/Singapore'
+    const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { timeStyle: 'short', timeZone })
+    const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone })
 
     // A 5h window resets within the day, where the time alone is what a reader wants.
-    if (new Date(now).toDateString() === sameDay.toDateString()) {
-      expect(formatCodexResetTarget('2026-09-16T17:40:00Z', now)).toBe(
-        sameDay.toLocaleTimeString(undefined, { timeStyle: 'short' })
-      )
-    }
+    expect(formatCodexResetTarget('2026-09-16T15:40:00Z', now)).toBe(time('2026-09-16T15:40:00Z'))
 
-    // A weekly window resets days out: a bare time would be a lie by omission.
-    expect(formatCodexResetTarget('2026-09-23T17:40:00Z', now)).toBe(
-      nextWeek.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-    )
-    expect(formatCodexResetTarget('2026-09-23T17:40:00Z', now)).toContain(
-      nextWeek.toLocaleDateString(undefined, { dateStyle: 'medium' })
-    )
+    // After midnight, and for a weekly window, a bare time would be a lie by omission.
+    for (const reset of ['2026-09-16T17:40:00Z', '2026-09-23T17:40:00Z']) {
+      expect(formatCodexResetTarget(reset, now)).toContain(time(reset))
+      expect(formatCodexResetTarget(reset, now)).toContain(day(reset))
+    }
 
     expect(formatCodexResetTarget(undefined, now)).toBe('')
     expect(formatCodexResetTarget('not a date', now)).toBe('')

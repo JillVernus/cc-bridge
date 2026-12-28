@@ -142,3 +142,43 @@ test('an empty row or multiplier changes nothing', async () => {
   expect(editor.problem.value).toBeNull()
   expect(editor.build()).toEqual(before)
 })
+
+test('what was filled in from a pasted text goes when that text is replaced, and typed values stay', async () => {
+  const editor = edit('responses', null)
+  const paste = async (text: string) => {
+    editor.quick.text = text
+    await nextTick()
+    await nextTick()
+  }
+  await paste('https://one.example/v1\nsk-first-key-123456')
+  editor.putFirst.value = false
+  await paste('https://two.example/v1')
+  expect(editor.form.baseUrl).toBe('https://two.example/v1')
+  expect(editor.newKeys.value).toBe('')
+  expect(editor.problem.value?.tab).toBe('connection')
+  expect(editor.putFirst.value).toBe(false)
+
+  editor.newKeys.value = 'sk-typed'
+  await paste('https://three.example/v1')
+  expect(editor.newKeys.value).toBe('sk-typed')
+  await paste('')
+  expect([editor.form.baseUrl, editor.form.name, editor.newKeys.value]).toEqual(['', '', 'sk-typed'])
+})
+
+test('a channel with keys needs a login to become an account', () => {
+  const editor = edit('responses', { ...saved('responses', 'responses'), oauthTokens: undefined })
+  editor.form.serviceType = 'openai-oauth'
+  expect(editor.problem.value).toEqual({ tab: 'connection', text: 'Paste the auth.json of the account' })
+  expect(edit('responses', { ...saved('responses', 'openai-oauth'), oauthTokens: undefined }).problem.value).toBeNull()
+})
+
+test('numbers are checked on every tab, and the default wait is fine', async () => {
+  const editor = edit('responses', { ...saved('responses', 'openai'), responseHeaderTimeout: 0 })
+  expect(editor.problem.value).toBeNull()
+  editor.form.responseHeaderTimeout = 5
+  expect(editor.problem.value?.tab).toBe('advanced')
+  editor.form.quotaLimit = -1
+  expect(editor.problem.value?.tab).toBe('limits')
+  editor.prices.value[0].outputMultiplier = -1
+  expect(editor.problem.value?.tab).toBe('models')
+})

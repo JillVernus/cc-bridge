@@ -3,6 +3,7 @@
     v-if="pool === 'responses'"
     v-model="form.compositeMappings"
     :channels="responsesChannels"
+    :messages-channels="messagesChannels"
     :channel-index="channel?.index"
     :models="editor.knownModels.value"
   />

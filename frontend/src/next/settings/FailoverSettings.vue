@@ -50,7 +50,7 @@
             class="select"
             :value="step.action"
             :aria-label="t('nextSettings.failover.action')"
-            @change="setAction(step, ($event.target as HTMLSelectElement).value as FailoverActionType)"
+            @change="setAction(rule, stepIndex, ($event.target as HTMLSelectElement).value as FailoverActionType)"
           >
             <option v-for="action in actionsOf(rule, step)" :key="action" :value="action">
               {{ t(`nextSettings.failover.actions.${action}`) }}

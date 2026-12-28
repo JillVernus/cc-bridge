@@ -76,14 +76,18 @@ export const formatCodexResetCountdown = (resetAt: string | undefined, now: numb
 //
 // The date appears only when the reset is not today. A bare "9:40 PM" is what a 5h window wants,
 // but a weekly window resets days out, where the time alone would be a lie by omission.
+// Singapore time, like every time in the UI.
+const timeZone = 'Asia/Singapore'
+
 export const formatCodexResetTarget = (resetAt: string | undefined, now: number): string => {
   const timestamp = parseCodexResetTimestamp(resetAt)
   if (timestamp === null) return ''
   const reset = new Date(timestamp)
-  if (new Date(now).toDateString() === reset.toDateString()) {
-    return reset.toLocaleTimeString(undefined, { timeStyle: 'short' })
+  const dayOf = (date: Date) => date.toLocaleDateString('en', { timeZone })
+  if (dayOf(new Date(now)) === dayOf(reset)) {
+    return reset.toLocaleTimeString(undefined, { timeStyle: 'short', timeZone })
   }
-  return reset.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  return reset.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone })
 }
 
 // codexAccountDisplayName picks the shortest label that still identifies an account.
@@ -177,7 +181,7 @@ export const summarizeCodexResetCredits = (quota?: {
 export const formatCodexExpiry = (expiresAt: string): string => {
   const timestamp = parseCodexResetTimestamp(expiresAt)
   if (timestamp === null) return expiresAt
-  return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone })
 }
 
 // How close an expiry has to be before it is worth drawing attention to.

@@ -11,7 +11,7 @@
       <div class="body-title">
         <h3>{{ t('debugModal.body') }}</h3>
         <template v-if="body">
-          <span class="size">{{ formatFileSize(body.length) }}</span>
+          <span class="size">{{ formatFileSize(bodyBytes) }}</span>
           <SegmentedButtons
             v-model="view"
             :label="t('nextLogs.bodyView')"
@@ -110,6 +110,7 @@ const headers = computed(() => {
   }
 })
 const body = computed(() => recorded.value?.[tab.value === 'request' ? 'requestBody' : 'responseBody'] ?? '')
+const bodyBytes = computed(() => new TextEncoder().encode(body.value).length)
 const bodyText = computed(() => {
   try {
     return JSON.stringify(JSON.parse(body.value), null, 2)

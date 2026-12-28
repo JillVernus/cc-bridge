@@ -1,19 +1,22 @@
 <template>
-  <FormField :label="t('nextChannels.timeout')" :hint="t('nextChannels.timeoutHint')">
-    <input
-      v-model.number="form.responseHeaderTimeout"
-      class="input number"
-      type="number"
-      min="10"
-      max="300"
-      placeholder="120"
-      :aria-label="t('nextChannels.timeout')"
-    />
-    <span class="unit">{{ t('nextForm.seconds') }}</span>
-  </FormField>
-  <FormField label="TLS" :hint="t('nextChannels.tlsHint')">
-    <ToggleSwitch v-model="form.insecureSkipVerify" :label="t('nextChannels.tls')" />
-  </FormField>
+  <!-- A composite sends to other channels, which have these. -->
+  <template v-if="!editor.isComposite.value">
+    <FormField :label="t('nextChannels.timeout')" :hint="t('nextChannels.timeoutHint')">
+      <input
+        v-model.number="timeout"
+        class="input number"
+        type="number"
+        min="10"
+        max="300"
+        placeholder="120"
+        :aria-label="t('nextChannels.timeout')"
+      />
+      <span class="unit">{{ t('nextForm.seconds') }}</span>
+    </FormField>
+    <FormField label="TLS" :hint="t('nextChannels.tlsHint')">
+      <ToggleSwitch v-model="form.insecureSkipVerify" :label="t('nextChannels.tls')" />
+    </FormField>
+  </template>
   <FormField
     v-if="options.streamUsage"
     :label="t('nextChannels.streamUsage')"
@@ -153,6 +156,11 @@ const { t } = useI18n()
 const { form } = props.editor
 const options = props.editor.options
 
+// 0 is the default.
+const timeout = computed({
+  get: () => form.responseHeaderTimeout || undefined,
+  set: value => (form.responseHeaderTimeout = value)
+})
 const checkedModels = computed({
   get: () => form.degradeCheck.rules.map(({ model }) => model).filter(Boolean),
   set: models => (form.degradeCheck.rules = models.map(model => ({ model })))

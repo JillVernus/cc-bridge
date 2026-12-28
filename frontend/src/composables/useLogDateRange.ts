@@ -1,4 +1,5 @@
 import { computed, readonly, ref, type UnwrapNestedRefs } from 'vue'
+import { todayInSingapore } from '../utils/reportPeriod'
 
 export type DateUnit = 'day' | 'week' | 'month'
 
@@ -20,18 +21,24 @@ const firstAndLastDay = (date: Date, unit: DateUnit): [Date, Date] => {
   }
 }
 
+// The statistics have days in Singapore time, wherever the browser is.
+const today = () => {
+  const [year, month, day] = todayInSingapore().split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
+
 // The day, week or month whose requests are shown.
 export const useLogDateRange = () => {
   const unit = ref<DateUnit>('day')
-  const date = ref(new Date())
+  const date = ref(today())
   const openedOn = ref(date.value) // a period that was current when it was opened stays so after midnight
   const open = (newDate: Date) => {
     date.value = newDate
-    openedOn.value = new Date()
+    openedOn.value = today()
   }
   const setUnit = (newUnit: DateUnit) => {
     unit.value = newUnit
-    open(new Date())
+    open(today())
   }
 
   const days = computed(() => firstAndLastDay(date.value, unit.value))
