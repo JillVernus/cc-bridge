@@ -59,6 +59,8 @@ export interface RequestLogFilter {
   endpoint?: string
   clientId?: string
   sessionId?: string
+  search?: string
+  view?: LogView
   from?: string
   to?: string
   limit?: number
@@ -66,10 +68,14 @@ export interface RequestLogFilter {
   scope?: PortalDataScope
 }
 
+// Problems are failed requests, also when another attempt succeeded. The limits for slow ones are in isSlow().
+export type LogView = 'all' | 'problems' | 'slow'
+
 export interface RequestLogListResponse {
   requests: RequestLog[]
   total: number
   hasMore: boolean
+  views?: Record<LogView, number> // only when a view was asked for
 }
 
 export interface GroupStats {

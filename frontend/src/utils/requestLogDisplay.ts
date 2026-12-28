@@ -84,6 +84,12 @@ export const statusColor = (status: string) => STATUS_COLORS[status] ?? 'grey'
 export const statusLabel = (item: RequestLog) =>
   item.httpStatus || (item.status in STATUS_COLORS ? t(`requestLog.${item.status}`) : item.status)
 
+// The same rules as in the backend, see LogViewProblems and slowRequestCondition.
+export const isProblem = ({ status }: RequestLog) => ['error', 'timeout', 'failover', 'retry_wait'].includes(status)
+export const isSlowStart = (item: RequestLog) => item.status !== 'pending' && (item.firstTokenDurationMs ?? 0) > 5000
+export const isSlowInTotal = (item: RequestLog) => item.status !== 'pending' && item.durationMs > 30000
+export const isSlow = (item: RequestLog) => isSlowStart(item) || isSlowInTotal(item)
+
 // The model that answered, if it is another one than requested.
 export const hasModelMapping = (item: RequestLog) => !!item.responseModel && item.responseModel !== item.model
 export const displayModel = (item: RequestLog) =>

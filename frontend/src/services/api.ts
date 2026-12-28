@@ -695,6 +695,8 @@ class ApiService {
     if (filter?.endpoint) params.set('endpoint', filter.endpoint)
     if (filter?.clientId) params.set('clientId', filter.clientId)
     if (filter?.sessionId) params.set('sessionId', filter.sessionId)
+    if (filter?.search) params.set('search', filter.search)
+    if (filter?.view) params.set('view', filter.view)
     if (filter?.httpStatus) params.set('httpStatus', String(filter.httpStatus))
     if (filter?.limit) params.set('limit', String(filter.limit))
     if (filter?.offset) params.set('offset', String(filter.offset))

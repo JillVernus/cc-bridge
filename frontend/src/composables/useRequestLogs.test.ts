@@ -79,13 +79,22 @@ const settle = async () => {
   await nextTick()
 }
 
-const setup = async (rows: RequestLog[] = [log('a'), log('b')], role: PortalDataScope | null = 'all') => {
-  const server = { rows, stats: statsWith(), hasMore: false }
+const setup = async (
+  rows: RequestLog[] = [log('a'), log('b')],
+  role: PortalDataScope | null = 'all',
+  withViews = false
+) => {
+  const server = {
+    rows,
+    stats: statsWith(),
+    hasMore: false,
+    views: withViews ? { all: 9, problems: 2, slow: 1 } : undefined
+  }
   const requests: Record<string, unknown>[] = []
   spies.push(
     spyOn(api, 'getRequestLogs').mockImplementation(async filter => {
       requests.push({ ...filter })
-      return { requests: server.rows, total: server.rows.length, hasMore: server.hasMore }
+      return { requests: server.rows, total: server.rows.length, hasMore: server.hasMore, views: server.views }
     }),
     spyOn(api, 'getRequestLogStats').mockImplementation(async () => server.stats),
     spyOn(api, 'getForwardProxyConfig').mockImplementation(
@@ -95,12 +104,15 @@ const setup = async (rows: RequestLog[] = [log('a'), log('b')], role: PortalData
   const scope = ref<PortalDataScope | undefined>(role ?? undefined)
   const range = ref({ from: 'F', to: 'T' })
   const showsNow = ref(true)
+  const isReading = ref(false)
   const events: string[] = []
   const [page, mounted] = mountComposable(() =>
     useRequestLogs({
       scope,
       range,
       showsNow,
+      withViews,
+      isReading,
       refreshQuota: async () => {
         events.push('quota')
       },
@@ -118,7 +130,7 @@ const setup = async (rows: RequestLog[] = [log('a'), log('b')], role: PortalData
     FakeEventSource.current.onopen?.()
     await settle()
   }
-  return { page, server, requests, scope, range, showsNow, events, live }
+  return { page, server, requests, scope, range, showsNow, isReading, events, live }
 }
 const emit = (type: string, data: unknown) => FakeEventSource.current.emit(type, data)
 
@@ -361,5 +373,114 @@ describe('useRequestLogs', () => {
     ]
     await page.refresh()
     expect(page.channels.value).toEqual(['Alpha', 'Beta', 'codex:1', 'x.example', 'Zeta'])
+  })
+
+  test('keeps what live events changed while an answer was on its way', async () => {
+    const { page } = await setup([log('a', { status: 'pending' }), log('b')])
+    const slow = Promise.withResolvers<Awaited<ReturnType<typeof api.getRequestLogs>>>()
+    spyOn(api, 'getRequestLogs').mockImplementationOnce(() => slow.promise)
+    page.refresh()
+    emit('log:created', log('new', { status: 'pending' }))
+    emit('log:updated', log('a', { price: 1 }))
+    slow.resolve({ requests: [log('a', { status: 'pending' }), log('b')], total: 2, hasMore: false })
+    await settle()
+    expect(names(page.logs.value)).toBe('new a b')
+    expect(page.logs.value[1]).toMatchObject({ status: 'completed', price: 1 })
+    expect(page.total.value).toBe(3)
+    await page.refresh()
+    expect(names(page.logs.value)).toBe('a b')
+  })
+
+  test('lets new rows wait while the list is being read', async () => {
+    const { page, isReading, server } = await setup()
+    isReading.value = true
+    emit('log:created', log('c', { status: 'pending' }))
+    emit('log:updated', log('c', { price: 1 }))
+    expect(names(page.logs.value)).toBe('a b')
+    expect(page.waitingRows.value[0]).toMatchObject({ id: 'c', status: 'completed', price: 1 })
+    expect(page.total.value).toBe(3)
+
+    server.rows = [log('d'), log('c'), log('a', { price: 2 })]
+    page.toggleStream()
+    page.setPollingInterval(0.01)
+    await Bun.sleep(15)
+    page.togglePolling()
+    await settle()
+    expect(names(page.waitingRows.value)).toBe('d c')
+    expect(names(page.logs.value)).toBe('a b')
+    expect(page.logs.value[0].price).toBe(2)
+
+    isReading.value = false
+    await settle()
+    expect(names(page.logs.value)).toBe('d c a b')
+    expect(page.waitingRows.value).toEqual([])
+  })
+
+  test('shows another list at once, also while reading', async () => {
+    const { page, isReading, server } = await setup()
+    isReading.value = true
+    emit('log:created', log('c'))
+    server.rows = [log('x')]
+    page.setFilters({ model: 'm' })
+    await settle()
+    expect(names(page.logs.value)).toBe('x')
+    expect(page.waitingRows.value).toEqual([])
+  })
+
+  test('sends the filters, and clears them', async () => {
+    const { page, requests } = await setup(undefined, 'all', true)
+    page.setFilters({ search: 'x', model: 'm', view: 'slow' })
+    await settle()
+    expect(requests[1]).toMatchObject({ search: 'x', model: 'm', view: 'slow', offset: 0 })
+    expect(page.viewCounts.value).toEqual({ all: 9, problems: 2, slow: 1 })
+    page.clearFilters()
+    await settle()
+    expect(requests[2]).toMatchObject({ search: undefined, model: undefined, view: 'all' })
+  })
+
+  test('leaves out new requests for another model', async () => {
+    const { page } = await setup()
+    page.setFilters({ model: 'm' })
+    await settle()
+    emit('log:created', log('c', { model: 'other' }))
+    emit('log:created', log('d'))
+    expect(names(page.logs.value)).toBe('d a b')
+  })
+
+  test('asks the server which requests belong to a search or view, once per second', async () => {
+    const { page, requests } = await setup(undefined, 'all', true)
+    page.setFilters({ view: 'problems' })
+    await settle()
+    jest.useFakeTimers()
+    emit('log:created', log('c'))
+    emit('log:updated', log('c', { status: 'error' }))
+    expect(names(page.logs.value)).toBe('a b')
+    expect(requests).toHaveLength(2)
+    jest.advanceTimersByTime(1000)
+    expect(requests).toHaveLength(3)
+    jest.useRealTimers()
+  })
+
+  test('asks for new counts when a request turns out to be a problem or slow', async () => {
+    const { requests } = await setup([log('a', { status: 'pending' }), log('b', { status: 'pending' })], 'all', true)
+    jest.useFakeTimers()
+    emit('log:updated', log('a'))
+    jest.advanceTimersByTime(1000)
+    expect(requests).toHaveLength(1)
+    emit('log:updated', log('b', { durationMs: 30001 }))
+    jest.advanceTimersByTime(1000)
+    expect(requests).toHaveLength(2)
+    jest.useRealTimers()
+  })
+
+  test('asks again when a request moved to a channel that is not shown', async () => {
+    const { page, requests } = await setup([log('a', { status: 'pending' })])
+    page.filterByChannel('Relay')
+    await settle()
+    jest.useFakeTimers()
+    emit('log:updated', log('a', { channelName: 'Else', providerName: 'Else' }))
+    jest.advanceTimersByTime(1000)
+    expect(requests).toHaveLength(3)
+    jest.useRealTimers()
   })
 })

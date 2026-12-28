@@ -1,15 +1,53 @@
-import { computed, nextTick, onMounted, ref, shallowRef, watch, type Ref, type UnwrapNestedRefs } from 'vue'
-import { api, type PortalDataScope, type RequestLog, type RequestLogStats } from '../services/api'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  readonly,
+  ref,
+  shallowRef,
+  watch,
+  type Ref,
+  type UnwrapNestedRefs
+} from 'vue'
+import {
+  api,
+  type LogView,
+  type PortalDataScope,
+  type RequestLog,
+  type RequestLogListResponse,
+  type RequestLogStats
+} from '../services/api'
 import { resolveProviderGroupKey, isForwardProxyLogItem } from '../utils/channelDisplay'
+import { isProblem, isSlow } from '../utils/requestLogDisplay'
 import { createdLogRow, updatedLogRow } from '../utils/requestLogEvents'
 import { addRequestToStats, changedGroups, countsInStats, mapGroupKinds } from '../utils/requestLogSummary'
 import { matchesChannelFilter } from '../utils/subscriptionAccounts'
-import type { LogCreatedPayload, LogDebugDataPayload, LogUpdatedPayload, SubscriptionQuotaPayload } from './useLogStream'
+import type {
+  LogCreatedPayload,
+  LogDebugDataPayload,
+  LogUpdatedPayload,
+  SubscriptionQuotaPayload
+} from './useLogStream'
 import { useLogUpdates } from './useLogUpdates'
 import { captureSubscriptionMetadata, receiveForwardProxyConfig } from './useSubscriptionAccounts'
 
 const PAGE_SIZE = 50
 const FLASH_MS = 1000
+const RELOAD_DELAY_MS = 1000
+
+// Requests that live events reported as finished since the page was opened.
+export interface FinishedRequests {
+  requests: number
+  failed: number
+}
+
+export interface LogFilters {
+  channel: string | null
+  model: string | null
+  search: string
+  view: LogView | undefined // undefined does not count the requests of each view
+}
 
 interface UseRequestLogsOptions {
   scope: Ref<PortalDataScope | undefined> // undefined for users who only see their own requests
@@ -18,7 +56,9 @@ interface UseRequestLogsOptions {
   refreshQuota: () => Promise<void>
   onSubscriptionQuota: (payload: SubscriptionQuotaPayload) => void
   onLogEvent: (kind: 'created' | 'updated', payload: LogCreatedPayload | LogUpdatedPayload) => void
-  beforeRowInsert: () => (() => void) | undefined // what it returns runs when the new row is on screen
+  beforeRowInsert?: () => (() => void) | undefined // what it returns runs when the new row is on screen
+  withViews?: boolean
+  isReading?: Ref<boolean> // new rows wait while this is true
 }
 
 // Marks things that just changed. Every mark lasts equally long, also when others are added in between.
@@ -47,7 +87,9 @@ export const useRequestLogs = ({
   refreshQuota,
   onSubscriptionQuota,
   onLogEvent,
-  beforeRowInsert
+  beforeRowInsert,
+  withViews = false,
+  isReading
 }: UseRequestLogsOptions) => {
   const logs = ref<RequestLog[]>([])
   const stats = shallowRef<RequestLogStats | null>(null)
@@ -55,7 +97,16 @@ export const useRequestLogs = ({
   const total = ref(0)
   const hasMore = ref(false)
   const offset = ref(0)
-  const channelFilter = ref<string | null>(null)
+  const waitingRows = ref<RequestLog[]>([]) // newer than the shown ones, see isReading
+  const noFilters = (): LogFilters => ({
+    channel: null,
+    model: null,
+    search: '',
+    view: withViews ? 'all' : undefined
+  })
+  const filters = ref(noFilters())
+  const finished = ref<FinishedRequests>({ requests: 0, failed: 0 })
+  const viewCounts = ref<Record<LogView, number> | null>(null)
   const [newIds, flashNew] = useFlash()
   const [updatedIds, flashUpdated] = useFlash()
   const groupFlashes = mapGroupKinds(useFlash)
@@ -84,25 +135,71 @@ export const useRequestLogs = ({
     ])
     return { nextStats, proxy }
   }
+  const loadRows = () => {
+    const { channel, model, search, view } = filters.value
+    return api.getRequestLogs({
+      limit: PAGE_SIZE,
+      offset: offset.value,
+      ...range.value,
+      scope: scope.value,
+      channel: channel ?? undefined,
+      model: model ?? undefined,
+      search: search || undefined,
+      view
+    })
+  }
   const loadPage = async () => {
-    const channel = channelFilter.value ?? undefined
-    const [page, answer] = await Promise.all([
-      api.getRequestLogs({ limit: PAGE_SIZE, offset: offset.value, ...range.value, scope: scope.value, channel }),
-      loadStats(),
-      refreshQuota()
-    ])
+    const [page, answer] = await Promise.all([loadRows(), loadStats(), refreshQuota()])
     return { page, ...answer }
   }
+
+  // What the live events did to rows while an answer was on its way. The answer may be older than that.
+  type RowChanges = Map<string, 'created' | 'updated'>
+  const answersOnTheirWay = new Set<RowChanges>()
+  const noteChange = (id: string, change: 'created' | 'updated') => {
+    for (const changes of answersOnTheirWay) if (changes.get(id) !== 'created') changes.set(id, change)
+  }
+  const loadAndApply = async <T>(load: () => Promise<T>, apply: (answer: T, changes: RowChanges) => void) => {
+    const isCurrent = trackView()
+    const changes: RowChanges = new Map()
+    answersOnTheirWay.add(changes)
+    try {
+      const answer = await load()
+      if (isCurrent()) apply(answer, changes)
+    } finally {
+      answersOnTheirWay.delete(changes)
+    }
+  }
+
+  // Later pages and past periods stay as they were loaded. Only the rows on them change.
+  const takesNewRows = () => showsNow.value && offset.value === 0
 
   const applyStats = ({ nextStats, proxy }: Awaited<ReturnType<typeof loadStats>>) => {
     stats.value = nextStats
     if (proxy) receiveForwardProxyConfig(proxy.config, proxy.revision)
   }
-  const applyPage = ({ page, ...answer }: Awaited<ReturnType<typeof loadPage>>) => {
-    logs.value = page.requests || []
-    total.value = page.total
-    hasMore.value = page.hasMore
-    applyStats(answer)
+  const applyRows = (page: RequestLogListResponse, changes: RowChanges, mayWait: boolean) => {
+    const local = [...waitingRows.value, ...logs.value]
+    const answered = page.requests || []
+    const missing = local.filter(
+      ({ id }) => changes.get(id) === 'created' && takesNewRows() && !answered.some(row => row.id === id)
+    )
+    const rows = [
+      ...missing,
+      ...answered.map(row => (changes.has(row.id) && local.find(({ id }) => id === row.id)) || row)
+    ]
+    total.value = page.total + missing.length
+    hasMore.value = page.hasMore || rows.length > PAGE_SIZE
+    viewCounts.value = page.views ?? null
+
+    if (mayWait && isReading?.value && takesNewRows() && logs.value.length > 0) {
+      const firstShown = rows.findIndex(row => logs.value.some(({ id }) => id === row.id))
+      waitingRows.value = firstShown < 0 ? rows : rows.slice(0, firstShown)
+      logs.value = logs.value.map(row => rows.find(({ id }) => id === row.id) ?? row)
+    } else {
+      waitingRows.value = []
+      logs.value = rows.slice(0, PAGE_SIZE)
+    }
   }
 
   const flashChangedGroups = (nextStats: RequestLogStats) => {
@@ -121,8 +218,10 @@ export const useRequestLogs = ({
     const isCurrent = trackView()
     loading.value = true
     try {
-      const answer = await loadPage()
-      if (isCurrent()) applyPage(answer)
+      await loadAndApply(loadPage, ({ page, ...answer }, changes) => {
+        applyRows(page, changes, false)
+        applyStats(answer)
+      })
     } catch (error) {
       if (isCurrent()) console.error('Failed to load logs:', error)
     } finally {
@@ -132,19 +231,35 @@ export const useRequestLogs = ({
 
   // Without a loading indicator. While live, the events already marked what changed.
   const sync = async () => {
-    const isCurrent = trackView()
     try {
-      const answer = await loadPage()
-      if (!isCurrent()) return
-      if (!updates.isLive.value) {
-        flashChangedRows(answer.page.requests || [])
-        flashChangedGroups(answer.nextStats)
-      }
-      applyPage(answer)
+      await loadAndApply(loadPage, ({ page, ...answer }, changes) => {
+        if (!updates.isLive.value) {
+          flashChangedRows(page.requests || [])
+          flashChangedGroups(answer.nextStats)
+        }
+        applyRows(page, changes, true)
+        applyStats(answer)
+      })
     } catch (error) {
       console.error('Failed to refresh logs:', error)
     }
   }
+  const syncRows = async () => {
+    try {
+      await loadAndApply(loadRows, (page, changes) => applyRows(page, changes, true))
+    } catch (error) {
+      console.error('Failed to refresh logs:', error)
+    }
+  }
+  // For events whose effect on the list only the server can tell. At most one request per second.
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined
+  const syncRowsSoon = () => {
+    reloadTimer ??= setTimeout(() => {
+      reloadTimer = undefined
+      if (document.visibilityState !== 'hidden') syncRows()
+    }, RELOAD_DELAY_MS)
+  }
+  onUnmounted(() => clearTimeout(reloadTimer))
   const syncStats = async () => {
     const isCurrent = trackView()
     try {
@@ -157,46 +272,79 @@ export const useRequestLogs = ({
     }
   }
 
-  // Later pages and past periods stay as they were loaded. Only the rows on them change.
-  const takesNewRows = () => showsNow.value && offset.value === 0
+  const serverFinds = () => !!filters.value.search || (filters.value.view ?? 'all') !== 'all'
+  const matchesChannel = (row: LogCreatedPayload | LogUpdatedPayload | RequestLog) =>
+    matchesChannelFilter(row, filters.value.channel)
 
   const onLogCreated = (payload: LogCreatedPayload) => {
     onLogEvent('created', payload)
     const row = createdLogRow(payload)
-    if (!takesNewRows() || !matchesChannelFilter(row, channelFilter.value)) return
-    if (logs.value.some(log => log.id === row.id)) return
+    if (!takesNewRows()) return
+    if (serverFinds()) {
+      syncRowsSoon()
+      return
+    }
+    if (!matchesChannel(row) || (filters.value.model && row.model !== filters.value.model)) return
+    if ([...waitingRows.value, ...logs.value].some(log => log.id === row.id)) return
+    noteChange(row.id, 'created')
     total.value++
+    if (viewCounts.value) viewCounts.value = { ...viewCounts.value, all: viewCounts.value.all + 1 }
     hasMore.value = total.value > PAGE_SIZE
-    const afterInsert = beforeRowInsert()
+    if (isReading?.value) {
+      waitingRows.value = [row, ...waitingRows.value]
+      return
+    }
+    const afterInsert = beforeRowInsert?.()
     logs.value = [row, ...logs.value.slice(0, PAGE_SIZE - 1)]
     if (afterInsert) nextTick(afterInsert)
     flashNew([row.id])
   }
+  const showWaitingRows = () => {
+    if (waitingRows.value.length === 0) return
+    flashNew(waitingRows.value.map(row => row.id))
+    logs.value = [...waitingRows.value, ...logs.value].slice(0, PAGE_SIZE)
+    waitingRows.value = []
+  }
+  if (isReading) {
+    watch(isReading, reading => {
+      if (!reading) showWaitingRows()
+    })
+  }
 
   const replaceRow = (row: RequestLog) => {
-    logs.value = logs.value.map(log => (log.id === row.id ? row : log))
+    for (const rows of [logs, waitingRows]) {
+      if (rows.value.some(log => log.id === row.id)) rows.value = rows.value.map(log => (log.id === row.id ? row : log))
+    }
   }
 
   const onLogUpdated = (payload: LogUpdatedPayload) => {
     onLogEvent('updated', payload)
-    const before = logs.value.find(log => log.id === payload.id)
+    const before = [...logs.value, ...waitingRows.value].find(log => log.id === payload.id)
     if (!before) {
+      if (!takesNewRows()) return
+      if (serverFinds()) syncRowsSoon()
       // Claude's organization arrives after creation, so a row can match the filter only now.
-      if (takesNewRows() && channelFilter.value && matchesChannelFilter(payload, channelFilter.value)) refresh()
+      else if (filters.value.channel && matchesChannel(payload)) syncRows()
       return
     }
     const row = updatedLogRow(before, payload)
+    noteChange(row.id, 'updated')
     replaceRow(row)
     flashUpdated([row.id])
     if (!countsInStats(before) && countsInStats(row) && stats.value) {
+      const { requests, failed } = finished.value
+      finished.value = { requests: requests + 1, failed: failed + (row.status === 'error' ? 1 : 0) }
       const nextStats = addRequestToStats(stats.value, row)
       flashChangedGroups(nextStats)
       stats.value = nextStats
     }
+    const movedAway = !matchesChannel(row)
+    const isCounted = withViews && row.status !== before.status && (isProblem(row) || isSlow(row))
+    if (takesNewRows() && (movedAway || isCounted)) syncRowsSoon()
   }
 
   const onLogDebugData = ({ id, hasDebugData }: LogDebugDataPayload) => {
-    const row = logs.value.find(log => log.id === id)
+    const row = [...logs.value, ...waitingRows.value].find(log => log.id === id)
     if (row) replaceRow({ ...row, hasDebugData })
   }
 
@@ -206,9 +354,14 @@ export const useRequestLogs = ({
     return refresh()
   }
 
+  const setFilters = (changed: Partial<LogFilters>) => {
+    filters.value = { ...filters.value, ...changed }
+    openPage(0)
+  }
+
   onMounted(refresh)
   watch(scope, current => {
-    if (!current) channelFilter.value = null // only admins see channels
+    if (!current) filters.value.channel = null // only admins see channels
     openPage(0)
   })
 
@@ -246,7 +399,14 @@ export const useRequestLogs = ({
     newIds,
     updatedIds,
     updatedGroups,
-    channelFilter,
+    filters: readonly(filters),
+    setFilters,
+    clearFilters: () => setFilters(noFilters()),
+    viewCounts,
+    finished,
+    waitingRows,
+    showWaitingRows,
+    channelFilter: computed(() => filters.value.channel),
     channels,
     refresh,
     openFirstPage: () => openPage(0),
@@ -256,10 +416,7 @@ export const useRequestLogs = ({
     nextPage: () => {
       if (hasMore.value) openPage(offset.value + PAGE_SIZE)
     },
-    filterByChannel: (channel: string | null) => {
-      channelFilter.value = channel
-      openPage(0)
-    }
+    filterByChannel: (channel: string | null) => setFilters({ channel })
   }
 }
 

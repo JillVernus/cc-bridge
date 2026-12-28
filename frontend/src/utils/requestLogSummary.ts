@@ -144,6 +144,8 @@ export const addRequestToStats = (stats: RequestLogStats, request: RequestLog): 
   const next: RequestLogStats = {
     ...stats,
     totalRequests: stats.totalRequests + 1,
+    totalSuccess: stats.totalSuccess + (request.status === 'completed' ? 1 : 0),
+    totalFailure: stats.totalFailure + (request.status === 'error' ? 1 : 0),
     totalCost: stats.totalCost + request.price,
     totalTokens: {
       inputTokens: stats.totalTokens.inputTokens + request.inputTokens,
