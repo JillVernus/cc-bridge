@@ -528,18 +528,18 @@
             <div class="text-subtitle-2 mb-2">{{ t('requestLog.columnVisibility') }}</div>
             <div class="column-visibility-grid">
               <v-checkbox
-                v-for="(name, key) in columnDisplayNames"
+                v-for="(name, key) in columns.names"
                 :key="key"
-                :model-value="columnVisibility[key]"
+                :model-value="columns.visibility[key]"
                 :label="name"
                 density="compact"
                 hide-details
                 class="column-visibility-checkbox"
-                @update:model-value="toggleColumnVisibility(key)"
+                @update:model-value="columns.toggleVisibility(key)"
               />
             </div>
             <div class="d-flex align-center ga-2 mt-2">
-              <v-btn size="small" variant="tonal" @click="resetColumnVisibility">
+              <v-btn size="small" variant="tonal" @click="columns.showAll">
                 <v-icon class="mr-1" size="16">mdi-eye</v-icon>
                 {{ t('requestLog.showAllColumns') }}
               </v-btn>
@@ -556,16 +556,16 @@
               {{ t('requestLog.columnStacking') }}
             </div>
             <div class="stacking-options">
-              <div v-for="config in visibleStackPairConfigs" :key="config.primary" class="stacking-row">
-                <span class="text-body-2 stacking-label">{{ getStackPairLabel(config.primary) }}</span>
+              <div v-for="pair in columns.stackPairs" :key="pair.primary" class="stacking-row">
+                <span class="text-body-2 stacking-label">{{ pair.label }}</span>
                 <v-btn-toggle
-                  v-model="stackModes[config.primary]"
+                  :model-value="pair.mode"
                   mandatory
                   density="compact"
                   variant="outlined"
                   divided
                   class="stacking-toggle"
-                  @update:model-value="saveStackingPrefs"
+                  @update:model-value="columns.setStackMode(pair.primary, $event)"
                 >
                   <v-btn value="expanded" size="x-small">
                     {{ t('requestLog.stackExpanded') }}
@@ -580,7 +580,7 @@
               </div>
             </div>
             <div class="d-flex align-center ga-2 mt-2">
-              <v-btn size="small" variant="tonal" @click="resetStackingPrefs">
+              <v-btn size="small" variant="tonal" @click="columns.resetStackModes">
                 <v-icon size="16" class="mr-1">mdi-restore</v-icon>
                 {{ t('requestLog.resetStacking') }}
               </v-btn>
@@ -592,7 +592,7 @@
 
           <div class="settings-section mb-4">
             <div class="text-subtitle-2 mb-2">{{ t('requestLog.columnWidthSettings') }}</div>
-            <v-btn color="primary" variant="tonal" @click="resetColumnWidths">
+            <v-btn color="primary" variant="tonal" @click="columns.resetWidths">
               <v-icon class="mr-1">mdi-table-refresh</v-icon>
               {{ t('requestLog.resetColumnWidth') }}
             </v-btn>
@@ -1259,7 +1259,7 @@
       <v-data-table
         v-else
         ref="logTableRef"
-        :headers="headers"
+        :headers="columns.headers"
         :items="logs"
         :loading="loading"
         :items-per-page="pageSize"
@@ -1268,10 +1268,10 @@
         :row-props="getRowProps"
       >
         <!-- Custom headers with resize handles - using headers slot for proper dynamic binding -->
-        <template v-slot:headers="{ columns }">
+        <template v-slot:headers="{ columns: headerCells }">
           <tr>
             <th
-              v-for="column in columns"
+              v-for="column in headerCells"
               :key="column.key ?? column.title"
               :style="{ width: column.width }"
               class="v-data-table__th"
@@ -1332,7 +1332,7 @@
                 <div
                   v-if="column.key && column.key !== 'status'"
                   class="resize-handle"
-                  @pointerdown="startResize($event, column.key)"
+                  @pointerdown="columns.startResize($event, column.key)"
                 ></div>
               </div>
             </th>
@@ -1447,7 +1447,7 @@
             <div class="skeleton-bar" style="width: 56px; height: 10px" />
           </div>
           <!-- Stacked: Channel + Model -->
-          <v-tooltip v-else-if="isStacked('providerName')" location="top" max-width="400">
+          <v-tooltip v-else-if="columns.isStacked('providerName')" location="top" max-width="400">
             <template v-slot:activator="{ props }">
               <div v-bind="props" class="stacked-cell">
                 <v-chip
@@ -1717,7 +1717,7 @@
 
         <template v-slot:item.clientId="{ item }">
           <!-- Stacked: Client + Session -->
-          <v-tooltip v-if="isStacked('clientId')" location="top" max-width="600">
+          <v-tooltip v-if="columns.isStacked('clientId')" location="top" max-width="600">
             <template v-slot:activator="{ props }">
               <div v-bind="props" class="stacked-cell">
                 <span v-if="item.clientId" class="client-id-with-transport">
@@ -2038,7 +2038,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, reactive, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDisplay } from 'vuetify'
 import {
@@ -2053,6 +2053,7 @@ import {
   type PortalDataScope,
   type ChannelConcurrencyEntry
 } from '../services/api'
+import { useLogColumns } from '../composables/useLogColumns'
 import { useColumnWidths } from '../composables/useColumnWidths'
 import { useLogPanels } from '../composables/useLogPanels'
 import RequestDebugModal from './RequestDebugModal.vue'
@@ -2078,7 +2079,6 @@ import {
   formatRequestLogTps
 } from '../utils/requestLogTps'
 import { sessionCheckKind } from '../utils/checkedSessions'
-import { migrateLogColumnWidths } from '../utils/requestLogColumns'
 import { stripModelEffortSuffix } from '../utils/requestLogModel'
 import {
   forwardProxyConfig,
@@ -3303,91 +3303,7 @@ const {
   autoConnect: false
 })
 
-const {
-  widths: columnWidths,
-  startResize,
-  reset: resetColumnWidths
-} = useColumnWidths({
-  storageKey: 'requestlog-column-widths',
-  defaults: {
-    status: 70,
-    initialTime: 90,
-    firstTokenDurationMs: 156,
-    providerName: 220,
-    model: 200,
-    apiKeyId: 120,
-    clientId: 220,
-    sessionId: 240,
-    tokens: 160,
-    price: 80
-  },
-  minWidth: 50,
-  maxWidth: 500,
-  migrate: migrateLogColumnWidths
-})
-
-// Column visibility settings
-const defaultColumnVisibility: Record<string, boolean> = {
-  status: true,
-  initialTime: true,
-  firstTokenDurationMs: true,
-  providerName: true,
-  model: true,
-  apiKeyId: true,
-  clientId: true,
-  sessionId: true,
-  tokens: true,
-  price: true
-}
-
-const columnVisibility = ref<Record<string, boolean>>({ ...defaultColumnVisibility })
-
-// === Column Stacking Feature ===
-type StackMode = 'expanded' | 'stacked' | 'responsive'
-
-interface StackPairConfig {
-  primary: string
-  secondary: string
-}
-
-const stackPairConfigs: StackPairConfig[] = [
-  { primary: 'providerName', secondary: 'model' },
-  { primary: 'clientId', secondary: 'sessionId' }
-]
-const visibleStackPairConfigs = computed(() => stackPairConfigs.filter(config => isColumnAvailable(config.primary)))
-
-// Get label for a stacking pair (computed at render time for i18n reactivity)
-const getStackPairLabel = (primary: string): string => {
-  switch (primary) {
-    case 'providerName':
-      return `${t('requestLog.channel')} + ${t('requestLog.model')}`
-    case 'clientId':
-      return `${t('requestLog.client')} + ${t('requestLog.session')}`
-    default:
-      return primary
-  }
-}
-
-const defaultStackModes: Record<string, StackMode> = {
-  providerName: 'expanded',
-  firstTokenDurationMs: 'expanded',
-  clientId: 'expanded'
-}
-
-const stackModes = ref<Record<string, StackMode>>({ ...defaultStackModes })
-
-// Returns true if a primary column should render its secondary inline
-const isStacked = (primaryKey: string): boolean => {
-  const config = stackPairConfigs.find(p => p.primary === primaryKey)
-  if (!config) return false
-  if (!isColumnAvailable(config.primary)) return false
-  // Check if secondary column is visible in settings
-  if (!columnVisibility.value[config.secondary]) return false
-  const mode = stackModes.value[primaryKey]
-  if (mode === 'stacked') return true
-  if (mode === 'responsive') return viewportWidth.value <= 960
-  return false
-}
+const columns = reactive(useLogColumns({ showChannel: canManageLogAdminSettings, viewportWidth }))
 
 const OPENAI_FAMILY_TYPES = new Set(['openai', 'openaiold', 'openai_chat', 'openai-oauth', 'codex', 'responses'])
 
@@ -3430,152 +3346,6 @@ const getLegacyProviderName = (item: RequestLog): string => {
   if (!isForwardProxyLog(item) || !providerName || providerName === channelName) return ''
   return providerName
 }
-
-// Returns true if a secondary column should be hidden from headers
-const isColumnAvailable = (key: string): boolean => {
-  if (!columnVisibility.value[key]) return false
-  return canManageLogAdminSettings.value || key !== 'providerName'
-}
-
-const isSecondaryHidden = (key: string): boolean => {
-  const config = stackPairConfigs.find(p => p.secondary === key)
-  if (!config) return false
-  return isStacked(config.primary)
-}
-
-const STACKING_KEY = 'requestlog-column-stacking'
-
-const loadStackingPrefs = () => {
-  try {
-    const saved = localStorage.getItem(STACKING_KEY)
-    if (saved) {
-      const parsed = JSON.parse(saved) as Record<string, StackMode>
-      if (parsed.initialTime && !parsed.firstTokenDurationMs) {
-        parsed.firstTokenDurationMs = parsed.initialTime
-      }
-      Object.keys(parsed).forEach(key => {
-        if (key in stackModes.value) {
-          stackModes.value[key] = parsed[key]
-        }
-      })
-    }
-  } catch (e) {
-    console.error('Failed to load stacking prefs:', e)
-  }
-}
-
-const saveStackingPrefs = () => {
-  try {
-    localStorage.setItem(STACKING_KEY, JSON.stringify(stackModes.value))
-  } catch (e) {
-    console.error('Failed to save stacking prefs:', e)
-  }
-}
-
-const resetStackingPrefs = () => {
-  stackModes.value = { ...defaultStackModes }
-  saveStackingPrefs()
-}
-
-// Column display names for the settings UI
-const columnDisplayNames = computed<Record<string, string>>(() => {
-  const names = {
-    status: t('requestLog.status'),
-    initialTime: t('requestLog.time'),
-    firstTokenDurationMs: t('requestLog.timing'),
-    providerName: t('requestLog.channel'),
-    model: t('requestLog.model'),
-    apiKeyId: t('requestLog.apiKey'),
-    clientId: t('requestLog.client'),
-    sessionId: t('requestLog.session'),
-    tokens: t('requestLog.tokens'),
-    price: t('requestLog.price')
-  }
-
-  return canManageLogAdminSettings.value
-    ? names
-    : Object.fromEntries(Object.entries(names).filter(([key]) => key !== 'providerName'))
-})
-
-// Load column visibility from localStorage
-const loadColumnVisibility = () => {
-  try {
-    const saved = localStorage.getItem('requestlog-column-visibility')
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      // Migration: convert old individual token columns to unified 'tokens' column
-      if ('inputTokens' in parsed || 'outputTokens' in parsed || 'cacheCreation' in parsed || 'cacheHit' in parsed) {
-        // If any of the old token columns were visible, show the new unified column
-        parsed.tokens = parsed.inputTokens || parsed.outputTokens || parsed.cacheCreation || parsed.cacheHit
-        delete parsed.inputTokens
-        delete parsed.outputTokens
-        delete parsed.cacheCreation
-        delete parsed.cacheHit
-      }
-      if ('durationMs' in parsed || 'tps' in parsed) {
-        parsed.firstTokenDurationMs = parsed.firstTokenDurationMs || parsed.durationMs || parsed.tps
-        delete parsed.durationMs
-        delete parsed.tps
-      }
-      columnVisibility.value = { ...defaultColumnVisibility, ...parsed }
-      // Save migrated data
-      saveColumnVisibility()
-    }
-  } catch (e) {
-    console.error('Failed to load column visibility:', e)
-  }
-}
-
-// Save column visibility to localStorage
-const saveColumnVisibility = () => {
-  try {
-    localStorage.setItem('requestlog-column-visibility', JSON.stringify(columnVisibility.value))
-  } catch (e) {
-    console.error('Failed to save column visibility:', e)
-  }
-}
-
-// Toggle column visibility
-const toggleColumnVisibility = (columnKey: string) => {
-  // Ensure at least one column remains visible
-  const visibleCount = Object.values(columnVisibility.value).filter(v => v).length
-  if (visibleCount <= 1 && columnVisibility.value[columnKey]) {
-    return // Don't allow hiding the last visible column
-  }
-  columnVisibility.value[columnKey] = !columnVisibility.value[columnKey]
-  saveColumnVisibility()
-}
-
-// Reset column visibility to defaults
-const resetColumnVisibility = () => {
-  columnVisibility.value = { ...defaultColumnVisibility }
-  saveColumnVisibility()
-}
-
-const allHeaders = [
-  { title: () => t('requestLog.time'), key: 'initialTime', sortable: false },
-  { title: () => t('requestLog.timing'), key: 'firstTokenDurationMs', sortable: false },
-  { title: () => t('requestLog.channel'), key: 'providerName', sortable: false },
-  { title: () => t('requestLog.model'), key: 'model', sortable: false },
-  { title: () => t('requestLog.apiKey'), key: 'apiKeyId', sortable: false },
-  { title: () => t('requestLog.client'), key: 'clientId', sortable: false },
-  { title: () => t('requestLog.session'), key: 'sessionId', sortable: false },
-  { title: () => t('requestLog.tokens'), key: 'tokens', sortable: false },
-  { title: () => t('requestLog.price'), key: 'price', sortable: false },
-  { title: () => t('requestLog.status'), key: 'status', sortable: false }
-]
-
-const headers = computed(() =>
-  allHeaders
-    .filter(h => columnVisibility.value[h.key])
-    .filter(h => canManageLogAdminSettings.value || h.key !== 'providerName')
-    .filter(h => !isSecondaryHidden(h.key))
-    .map(h => ({
-      ...h,
-      title: h.title(),
-      width: `${columnWidths.value[h.key]}px`
-    }))
-)
 
 // Initial load, reconnect and polling fallback sync; live quota arrives directly over SSE.
 const refreshForwardProxyCodexUsage = async () => {
@@ -4272,8 +4042,6 @@ const removeAlias = async (userId?: string) => {
 }
 
 onMounted(() => {
-  loadColumnVisibility()
-  loadStackingPrefs()
   if (canManageLogAdminSettings.value) {
     loadUserAliases()
   }

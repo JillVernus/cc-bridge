@@ -32,7 +32,7 @@ describe('RequestLogTable channel filter', () => {
 
     expect(source).not.toContain('class="channel-filter-bar')
 
-    const headersSlotStart = source.indexOf('<template v-slot:headers="{ columns }">')
+    const headersSlotStart = source.indexOf('<template v-slot:headers="{ columns: headerCells }">')
     const headersSlotEnd = source.indexOf('<template v-slot:item.status="{ item }">')
     expect(headersSlotStart).toBeGreaterThan(0)
     expect(headersSlotEnd).toBeGreaterThan(headersSlotStart)
@@ -102,11 +102,7 @@ describe('RequestLogTable user log scope', () => {
     expect(source).toContain("if (!canManageLogAdminSettings.value && summaryGroupBy.value === 'provider')")
     expect(source).toContain('summaryGroupByOptions.value.some(option => option.value === summaryGroupBy.value)')
     expect(source).toContain('<v-tooltip v-if="canManageLogAdminSettings" :text="t(\'requestLog.groupByProvider\')"')
-    expect(source).toContain(".filter(h => canManageLogAdminSettings.value || h.key !== 'providerName')")
     expect(source).toContain("column.key === 'providerName' && canManageLogAdminSettings")
-    expect(source).toContain('visibleStackPairConfigs')
-    expect(source).toContain('const isColumnAvailable = (key: string): boolean =>')
-    expect(source).toContain('if (!isColumnAvailable(config.primary)) return false')
     expect(source).toContain('filter.channel = selectedChannelFilter.value')
     expect(source).toContain('if (!canManageLogAdminSettings.value) return')
   })
@@ -121,7 +117,6 @@ describe('RequestLogTable user log scope', () => {
     expect(source).toContain("props.currentUserRole === 'admin' ? selectedAdminScope.value : undefined")
     expect(source).toContain('filter.scope = scope')
     expect(source).toContain('const scope = currentLogScope()')
-    expect(source).toContain("Object.fromEntries(Object.entries(names).filter(([key]) => key !== 'providerName'))")
     expect(source).toContain('let logScopeGeneration = 0')
     expect(source).toContain(
       'const isRequestLogRefreshCurrent = (generation: number, scope: PortalDataScope | undefined) =>'
