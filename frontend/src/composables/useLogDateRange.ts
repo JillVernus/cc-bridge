@@ -40,10 +40,10 @@ export const useLogDateRange = () => {
   })
 
   const move = (step: 1 | -1) => {
-    const next = new Date(date.value)
-    if (unit.value === 'month') next.setMonth(next.getMonth() + step)
-    else next.setDate(next.getDate() + step * (unit.value === 'week' ? 7 : 1))
-    date.value = next
+    const current = date.value
+    // From the first day: the 31st does not exist in every month.
+    if (unit.value === 'month') date.value = new Date(current.getFullYear(), current.getMonth() + step, 1)
+    else date.value = addDays(current, step * (unit.value === 'week' ? 7 : 1))
   }
 
   return {

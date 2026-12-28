@@ -43,6 +43,14 @@ test('months have their own length', async () => {
   expect(dates.isCurrent.value).toBe(true)
 })
 
+test('goes through all months from the last day of a month', async () => {
+  const { dates, shown } = await open('2027-03-31', 'month')
+  dates.previous()
+  expect(shown()).toBe('2027-02-01 2027-02-28 01-28')
+  dates.previous()
+  expect(shown()).toBe('2027-01-01 2027-01-31 01-31')
+})
+
 test('another unit starts at today again', async () => {
   const { dates, shown } = await open('2026-12-28', 'day')
   dates.previous()
