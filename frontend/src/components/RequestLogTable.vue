@@ -217,10 +217,4 @@ const openRequest = (item: RequestLog) => {
     overflow-x: auto;
   }
 }
-
-@media (max-width: 960px) {
-  .log-table-card .v-data-table {
-    display: none;
-  }
-}
 </style>
