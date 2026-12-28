@@ -115,11 +115,15 @@ export const useLogUpdates = ({ scope, sync, syncStats, ...handlers }: UseLogUpd
       startPolling()
       return
     }
+    if (isLive.value) {
+      onConnectionChange('connected') // connected while hidden, for example when opened in a background tab
+      return
+    }
     if (streamPaused) {
       streamPaused = false
       connect()
     }
-    if (!isLive.value) pollUnlessLiveSoon()
+    pollUnlessLiveSoon()
   }
 
   watch(scope, () => {

@@ -131,6 +131,16 @@ test('pauses while the page is hidden', () => {
   expect(calls).toEqual(['sync'])
 })
 
+test('starts to update when a page that was opened in the background is shown', () => {
+  browser.setVisible(false)
+  setup()
+  open()
+  expect(wait(60)).toEqual([])
+  browser.setVisible(true)
+  expect(calls).toEqual(['sync'])
+  expect(wait(16)).toEqual(['stats'])
+})
+
 test('pauses polling while the page is hidden', () => {
   browser.storage.set('requestlog-sse-enabled', 'false')
   setup()
