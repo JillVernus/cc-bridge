@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.5.187
+
+- fix: With model degrade detection, a second conversation uses the spare healthy account. Before, it could join the account of a conversation that had paused for 2 minutes. One that started before a spare was found now moves to it as soon as it would have to wait, instead of after 30 seconds of waiting.
+- fix: In narrow and vertical windows of the new UI, the arrow at the top of the menu closes it. Before, it seemed to do nothing.
+
 ## v1.5.186
 
 New UI:
