@@ -353,3 +353,37 @@ func TestSelectChannel_MessagesCompositeUnmatchedStillFallsThrough(t *testing.T)
 		t.Fatal("expected a direct (non-composite) selection after fall-through")
 	}
 }
+
+func TestNeedsFailoverRouting(t *testing.T) {
+	keyed := func(id, status string) config.UpstreamConfig {
+		return config.UpstreamConfig{ID: id, Name: id, BaseURL: "http://127.0.0.1", ServiceType: "responses", Status: status, APIKeys: []string{"synthetic"}}
+	}
+	composite := func(status string) config.UpstreamConfig {
+		return config.UpstreamConfig{ID: "composite", Name: "composite", ServiceType: "composite", Status: status, CompositeMappings: []config.CompositeMapping{
+			responsesCompositeRule(config.CompositeMatchTypeExact, "gpt-5.1", "", "target", "backup"),
+		}}
+	}
+	target, backup := keyed("target", "disabled"), keyed("backup", "disabled")
+
+	tests := []struct {
+		name     string
+		channels []config.UpstreamConfig
+		model    string
+		want     bool
+	}{
+		{"no active channel", []config.UpstreamConfig{target, backup}, "gpt-5.1", false},
+		{"one ordinary channel", []config.UpstreamConfig{keyed("only", "active"), target, backup}, "gpt-5.1", false},
+		{"two ordinary channels", []config.UpstreamConfig{keyed("a", "active"), keyed("b", "active")}, "gpt-5.1", true},
+		{"only a composite, model has a rule", []config.UpstreamConfig{composite("active"), target, backup}, "gpt-5.1", true},
+		{"only a composite, model has no rule", []config.UpstreamConfig{composite("active"), target, backup}, "gpt-4o", false},
+		{"only a paused composite", []config.UpstreamConfig{composite("suspended"), target, backup}, "gpt-5.1", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newResponsesCompositeScheduler(t, config.Config{ResponsesUpstream: tt.channels, ResponsesLoadBalance: "failover"})
+			if got := s.NeedsFailoverRouting(true, tt.model); got != tt.want {
+				t.Fatalf("NeedsFailoverRouting(%q) = %v, want %v", tt.model, got, tt.want)
+			}
+		})
+	}
+}

@@ -1083,6 +1083,23 @@ func (s *ChannelScheduler) IsMultiChannelMode(isResponses bool) bool {
 	return s.GetActiveChannelCount(isResponses) > 1
 }
 
+// NeedsFailoverRouting reports whether a request must take the failover path. That is the
+// case with several channels, and also with a composite as the only active one: its rules
+// name backups and accepted models, which only that path honours. A model without a rule has
+// neither and stays on the single-channel path, which tells the client so.
+func (s *ChannelScheduler) NeedsFailoverRouting(isResponses bool, model string) bool {
+	active := s.getActiveChannels(isResponses)
+	if len(active) != 1 {
+		return len(active) > 1
+	}
+	upstream := s.getUpstreamByIndex(active[0].Index, isResponses)
+	if active[0].Status != "active" || upstream == nil || !config.IsCompositeChannel(upstream) {
+		return false
+	}
+	_, matched, _ := config.MatchCompositeMappingForModel(upstream, model)
+	return matched
+}
+
 func maskUserID(userID string) string {
 	if len(userID) <= 16 {
 		return "***"

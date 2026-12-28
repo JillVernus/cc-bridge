@@ -131,7 +131,7 @@ func ProxyHandlerWithAPIKey(envCfg *config.EnvConfig, cfgManager *config.ConfigM
 			}
 		}
 
-		isMultiChannel := applyAPIKeyModelAssignment(c, "messages", claudeReq.Model) || channelScheduler.IsMultiChannelMode(false)
+		isMultiChannel := applyAPIKeyModelAssignment(c, "messages", claudeReq.Model) || channelScheduler.NeedsFailoverRouting(false, claudeReq.Model)
 
 		// Get allowed channels from API key permissions
 		var allowedChannelsMsg []string

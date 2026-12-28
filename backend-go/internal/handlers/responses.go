@@ -232,7 +232,7 @@ func ResponsesHandlerWithAPIKey(
 			}
 		}
 
-		isMultiChannel := applyAPIKeyModelAssignment(c, "responses", responsesReq.Model) || channelScheduler.IsMultiChannelMode(true) // true = isResponses
+		isMultiChannel := applyAPIKeyModelAssignment(c, "responses", responsesReq.Model) || channelScheduler.NeedsFailoverRouting(true, responsesReq.Model) // true = isResponses
 
 		// Get allowed channels from API key permissions. Composite targets are checked
 		// against the pool they live in, so both allow-lists are needed.

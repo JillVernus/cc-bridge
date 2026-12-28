@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v1.5.175
+
+- fix: A composite channel that is the only active channel of the Codex or Claude pool now uses the backups of its rules when a channel fails, and for Codex checks the accepted answer models. Before, both worked only while another channel was active too. When every channel of a rule cannot be reached, the client now gets 503 instead of 500, as with several active channels.
+
 ## v1.5.174
 
 Fixes for model degrade detection, from a review of v1.5.173:
