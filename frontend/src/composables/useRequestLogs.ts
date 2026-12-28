@@ -21,6 +21,7 @@ const NO_GROUPS: ChangedGroups = {
 interface UseRequestLogsOptions {
   scope: Ref<PortalDataScope | undefined> // undefined for users who only see their own requests
   range: Ref<{ from: string; to: string }>
+  showsNow: Ref<boolean> // whether requests that start now belong to the range
   refreshQuota: () => Promise<void>
   onSubscriptionQuota: (payload: SubscriptionQuotaPayload) => void
   onLogEvent: (kind: 'created' | 'updated', payload: LogCreatedPayload | LogUpdatedPayload) => void
@@ -43,6 +44,7 @@ const useFlash = <T>(none: T) => {
 export const useRequestLogs = ({
   scope,
   range,
+  showsNow,
   refreshQuota,
   onSubscriptionQuota,
   onLogEvent,
@@ -158,12 +160,14 @@ export const useRequestLogs = ({
   const onLogCreated = (payload: LogCreatedPayload) => {
     onLogEvent('created', payload)
     const row = createdLogRow(payload)
-    if (matchesChannelFilter(row, channelFilter.value) && !logs.value.some(log => log.id === row.id)) {
-      const afterInsert = beforeRowInsert()
-      logs.value = [row, ...logs.value.slice(0, PAGE_SIZE - 1)]
-      total.value++
-      if (afterInsert) nextTick(afterInsert)
-    }
+    if (!showsNow.value || !matchesChannelFilter(row, channelFilter.value)) return
+    if (logs.value.some(log => log.id === row.id)) return
+    total.value++
+    hasMore.value = offset.value + PAGE_SIZE < total.value
+    if (offset.value > 0) return
+    const afterInsert = beforeRowInsert()
+    logs.value = [row, ...logs.value.slice(0, PAGE_SIZE - 1)]
+    if (afterInsert) nextTick(afterInsert)
     flashNew(new Set([row.id]))
   }
 

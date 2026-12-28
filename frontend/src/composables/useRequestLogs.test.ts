@@ -94,11 +94,13 @@ const setup = async (rows: RequestLog[] = [log('a'), log('b')], role: PortalData
   )
   const scope = ref<PortalDataScope | undefined>(role ?? undefined)
   const range = ref({ from: 'F', to: 'T' })
+  const showsNow = ref(true)
   const events: string[] = []
   const [page, mounted] = mountComposable(() =>
     useRequestLogs({
       scope,
       range,
+      showsNow,
       refreshQuota: async () => {
         events.push('quota')
       },
@@ -116,7 +118,7 @@ const setup = async (rows: RequestLog[] = [log('a'), log('b')], role: PortalData
     FakeEventSource.current.onopen?.()
     await settle()
   }
-  return { page, server, requests, scope, range, events, live }
+  return { page, server, requests, scope, range, showsNow, events, live }
 }
 const emit = (type: string, data: unknown) => FakeEventSource.current.emit(type, data)
 
@@ -211,6 +213,32 @@ describe('useRequestLogs', () => {
     expect(page.newIds.value).toEqual(new Set(['new']))
     await settle()
     expect(events).toEqual(['created new', 'before insert', 'created new', 'after insert'])
+  })
+
+  test('offers the next page once a new request does not fit', async () => {
+    const { page } = await setup(Array.from({ length: 49 }, (_, i) => log(`r${i}`)))
+    emit('log:created', log('new1'))
+    expect(page.hasMore.value).toBe(false)
+    emit('log:created', log('new2'))
+    expect(page.hasMore.value).toBe(true)
+  })
+
+  test('adds new requests only to the first page of the current period', async () => {
+    const { page, server, showsNow } = await setup()
+    server.hasMore = true
+    await page.refresh()
+    page.nextPage()
+    await settle()
+    emit('log:created', log('new1'))
+    expect(names(page.logs.value)).toBe('a b')
+    expect(page.total.value).toBe(3)
+
+    page.openFirstPage()
+    await settle()
+    showsNow.value = false
+    emit('log:created', log('new2'))
+    expect(names(page.logs.value)).toBe('a b')
+    expect(page.total.value).toBe(2)
   })
 
   test('adds only requests that match the channel filter, and reloads when one matches later', async () => {

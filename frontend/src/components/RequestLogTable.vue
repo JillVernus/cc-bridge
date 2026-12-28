@@ -141,6 +141,7 @@ const requests = reactive(
   useRequestLogs({
     scope: computed(() => (isAdmin.value ? props.adminScope || 'all' : undefined)),
     range: computed(() => period.range),
+    showsNow: computed(() => period.isCurrent),
     refreshQuota: quota.refresh,
     onSubscriptionQuota: quota.receive,
     onLogEvent: (kind, payload) => subscriptionUsage.value?.observe(kind, payload),
