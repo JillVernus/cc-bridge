@@ -34,11 +34,9 @@ describe('DebugLogSettings archive UI & ClearAll warning', () => {
     expect(enSource).toContain('Archive PostgreSQL remain preserved and readable')
   })
 
-  test('RequestLogTable Clear All warns that archived debug log UI index is lost', async () => {
-    const tableSource = await readSource('./RequestLogTable.vue')
+  test('clearing the request logs warns that archived debug log UI index is lost', async () => {
     const enSource = await readSource('../locales/en.ts')
 
-    expect(tableSource).toContain("t('requestLog.confirmClearArchiveWarning')")
     expect(enSource).toContain('ownership and metadata index needed to view archived debug logs in the UI')
   })
 })

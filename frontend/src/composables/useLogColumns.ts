@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, ref, type Ref, type UnwrapNestedRefs } from 'vue'
 import i18n from '../plugins/i18n'
 import { migrateLogColumnVisibility, migrateLogColumnWidths } from '../utils/requestLogColumns'
 import { loadStored, saveStored } from '../utils/storage'
@@ -145,3 +145,5 @@ export const useLogColumns = ({ showChannel, viewportWidth }: UseLogColumnsOptio
     resetStackModes
   }
 }
+
+export type LogColumns = UnwrapNestedRefs<ReturnType<typeof useLogColumns>>

@@ -52,22 +52,10 @@ describe('RequestLogTable log admin controls', () => {
 
     expect(source).toContain("const canManageLogAdminSettings = computed(() => props.currentUserRole === 'admin')")
 
-    const settingsDialog = source.slice(
-      source.indexOf('<v-dialog v-model="showSettings"'),
-      source.indexOf('<v-dialog v-model="showConfirmClear"')
-    )
-    expect(settingsDialog).toContain('<template v-if="canManageLogAdminSettings">')
-    expect(settingsDialog).toContain("t('requestLog.retentionCleanup')")
-    expect(settingsDialog).toContain("t('requestLog.userAliasManagement')")
-    expect(settingsDialog).toContain("t('requestLog.databaseOps')")
-
     expect(source).toContain("canManageLogAdminSettings && summaryGroupBy === 'client' && openAliasDialog(String(key))")
     expect(source).toContain(":class=\"{ 'clickable-id': canManageLogAdminSettings && summaryGroupBy === 'client' }\"")
     expect(source).toContain('canManageLogAdminSettings && openAliasDialog(item.clientId)')
     expect(source).not.toContain('class="text-caption mono-text id-cell clickable-id"')
-    expect(source).toContain('if (!canManageLogAdminSettings.value) return')
-    expect(source).toContain('if (canManageLogAdminSettings.value) {')
-    expect(source).toContain('loadUserAliases()')
   })
 
   test('allows regular users to open request body details without enabling admin controls', async () => {
@@ -95,7 +83,6 @@ describe('RequestLogTable user log scope', () => {
     expect(source).toContain("if (!isAdmin && summaryGroupBy.value === 'provider') summaryGroupBy.value = 'apiKey'")
     expect(source).toContain('<v-tooltip v-if="canManageLogAdminSettings" :text="t(\'requestLog.groupByProvider\')"')
     expect(source).toContain("column.key === 'providerName' && canManageLogAdminSettings")
-    expect(source).toContain('if (!canManageLogAdminSettings.value) return')
   })
 
   test('admins can switch all/admin log scope and regular users do not send scope', async () => {

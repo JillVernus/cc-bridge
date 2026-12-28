@@ -513,316 +513,17 @@
       </div>
     </div>
 
-    <v-dialog v-model="showSettings" max-width="500">
-      <v-card class="settings-card modal-card">
-        <v-card-title class="d-flex align-center modal-header pa-4">
-          <v-icon class="mr-2">mdi-cog</v-icon>
-          {{ t('requestLog.settings') }}
-          <v-spacer />
-          <v-btn icon variant="text" size="small" @click="showSettings = false" class="modal-action-btn">
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-        </v-card-title>
-        <v-card-text class="modal-content">
-          <div class="settings-section mb-4">
-            <div class="text-subtitle-2 mb-2">{{ t('requestLog.columnVisibility') }}</div>
-            <div class="column-visibility-grid">
-              <v-checkbox
-                v-for="(name, key) in columns.names"
-                :key="key"
-                :model-value="columns.visibility[key]"
-                :label="name"
-                density="compact"
-                hide-details
-                class="column-visibility-checkbox"
-                @update:model-value="columns.toggleVisibility(key)"
-              />
-            </div>
-            <div class="d-flex align-center ga-2 mt-2">
-              <v-btn size="small" variant="tonal" @click="columns.showAll">
-                <v-icon class="mr-1" size="16">mdi-eye</v-icon>
-                {{ t('requestLog.showAllColumns') }}
-              </v-btn>
-            </div>
-            <div class="text-caption text-grey mt-2">{{ t('requestLog.columnVisibilityDesc') }}</div>
-          </div>
-
-          <v-divider class="my-4" />
-
-          <!-- Column Stacking Settings -->
-          <div class="settings-section mb-4">
-            <div class="text-subtitle-2 mb-2 d-flex align-center">
-              <v-icon size="18" class="mr-1">mdi-arrow-collapse-vertical</v-icon>
-              {{ t('requestLog.columnStacking') }}
-            </div>
-            <div class="stacking-options">
-              <div v-for="pair in columns.stackPairs" :key="pair.primary" class="stacking-row">
-                <span class="text-body-2 stacking-label">{{ pair.label }}</span>
-                <v-btn-toggle
-                  :model-value="pair.mode"
-                  mandatory
-                  density="compact"
-                  variant="outlined"
-                  divided
-                  class="stacking-toggle"
-                  @update:model-value="columns.setStackMode(pair.primary, $event)"
-                >
-                  <v-btn value="expanded" size="x-small">
-                    {{ t('requestLog.stackExpanded') }}
-                  </v-btn>
-                  <v-btn value="stacked" size="x-small">
-                    {{ t('requestLog.stackStacked') }}
-                  </v-btn>
-                  <v-btn value="responsive" size="x-small">
-                    {{ t('requestLog.stackAuto') }}
-                  </v-btn>
-                </v-btn-toggle>
-              </div>
-            </div>
-            <div class="d-flex align-center ga-2 mt-2">
-              <v-btn size="small" variant="tonal" @click="columns.resetStackModes">
-                <v-icon size="16" class="mr-1">mdi-restore</v-icon>
-                {{ t('requestLog.resetStacking') }}
-              </v-btn>
-            </div>
-            <div class="text-caption text-grey mt-2">{{ t('requestLog.columnStackingDesc') }}</div>
-          </div>
-
-          <v-divider class="my-4" />
-
-          <div class="settings-section mb-4">
-            <div class="text-subtitle-2 mb-2">{{ t('requestLog.columnWidthSettings') }}</div>
-            <v-btn color="primary" variant="tonal" @click="columns.resetWidths">
-              <v-icon class="mr-1">mdi-table-refresh</v-icon>
-              {{ t('requestLog.resetColumnWidth') }}
-            </v-btn>
-            <div class="text-caption text-grey mt-2">{{ t('requestLog.resetColumnWidthDesc') }}</div>
-          </div>
-
-          <v-divider class="my-4" />
-
-          <div class="settings-section mb-4">
-            <div class="text-subtitle-2 mb-2">{{ t('requestLog.autoRefreshInterval') }}</div>
-            <div class="d-flex align-center ga-3">
-              <v-slider
-                :model-value="autoRefreshInterval"
-                :min="1"
-                :max="60"
-                :step="1"
-                thumb-label
-                hide-details
-                style="max-width: 300px"
-                @update:model-value="setPollingInterval"
-              />
-              <span class="text-body-2" style="min-width: 60px">{{ autoRefreshInterval }}s</span>
-            </div>
-            <div class="text-caption text-grey mt-2">{{ t('requestLog.autoRefreshIntervalDesc') }}</div>
-          </div>
-
-          <template v-if="canManageLogAdminSettings">
-            <v-divider class="my-4" />
-
-            <div class="settings-section mb-4">
-              <div class="text-subtitle-2 mb-2">{{ t('requestLog.retentionCleanup') }}</div>
-              <div class="d-flex align-center ga-2">
-                <v-select
-                  v-model="retentionDays"
-                  :items="retentionOptions"
-                  item-title="label"
-                  item-value="value"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  style="max-width: 180px"
-                />
-                <v-btn color="warning" variant="tonal" @click="confirmCleanupLogs" :loading="cleaning">
-                  <v-icon class="mr-1">mdi-broom</v-icon>
-                  {{ t('requestLog.cleanup') }}
-                </v-btn>
-              </div>
-              <div class="text-caption text-grey mt-2">{{ t('requestLog.retentionCleanupDesc') }}</div>
-            </div>
-
-            <v-divider class="my-4" />
-
-            <div class="settings-section mb-4">
-              <div class="text-subtitle-2 mb-2">{{ t('requestLog.userAliasManagement') }}</div>
-
-              <!-- Alias List -->
-              <div v-if="Object.keys(userAliases).length > 0" class="alias-list mb-3">
-                <div
-                  v-for="(alias, visibleUserId) in userAliases"
-                  :key="visibleUserId"
-                  class="alias-item d-flex align-center"
-                >
-                  <span class="alias-name font-weight-medium">{{ alias }}</span>
-                  <span class="mx-2 text-grey">→</span>
-                  <v-tooltip location="top">
-                    <template v-slot:activator="{ props }">
-                      <span v-bind="props" class="alias-userid mono-text">
-                        {{ formatId(normalizeUserId(String(visibleUserId))) }}
-                      </span>
-                    </template>
-                    <span class="id-tooltip">{{ normalizeUserId(String(visibleUserId)) }}</span>
-                  </v-tooltip>
-                  <v-spacer />
-                  <v-btn icon size="x-small" variant="text" @click="openAliasDialog(String(visibleUserId))">
-                    <v-icon size="16">mdi-pencil</v-icon>
-                  </v-btn>
-                  <v-btn icon size="x-small" variant="text" color="error" @click="removeAlias(String(visibleUserId))">
-                    <v-icon size="16">mdi-delete</v-icon>
-                  </v-btn>
-                </div>
-              </div>
-              <div v-else class="text-caption text-grey mb-3">
-                {{ t('requestLog.noAliases') }}
-              </div>
-
-              <div class="text-caption text-grey">{{ t('requestLog.userAliasDesc') }}</div>
-            </div>
-
-            <v-divider class="my-4" />
-
-            <div class="settings-section">
-              <div class="text-subtitle-2 mb-2">{{ t('requestLog.databaseOps') }}</div>
-              <v-btn color="error" variant="tonal" @click="confirmClearLogs" :loading="clearing">
-                <v-icon class="mr-1">mdi-delete</v-icon>
-                {{ t('requestLog.clearLogs') }}
-              </v-btn>
-              <div class="text-caption text-grey mt-2">{{ t('requestLog.clearLogsDesc') }}</div>
-            </div>
-          </template>
-        </v-card-text>
-      </v-card>
-    </v-dialog>
-
-    <v-dialog v-if="canManageLogAdminSettings" v-model="showConfirmClear" max-width="400">
-      <v-card class="modal-card">
-        <v-card-title class="d-flex align-center modal-header pa-4 text-error">
-          {{ t('requestLog.confirmClear') }}
-          <v-spacer />
-          <v-btn icon variant="text" size="small" @click="showConfirmClear = false" class="modal-action-btn">
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-          <v-btn
-            icon
-            variant="flat"
-            size="small"
-            color="error"
-            @click="clearLogs"
-            :loading="clearing"
-            class="modal-action-btn"
-          >
-            <v-icon>mdi-check</v-icon>
-          </v-btn>
-        </v-card-title>
-        <v-card-text class="modal-content">
-          <div>{{ t('requestLog.confirmClearDesc') }}</div>
-          <v-alert type="warning" variant="tonal" density="compact" class="mt-3 text-caption">
-            {{ t('requestLog.confirmClearArchiveWarning') }}
-          </v-alert>
-        </v-card-text>
-      </v-card>
-    </v-dialog>
-
-    <v-dialog v-if="canManageLogAdminSettings" v-model="showConfirmCleanup" max-width="400">
-      <v-card class="modal-card">
-        <v-card-title class="d-flex align-center modal-header pa-4 text-warning">
-          {{ t('requestLog.confirmCleanup') }}
-          <v-spacer />
-          <v-btn icon variant="text" size="small" @click="showConfirmCleanup = false" class="modal-action-btn">
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-          <v-btn
-            icon
-            variant="flat"
-            size="small"
-            color="warning"
-            @click="cleanupLogs"
-            :loading="cleaning"
-            class="modal-action-btn"
-          >
-            <v-icon>mdi-check</v-icon>
-          </v-btn>
-        </v-card-title>
-        <v-card-text class="modal-content">{{
-          t('requestLog.confirmCleanupDesc', { days: retentionDays })
-        }}</v-card-text>
-      </v-card>
-    </v-dialog>
-
-    <v-dialog v-if="canManageLogAdminSettings" v-model="showCleanupResult" max-width="400">
-      <v-card class="modal-card">
-        <v-card-title class="d-flex align-center modal-header pa-4 text-success">
-          <v-icon class="mr-2" color="success">mdi-check-circle</v-icon>
-          {{ t('requestLog.cleanupComplete') }}
-          <v-spacer />
-          <v-btn icon variant="text" size="small" @click="showCleanupResult = false" class="modal-action-btn">
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-        </v-card-title>
-        <v-card-text class="modal-content">
-          <div class="text-body-1">
-            {{ t('requestLog.cleanupResultDesc', { count: cleanupResultCount, days: cleanupResultDays }) }}
-          </div>
-        </v-card-text>
-      </v-card>
-    </v-dialog>
-
-    <v-dialog v-if="canManageLogAdminSettings" v-model="showAliasDialog" max-width="450">
-      <v-card class="modal-card">
-        <v-card-title class="d-flex align-center modal-header pa-4">
-          <v-icon class="mr-2">mdi-account-edit</v-icon>
-          {{ t('requestLog.assignAlias') }}
-          <v-spacer />
-          <v-btn icon variant="text" size="small" @click="showAliasDialog = false" class="modal-action-btn">
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-          <v-btn
-            icon
-            variant="flat"
-            size="small"
-            color="primary"
-            @click="saveAlias"
-            :disabled="!!aliasError || !aliasInput.trim()"
-            class="modal-action-btn"
-          >
-            <v-icon>mdi-check</v-icon>
-          </v-btn>
-        </v-card-title>
-        <v-card-text class="modal-content">
-          <!-- Full User ID (read-only) -->
-          <div class="text-caption text-grey mb-1">{{ t('requestLog.clientId') }}</div>
-          <div class="mono-text text-body-2 mb-4 user-id-display">
-            {{ normalizeUserId(editingUserId) }}
-          </div>
-
-          <!-- Alias Input -->
-          <v-text-field
-            v-model="aliasInput"
-            :label="t('requestLog.aliasName')"
-            :error-messages="aliasError"
-            :placeholder="t('requestLog.aliasPlaceholder')"
-            density="compact"
-            variant="outlined"
-            maxlength="30"
-            counter
-          />
-          <!-- Remove alias button (only shown if alias exists) -->
-          <v-btn
-            v-if="getUserAlias(editingUserId)"
-            color="error"
-            variant="tonal"
-            size="small"
-            @click="removeAlias()"
-            class="mt-2"
-          >
-            <v-icon class="mr-1" size="16">mdi-delete</v-icon>
-            {{ t('requestLog.removeAlias') }}
-          </v-btn>
-        </v-card-text>
-      </v-card>
-    </v-dialog>
+    <LogSettingsDialog
+      v-model="showSettings"
+      :is-admin="canManageLogAdminSettings"
+      :columns="columns"
+      :polling-interval="pollingInterval"
+      :aliases="aliases"
+      @update:polling-interval="setPollingInterval"
+      @edit-alias="openAliasDialog"
+      @logs-removed="refreshLogs"
+    />
+    <LogAliasDialog v-if="canManageLogAdminSettings" ref="aliasDialog" :aliases="aliases" />
 
     <SubscriptionUsage
       v-if="showSubscriptionUsage"
@@ -1804,10 +1505,13 @@ import { useLogDateRange } from '../composables/useLogDateRange'
 import { useRequestLogs } from '../composables/useRequestLogs'
 import { useSubscriptionQuota } from '../composables/useSubscriptionQuota'
 import { useLogPanels } from '../composables/useLogPanels'
+import { useUserAliases } from '../composables/useUserAliases'
 import RequestDebugModal from './RequestDebugModal.vue'
 import CheckedSessionChips from './CheckedSessionChips.vue'
 import ConcurrencyChips from './requestLog/ConcurrencyChips.vue'
 import LogActionBar from './requestLog/LogActionBar.vue'
+import LogAliasDialog from './requestLog/LogAliasDialog.vue'
+import LogSettingsDialog from './requestLog/LogSettingsDialog.vue'
 import SubscriptionUsage from './requestLog/SubscriptionUsage.vue'
 import {
   cacheHitRate,
@@ -1910,7 +1614,7 @@ const {
   streamState,
   isLive,
   pollingEnabled,
-  pollingInterval: autoRefreshInterval,
+  pollingInterval,
   toggleStream,
   togglePolling,
   setPollingInterval
@@ -1923,12 +1627,10 @@ const {
   beforeRowInsert: () => trackRowShift()
 })
 
-// User alias state
-const userAliases = ref<Record<string, string>>({})
-const showAliasDialog = ref(false)
-const editingUserId = ref<string>('')
-const aliasInput = ref<string>('')
-const aliasError = ref<string>('')
+const aliases = reactive(useUserAliases(canManageLogAdminSettings))
+const aliasDialog = ref<InstanceType<typeof LogAliasDialog> | null>(null)
+const openAliasDialog = (userId: string) => aliasDialog.value?.open(userId)
+const getUserAlias = (userId: string) => aliases.names[userId]
 
 // Debug modal state
 const showDebugModal = ref(false)
@@ -2002,25 +1704,7 @@ const toggleSummarySort = (column: SummarySortColumn) => {
   }
 }
 
-// Settings
 const showSettings = ref(false)
-const showConfirmClear = ref(false)
-const clearing = ref(false)
-
-// Cleanup
-const showConfirmCleanup = ref(false)
-const showCleanupResult = ref(false)
-const cleaning = ref(false)
-const retentionDays = ref(30)
-const cleanupResultCount = ref(0)
-const cleanupResultDays = ref(0)
-const retentionOptions = computed(() => [
-  { label: t('requestLog.retention30'), value: 30 },
-  { label: t('requestLog.retention60'), value: 60 },
-  { label: t('requestLog.retention90'), value: 90 },
-  { label: t('requestLog.retention180'), value: 180 },
-  { label: t('requestLog.retention365'), value: 365 }
-])
 
 const currentGroups = computed(() => groupsOf(stats.value, summaryGroupBy.value))
 const currentSortedData = computed(() =>
@@ -2028,43 +1712,6 @@ const currentSortedData = computed(() =>
 )
 const currentTotals = computed(() => totalOfGroups(currentGroups.value))
 const currentUpdatedSet = computed(() => updatedGroups.value[summaryGroupBy.value])
-
-// User alias API functions
-const loadUserAliases = async () => {
-  if (!canManageLogAdminSettings.value) return
-
-  try {
-    // First, check if there are aliases in localStorage to migrate
-    const localAliases = localStorage.getItem('requestlog-user-aliases')
-    if (localAliases) {
-      const parsed = JSON.parse(localAliases)
-      if (Object.keys(parsed).length > 0) {
-        // Migrate to backend
-        try {
-          await api.importUserAliases(parsed)
-          localStorage.removeItem('requestlog-user-aliases')
-          console.log('Migrated user aliases from localStorage to backend')
-        } catch (e) {
-          console.warn('Failed to migrate aliases to backend:', e)
-        }
-      }
-    }
-
-    // Load from backend
-    userAliases.value = await api.getUserAliases()
-  } catch (e) {
-    console.error('Failed to load user aliases:', e)
-    // Fallback to localStorage if backend fails
-    try {
-      const saved = localStorage.getItem('requestlog-user-aliases')
-      if (saved) {
-        userAliases.value = JSON.parse(saved)
-      }
-    } catch (e2) {
-      console.error('Failed to load user aliases from localStorage:', e2)
-    }
-  }
-}
 
 // Load API keys for displaying names
 const loadAPIKeys = async () => {
@@ -2082,20 +1729,6 @@ const getAPIKeyName = (apiKeyId?: number): string | null => {
   // apiKeyId = 0 means master key (bootstrap admin from .env)
   if (apiKeyId === 0) return 'master'
   return apiKeyMap.value.get(apiKeyId) || null
-}
-
-// User alias helper functions
-const getUserAlias = (userId: string): string | null => {
-  return userAliases.value[userId] || null
-}
-
-const isAliasUnique = (alias: string, excludeUserId?: string): boolean => {
-  const lowerAlias = alias.toLowerCase().trim()
-  for (const [userId, existingAlias] of Object.entries(userAliases.value)) {
-    if (excludeUserId && userId === excludeUserId) continue
-    if (existingAlias.toLowerCase().trim() === lowerAlias) return false
-  }
-  return true
 }
 
 const getDisplayUserId = (userId: string): string => {
@@ -2545,119 +2178,7 @@ const openDebugModal = (item: RequestLog) => {
   showDebugModal.value = true
 }
 
-const confirmClearLogs = () => {
-  if (!canManageLogAdminSettings.value) return
-  showConfirmClear.value = true
-}
-
-const clearLogs = async () => {
-  if (!canManageLogAdminSettings.value) return
-
-  clearing.value = true
-  try {
-    await api.clearRequestLogs()
-    showConfirmClear.value = false
-    showSettings.value = false
-    refreshLogs()
-  } catch (error) {
-    console.error('Failed to clear logs:', error)
-  } finally {
-    clearing.value = false
-  }
-}
-
-const confirmCleanupLogs = () => {
-  if (!canManageLogAdminSettings.value) return
-  showConfirmCleanup.value = true
-}
-
-const cleanupLogs = async () => {
-  if (!canManageLogAdminSettings.value) return
-
-  cleaning.value = true
-  try {
-    const result = await api.cleanupRequestLogs(retentionDays.value)
-    showConfirmCleanup.value = false
-    cleanupResultCount.value = result.deletedCount
-    cleanupResultDays.value = result.retentionDays
-    showCleanupResult.value = true
-    refreshLogs()
-  } catch (error) {
-    console.error('Failed to cleanup logs:', error)
-  } finally {
-    cleaning.value = false
-  }
-}
-
-// User alias dialog functions
-const openAliasDialog = (userId: string) => {
-  if (!canManageLogAdminSettings.value) return
-
-  editingUserId.value = userId
-  aliasInput.value = getUserAlias(userId) || ''
-  aliasError.value = ''
-  showAliasDialog.value = true
-}
-
-const validateAlias = () => {
-  if (!canManageLogAdminSettings.value) return
-
-  const alias = aliasInput.value.trim()
-  if (!alias) {
-    aliasError.value = ''
-    return
-  }
-  if (!isAliasUnique(alias, editingUserId.value)) {
-    aliasError.value = t('requestLog.aliasNotUnique')
-  } else {
-    aliasError.value = ''
-  }
-}
-
-watch(aliasInput, validateAlias)
-
-const saveAlias = async () => {
-  if (!canManageLogAdminSettings.value) return
-
-  const alias = aliasInput.value.trim()
-  if (!alias || aliasError.value) return
-
-  try {
-    await api.setUserAlias(editingUserId.value, alias)
-    userAliases.value[editingUserId.value] = alias
-    showAliasDialog.value = false
-  } catch (e: unknown) {
-    const error = e as Error
-    if (error.message?.includes('already in use')) {
-      aliasError.value = t('requestLog.aliasNotUnique')
-    } else {
-      console.error('Failed to save alias:', e)
-      aliasError.value = 'Failed to save alias'
-    }
-  }
-}
-
-const removeAlias = async (userId?: string) => {
-  if (!canManageLogAdminSettings.value) return
-
-  const targetId = userId || editingUserId.value
-  try {
-    await api.deleteUserAlias(targetId)
-    delete userAliases.value[targetId]
-    if (!userId) {
-      showAliasDialog.value = false
-    }
-  } catch (e) {
-    console.error('Failed to remove alias:', e)
-  }
-}
-
-onMounted(() => {
-  if (canManageLogAdminSettings.value) {
-    loadUserAliases()
-  }
-  loadAPIKeys()
-})
+onMounted(loadAPIKeys)
 </script>
 
 <style scoped src="./requestLog/shared.css"></style>
@@ -2665,31 +2186,6 @@ onMounted(() => {
 <style scoped>
 .request-log-container {
   padding: 0;
-}
-
-/* Modal card structure */
-.modal-card {
-  display: flex;
-  flex-direction: column;
-  max-height: 85vh;
-}
-
-.modal-header {
-  flex-shrink: 0;
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-}
-
-.modal-content {
-  flex: 1;
-  overflow-y: auto;
-  min-height: 0;
-  padding: 16px;
-}
-
-/* iOS-style action buttons */
-.modal-action-btn {
-  width: 36px;
-  height: 36px;
 }
 
 /* Top panels container with flex layout */
@@ -2788,17 +2284,6 @@ onMounted(() => {
 .provider-chip :deep(.custom-icon svg) {
   width: 14px;
   height: 14px;
-}
-
-.mono-text {
-  font-family: 'Courier New', monospace;
-}
-
-.id-tooltip {
-  font-family: 'Courier New', monospace;
-  font-size: 12px;
-  white-space: nowrap;
-  color: #fff;
 }
 
 .id-cell {
@@ -3691,11 +3176,6 @@ onMounted(() => {
   color: #bdbdbd;
 }
 
-.settings-card {
-  max-height: 80vh;
-  overflow-y: auto;
-}
-
 /* =========================================
    Mobile Responsive Styles (≤600px)
    ========================================= */
@@ -3829,57 +3309,6 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 
-/* User ID display in dialog */
-.user-id-display {
-  background: rgba(var(--v-theme-on-surface), 0.05);
-  padding: 8px 12px;
-  border-radius: 4px;
-  word-break: break-all;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-}
-
-/* Alias list in settings */
-.alias-list {
-  max-height: 200px;
-  overflow-y: auto;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-  border-radius: 4px;
-}
-
-.alias-item {
-  padding: 8px 12px;
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-}
-
-.alias-item:last-child {
-  border-bottom: none;
-}
-
-.alias-name {
-  min-width: 80px;
-  color: rgb(var(--v-theme-primary));
-}
-
-.alias-userid {
-  font-size: 0.8rem;
-  color: rgba(var(--v-theme-on-surface), 0.7);
-}
-
-/* Column visibility grid */
-.column-visibility-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0;
-}
-
-.column-visibility-checkbox {
-  margin: 0;
-}
-
-.column-visibility-checkbox :deep(.v-label) {
-  font-size: 0.875rem;
-}
-
 /* =========================================
    Stacked Column Styles
    ========================================= */
@@ -3915,40 +3344,6 @@ onMounted(() => {
 .stacked-tooltip strong {
   color: rgba(255, 255, 255, 0.7);
   margin-right: 4px;
-}
-
-/* Settings stacking rows */
-.stacking-options {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.stacking-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 8px;
-  border-radius: 6px;
-  transition: background-color 200ms;
-}
-
-.stacking-row:hover {
-  background-color: rgba(var(--v-theme-on-surface), 0.04);
-}
-
-.stacking-label {
-  font-weight: 500;
-  min-width: 140px;
-}
-
-.stacking-toggle {
-  height: 28px;
-}
-
-.stacking-toggle .v-btn {
-  font-size: 0.7rem !important;
-  padding: 0 8px !important;
 }
 
 /* Mobile Card View */

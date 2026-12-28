@@ -32,3 +32,14 @@
     min-height: 44px !important;
   }
 }
+
+.mono-text {
+  font-family: 'Courier New', monospace;
+}
+
+.id-tooltip {
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  white-space: nowrap;
+  color: #fff;
+}
