@@ -34,7 +34,7 @@ const channel = (extra: Partial<Channel>): Channel => ({
   ],
   ...extra
 })
-const relay = channel({ id: 'relay', index: 1, name: 'Relay', serviceType: 'responses', baseUrl: 'https://relay.example' })
+const relay = channel({ id: 'relay', index: 1, serviceType: 'responses', baseUrl: 'https://relay.example' })
 
 const open = async (pool: ChannelPool, edited: Channel | null) => {
   const saves: { channel: Channel; options: Record<string, unknown> }[] = []
@@ -44,7 +44,9 @@ const open = async (pool: ChannelPool, edited: Channel | null) => {
     channel: edited,
     channelType: pool,
     responsesChannels: [relay],
-    onSave: (channel: Channel, options: Record<string, unknown>) => saves.push(JSON.parse(JSON.stringify({ channel, options }))),
+    onSave: (channel: Channel, options: Record<string, unknown>) => {
+      saves.push(JSON.parse(JSON.stringify({ channel, options })))
+    },
     'onUpdate:show': (show: boolean) => (props.show = show)
   })
   const shown = await showPage(AddChannelModal, props)
@@ -92,7 +94,11 @@ test('adds a channel from a pasted address and keys', async () => {
   await input.emit('update:modelValue', 'https://api.relay.example/ sk-1, sk-2\nsk-1 word')
   await input.emit('input', {})
   const { channel, options } = await save()
-  expect(channel).toMatchObject({ serviceType: 'responses', baseUrl: 'https://api.relay.example', apiKeys: ['sk-1', 'sk-2'] })
+  expect(channel).toMatchObject({
+    serviceType: 'responses',
+    baseUrl: 'https://api.relay.example',
+    apiKeys: ['sk-1', 'sk-2']
+  })
   expect(channel.name).toMatch(/^relay-\w{6}$/)
   expect(options).toEqual({ isQuickAdd: true })
 })
@@ -154,4 +160,58 @@ test('starts empty for every channel, also after a save', async () => {
   expect(field('addChannel.addNewApiKey').props.modelValue).toBe('')
   expect(field('addChannel.sourceModel').props.modelValue).toBe('')
   expect(field('addChannel.modelNameDefault').props.modelValue).toBe('')
+})
+
+test('the detailed form takes over what was pasted', async () => {
+  const { shown, save } = await open('chat', null)
+  const input = shown.find('v-textarea.quick-input-textarea')
+  await input.emit('update:modelValue', 'https://relay.example sk-1')
+  await shown.find('v-btn.mode-toggle-btn').click()
+  const { channel, options } = await save()
+  expect(channel).toMatchObject({ serviceType: 'openai', baseUrl: 'https://relay.example', apiKeys: ['sk-1'] })
+  expect(channel.name).toMatch(/^relay-/)
+  expect(options).toEqual({ removeExistingKeyIndexes: [] })
+})
+
+test('a model check needs a model, and hides the transports it turns off', async () => {
+  const { shown, saveButton } = await open('responses', channel({ serviceType: 'responses' }))
+  const transports = [i18n.global.t('addChannel.responsesWebSocket'), i18n.global.t('addChannel.continueThinking')]
+  const shownTransports = () => {
+    const titles = shown.all('div.text-body-1').map(title => title.text)
+    return transports.filter(name => titles.includes(name))
+  }
+  expect(shownTransports()).toEqual(transports)
+  expect(saveButton().props.disabled).toBe(false)
+  const check = shown.all('v-switch').find(node => node.props['aria-label'] === i18n.global.t('degradeCheck.title'))
+  await check?.emit('update:modelValue', true)
+  expect(shownTransports()).toEqual([])
+  expect(saveButton().props.disabled).toBe(true)
+})
+
+test('a new OAuth channel needs a login', async () => {
+  const { shown, fill, save, saveButton } = await open('responses', null)
+  await shown.find('v-btn.mode-toggle-btn').click()
+  await fill('addChannel.channelNameLabel', 'Codex')
+  await fill('addChannel.serviceType', 'openai-oauth')
+  expect(saveButton().props.disabled).toBe(true)
+  const input = shown.find('v-textarea.oauth-json-textarea')
+  await input.emit('update:modelValue', '{}')
+  await input.emit('input', {})
+  expect(input.props['error-messages']).toBe(i18n.global.t('addChannel.oauthMissingAccessToken'))
+  await input.emit('update:modelValue', '{"access_token":"at","account_id":"account-12345","refresh_token":"rt"}')
+  await input.emit('input', {})
+  expect(shown.text).toContain('account-1234...')
+  expect((await save()).channel.oauthTokens).toMatchObject({ access_token: 'at', refresh_token: 'rt' })
+})
+
+test('moves an existing key at once, only in pools that support it', async () => {
+  const moves = spyOn(api, 'moveApiKey').mockImplementation(async () => {})
+  spies.push(moves)
+  const { shown, button, reopen, props } = await open('messages', channel({}))
+  await button('mdi-arrow-up-bold').click()
+  expect(moves).toHaveBeenCalledWith('messages', 4, 1, 'top')
+  expect(shown.text.indexOf('sk-1***')).toBeLessThan(shown.text.indexOf('sk-0***'))
+  props.channelType = 'gemini'
+  await reopen(channel({}))
+  expect(() => button('mdi-arrow-up-bold')).toThrow()
 })

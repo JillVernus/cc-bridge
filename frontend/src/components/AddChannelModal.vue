@@ -2,7 +2,7 @@
   <v-dialog :model-value="show" @update:model-value="$emit('update:show', $event)" max-width="800" persistent>
     <v-card rounded="lg" class="modal-card">
       <v-card-title class="d-flex align-center ga-3 pa-4 modal-header" :class="headerClasses">
-        <v-avatar :color="avatarColor" variant="flat" size="40">
+        <v-avatar color="primary" variant="flat" size="40">
           <v-icon :style="headerIconStyle" size="20">{{ isEditing ? 'mdi-pencil' : 'mdi-plus' }}</v-icon>
         </v-avatar>
         <div class="flex-grow-1">
@@ -24,7 +24,7 @@
           {{ isQuickMode ? t('addChannel.detailedConfig') : t('addChannel.quickAdd') }}
         </v-btn>
         <!-- iOS-style action buttons -->
-        <v-btn icon variant="text" size="small" @click="handleCancel" class="modal-action-btn">
+        <v-btn icon variant="text" size="small" @click="cancel" class="modal-action-btn">
           <v-icon>mdi-close</v-icon>
         </v-btn>
         <v-btn
@@ -32,9 +32,9 @@
           variant="flat"
           size="small"
           color="primary"
-          @click="isQuickMode && !isEditing ? handleQuickSubmit() : handleSubmit()"
+          @click="isQuickMode && !isEditing ? submitQuick() : submit()"
           :loading="saving"
-          :disabled="saving || (isQuickMode && !isEditing ? !isQuickFormValid : !isFormValid)"
+          :disabled="saving || (isQuickMode && !isEditing ? !quick.isComplete : !isValid)"
           class="modal-action-btn"
         >
           <v-icon>mdi-check</v-icon>
@@ -44,7 +44,7 @@
       <v-card-text class="pa-6 modal-content">
         <div v-if="!isEditing && isQuickMode">
           <v-textarea
-            v-model="quickInput"
+            v-model="quick.text"
             :label="t('addChannel.inputContent')"
             :placeholder="t('addChannel.inputPlaceholder')"
             variant="outlined"
@@ -52,43 +52,42 @@
             no-resize
             autofocus
             class="quick-input-textarea"
-            @input="parseQuickInput"
           />
 
           <v-card variant="outlined" class="mt-4 detection-status-card" rounded="lg">
             <v-card-text class="pa-4">
               <div class="d-flex flex-column ga-3">
                 <div class="d-flex align-center ga-3">
-                  <v-icon :color="detectedBaseUrl ? 'success' : 'error'" size="20">
-                    {{ detectedBaseUrl ? 'mdi-check-circle' : 'mdi-alert-circle' }}
+                  <v-icon :color="quick.baseUrl ? 'success' : 'error'" size="20">
+                    {{ quick.baseUrl ? 'mdi-check-circle' : 'mdi-alert-circle' }}
                   </v-icon>
                   <div class="flex-grow-1">
                     <div class="text-body-2 font-weight-medium">Base URL</div>
-                    <div class="text-caption" :class="detectedBaseUrl ? 'text-success' : 'text-error'">
-                      {{ detectedBaseUrl || t('addChannel.baseUrlRequired') }}
+                    <div class="text-caption" :class="quick.baseUrl ? 'text-success' : 'text-error'">
+                      {{ quick.baseUrl || t('addChannel.baseUrlRequired') }}
                     </div>
                   </div>
-                  <v-chip v-if="detectedBaseUrl" size="x-small" color="success" variant="tonal">
+                  <v-chip v-if="quick.baseUrl" size="x-small" color="success" variant="tonal">
                     {{ t('addChannel.baseUrlDetected') }}
                   </v-chip>
                 </div>
 
                 <div class="d-flex align-center ga-3">
-                  <v-icon :color="detectedApiKeys.length > 0 ? 'success' : 'error'" size="20">
-                    {{ detectedApiKeys.length > 0 ? 'mdi-check-circle' : 'mdi-alert-circle' }}
+                  <v-icon :color="quick.apiKeys.length > 0 ? 'success' : 'error'" size="20">
+                    {{ quick.apiKeys.length > 0 ? 'mdi-check-circle' : 'mdi-alert-circle' }}
                   </v-icon>
                   <div class="flex-grow-1">
                     <div class="text-body-2 font-weight-medium">{{ t('addChannel.apiKeysLabel') }}</div>
-                    <div class="text-caption" :class="detectedApiKeys.length > 0 ? 'text-success' : 'text-error'">
+                    <div class="text-caption" :class="quick.apiKeys.length > 0 ? 'text-success' : 'text-error'">
                       {{
-                        detectedApiKeys.length > 0
-                          ? t('addChannel.keysDetected', { count: detectedApiKeys.length })
+                        quick.apiKeys.length > 0
+                          ? t('addChannel.keysDetected', { count: quick.apiKeys.length })
                           : t('addChannel.atLeastOneKey')
                       }}
                     </div>
                   </div>
-                  <v-chip v-if="detectedApiKeys.length > 0" size="x-small" color="success" variant="tonal">
-                    {{ t('addChannel.keysCount', { count: detectedApiKeys.length }) }}
+                  <v-chip v-if="quick.apiKeys.length > 0" size="x-small" color="success" variant="tonal">
+                    {{ t('addChannel.keysCount', { count: quick.apiKeys.length }) }}
                   </v-chip>
                 </div>
 
@@ -97,7 +96,7 @@
                   <div class="flex-grow-1">
                     <div class="text-body-2 font-weight-medium">{{ t('addChannel.channelName') }}</div>
                     <div class="text-caption text-primary font-weight-medium">
-                      {{ generatedChannelName }}
+                      {{ quick.name }}
                     </div>
                   </div>
                   <v-chip size="x-small" color="primary" variant="tonal"> {{ t('addChannel.autoGenerated') }} </v-chip>
@@ -112,7 +111,7 @@
                         props.channelType === 'responses' ? t('addChannel.responsesType') : t('addChannel.messagesType')
                       }}
                       -
-                      {{ getDefaultServiceType() }}
+                      {{ defaultServiceName }}
                     </div>
                   </div>
                 </div>
@@ -121,22 +120,22 @@
           </v-card>
         </div>
 
-        <v-form v-else ref="formRef" @submit.prevent="handleSubmit">
+        <v-form v-else ref="formRef" @submit.prevent="submit">
           <!-- Tabs for Configuration and Quota -->
           <v-tabs v-model="activeTab" color="primary" class="mb-4">
             <v-tab value="config">
               <v-icon start size="small">mdi-cog</v-icon>
               {{ t('addChannel.configTab') }}
             </v-tab>
-            <v-tab v-if="hasQuotaSettings" value="quota" :disabled="!form.serviceType || isCompositeChannel">
+            <v-tab v-if="options.quota" value="quota" :disabled="!form.serviceType || isComposite">
               <v-icon start size="small">mdi-gauge</v-icon>
               {{ t('addChannel.quotaTab') }}
             </v-tab>
-            <v-tab value="ratelimit" :disabled="!form.serviceType || isCompositeChannel">
+            <v-tab value="ratelimit" :disabled="!form.serviceType || isComposite">
               <v-icon start size="small">mdi-speedometer</v-icon>
               {{ t('addChannel.rateLimitTab') }}
             </v-tab>
-            <v-tab value="contentfilter" :disabled="!form.serviceType || isCompositeChannel">
+            <v-tab value="contentfilter" :disabled="!form.serviceType || isComposite">
               <v-icon start size="small">mdi-filter-check</v-icon>
               {{ t('addChannel.contentFilterTab') }}
             </v-tab>
@@ -173,7 +172,7 @@
                 </v-col>
 
                 <!-- Messages + Responses: reuse existing Responses channel config -->
-                <v-col cols="12" v-if="showResponsesImportPicker">
+                <v-col cols="12" v-if="options.responsesImport">
                   <v-select
                     v-model="form.importFromResponsesChannelId"
                     :label="t('addChannel.importResponsesChannel')"
@@ -189,7 +188,7 @@
                   />
                 </v-col>
 
-                <v-col cols="12" v-if="!isOAuthChannel && !isCompositeChannel">
+                <v-col cols="12" v-if="!isOAuth && !isComposite">
                   <v-text-field
                     v-model="form.baseUrl"
                     :label="t('addChannel.baseUrl')"
@@ -200,13 +199,13 @@
                     type="url"
                     :rules="[rules.required, rules.url]"
                     required
-                    :hint="isUsingResponsesImport ? t('addChannel.importResponsesApplied') : getUrlHint()"
+                    :hint="importsKeys ? t('addChannel.importResponsesApplied') : urlHint"
                     persistent-hint
-                    :readonly="isUsingResponsesImport"
+                    :readonly="importsKeys"
                   />
                 </v-col>
 
-                <v-col cols="12" v-if="isOAuthChannel">
+                <v-col cols="12" v-if="isOAuth">
                   <v-alert type="info" variant="tonal" density="compact" rounded="lg">
                     <div class="d-flex align-center ga-2">
                       <v-icon size="small">mdi-lock</v-icon>
@@ -218,7 +217,7 @@
                   </v-alert>
                 </v-col>
 
-                <v-col cols="12" v-if="!isCompositeChannel">
+                <v-col cols="12" v-if="!isComposite">
                   <v-text-field
                     v-model="form.website"
                     :label="t('addChannel.websiteLabel')"
@@ -231,7 +230,7 @@
                   />
                 </v-col>
 
-                <v-col cols="12" md="6" v-if="!isCompositeChannel">
+                <v-col cols="12" md="6" v-if="!isComposite">
                   <div class="channel-toggle-row">
                     <div class="channel-toggle-copy">
                       <v-icon color="warning">mdi-shield-alert</v-icon>
@@ -252,7 +251,7 @@
                   </div>
                 </v-col>
 
-                <v-col cols="12" md="6" v-if="showStreamUsageToggle">
+                <v-col cols="12" md="6" v-if="options.streamUsage">
                   <div class="channel-toggle-row">
                     <div class="channel-toggle-copy">
                       <v-icon color="warning">mdi-counter</v-icon>
@@ -273,7 +272,7 @@
                   </div>
                 </v-col>
 
-                <v-col cols="12" md="6" v-if="!isCompositeChannel">
+                <v-col cols="12" md="6" v-if="!isComposite">
                   <v-text-field
                     v-model.number="form.responseHeaderTimeout"
                     :label="t('addChannel.responseTimeout')"
@@ -289,7 +288,7 @@
                   />
                 </v-col>
 
-                <v-col cols="12" md="6" v-if="showCodexServiceTierOverride">
+                <v-col cols="12" md="6" v-if="options.serviceTierOverride">
                   <v-select
                     v-model="form.codexServiceTierOverride"
                     :label="t('addChannel.codexServiceTierOverride')"
@@ -316,7 +315,7 @@
                   />
                 </v-col>
 
-                <v-col cols="12" md="6" v-if="showResponsesEncryptedReasoningMode">
+                <v-col cols="12" md="6" v-if="options.encryptedReasoning">
                   <v-select
                     v-model="form.responsesEncryptedReasoningMode"
                     :label="t('addChannel.responsesEncryptedReasoningMode')"
@@ -333,7 +332,7 @@
                   />
                 </v-col>
 
-                <v-col cols="12" md="6" v-if="showResponsesWebSocketToggle">
+                <v-col cols="12" md="6" v-if="options.webSocket">
                   <div class="channel-toggle-row">
                     <div class="channel-toggle-copy">
                       <v-icon color="primary">mdi-lan-connect</v-icon>
@@ -354,7 +353,7 @@
                   </div>
                 </v-col>
 
-                <v-col cols="12" md="6" v-if="showResponsesWebSocketKeyRotationToggle">
+                <v-col cols="12" md="6" v-if="options.webSocketKeyRotation">
                   <div class="channel-toggle-row">
                     <div class="channel-toggle-copy">
                       <v-icon color="primary">mdi-key-chain-variant</v-icon>
@@ -377,7 +376,7 @@
                   </div>
                 </v-col>
 
-                <v-col cols="12" md="6" v-if="showContinueThinkingToggle">
+                <v-col cols="12" md="6" v-if="options.continueThinking">
                   <div class="channel-toggle-row">
                     <div class="channel-toggle-copy">
                       <v-icon color="primary">mdi-thought-bubble</v-icon>
@@ -398,14 +397,14 @@
                   </div>
                 </v-col>
 
-                <v-col cols="12" v-if="showDegradeCheck">
+                <v-col cols="12" v-if="options.degradeCheck">
                   <DegradeCheckEditor
                     v-model="form.degradeCheck"
-                    :model-suggestions="degradeCheckModelSuggestions"
+                    :model-suggestions="degradeCheckModels"
                   />
                 </v-col>
 
-                <v-col cols="12" md="6" v-if="!isCompositeChannel">
+                <v-col cols="12" md="6" v-if="!isComposite">
                   <v-select
                     v-model="form.keyLoadBalance"
                     :label="t('keyLoadBalance.title')"
@@ -440,7 +439,7 @@
                   />
                 </v-col>
 
-                <v-col cols="12" v-if="isCompositeChannel && !isResponsesComposite">
+                <v-col cols="12" v-if="isComposite && !isResponsesComposite">
                   <CompositeChannelEditor
                     :key="compositeEditorKey"
                     v-model="form.compositeMappings"
@@ -454,12 +453,12 @@
                     :key="compositeEditorKey"
                     v-model="form.compositeMappings"
                     :responses-channels="responsesChannels"
-                    :model-suggestions="responsesModelSuggestions"
-                    :channel-index="editingChannelIndex"
+                    :model-suggestions="knownModelNames"
+                    :channel-index="channel?.index"
                   />
                 </v-col>
 
-                <v-col cols="12" v-if="form.serviceType && !isCompositeChannel">
+                <v-col cols="12" v-if="form.serviceType && !isComposite">
                   <v-card variant="outlined" rounded="lg">
                     <v-card-title class="d-flex align-center justify-space-between pa-4 pb-2">
                       <div class="d-flex align-center ga-2">
@@ -473,7 +472,7 @@
 
                     <v-card-text class="pt-2">
                       <div class="text-body-2 text-medium-emphasis mb-4">
-                        {{ modelMappingHint }}
+                        {{ texts.mappingHint }}
                       </div>
 
                       <div v-if="Object.keys(form.modelMapping).length" class="mb-4">
@@ -499,7 +498,7 @@
                             </v-list-item-title>
 
                             <template v-slot:append>
-                              <v-btn size="small" color="error" icon variant="text" @click="removeModelMapping(source)">
+                              <v-btn size="small" color="error" icon variant="text" @click="mapping.remove(source)">
                                 <v-icon size="small" color="error">mdi-close</v-icon>
                               </v-btn>
                             </template>
@@ -509,7 +508,7 @@
 
                       <div class="d-flex align-center ga-2">
                         <v-select
-                          v-model="newMapping.source"
+                          v-model="mapping.typed.source"
                           :label="t('addChannel.sourceModel')"
                           :items="sourceModelOptions"
                           variant="outlined"
@@ -520,11 +519,11 @@
                         />
                         <v-icon color="primary">mdi-arrow-right</v-icon>
                         <v-combobox
-                          v-model="newMapping.target"
+                          v-model="mapping.typed.target"
                           :label="t('addChannel.targetModel')"
-                          :placeholder="targetModelPlaceholder"
-                          :items="targetModelOptions"
-                          :loading="upstreamModelsLoading"
+                          :placeholder="texts.targetPlaceholder"
+                          :items="mapping.upstreamModels"
+                          :loading="mapping.isFetching"
                           item-value="value"
                           item-title="title"
                           :return-object="false"
@@ -532,20 +531,20 @@
                           density="comfortable"
                           hide-details
                           class="flex-1-1"
-                          @keyup.enter="addModelMapping"
+                          @keyup.enter="mapping.add"
                         >
                           <template #append-inner>
                             <div class="d-flex align-center ga-1">
                               <v-menu location="bottom end" :close-on-content-click="true">
                                 <template #activator="{ props: menuProps }">
-                                  <v-tooltip :text="thinkingSuffixTooltip" location="top">
+                                  <v-tooltip :text="mapping.suffixTooltip" location="top">
                                     <template #activator="{ props: tooltipProps }">
                                       <v-btn
                                         v-bind="{ ...menuProps, ...tooltipProps }"
                                         icon
                                         variant="text"
                                         size="x-small"
-                                        :color="thinkingSuffixColor"
+                                        :color="mapping.suffixColor"
                                         @mousedown.stop.prevent
                                         @click.stop.prevent
                                       >
@@ -555,20 +554,20 @@
                                   </v-tooltip>
                                 </template>
                                 <v-list density="compact">
-                                  <v-list-item @click="setThinkingSuffix('')">
+                                  <v-list-item @click="mapping.setSuffix('')">
                                     <template #prepend>
-                                      <v-icon size="small" v-if="currentThinkingSuffix === ''">mdi-check</v-icon>
+                                      <v-icon size="small" v-if="mapping.suffix === ''">mdi-check</v-icon>
                                     </template>
                                     <v-list-item-title>{{ t('addChannel.thinkingSuffixNone') }}</v-list-item-title>
                                   </v-list-item>
                                   <v-divider />
                                   <v-list-item
-                                    v-for="level in thinkingSuffixLevels"
+                                    v-for="level in THINKING_SUFFIX_LEVELS"
                                     :key="level"
-                                    @click="setThinkingSuffix(level)"
+                                    @click="mapping.setSuffix(level)"
                                   >
                                     <template #prepend>
-                                      <v-icon size="small" v-if="currentThinkingSuffix === level">mdi-check</v-icon>
+                                      <v-icon size="small" v-if="mapping.suffix === level">mdi-check</v-icon>
                                     </template>
                                     <v-list-item-title>{{ level }}</v-list-item-title>
                                   </v-list-item>
@@ -576,7 +575,7 @@
                               </v-menu>
 
                               <v-tooltip
-                                :text="upstreamModelsError || t('addChannel.fetchModelsTooltip')"
+                                :text="mapping.fetchError || t('addChannel.fetchModelsTooltip')"
                                 location="top"
                               >
                                 <template #activator="{ props: tooltipProps }">
@@ -585,13 +584,13 @@
                                     icon
                                     variant="text"
                                     size="x-small"
-                                    :loading="upstreamModelsLoading"
-                                    :color="upstreamModelsError ? 'warning' : 'primary'"
+                                    :loading="mapping.isFetching"
+                                    :color="mapping.fetchError ? 'warning' : 'primary'"
                                     :disabled="!isEditing"
-                                    @click.stop="fetchUpstreamModels"
+                                    @click.stop="mapping.fetchUpstreamModels"
                                   >
                                     <v-icon size="small">{{
-                                      upstreamModelsError ? 'mdi-alert' : 'mdi-refresh'
+                                      mapping.fetchError ? 'mdi-alert' : 'mdi-refresh'
                                     }}</v-icon>
                                   </v-btn>
                                 </template>
@@ -609,8 +608,8 @@
                         <v-btn
                           color="secondary"
                           variant="elevated"
-                          @click="addModelMapping"
-                          :disabled="!String(newMapping.source || '').trim() || !String(newMapping.target || '').trim()"
+                          @click="mapping.add"
+                          :disabled="!mapping.isComplete"
                         >
                           {{ t('common.add') }}
                         </v-btn>
@@ -619,7 +618,7 @@
                   </v-card>
                 </v-col>
 
-                <v-col cols="12" v-if="form.serviceType && !isCompositeChannel">
+                <v-col cols="12" v-if="form.serviceType && !isComposite">
                   <v-card variant="outlined" rounded="lg">
                     <v-card-title class="d-flex align-center justify-space-between pa-4 pb-2">
                       <div class="d-flex align-center ga-2">
@@ -672,7 +671,7 @@
                                   v-if="mult.cacheReadMultiplier && mult.cacheReadMultiplier !== 1"
                                   >{{ t('addChannel.cacheRead') }} {{ mult.cacheReadMultiplier }}x</span
                                 >
-                                <span class="text-caption text-medium-emphasis" v-if="!hasNonDefaultMultiplier(mult)">{{
+                                <span class="text-caption text-medium-emphasis" v-if="!hasPriceMultiplier(mult)">{{
                                   t('addChannel.noDiscount')
                                 }}</span>
                               </div>
@@ -684,7 +683,7 @@
                                 color="error"
                                 icon
                                 variant="text"
-                                @click="removePriceMultiplier(modelKey)"
+                                @click="multipliers.remove(modelKey)"
                               >
                                 <v-icon size="small" color="error">mdi-close</v-icon>
                               </v-btn>
@@ -696,7 +695,7 @@
                       <div class="price-multiplier-form">
                         <div class="d-flex align-center ga-2 mb-3">
                           <v-text-field
-                            v-model="newMultiplier.modelKey"
+                            v-model="multipliers.typed.model"
                             :label="t('addChannel.modelNameDefault')"
                             :placeholder="t('addChannel.modelNamePlaceholder')"
                             variant="outlined"
@@ -707,7 +706,7 @@
                         </div>
                         <div class="d-flex align-center ga-2 mb-3 flex-wrap">
                           <v-text-field
-                            v-model.number="newMultiplier.inputMultiplier"
+                            v-model.number="multipliers.typed.inputMultiplier"
                             :label="t('addChannel.inputMultiplier')"
                             placeholder="1.0"
                             type="number"
@@ -719,7 +718,7 @@
                             style="min-width: 100px; max-width: 120px"
                           />
                           <v-text-field
-                            v-model.number="newMultiplier.outputMultiplier"
+                            v-model.number="multipliers.typed.outputMultiplier"
                             :label="t('addChannel.outputMultiplier')"
                             placeholder="1.0"
                             type="number"
@@ -731,7 +730,7 @@
                             style="min-width: 100px; max-width: 120px"
                           />
                           <v-text-field
-                            v-model.number="newMultiplier.cacheCreationMultiplier"
+                            v-model.number="multipliers.typed.cacheCreationMultiplier"
                             :label="t('addChannel.cacheCreation')"
                             placeholder="1.0"
                             type="number"
@@ -743,7 +742,7 @@
                             style="min-width: 100px; max-width: 120px"
                           />
                           <v-text-field
-                            v-model.number="newMultiplier.cacheReadMultiplier"
+                            v-model.number="multipliers.typed.cacheReadMultiplier"
                             :label="t('addChannel.cacheRead')"
                             placeholder="1.0"
                             type="number"
@@ -757,8 +756,8 @@
                           <v-btn
                             color="success"
                             variant="elevated"
-                            @click="addPriceMultiplier"
-                            :disabled="!newMultiplier.modelKey.trim()"
+                            @click="multipliers.add"
+                            :disabled="!multipliers.typed.model.trim()"
                           >
                             {{ t('common.add') }}
                           </v-btn>
@@ -771,7 +770,7 @@
             </v-tabs-window-item>
 
             <!-- Quota Tab -->
-            <v-tabs-window-item v-if="hasQuotaSettings" value="quota">
+            <v-tabs-window-item v-if="options.quota" value="quota">
               <v-card variant="outlined" rounded="lg" class="mb-4">
                 <v-card-title class="d-flex align-center justify-space-between pa-4 pb-2">
                   <div class="d-flex align-center ga-2">
@@ -1174,7 +1173,7 @@
                         color="primary"
                         variant="tonal"
                         prepend-icon="mdi-plus"
-                        @click="addContentFilterRule"
+                        @click="addFilterRule"
                       >
                         {{ t('contentFilter.addRule') }}
                       </v-btn>
@@ -1207,7 +1206,7 @@
                           hide-details
                           style="max-width: 160px"
                         />
-                        <v-btn icon variant="text" color="error" @click="removeContentFilterRule(index)">
+                        <v-btn icon variant="text" color="error" @click="removeFilterRule(index)">
                           <v-icon>mdi-delete-outline</v-icon>
                         </v-btn>
                       </div>
@@ -1220,7 +1219,7 @@
 
                   <!-- Behavior Info -->
                   <v-alert
-                    v-if="form.contentFilterEnabled && normalizedContentFilterRules.length > 0"
+                    v-if="form.contentFilterEnabled && filterRules.length > 0"
                     type="info"
                     variant="tonal"
                     density="compact"
@@ -1237,7 +1236,7 @@
           </v-tabs-window>
 
           <v-row>
-            <v-col cols="12" v-if="isOAuthChannel">
+            <v-col cols="12" v-if="isOAuth">
               <v-card variant="outlined" rounded="lg" :color="oauthCardColor">
                 <v-card-title class="d-flex align-center justify-space-between pa-4 pb-2">
                   <div class="d-flex align-center ga-2">
@@ -1255,33 +1254,33 @@
                     {{ t('addChannel.oauthHint') }}
                   </div>
 
-                  <v-alert v-if="parsedOAuthInfo" type="success" variant="tonal" class="mb-4" rounded="lg">
+                  <v-alert v-if="oauth.account" type="success" variant="tonal" class="mb-4" rounded="lg">
                     <div class="d-flex align-center ga-2">
                       <v-icon>mdi-check-circle</v-icon>
                       <div>
                         <div class="font-weight-medium">{{ t('addChannel.oauthConfigured') }}</div>
                         <div class="text-caption">
-                          <span v-if="parsedOAuthInfo.email">{{ parsedOAuthInfo.email }} - </span>
-                          Account: {{ parsedOAuthInfo.accountId }}
+                          <span v-if="oauth.account.email">{{ oauth.account.email }} - </span>
+                          Account: {{ oauth.account.accountId }}
                         </div>
                       </div>
                     </div>
                   </v-alert>
 
-                  <v-alert v-if="oauthWarning" type="warning" variant="tonal" class="mb-4" rounded="lg">
-                    {{ oauthWarning }}
+                  <v-alert v-if="oauth.warning" type="warning" variant="tonal" class="mb-4" rounded="lg">
+                    {{ oauth.warning }}
                   </v-alert>
 
                   <v-textarea
-                    v-model="oauthJsonInput"
+                    v-model="oauth.text"
                     :label="t('addChannel.oauthJsonLabel')"
                     :placeholder="t('addChannel.oauthJsonPlaceholder')"
                     variant="outlined"
                     rows="8"
                     no-resize
-                    @input="parseOAuthJson"
-                    :error="!!oauthParseError"
-                    :error-messages="oauthParseError"
+                    @input="oauth.read"
+                    :error="!!oauth.error"
+                    :error-messages="oauth.error"
                     class="oauth-json-textarea"
                   />
 
@@ -1292,18 +1291,18 @@
               </v-card>
             </v-col>
 
-            <v-col cols="12" v-if="!isOAuthChannel && !isCompositeChannel">
+            <v-col cols="12" v-if="!isOAuth && !isComposite">
               <v-card
                 variant="outlined"
                 rounded="lg"
-                :color="totalKeyCount === 0 && !isUsingResponsesImport ? 'error' : undefined"
+                :color="keys.total === 0 && !importsKeys ? 'error' : undefined"
               >
                 <v-card-title class="d-flex align-center justify-space-between pa-4 pb-2">
                   <div class="d-flex align-center ga-2">
-                    <v-icon :color="totalKeyCount > 0 || isUsingResponsesImport ? 'primary' : 'error'">mdi-key</v-icon>
+                    <v-icon :color="keys.total > 0 || importsKeys ? 'primary' : 'error'">mdi-key</v-icon>
                     <span class="text-body-1 font-weight-bold">{{ t('addChannel.apiKeyManagement') }}</span>
                     <v-chip
-                      v-if="totalKeyCount === 0 && !isUsingResponsesImport"
+                      v-if="keys.total === 0 && !importsKeys"
                       size="x-small"
                       color="error"
                       variant="tonal"
@@ -1315,17 +1314,17 @@
                 </v-card-title>
 
                 <v-card-text class="pt-2">
-                  <v-alert v-if="isUsingResponsesImport" type="info" variant="tonal" density="compact" class="mb-3">
+                  <v-alert v-if="importsKeys" type="info" variant="tonal" density="compact" class="mb-3">
                     {{ t('addChannel.importResponsesApplied') }}
                   </v-alert>
 
-                  <div v-if="isEditing && existingMaskedKeys.length > 0" class="mb-4">
+                  <div v-if="isEditing && keys.existingKeys.length > 0" class="mb-4">
                     <div class="text-caption text-medium-emphasis mb-2">
-                      {{ t('addChannel.existingKeysLabel', { count: existingMaskedKeys.length }) }}
+                      {{ t('addChannel.existingKeysLabel', { count: keys.existingKeys.length }) }}
                     </div>
                     <v-list density="compact" class="bg-transparent">
                       <v-list-item
-                        v-for="(maskedKey, displayIndex) in existingMaskedKeys"
+                        v-for="(maskedKey, displayIndex) in keys.existingKeys"
                         :key="`${maskedKey.index}:${maskedKey.masked}`"
                         class="mb-2"
                         rounded="lg"
@@ -1344,7 +1343,11 @@
                           <div class="d-flex align-center ga-1">
                             <!-- Move to top (only show for last key when multiple keys exist) -->
                             <v-tooltip
-                              v-if="canMoveExistingKeys && displayIndex === existingMaskedKeys.length - 1 && existingMaskedKeys.length > 1"
+                              v-if="
+                                keys.canMoveExisting &&
+                                displayIndex === keys.existingKeys.length - 1 &&
+                                keys.existingKeys.length > 1
+                              "
                               :text="t('addChannel.moveToTop')"
                               location="top"
                               :open-delay="150"
@@ -1358,9 +1361,9 @@
                                   icon
                                   variant="text"
                                   rounded="md"
-                                  :loading="existingKeyLoading === maskedKey.index"
-                                  :disabled="existingKeyLoading !== null || pendingExistingKeyDeleteIndexes.size > 0"
-                                  @click="moveExistingKeyToTop(maskedKey.index)"
+                                  :loading="keys.movingIndex === maskedKey.index"
+                                  :disabled="keys.movingIndex !== null || keys.removedIndexes.size > 0"
+                                  @click="keys.moveExisting(maskedKey.index, 'top')"
                                 >
                                   <v-icon size="small">mdi-arrow-up-bold</v-icon>
                                 </v-btn>
@@ -1368,7 +1371,7 @@
                             </v-tooltip>
                             <!-- Move to bottom (only show for first key when multiple keys exist) -->
                             <v-tooltip
-                              v-if="canMoveExistingKeys && displayIndex === 0 && existingMaskedKeys.length > 1"
+                              v-if="keys.canMoveExisting && displayIndex === 0 && keys.existingKeys.length > 1"
                               :text="t('addChannel.moveToBottom')"
                               location="top"
                               :open-delay="150"
@@ -1382,9 +1385,9 @@
                                   icon
                                   variant="text"
                                   rounded="md"
-                                  :loading="existingKeyLoading === maskedKey.index"
-                                  :disabled="existingKeyLoading !== null || pendingExistingKeyDeleteIndexes.size > 0"
-                                  @click="moveExistingKeyToBottom(maskedKey.index)"
+                                  :loading="keys.movingIndex === maskedKey.index"
+                                  :disabled="keys.movingIndex !== null || keys.removedIndexes.size > 0"
+                                  @click="keys.moveExisting(maskedKey.index, 'bottom')"
                                 >
                                   <v-icon size="small">mdi-arrow-down-bold</v-icon>
                                 </v-btn>
@@ -1404,9 +1407,9 @@
                                   color="error"
                                   icon
                                   variant="text"
-                                  :loading="existingKeyLoading === maskedKey.index"
-                                  :disabled="existingKeyLoading !== null"
-                                  @click="deleteExistingKey(maskedKey.index)"
+                                  :loading="keys.movingIndex === maskedKey.index"
+                                  :disabled="keys.movingIndex !== null"
+                                  @click="keys.removeExisting(maskedKey.index)"
                                 >
                                   <v-icon size="small" color="error">mdi-close</v-icon>
                                 </v-btn>
@@ -1429,19 +1432,19 @@
                         class="mb-2"
                         rounded="lg"
                         variant="tonal"
-                        :color="duplicateKeyIndex === index ? 'error' : 'surface-variant'"
-                        :class="{ 'animate-pulse': duplicateKeyIndex === index }"
+                        :color="keys.duplicateIndex === index ? 'error' : 'surface-variant'"
+                        :class="{ 'animate-pulse': keys.duplicateIndex === index }"
                       >
                         <template v-slot:prepend>
-                          <v-icon size="small" :color="duplicateKeyIndex === index ? 'error' : 'primary'">
-                            {{ duplicateKeyIndex === index ? 'mdi-alert' : 'mdi-key' }}
+                          <v-icon size="small" :color="keys.duplicateIndex === index ? 'error' : 'primary'">
+                            {{ keys.duplicateIndex === index ? 'mdi-alert' : 'mdi-key' }}
                           </v-icon>
                         </template>
 
                         <v-list-item-title>
                           <div class="d-flex align-center justify-space-between">
                             <code class="text-caption">{{ maskApiKey(key) }}</code>
-                            <v-chip v-if="duplicateKeyIndex === index" size="x-small" color="error" variant="text">
+                            <v-chip v-if="keys.duplicateIndex === index" size="x-small" color="error" variant="text">
                               {{ t('addChannel.duplicateKeyBadge') }}
                             </v-chip>
                           </div>
@@ -1464,7 +1467,7 @@
                                   icon
                                   variant="text"
                                   rounded="md"
-                                  @click="moveApiKeyToTop(index)"
+                                  @click="keys.move(index, 'top')"
                                 >
                                   <v-icon size="small">mdi-arrow-up-bold</v-icon>
                                 </v-btn>
@@ -1485,14 +1488,14 @@
                                   icon
                                   variant="text"
                                   rounded="md"
-                                  @click="moveApiKeyToBottom(index)"
+                                  @click="keys.move(index, 'bottom')"
                                 >
                                   <v-icon size="small">mdi-arrow-down-bold</v-icon>
                                 </v-btn>
                               </template>
                             </v-tooltip>
                             <v-tooltip
-                              :text="copiedKeyIndex === index ? t('common.copied') : t('addChannel.copyKey')"
+                              :text="keys.copiedIndex === index ? t('common.copied') : t('addChannel.copyKey')"
                               location="top"
                               :open-delay="150"
                               content-class="key-tooltip"
@@ -1501,13 +1504,13 @@
                                 <v-btn
                                   v-bind="tooltipProps"
                                   size="small"
-                                  :color="copiedKeyIndex === index ? 'success' : 'primary'"
+                                  :color="keys.copiedIndex === index ? 'success' : 'primary'"
                                   icon
                                   variant="text"
-                                  @click="copyApiKey(key, index)"
+                                  @click="keys.copy(index)"
                                 >
                                   <v-icon size="small">{{
-                                    copiedKeyIndex === index ? 'mdi-check' : 'mdi-content-copy'
+                                    keys.copiedIndex === index ? 'mdi-check' : 'mdi-content-copy'
                                   }}</v-icon>
                                 </v-btn>
                               </template>
@@ -1525,7 +1528,7 @@
                                   color="error"
                                   icon
                                   variant="text"
-                                  @click="removeApiKey(index)"
+                                  @click="keys.remove(index)"
                                 >
                                   <v-icon size="small" color="error">mdi-close</v-icon>
                                 </v-btn>
@@ -1539,18 +1542,18 @@
 
                   <div class="d-flex align-start ga-3">
                     <v-text-field
-                      v-model="newApiKey"
+                      v-model="keys.typedKey"
                       :label="t('addChannel.addNewApiKey')"
                       :placeholder="t('addChannel.enterFullApiKey')"
                       prepend-inner-icon="mdi-plus"
                       variant="outlined"
                       density="comfortable"
                       type="password"
-                      @keyup.enter="addApiKey"
-                      :error="!!apiKeyError"
-                      :error-messages="apiKeyError"
-                      @input="handleApiKeyInput"
-                      :disabled="isUsingResponsesImport"
+                      @keyup.enter="keys.add"
+                      :error="!!keys.typedKeyError"
+                      :error-messages="keys.typedKeyError"
+                      @input="keys.clearError"
+                      :disabled="importsKeys"
                       class="flex-grow-1"
                     />
                     <v-btn
@@ -1558,8 +1561,8 @@
                       variant="elevated"
                       size="large"
                       height="40"
-                      @click="addApiKey"
-                      :disabled="!newApiKey.trim() || isUsingResponsesImport"
+                      @click="keys.add"
+                      :disabled="!keys.typedKey.trim() || importsKeys"
                       class="mt-1"
                     >
                       {{ t('common.add') }}
@@ -1576,1693 +1579,215 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, toRef, watch } from 'vue'
 import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
-import type {
-  Channel,
-  ChannelIdentity,
-  OAuthTokens,
-  AliasesConfig,
-  CompositeMapping,
-  CompositeTargetPool,
-  CompositeTargetRef,
-  DegradeCheck,
-  ContentFilterRule as ApiContentFilterRule
-} from '../services/api'
-import { api, isFullChannelPool } from '../services/api'
+import { useChannelForm } from '../composables/useChannelForm'
+import type { NewChannel } from '../composables/useChannels'
+import { useKnownModels } from '../composables/useKnownModels'
+import { hasPriceMultiplier } from '../composables/usePriceMultiplierInput'
+import { useQuickChannel } from '../composables/useQuickChannel'
+import type { Channel, ChannelPool } from '../services/api'
+import { THINKING_SUFFIX_LEVELS } from '../utils/modelSuffix'
 import CompositeChannelEditor from './CompositeChannelEditor.vue'
 import DegradeCheckEditor from './DegradeCheckEditor.vue'
 import ResponsesCompositeRuleEditor from './ResponsesCompositeRuleEditor.vue'
 
-// i18n
 const { t } = useI18n()
+const theme = useTheme()
 
-interface Props {
-  show: boolean
-  channel?: Channel | null
-  channelType?: 'messages' | 'responses' | 'gemini' | 'chat'
-  allChannels?: Channel[]
-  responsesChannels?: Channel[]
-  saving?: boolean
-}
-
-const props = withDefaults(defineProps<Props>(), {
-  channelType: 'messages',
-  allChannels: () => [],
-  responsesChannels: () => [],
-  saving: false
-})
+const props = withDefaults(
+  defineProps<{
+    show: boolean
+    channel?: Channel | null
+    channelType?: ChannelPool
+    allChannels?: Channel[]
+    responsesChannels?: Channel[]
+    saving?: boolean
+  }>(),
+  {
+    channelType: 'messages',
+    allChannels: () => [],
+    responsesChannels: () => [],
+    saving: false
+  }
+)
 
 const emit = defineEmits<{
   'update:show': [value: boolean]
-  save: [
-    channel: Omit<Channel, 'index' | 'latency' | 'status'>,
-    options?: { isQuickAdd?: boolean; removeExistingKeyIndexes?: number[] }
-  ]
+  save: [channel: NewChannel, options?: { isQuickAdd?: boolean; removeExistingKeyIndexes?: number[] }]
 }>()
 
-const theme = useTheme()
+const pool = toRef(props, 'channelType')
+const {
+  form,
+  options,
+  isEditing,
+  isOAuth,
+  isComposite,
+  importsKeys,
+  isValid,
+  keys,
+  mapping,
+  multipliers,
+  oauth,
+  filterRules,
+  addFilterRule,
+  removeFilterRule,
+  load,
+  build
+} = useChannelForm({
+  pool,
+  channel: toRef(props, 'channel'),
+  messagesChannels: toRef(props, 'allChannels'),
+  responsesChannels: toRef(props, 'responsesChannels')
+})
+const quick = reactive(useQuickChannel(pool))
+const { options: knownModels, load: loadKnownModels } = useKnownModels(pool)
 
 const formRef = ref()
-
 const isQuickMode = ref(true)
-
-// Tab for detailed form mode
 const activeTab = ref('config')
+const timesOpened = ref(0)
 
-const quickInput = ref('')
-const detectedBaseUrl = ref('')
-const detectedApiKeys = ref<string[]>([])
-
-const aliasesConfig = ref<AliasesConfig | null>(null)
+const open = () => {
+  load()
+  quick.reset()
+  isQuickMode.value = !props.channel
+}
+watch(
+  () => props.show,
+  show => {
+    if (!show) return
+    activeTab.value = 'config'
+    timesOpened.value++
+    loadKnownModels()
+    open()
+  }
+)
+watch(
+  () => props.channel,
+  channel => {
+    if (channel && props.show) open()
+  }
+)
 
 const toggleMode = () => {
   if (isQuickMode.value) {
-    if (detectedBaseUrl.value) {
-      form.baseUrl = detectedBaseUrl.value
-    }
-    if (detectedApiKeys.value.length > 0) {
-      form.apiKeys = [...detectedApiKeys.value]
-    }
-    if (generatedChannelName.value) {
-      form.name = generatedChannelName.value
-    }
-    form.serviceType = getDefaultServiceTypeValue()
+    form.name = quick.name
+    form.serviceType = quick.serviceType
+    if (quick.baseUrl) form.baseUrl = quick.baseUrl
+    if (quick.apiKeys.length) form.apiKeys = [...quick.apiKeys]
   }
   isQuickMode.value = !isQuickMode.value
 }
 
-const isValidApiKey = (token: string): boolean => {
-  if (/^(sk-|cr_|ms-|key-|api-|AIza)/i.test(token)) {
-    return true
-  }
-  if (token.length >= 32 && /^[a-zA-Z0-9_-]+$/.test(token)) {
-    return true
-  }
-  return false
+const submitQuick = () => {
+  if (props.saving || !quick.isComplete) return
+  emit('save', quick.build(), { isQuickAdd: true })
 }
-
-const parseQuickInput = () => {
-  const tokens = quickInput.value
-    .split(/[\n\s,;]+/)
-    .map(t => t.trim())
-    .filter(t => t.length > 0)
-
-  detectedBaseUrl.value = ''
-  detectedApiKeys.value = []
-
-  for (const token of tokens) {
-    if (/^https?:\/\//i.test(token)) {
-      if (!detectedBaseUrl.value) {
-        detectedBaseUrl.value = token.replace(/\/$/, '')
-      }
-      continue
-    }
-
-    if (isValidApiKey(token) && !detectedApiKeys.value.includes(token)) {
-      detectedApiKeys.value.push(token)
-    }
-  }
+const submit = async () => {
+  if (props.saving || !formRef.value) return
+  const { valid } = await formRef.value.validate()
+  const saved = valid && build()
+  if (saved) emit('save', saved.channel, { removeExistingKeyIndexes: saved.removeExistingKeyIndexes })
 }
+const cancel = () => emit('update:show', false)
 
-const getDefaultServiceType = (): string => {
-  if (props.channelType === 'responses') {
-    return t('addChannel.serviceTypeResponses')
-  }
-  if (props.channelType === 'gemini') {
-    return 'Gemini'
-  }
-  if (props.channelType === 'chat') {
-    return 'OpenAI'
-  }
-  return 'Claude'
+const closeOnEscape = (event: KeyboardEvent) => {
+  if (event.key === 'Escape' && props.show) cancel()
 }
+onMounted(() => document.addEventListener('keydown', closeOnEscape))
+onUnmounted(() => document.removeEventListener('keydown', closeOnEscape))
 
-const getDefaultServiceTypeValue = (): 'openai' | 'openai_chat' | 'openaiold' | 'gemini' | 'claude' | 'responses' => {
-  if (props.channelType === 'responses') {
-    return 'responses'
-  }
-  if (props.channelType === 'gemini') {
-    return 'gemini'
-  }
-  if (props.channelType === 'chat') {
-    return 'openai'
-  }
-  return 'claude'
-}
-
-const isQuickFormValid = computed(() => {
-  return detectedBaseUrl.value.length > 0 && detectedApiKeys.value.length > 0
-})
-
-const generateRandomString = (length: number): string => {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
-  let result = ''
-  for (let i = 0; i < length; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length))
-  }
-  return result
-}
-
-const extractDomain = (url: string): string => {
+const isUrl = (value: string) => {
   try {
-    const hostname = new URL(url).hostname
-    const cleanHost = hostname.replace(/^www\./, '')
-    const parts = cleanHost.split('.')
-
-    if (parts.length <= 1) {
-      return cleanHost
-    } else if (parts.length === 2) {
-      // example.com → example
-      return parts[0]
-    } else {
-      return parts[parts.length - 2]
-    }
+    new URL(value)
+    return true
   } catch {
-    return 'channel'
+    return t('addChannel.invalidUrl')
   }
 }
-
-const randomSuffix = ref(generateRandomString(6))
-
-const generatedChannelName = computed(() => {
-  if (!detectedBaseUrl.value) {
-    return `channel-${randomSuffix.value}`
-  }
-  const domain = extractDomain(detectedBaseUrl.value)
-  return `${domain}-${randomSuffix.value}`
-})
-
-const handleQuickSubmit = () => {
-  if (props.saving) return
-  if (!isQuickFormValid.value) return
-
-  const channelData = {
-    name: generatedChannelName.value,
-    serviceType: getDefaultServiceTypeValue(),
-    baseUrl: detectedBaseUrl.value,
-    apiKeys: detectedApiKeys.value,
-    modelMapping: {}
-  }
-
-  emit('save', channelData, { isQuickAdd: true })
+const rules = {
+  required: (value: string) => !!value || t('addChannel.requiredField'),
+  url: isUrl,
+  urlOptional: (value: string) => !value || isUrl(value)
 }
 
 const serviceTypeOptions = computed(() => {
-  if (props.channelType === 'responses') {
-    return [
-      { title: t('addChannel.serviceTypeResponses'), value: 'responses' },
-      { title: t('addChannel.serviceTypeOpenAIOAuth'), value: 'openai-oauth' },
-      { title: t('addChannel.serviceTypeOpenAI'), value: 'openai' },
-      { title: t('addChannel.serviceTypeOpenAIOld'), value: 'openaiold' },
-      { title: 'Claude', value: 'claude' },
-      { title: 'Gemini', value: 'gemini' },
-      { title: t('addChannel.serviceTypeComposite'), value: 'composite' }
-    ]
-  } else {
-    return [
-      { title: t('addChannel.serviceTypeOpenAI'), value: 'openai' },
-      { title: t('addChannel.serviceTypeOpenAIChat'), value: 'openai_chat' },
-      { title: t('addChannel.serviceTypeOpenAIOld'), value: 'openaiold' },
-      { title: 'Claude', value: 'claude' },
-      { title: 'Gemini', value: 'gemini' },
-      { title: t('addChannel.serviceTypeResponses'), value: 'responses' },
-      { title: t('addChannel.serviceTypeComposite'), value: 'composite' }
-    ]
-  }
+  const openai = { title: t('addChannel.serviceTypeOpenAI'), value: 'openai' }
+  const openaiChat = { title: t('addChannel.serviceTypeOpenAIChat'), value: 'openai_chat' }
+  const openaiOld = { title: t('addChannel.serviceTypeOpenAIOld'), value: 'openaiold' }
+  const openaiOAuth = { title: t('addChannel.serviceTypeOpenAIOAuth'), value: 'openai-oauth' }
+  const responses = { title: t('addChannel.serviceTypeResponses'), value: 'responses' }
+  const claude = { title: 'Claude', value: 'claude' }
+  const gemini = { title: 'Gemini', value: 'gemini' }
+  const composite = { title: t('addChannel.serviceTypeComposite'), value: 'composite' }
+  return pool.value === 'responses'
+    ? [responses, openaiOAuth, openai, openaiOld, claude, gemini, composite]
+    : [openai, openaiChat, openaiOld, claude, gemini, responses, composite]
 })
-
-// Per-channel API key load balance options
+const defaultServiceName = computed(() => {
+  const names = { messages: 'Claude', responses: t('addChannel.serviceTypeResponses'), gemini: 'Gemini', chat: 'OpenAI' }
+  return names[pool.value]
+})
 const keyLoadBalanceOptions = computed(() => [
   { title: t('keyLoadBalance.inherit'), value: '', description: t('keyLoadBalance.inheritDesc') },
   { title: t('keyLoadBalance.roundRobin'), value: 'round-robin', description: t('keyLoadBalance.roundRobinDesc') },
   { title: t('keyLoadBalance.random'), value: 'random', description: t('keyLoadBalance.randomDesc') },
   { title: t('keyLoadBalance.failover'), value: 'failover', description: t('keyLoadBalance.failoverDesc') }
 ])
-
-const allSourceModelOptions = computed(() => {
-  if (props.channelType === 'responses') {
-    // Responses API models from config
-    if (aliasesConfig.value?.responsesModels?.length) {
-      return aliasesConfig.value.responsesModels.map(m => ({
-        title: m.description ? `${m.value} (${m.description})` : m.value,
-        value: m.value
-      }))
-    }
-    // Fallback defaults
-    return [
-      { title: 'codex', value: 'codex' },
-      { title: 'gpt-5.1-codex-max', value: 'gpt-5.1-codex-max' },
-      { title: 'gpt-5.1-codex', value: 'gpt-5.1-codex' },
-      { title: 'gpt-5.1-codex-mini', value: 'gpt-5.1-codex-mini' },
-      { title: 'gpt-5.1', value: 'gpt-5.1' }
-    ]
-  } else if (props.channelType === 'gemini') {
-    // Gemini API models from config
-    if (aliasesConfig.value?.geminiModels?.length) {
-      return aliasesConfig.value.geminiModels.map(m => ({
-        title: m.description ? `${m.value} (${m.description})` : m.value,
-        value: m.value
-      }))
-    }
-    // Fallback defaults
-    return [
-      { title: 'gemini-3-flash-preview', value: 'gemini-3-flash-preview' },
-      { title: 'gemini-3-flash', value: 'gemini-3-flash' },
-      { title: 'gemini-3-pro-preview', value: 'gemini-3-pro-preview' },
-      { title: 'gemini-3-pro', value: 'gemini-3-pro' }
-    ]
-  } else {
-    // Messages API models from config
-    if (aliasesConfig.value?.messagesModels?.length) {
-      return aliasesConfig.value.messagesModels.map(m => ({
-        title: m.description ? `${m.value} (${m.description})` : m.value,
-        value: m.value
-      }))
-    }
-    // Fallback defaults
-    return [
-      { title: 'opus', value: 'opus' },
-      { title: 'sonnet', value: 'sonnet' },
-      { title: 'haiku', value: 'haiku' }
-    ]
-  }
-})
-
-const sourceModelOptions = computed(() => {
-  const configuredModels = Object.keys(form.modelMapping)
-  return allSourceModelOptions.value.filter(opt => !configuredModels.includes(opt.value))
-})
-
-const modelMappingHint = computed(() => {
-  if (props.channelType === 'responses') {
-    return t('addChannel.modelMappingHintResponses')
-  } else if (props.channelType === 'gemini') {
-    return t('addChannel.modelMappingHintGemini')
-  } else {
-    return t('addChannel.modelMappingHintMessages')
-  }
-})
-
-const targetModelPlaceholder = computed(() => {
-  if (props.channelType === 'responses') {
-    return t('addChannel.targetModelPlaceholderResponses')
-  } else if (props.channelType === 'gemini') {
-    return t('addChannel.targetModelPlaceholderGemini')
-  } else {
-    return t('addChannel.targetModelPlaceholderMessages')
-  }
-})
-
-type ContentFilterRuleForm = {
-  keyword: string
-  statusCode: number
-}
-
-const defaultContentFilterRule = (): ContentFilterRuleForm => ({
-  keyword: '',
-  statusCode: 429
-})
-
-const normalizeContentFilterStatusCode = (statusCode: number | undefined): number => {
-  if (typeof statusCode !== 'number' || Number.isNaN(statusCode)) return 429
-  const rounded = Math.floor(statusCode)
-  if (rounded < 400 || rounded > 599) return 429
-  return rounded
-}
-
-const form = reactive({
-  name: '',
-  serviceType: '' as
-    'openai' | 'openai_chat' | 'openaiold' | 'gemini' | 'claude' | 'responses' | 'openai-oauth' | 'composite' | '',
-  baseUrl: '',
-  website: '',
-  insecureSkipVerify: false,
-  responseHeaderTimeout: undefined as number | undefined,
-  description: '',
-  apiKeys: [] as string[],
-  importFromResponsesChannelId: '',
-  modelMapping: {} as Record<string, string>,
-  priceMultipliers: {} as Record<
-    string,
-    {
-      inputMultiplier?: number
-      outputMultiplier?: number
-      cacheCreationMultiplier?: number
-      cacheReadMultiplier?: number
-    }
-  >,
-  oauthTokens: undefined as OAuthTokens | undefined,
-  codexPriorityStandardBilling: false,
-  codexServiceTierOverride: 'off' as 'off' | 'force_fast' | 'force_ultrafast' | 'force_default',
-  responsesEncryptedReasoningMode: 'auto' as 'auto' | 'always' | 'off',
-  streamUsageUnsupported: false,
-  responsesWebSocketEnabled: false,
-  responsesWebSocketKeyRotation: false,
-  continueThinkingEnabled: false,
-  degradeCheck: { enabled: false, rules: [] } as DegradeCheck,
-  // Composite channel mappings
-  compositeMappings: [] as CompositeMapping[],
-  // Quota settings
-  quotaType: '' as '' | 'requests' | 'credit',
-  quotaLimit: undefined as number | undefined,
-  quotaResetAt: undefined as string | undefined,
-  quotaResetInterval: undefined as number | undefined,
-  quotaResetUnit: 'days' as 'hours' | 'days' | 'weeks' | 'months',
-  quotaModels: [] as string[],
-  quotaResetMode: 'fixed' as 'fixed' | 'rolling',
-  // Per-channel rate limiting
-  rateLimitRpm: undefined as number | undefined,
-  queueEnabled: false,
-  queueTimeout: 60,
-  maxConcurrent: undefined as number | undefined,
-  concurrencyQueueEnabled: false,
-  concurrencyQueueTimeout: 300,
-  // Per-channel API key load balance strategy
-  keyLoadBalance: '' as '' | 'round-robin' | 'random' | 'failover',
-  // Content filter
-  contentFilterEnabled: false,
-  contentFilterRules: [defaultContentFilterRule()] as ContentFilterRuleForm[]
-})
-
-const normalizedContentFilterRules = computed<ApiContentFilterRule[]>(() => {
-  return form.contentFilterRules
-    .map(rule => ({
-      keyword: rule.keyword.trim(),
-      statusCode: normalizeContentFilterStatusCode(rule.statusCode)
-    }))
-    .filter(rule => rule.keyword.length > 0)
-})
-
-const addContentFilterRule = () => {
-  form.contentFilterRules.push(defaultContentFilterRule())
-}
-
-const removeContentFilterRule = (index: number) => {
-  if (index < 0 || index >= form.contentFilterRules.length) return
-  if (form.contentFilterRules.length === 1) {
-    form.contentFilterRules[0] = defaultContentFilterRule()
-    return
-  }
-  form.contentFilterRules.splice(index, 1)
-}
-
-const oauthJsonInput = ref('')
-const oauthParseError = ref('')
-const oauthWarning = ref('')
-const parsedOAuthInfo = ref<{ email?: string; accountId?: string } | null>(null)
-
-const parseOAuthJson = () => {
-  oauthParseError.value = ''
-  oauthWarning.value = ''
-
-  if (!oauthJsonInput.value.trim()) {
-    return
-  }
-
-  parsedOAuthInfo.value = null
-  form.oauthTokens = undefined
-
-  try {
-    const parsed = JSON.parse(oauthJsonInput.value.trim())
-
-    // Detect format:
-    // - Export wrapper: {accounts: [{platform, type, credentials, extra}, ...]}
-    // - Nested (Codex CLI auth.json): {tokens: {...}, last_refresh}
-    // - Flat: tokens at root level
-    const isExport = Array.isArray(parsed.accounts)
-    let tokens: any
-    let lastRefresh: string | undefined
-    let email: string | undefined
-    let refreshTokenOptional = false
-    let expiresAt: string | undefined
-
-    if (isExport) {
-      const account = parsed.accounts.find(
-        (a: any) =>
-          typeof a?.platform === 'string' &&
-          a.platform.toLowerCase() === 'openai' &&
-          typeof a?.type === 'string' &&
-          a.type.toLowerCase() === 'oauth'
-      )
-      if (!account) {
-        oauthParseError.value = t('addChannel.oauthExportNoEligibleAccount')
-        return
-      }
-      const creds = account.credentials || {}
-      tokens = {
-        access_token: creds.access_token,
-        account_id: creds.chatgpt_account_id,
-        id_token: creds.id_token,
-        refresh_token: creds.refresh_token
-      }
-      lastRefresh = account.extra?.last_refresh
-      email = creds.email
-      refreshTokenOptional = true
-      expiresAt = creds.expires_at
-    } else {
-      const isFlat = !parsed.tokens && parsed.access_token
-      tokens = isFlat ? parsed : parsed.tokens
-      lastRefresh = parsed.last_refresh
-      email = isFlat ? parsed.email : undefined
-    }
-
-    if (!tokens?.access_token) {
-      oauthParseError.value = t('addChannel.oauthMissingAccessToken')
-      return
-    }
-    if (!tokens?.account_id) {
-      oauthParseError.value = t('addChannel.oauthMissingAccountId')
-      return
-    }
-    if (!tokens?.refresh_token && !refreshTokenOptional) {
-      oauthParseError.value = t('addChannel.oauthMissingRefreshToken')
-      return
-    }
-
-    try {
-      const idToken = tokens.id_token
-      if (idToken && !email) {
-        const parts = idToken.split('.')
-        if (parts.length === 3) {
-          const payload = JSON.parse(atob(parts[1]))
-          email = payload.email
-        }
-      }
-    } catch {}
-
-    form.oauthTokens = {
-      access_token: tokens.access_token,
-      account_id: tokens.account_id,
-      id_token: tokens.id_token,
-      refresh_token: tokens.refresh_token,
-      last_refresh: lastRefresh
-    }
-
-    parsedOAuthInfo.value = {
-      email,
-      accountId: tokens.account_id.substring(0, 12) + '...'
-    }
-
-    if (refreshTokenOptional && !tokens.refresh_token) {
-      oauthWarning.value = t('addChannel.oauthExportNoRefreshTokenWarning', {
-        expiresAt: expiresAt || 'unknown'
-      })
-    }
-  } catch {
-    oauthParseError.value = t('addChannel.oauthInvalidJson')
-  }
-}
-
-const isOAuthChannel = computed(() => form.serviceType === 'openai-oauth')
-
-// The server keeps no quota usage for the Chat pool.
-const hasQuotaSettings = computed(() => props.channelType !== 'chat')
-const isCompositeChannel = computed(() => form.serviceType === 'composite')
-
-// Responses composites use explicit model rules; Messages composites keep the
-// haiku/sonnet/opus editor.
-const isResponsesComposite = computed(() => isCompositeChannel.value && props.channelType === 'responses')
-
-// The routing preview reads the saved backend configuration, so it needs the index of
-// an already-persisted channel.
-const editingChannelIndex = computed(() =>
-  isEditing.value && typeof props.channel?.index === 'number' ? props.channel.index : undefined
+const responsesChannelOptions = computed(() =>
+  props.responsesChannels
+    .filter(channel => channel.id && channel.apiKeyCount)
+    .map(channel => ({ title: `${channel.name} (#${channel.index})`, value: channel.id }))
 )
 
-const responsesModelSuggestions = computed(() => allSourceModelOptions.value.map(option => option.value))
-
-const showCodexServiceTierOverride = computed(() => {
-  return props.channelType === 'responses' && (form.serviceType === 'responses' || form.serviceType === 'openai-oauth')
+const urlHint = computed(() => {
+  switch (form.serviceType) {
+    case 'responses':
+    case 'openai':
+    case 'openai_chat':
+    case 'openaiold':
+      return t('addChannel.urlHintOpenAI')
+    case 'claude':
+      return t('addChannel.urlHintClaude')
+    case 'gemini':
+      return t('addChannel.urlHintGemini')
+    default:
+      return t('addChannel.urlHintDefault')
+  }
+})
+const texts = computed(() => {
+  const api = pool.value === 'responses' ? 'Responses' : pool.value === 'gemini' ? 'Gemini' : 'Messages'
+  return {
+    mappingHint: t(`addChannel.modelMappingHint${api}`),
+    targetPlaceholder: t(`addChannel.targetModelPlaceholder${api}`)
+  }
 })
 
-const showResponsesEncryptedReasoningMode = computed(() => {
-  return props.channelType === 'responses' && form.serviceType === 'responses'
-})
+const sourceModelOptions = computed(() => knownModels.value.filter(({ value }) => !(value in form.modelMapping)))
+const knownModelNames = computed(() => knownModels.value.map(({ value }) => value))
+// First the models that answered the question of the check correctly at every effort they were tried at.
+const degradeCheckModels = computed(() => [...new Set(['gpt-6.3-astra', 'gpt-6.2-sol', ...knownModelNames.value])])
 
-const showDegradeCheck = computed(() => {
-  return props.channelType === 'responses' && form.serviceType === 'responses'
-})
+// Responses composites have rules by model, Messages composites one rule each for haiku, sonnet and opus.
+const isResponsesComposite = computed(() => isComposite.value && pool.value === 'responses')
+// The editors keep a state of their own, so each opening gets a new one.
+const compositeEditorKey = computed(() => `${props.channel?.id || props.channel?.index || 'new'}-${timesOpened.value}`)
 
-// The check needs one plain HTTP response per request, so the server turns WebSocket and
-// continue-thinking off while it is on.
-const degradeCheckActive = computed(() => showDegradeCheck.value && form.degradeCheck.enabled)
-
-// The models known to answer the check question correctly at every effort they were tried at.
-const verifiedDegradeCheckModels = ['gpt-6.3-astra', 'gpt-6.2-sol']
-
-const degradeCheckModelSuggestions = computed(() => [
-  ...new Set([...verifiedDegradeCheckModels, ...responsesModelSuggestions.value])
-])
-
-// Responses composites may opt into WebSocket transport: the session is routed from the
-// first model-bearing request and dialed against a WebSocket-enabled target channel.
-// The service types whose requests carry stream_options.
-const showStreamUsageToggle = computed(() => {
-  if (form.serviceType === 'openaiold') return props.channelType !== 'responses'
-  return form.serviceType === 'openai' || form.serviceType === 'openai_chat'
-})
-
-const showResponsesWebSocketToggle = computed(() => {
-  return props.channelType === 'responses' && !!form.serviceType && !degradeCheckActive.value
-})
-
-// Key rotation only acts on the WebSocket dial site, so it is meaningless unless the
-// transport is on. OAuth channels never reach API-key selection, so it is hidden there.
-const showResponsesWebSocketKeyRotationToggle = computed(() => {
-  return (
-    showResponsesWebSocketToggle.value &&
-    form.responsesWebSocketEnabled &&
-    form.serviceType !== 'openai-oauth'
-  )
-})
-
-// Continue-thinking fold: eligible on native Responses-pool channels (responses + openai-oauth)
-const showContinueThinkingToggle = computed(() => {
-  if (degradeCheckActive.value) return false
-  return props.channelType === 'responses' && (form.serviceType === 'responses' || form.serviceType === 'openai-oauth')
-})
-
-// Key for CompositeChannelEditor to force re-creation on channel change
-// This ensures the component reinitializes when editing a different channel or after reopening
-const compositeEditorReopenCount = ref(0)
-const compositeEditorKey = computed(() => {
-  const channelId = props.channel?.id || props.channel?.index || 'new'
-  return `${channelId}-${compositeEditorReopenCount.value}`
-})
+const maskApiKey = (key: string) =>
+  key.length <= 10 ? `${key.slice(0, 3)}***${key.slice(-2)}` : `${key.slice(0, 8)}***${key.slice(-5)}`
 
 const oauthCardColor = computed(() => {
-  if (form.oauthTokens) {
-    return 'success'
-  }
-  if (isEditing.value) {
-    return undefined
-  }
-  return 'error'
+  if (form.oauthTokens) return 'success'
+  return isEditing.value ? undefined : 'error'
 })
 
-// Existing key count (for edit mode - keys are write-only)
-const existingKeyCount = ref(0)
-
-// Existing masked keys (for edit mode - allows deletion/reordering)
-const existingMaskedKeys = ref<Array<{ index: number; masked: string }>>([])
-
-// Loading state for existing key operations
-const existingKeyLoading = ref<number | null>(null)
-
-// Existing key deletions are staged until Save so key replacement can be atomic.
-const pendingExistingKeyDeleteIndexes = ref<Set<number>>(new Set())
-
-const newApiKey = ref('')
-
-const apiKeyError = ref('')
-const duplicateKeyIndex = ref(-1)
-
-const handleApiKeyInput = () => {
-  apiKeyError.value = ''
-  duplicateKeyIndex.value = -1
-}
-
-const copiedKeyIndex = ref<number | null>(null)
-
-const newMapping = reactive({
-  source: '',
-  target: ''
-})
-
-// Optional "thinking suffix" support for model IDs, e.g. "gpt-5.2(high)".
-// UI validates known levels but allows pass-through for unknown suffixes (server may clamp/reject).
-const thinkingSuffixLevels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const
-
-const splitModelSuffix = (model: string): { base: string; suffix: string; ok: boolean } => {
-  const trimmed = (model || '').trim()
-  if (!trimmed.endsWith(')')) return { base: trimmed, suffix: '', ok: false }
-  const openIdx = trimmed.lastIndexOf('(')
-  if (openIdx <= 0 || openIdx >= trimmed.length - 1) return { base: trimmed, suffix: '', ok: false }
-  const inner = trimmed.slice(openIdx + 1, -1)
-  if (/[()]/.test(inner)) return { base: trimmed, suffix: '', ok: false }
-  return { base: trimmed.slice(0, openIdx), suffix: inner, ok: true }
-}
-
-const normalizeThinkingSuffix = (suffix: string): string => (suffix || '').trim().toLowerCase()
-
-const isSupportedThinkingSuffix = (suffix: string): boolean => {
-  const s = normalizeThinkingSuffix(suffix)
-  return s === '' || thinkingSuffixLevels.includes(s as any)
-}
-
-const currentThinkingSuffix = computed(() => {
-  const { suffix, ok } = splitModelSuffix(String(newMapping.target || ''))
-  if (!ok) return ''
-  const normalized = normalizeThinkingSuffix(suffix)
-  return thinkingSuffixLevels.includes(normalized as any) ? normalized : ''
-})
-
-const thinkingSuffixColor = computed(() => {
-  const { suffix, ok } = splitModelSuffix(String(newMapping.target || ''))
-  if (!ok) return 'grey'
-  if (!suffix.trim()) return 'grey'
-  return isSupportedThinkingSuffix(suffix) ? 'primary' : 'warning'
-})
-
-const thinkingSuffixTooltip = computed(() => {
-  const { base, suffix, ok } = splitModelSuffix(String(newMapping.target || ''))
-  if (!ok || !suffix.trim()) {
-    return t('addChannel.thinkingSuffixTooltipNone')
-  }
-  if (isSupportedThinkingSuffix(suffix)) {
-    return t('addChannel.thinkingSuffixTooltip', { suffix: normalizeThinkingSuffix(suffix) })
-  }
-  return t('addChannel.thinkingSuffixTooltipUnknown', { suffix })
-})
-
-const setThinkingSuffix = (level: string) => {
-  const current = String(newMapping.target || '')
-  const parsed = splitModelSuffix(current)
-  const base = (parsed.ok ? parsed.base : current).trim()
-
-  // If no base model is set, don't create a dangling "(suffix)".
-  if (!base) return
-
-  const suffix = normalizeThinkingSuffix(level)
-  newMapping.target = suffix ? `${base}(${suffix})` : base
-}
-
-// Upstream models fetching state
-const upstreamModels = ref<Array<{ id: string; owned_by?: string }>>([])
-const upstreamModelsLoading = ref(false)
-const upstreamModelsError = ref('')
-
-// Computed list of target model options for combobox
-const targetModelOptions = computed(() => {
-  return upstreamModels.value.map(m => ({
-    title: m.owned_by ? `${m.id} (${m.owned_by})` : m.id,
-    value: m.id
-  }))
-})
-
-// Fetch upstream models from the channel
-const fetchUpstreamModels = async () => {
-  // Need saved channel identity for API call - only works in edit mode
-  if (!props.channel || props.channel.index === undefined) {
-    upstreamModelsError.value = t('addChannel.saveChannelFirst')
-    return
-  }
-
-  upstreamModelsLoading.value = true
-  upstreamModelsError.value = ''
-
-  try {
-    const channelRef: ChannelIdentity = {
-      id: props.channel.id,
-      index: props.channel.index
-    }
-    const result = await api.fetchUpstreamModels(props.channelType, channelRef)
-
-    if (result.success && result.models) {
-      upstreamModels.value = result.models
-    } else {
-      upstreamModelsError.value = result.error || t('addChannel.fetchModelsFailed')
-    }
-  } catch (err) {
-    upstreamModelsError.value = err instanceof Error ? err.message : t('addChannel.fetchModelsFailed')
-  } finally {
-    upstreamModelsLoading.value = false
-  }
-}
-
-const newMultiplier = reactive({
-  modelKey: '',
-  inputMultiplier: undefined as number | undefined,
-  outputMultiplier: undefined as number | undefined,
-  cacheCreationMultiplier: undefined as number | undefined,
-  cacheReadMultiplier: undefined as number | undefined
-})
-
-const normalizeCompositePool = (pool?: string): CompositeTargetPool => (pool === 'responses' ? 'responses' : 'messages')
-
-const normalizeCompositeTargetRef = (
-  target: CompositeTargetRef,
-  defaultPool: CompositeTargetPool
-): CompositeTargetRef => {
-  return {
-    pool: normalizeCompositePool(target.pool || defaultPool),
-    channelId: String(target.channelId || '').trim()
-  }
-}
-
-const getCompositeFailoverTargets = (mapping: CompositeMapping): CompositeTargetRef[] => {
-  const primaryPool = normalizeCompositePool(mapping.targetPool)
-  if (Array.isArray(mapping.failoverTargets) && mapping.failoverTargets.length > 0) {
-    return mapping.failoverTargets
-      .map(target => normalizeCompositeTargetRef(target, primaryPool))
-      .filter(target => target.channelId !== '')
-  }
-  return (mapping.failoverChain || [])
-    .map(channelId => normalizeCompositeTargetRef({ pool: primaryPool, channelId }, primaryPool))
-    .filter(target => target.channelId !== '')
-}
-
-const normalizeCompositeMappings = (mappings: CompositeMapping[]): CompositeMapping[] => {
-  return mappings.map(mapping => {
-    const matchType = mapping.matchType
-    const pattern = matchType === 'fallback' ? '' : String(mapping.pattern || '').trim()
-    // Responses composite rules always target the Responses pool.
-    const targetPool = matchType ? 'responses' : normalizeCompositePool(mapping.targetPool)
-    const targetChannelId = String(mapping.targetChannelId || '').trim()
-    const failoverTargets = getCompositeFailoverTargets({ ...mapping, targetPool }).map(target =>
-      normalizeCompositeTargetRef(target, targetPool)
-    )
-    const acceptedResponseModels = (mapping.acceptedResponseModels || [])
-      .map(entry => String(entry || '').trim())
-      .filter(entry => entry.length > 0)
-    return {
-      pattern,
-      matchType,
-      targetChannelId,
-      targetPool,
-      failoverTargets,
-      failoverChain: failoverTargets.map(target => target.channelId),
-      targetModel: mapping.targetModel?.trim() || undefined,
-      acceptedResponseModels: acceptedResponseModels.length ? acceptedResponseModels : undefined
-    }
-  })
-}
-
-const messagesCompositeCompatibleTypes = ['claude', 'openai_chat', 'openai', 'gemini', 'openaiold', 'responses']
-const responsesCompositeCompatibleTypes = ['responses', 'openai-oauth']
-
-const getCompositeTargetChannel = (pool: CompositeTargetPool, channelId: string): Channel | undefined => {
-  if (pool === 'responses') {
-    return props.responsesChannels.find(ch => ch.id === channelId)
-  }
-  return props.allChannels.find(ch => ch.id === channelId)
-}
-
-const isCompositeTargetServiceTypeAllowed = (pool: CompositeTargetPool, serviceType: string): boolean => {
-  if (pool === 'responses') {
-    return responsesCompositeCompatibleTypes.includes(serviceType)
-  }
-  return messagesCompositeCompatibleTypes.includes(serviceType)
-}
-
-// Validate composite mappings
-const validateCompositeMappings = (mappings: CompositeMapping[]): string => {
-  // Required patterns - all 3 must be present
-  const requiredPatterns = ['haiku', 'sonnet', 'opus']
-  const seen = new Set<string>()
-
-  for (let i = 0; i < mappings.length; i++) {
-    const mapping = mappings[i]
-    const pattern = mapping.pattern.trim()
-
-    if (!pattern) return t('addChannel.compositeEmptyPattern')
-    if (pattern === '*') return t('addChannel.compositeWildcardMultiple') // Wildcard not allowed
-    if (!requiredPatterns.includes(pattern)) {
-      return t('addChannel.compositeDuplicatePattern', { pattern }) // Invalid pattern
-    }
-    if (seen.has(pattern)) return t('addChannel.compositeDuplicatePattern', { pattern })
-    seen.add(pattern)
-
-    // Validate primary target
-    const targetChannelId = String(mapping.targetChannelId || '').trim()
-    if (!targetChannelId) return t('addChannel.compositeTargetRequired')
-
-    const targetPool = normalizeCompositePool(mapping.targetPool)
-    const target = getCompositeTargetChannel(targetPool, targetChannelId)
-    if (!target) return t('addChannel.compositeMissingTargetChannel')
-    if (!isCompositeTargetServiceTypeAllowed(targetPool, target.serviceType)) {
-      return t('addChannel.compositeInvalidServiceType', { channel: target.name })
-    }
-
-    // Validate failover chain - at least 1 required
-    const failoverTargets = getCompositeFailoverTargets({
-      ...mapping,
-      targetPool,
-      targetChannelId
-    })
-    if (failoverTargets.length === 0) {
-      return t('addChannel.compositeMinFailover', { pattern })
-    }
-
-    // Validate each failover channel
-    for (const failoverTarget of failoverTargets) {
-      const failoverPool = normalizeCompositePool(failoverTarget.pool || targetPool)
-      const failoverID = String(failoverTarget.channelId || '').trim()
-      if (!failoverID) return t('addChannel.compositeMissingTargetChannel')
-      const failoverChannel = getCompositeTargetChannel(failoverPool, failoverID)
-      if (!failoverChannel) return t('addChannel.compositeMissingTargetChannel')
-      if (!isCompositeTargetServiceTypeAllowed(failoverPool, failoverChannel.serviceType)) {
-        return t('addChannel.compositeInvalidServiceType', { channel: failoverChannel.name })
-      }
-    }
-  }
-
-  // Check all required patterns are present
-  for (const pattern of requiredPatterns) {
-    if (!seen.has(pattern)) {
-      return t('addChannel.compositePatternRequired', { pattern })
-    }
-  }
-
-  return ''
-}
-
-// Responses composites: explicit exact/prefix/fallback rules inside the Responses pool.
-// Rule sets stored before match types existed stay legacy until fully converted.
-const validateResponsesCompositeMappings = (mappings: CompositeMapping[]): string => {
-  if (mappings.length === 0) return t('responsesComposite.errorNoRules')
-
-  const explicitCount = mappings.filter(mapping => !!mapping.matchType).length
-  if (explicitCount > 0 && explicitCount !== mappings.length) {
-    return t('responsesComposite.errorMixedLegacy')
-  }
-
-  const seen = new Set<string>()
-  let fallbackCount = 0
-
-  for (const mapping of mappings) {
-    const matchType = mapping.matchType
-    if (explicitCount > 0 && matchType !== 'exact' && matchType !== 'prefix' && matchType !== 'fallback') {
-      return t('responsesComposite.errorMatchTypeRequired')
-    }
-
-    const pattern = String(mapping.pattern || '').trim()
-    if (!matchType) {
-      if (!pattern) return t('responsesComposite.errorEmptyPattern')
-    } else if (matchType === 'fallback') {
-      fallbackCount += 1
-      if (fallbackCount > 1) return t('responsesComposite.errorMultipleFallback')
-    } else {
-      if (!pattern) return t('responsesComposite.errorEmptyPattern')
-      const key = `${matchType}:${pattern.toLowerCase()}`
-      if (seen.has(key)) return t('responsesComposite.errorDuplicateRule', { pattern })
-      seen.add(key)
-    }
-
-    const assigned = String(mapping.targetChannelId || '').trim()
-    if (!assigned) return t('responsesComposite.errorChannelRequired')
-
-    // Explicit rules are Responses-pool only, primary and backups alike. Legacy rules are
-    // checked against the pool they were stored with, so an old cross-pool record stays
-    // editable instead of blocking every save on this channel.
-    const assignedPool: CompositeTargetPool = matchType ? 'responses' : normalizeCompositePool(mapping.targetPool)
-    const targets: Array<{ channelId: string; pool: CompositeTargetPool }> = [
-      { channelId: assigned, pool: assignedPool },
-      ...getCompositeFailoverTargets(mapping).map(target => ({
-        channelId: target.channelId,
-        pool: matchType ? ('responses' as CompositeTargetPool) : normalizeCompositePool(target.pool)
-      }))
-    ]
-    for (const entry of targets) {
-      const channel = getCompositeTargetChannel(entry.pool, entry.channelId)
-      if (!channel) return t('responsesComposite.errorMissingChannel')
-      if (!isCompositeTargetServiceTypeAllowed(entry.pool, channel.serviceType)) {
-        return t('addChannel.compositeInvalidServiceType', { channel: channel.name })
-      }
-    }
-  }
-
-  return ''
-}
-
-// Computed validation error for real-time feedback
-const compositeMappingsValidationError = computed(() => {
-  if (form.serviceType !== 'composite') return ''
-  if (isResponsesComposite.value) return validateResponsesCompositeMappings(form.compositeMappings)
-  return validateCompositeMappings(form.compositeMappings)
-})
-
-const showResponsesImportPicker = computed(() => {
-  return props.channelType === 'messages' && form.serviceType === 'responses'
-})
-
-const responsesChannelOptions = computed(() => {
-  return props.responsesChannels
-    .filter(ch => !!ch.id && (ch.apiKeyCount || 0) > 0)
-    .map(ch => ({
-      title: `${ch.name} (#${ch.index})`,
-      value: ch.id as string
-    }))
-})
-
-const isUsingResponsesImport = computed(() => {
-  return showResponsesImportPicker.value && !!form.importFromResponsesChannelId
-})
-
-const rules = {
-  required: (value: string) => !!value || t('addChannel.requiredField'),
-  url: (value: string) => {
-    try {
-      new URL(value)
-      return true
-    } catch {
-      return t('addChannel.invalidUrl')
-    }
-  },
-  urlOptional: (value: string) => {
-    if (!value) return true
-    try {
-      new URL(value)
-      return true
-    } catch {
-      return t('addChannel.invalidUrl')
-    }
-  }
-}
-
-const isEditing = computed(() => !!props.channel)
-
-// Total key count: existing keys (edit mode) + newly added keys
-const totalKeyCount = computed(() => {
-  return existingKeyCount.value + form.apiKeys.length
-})
-
-watch(
-  () => form.serviceType,
-  serviceType => {
-    if (!(props.channelType === 'messages' && serviceType === 'responses')) {
-      form.importFromResponsesChannelId = ''
-    }
-  }
-)
-
-watch(
-  () => form.importFromResponsesChannelId,
-  selectedID => {
-    if (!showResponsesImportPicker.value || !selectedID) return
-    const selected = props.responsesChannels.find(ch => ch.id === selectedID)
-    if (selected?.baseUrl) {
-      form.baseUrl = selected.baseUrl
-    }
-    form.apiKeys = []
-  }
-)
-
-const headerClasses = computed(() => {
-  const isDark = theme.global.current.value.dark
-  // Dark: keep neutral surface header; Light: use brand primary header
-  return isDark ? 'bg-surface text-high-emphasis' : 'bg-primary text-white'
-})
-
-const avatarColor = computed(() => 'primary')
-
-// Use Vuetify theme "on-primary" token so icon isn't fixed white
-const headerIconStyle = computed(() => ({
-  color: 'rgb(var(--v-theme-on-primary))'
-}))
-
-const subtitleClasses = computed(() => {
-  const isDark = theme.global.current.value.dark
-  // Dark mode: use medium emphasis; Light mode: use white with opacity for primary bg
-  return isDark ? 'text-medium-emphasis' : 'text-white-subtitle'
-})
-
-const isFormValid = computed(() => {
-  if (form.serviceType === 'openai-oauth') {
-    if (isEditing.value) {
-      return form.name.trim() && form.serviceType
-    }
-    return form.name.trim() && form.serviceType && form.oauthTokens !== undefined
-  }
-  if (form.serviceType === 'composite') {
-    return (
-      form.name.trim() &&
-      form.serviceType &&
-      form.compositeMappings.length > 0 &&
-      !compositeMappingsValidationError.value
-    )
-  }
-  if (degradeCheckActive.value && !form.degradeCheck.rules.some(rule => rule.model)) {
-    return false
-  }
-  // For regular channels: need at least one key (existing or new)
-  return (
-    form.name.trim() &&
-    form.serviceType &&
-    form.baseUrl.trim() &&
-    isValidUrl(form.baseUrl) &&
-    (isUsingResponsesImport.value || totalKeyCount.value > 0)
-  )
-})
-
-const isValidUrl = (url: string): boolean => {
-  try {
-    new URL(url)
-    return true
-  } catch {
-    return false
-  }
-}
-
-const getUrlHint = (): string => {
-  const hints: Record<string, string> = {
-    responses: t('addChannel.urlHintOpenAI'),
-    openai: t('addChannel.urlHintOpenAI'),
-    openai_chat: t('addChannel.urlHintOpenAI'),
-    openaiold: t('addChannel.urlHintOpenAI'),
-    claude: t('addChannel.urlHintClaude'),
-    gemini: t('addChannel.urlHintGemini')
-  }
-  return hints[form.serviceType] || t('addChannel.urlHintDefault')
-}
-
-const maskApiKey = (key: string): string => {
-  if (key.length <= 10) return key.slice(0, 3) + '***' + key.slice(-2)
-  return key.slice(0, 8) + '***' + key.slice(-5)
-}
-
-const resetForm = () => {
-  form.name = ''
-  form.serviceType = ''
-  form.baseUrl = ''
-  form.website = ''
-  form.insecureSkipVerify = false
-  form.responseHeaderTimeout = undefined
-  form.description = ''
-  form.apiKeys = []
-  form.importFromResponsesChannelId = ''
-  form.modelMapping = {}
-  form.priceMultipliers = {}
-  form.oauthTokens = undefined
-  form.codexPriorityStandardBilling = false
-  form.codexServiceTierOverride = 'off'
-  form.responsesEncryptedReasoningMode = 'auto'
-  form.streamUsageUnsupported = false
-  form.responsesWebSocketEnabled = false
-  form.responsesWebSocketKeyRotation = false
-  form.continueThinkingEnabled = false
-  form.degradeCheck = { enabled: false, rules: [] }
-  form.compositeMappings = []
-  // Reset quota settings
-  form.quotaType = ''
-  form.quotaLimit = undefined
-  form.quotaResetAt = undefined
-  form.quotaResetInterval = undefined
-  form.quotaResetUnit = 'days'
-  form.quotaModels = []
-  form.quotaResetMode = 'fixed'
-  // Reset rate limit settings
-  form.rateLimitRpm = undefined
-  form.queueEnabled = false
-  form.queueTimeout = 60
-  form.maxConcurrent = undefined
-  form.concurrencyQueueEnabled = false
-  form.concurrencyQueueTimeout = 300
-  // Reset key load balance
-  form.keyLoadBalance = ''
-  // Reset content filter
-  form.contentFilterEnabled = false
-  form.contentFilterRules = [defaultContentFilterRule()]
-  newApiKey.value = ''
-  newMapping.source = ''
-  newMapping.target = ''
-  newMultiplier.modelKey = ''
-  newMultiplier.inputMultiplier = undefined
-  newMultiplier.outputMultiplier = undefined
-  newMultiplier.cacheCreationMultiplier = undefined
-  newMultiplier.cacheReadMultiplier = undefined
-
-  // Reset existing key count (for edit mode)
-  existingKeyCount.value = 0
-
-  // Reset existing masked keys
-  existingMaskedKeys.value = []
-  existingKeyLoading.value = null
-  pendingExistingKeyDeleteIndexes.value = new Set()
-
-  apiKeyError.value = ''
-  duplicateKeyIndex.value = -1
-
-  quickInput.value = ''
-  detectedBaseUrl.value = ''
-  detectedApiKeys.value = []
-  randomSuffix.value = generateRandomString(6)
-
-  oauthJsonInput.value = ''
-  oauthParseError.value = ''
-  oauthWarning.value = ''
-  parsedOAuthInfo.value = null
-
-  // Reset upstream models state (channel-specific)
-  upstreamModels.value = []
-  upstreamModelsLoading.value = false
-  upstreamModelsError.value = ''
-}
-
-const loadChannelData = (channel: Channel) => {
-  resetForm() // also what was typed for the channel before
-
-  form.name = channel.name
-  form.serviceType = channel.serviceType
-  form.baseUrl = channel.baseUrl
-  form.website = channel.website || ''
-  form.insecureSkipVerify = !!channel.insecureSkipVerify
-  form.responseHeaderTimeout = channel.responseHeaderTimeout
-  form.description = channel.description || ''
-
-  // In edit mode, we don't receive actual API keys from the server (security)
-  // Only new keys added during this edit session will be stored here
-  form.apiKeys = []
-  form.importFromResponsesChannelId = ''
-
-  // Store the existing key count for display
-  existingKeyCount.value = channel.apiKeyCount || 0
-
-  // Store masked keys for display and deletion
-  existingMaskedKeys.value = channel.maskedKeys || []
-  pendingExistingKeyDeleteIndexes.value = new Set()
-
-  form.modelMapping = { ...(channel.modelMapping || {}) }
-  form.priceMultipliers = { ...(channel.priceMultipliers || {}) }
-  form.codexPriorityStandardBilling = channel.codexPriorityStandardBilling ?? false
-  form.codexServiceTierOverride = channel.codexServiceTierOverride || 'off'
-  form.responsesEncryptedReasoningMode = channel.responsesEncryptedReasoningMode || 'auto'
-  form.streamUsageUnsupported = !!channel.streamUsageUnsupported
-  form.responsesWebSocketEnabled = !!channel.responsesWebSocketEnabled
-  form.responsesWebSocketKeyRotation = !!channel.responsesWebSocketKeyRotation
-  form.continueThinkingEnabled = !!channel.continueThinkingEnabled
-  form.degradeCheck = {
-    enabled: !!channel.degradeCheck?.enabled,
-    checkMinutes: channel.degradeCheck?.checkMinutes,
-    searchLimit: channel.degradeCheck?.searchLimit,
-    rules: (channel.degradeCheck?.rules ?? []).map(rule => ({ model: rule.model }))
-  }
-
-  // Load composite mappings
-  form.compositeMappings = normalizeCompositeMappings(channel.compositeMappings || [])
-
-  // Load quota settings
-  form.quotaType = channel.quotaType || ''
-  form.quotaLimit = channel.quotaLimit
-  // Convert ISO datetime to datetime-local format (YYYY-MM-DDTHH:mm) in local timezone
-  if (channel.quotaResetAt) {
-    const date = new Date(channel.quotaResetAt)
-    const year = date.getFullYear()
-    const month = String(date.getMonth() + 1).padStart(2, '0')
-    const day = String(date.getDate()).padStart(2, '0')
-    const hours = String(date.getHours()).padStart(2, '0')
-    const minutes = String(date.getMinutes()).padStart(2, '0')
-    form.quotaResetAt = `${year}-${month}-${day}T${hours}:${minutes}`
-  } else {
-    form.quotaResetAt = undefined
-  }
-  form.quotaResetInterval = channel.quotaResetInterval
-  form.quotaResetUnit = channel.quotaResetUnit || 'days'
-  form.quotaModels = channel.quotaModels || []
-  form.quotaResetMode = channel.quotaResetMode || 'fixed'
-
-  // Load rate limit settings
-  form.rateLimitRpm = typeof channel.rateLimitRpm === 'number' ? channel.rateLimitRpm : undefined
-  form.queueEnabled = channel.queueEnabled || false
-  form.queueTimeout = channel.queueTimeout || 60
-  form.maxConcurrent = typeof channel.maxConcurrent === 'number' ? channel.maxConcurrent : undefined
-  form.concurrencyQueueEnabled = channel.concurrencyQueueEnabled || false
-  form.concurrencyQueueTimeout = channel.concurrencyQueueTimeout || 300
-
-  // Load key load balance setting
-  form.keyLoadBalance = channel.keyLoadBalance || ''
-
-  // Load content filter settings
-  if (channel.contentFilter) {
-    form.contentFilterEnabled = channel.contentFilter.enabled || false
-    const loadedRules: ContentFilterRuleForm[] = []
-
-    if (Array.isArray(channel.contentFilter.rules) && channel.contentFilter.rules.length > 0) {
-      for (const rule of channel.contentFilter.rules) {
-        const keyword = typeof rule.keyword === 'string' ? rule.keyword.trim() : ''
-        if (!keyword) continue
-        loadedRules.push({
-          keyword,
-          statusCode: normalizeContentFilterStatusCode(rule.statusCode)
-        })
-      }
-    } else if (Array.isArray(channel.contentFilter.keywords) && channel.contentFilter.keywords.length > 0) {
-      const legacyStatusCode = normalizeContentFilterStatusCode(channel.contentFilter.statusCode)
-      for (const keyword of channel.contentFilter.keywords) {
-        const trimmed = keyword.trim()
-        if (!trimmed) continue
-        loadedRules.push({
-          keyword: trimmed,
-          statusCode: legacyStatusCode
-        })
-      }
-    }
-
-    form.contentFilterRules = loadedRules.length > 0 ? loadedRules : [defaultContentFilterRule()]
-  } else {
-    form.contentFilterEnabled = false
-    form.contentFilterRules = [defaultContentFilterRule()]
-  }
-
-  if (channel.oauthTokens) {
-    form.oauthTokens = { ...channel.oauthTokens }
-    let email: string | undefined
-    try {
-      const idToken = channel.oauthTokens.id_token
-      if (idToken) {
-        const parts = idToken.split('.')
-        if (parts.length === 3) {
-          const payload = JSON.parse(atob(parts[1]))
-          email = payload.email
-        }
-      }
-    } catch {}
-    parsedOAuthInfo.value = {
-      email,
-      accountId: channel.oauthTokens.account_id.substring(0, 12) + '...'
-    }
-  } else {
-    form.oauthTokens = undefined
-    parsedOAuthInfo.value = null
-  }
-  oauthJsonInput.value = ''
-  oauthParseError.value = ''
-  oauthWarning.value = ''
-}
-
-const addApiKey = () => {
-  const key = newApiKey.value.trim()
-  if (!key) return
-
-  apiKeyError.value = ''
-  duplicateKeyIndex.value = -1
-
-  const duplicateIndex = findDuplicateKeyIndex(key)
-  if (duplicateIndex !== -1) {
-    apiKeyError.value = t('addChannel.duplicateKey')
-    duplicateKeyIndex.value = duplicateIndex
-    newApiKey.value = ''
-    return
-  }
-
-  form.apiKeys.push(key)
-  newApiKey.value = ''
-}
-
-const findDuplicateKeyIndex = (newKey: string): number => {
-  return form.apiKeys.findIndex(existingKey => existingKey === newKey)
-}
-
-const removeApiKey = (index: number) => {
-  form.apiKeys.splice(index, 1)
-
-  if (duplicateKeyIndex.value === index) {
-    duplicateKeyIndex.value = -1
-    apiKeyError.value = ''
-  } else if (duplicateKeyIndex.value > index) {
-    duplicateKeyIndex.value--
-  }
-}
-
-const moveApiKeyToTop = (index: number) => {
-  if (index <= 0 || index >= form.apiKeys.length) return
-  const [key] = form.apiKeys.splice(index, 1)
-  form.apiKeys.unshift(key)
-  duplicateKeyIndex.value = -1
-  copiedKeyIndex.value = null
-}
-
-const moveApiKeyToBottom = (index: number) => {
-  if (index < 0 || index >= form.apiKeys.length - 1) return
-  const [key] = form.apiKeys.splice(index, 1)
-  form.apiKeys.push(key)
-  duplicateKeyIndex.value = -1
-  copiedKeyIndex.value = null
-}
-
-const copyApiKey = async (key: string, index: number) => {
-  try {
-    await navigator.clipboard.writeText(key)
-    copiedKeyIndex.value = index
-
-    setTimeout(() => {
-      copiedKeyIndex.value = null
-    }, 2000)
-  } catch (err) {
-    console.error('failed to copy key:', err)
-    const textArea = document.createElement('textarea')
-    textArea.value = key
-    textArea.style.position = 'fixed'
-    textArea.style.left = '-999999px'
-    textArea.style.top = '-999999px'
-    document.body.appendChild(textArea)
-    textArea.focus()
-    textArea.select()
-
-    try {
-      document.execCommand('copy')
-      copiedKeyIndex.value = index
-
-      setTimeout(() => {
-        copiedKeyIndex.value = null
-      }, 2000)
-    } catch (err) {
-      console.error('fallback copy method also failed:', err)
-    } finally {
-      textArea.remove()
-    }
-  }
-}
-
-// ============== Existing Key Operations (Edit Mode) ==============
-
-// Delete an existing key by index. This is staged until Save so replacing the
-// only key can add the new key before removing the old one.
-const deleteExistingKey = (keyIndex: number) => {
-  if (!props.channel) return
-  pendingExistingKeyDeleteIndexes.value = new Set([...pendingExistingKeyDeleteIndexes.value, keyIndex])
-  existingMaskedKeys.value = existingMaskedKeys.value.filter(k => k.index !== keyIndex)
-  existingKeyCount.value = existingMaskedKeys.value.length
-}
-
-// The Gemini and Chat pools have no endpoint for changing the order of keys.
-const canMoveExistingKeys = computed(() => isFullChannelPool(props.channelType))
-
-// Move an existing key to top
-const moveExistingKeyToTop = async (keyIndex: number) => {
-  if (!props.channel || keyIndex === 0 || !isFullChannelPool(props.channelType)) return
-  existingKeyLoading.value = keyIndex
-
-  try {
-    await api.moveApiKey(props.channelType, props.channel.index, keyIndex, 'top')
-    // Reorder local state
-    const keyToMove = existingMaskedKeys.value.find(k => k.index === keyIndex)
-    if (keyToMove) {
-      existingMaskedKeys.value = existingMaskedKeys.value.filter(k => k.index !== keyIndex)
-      existingMaskedKeys.value.unshift(keyToMove)
-      // Re-index
-      existingMaskedKeys.value = existingMaskedKeys.value.map((k, i) => ({ ...k, index: i }))
-    }
-  } catch (err) {
-    console.error('Failed to move key to top:', err)
-  } finally {
-    existingKeyLoading.value = null
-  }
-}
-
-// Move an existing key to bottom
-const moveExistingKeyToBottom = async (keyIndex: number) => {
-  const currentIndex = existingMaskedKeys.value.findIndex(k => k.index === keyIndex)
-  if (!props.channel || !isFullChannelPool(props.channelType)) return
-  if (currentIndex === -1 || currentIndex === existingMaskedKeys.value.length - 1) return
-  existingKeyLoading.value = keyIndex
-
-  try {
-    await api.moveApiKey(props.channelType, props.channel.index, keyIndex, 'bottom')
-    // Reorder local state
-    const keyToMove = existingMaskedKeys.value.find(k => k.index === keyIndex)
-    if (keyToMove) {
-      existingMaskedKeys.value = existingMaskedKeys.value.filter(k => k.index !== keyIndex)
-      existingMaskedKeys.value.push(keyToMove)
-      // Re-index
-      existingMaskedKeys.value = existingMaskedKeys.value.map((k, i) => ({ ...k, index: i }))
-    }
-  } catch (err) {
-    console.error('Failed to move key to bottom:', err)
-  } finally {
-    existingKeyLoading.value = null
-  }
-}
-
-const addModelMapping = () => {
-  const source = String(newMapping.source || '').trim()
-  const target = String(newMapping.target || '').trim()
-  if (source && target && !form.modelMapping[source]) {
-    form.modelMapping[source] = target
-    newMapping.source = ''
-    newMapping.target = ''
-  }
-}
-
-const removeModelMapping = (source: string) => {
-  delete form.modelMapping[source]
-}
-
-// Price multiplier methods
-const hasNonDefaultMultiplier = (mult: {
-  inputMultiplier?: number
-  outputMultiplier?: number
-  cacheCreationMultiplier?: number
-  cacheReadMultiplier?: number
-}) => {
-  return (
-    (mult.inputMultiplier !== undefined && mult.inputMultiplier !== 1) ||
-    (mult.outputMultiplier !== undefined && mult.outputMultiplier !== 1) ||
-    (mult.cacheCreationMultiplier !== undefined && mult.cacheCreationMultiplier !== 1) ||
-    (mult.cacheReadMultiplier !== undefined && mult.cacheReadMultiplier !== 1)
-  )
-}
-
-const addPriceMultiplier = () => {
-  const modelKey = newMultiplier.modelKey.trim()
-  if (!modelKey || form.priceMultipliers[modelKey]) return
-
-  const mult: {
-    inputMultiplier?: number
-    outputMultiplier?: number
-    cacheCreationMultiplier?: number
-    cacheReadMultiplier?: number
-  } = {}
-
-  // Only include non-default values (undefined or 1.0 means default)
-  if (newMultiplier.inputMultiplier !== undefined && newMultiplier.inputMultiplier !== 1) {
-    mult.inputMultiplier = newMultiplier.inputMultiplier
-  }
-  if (newMultiplier.outputMultiplier !== undefined && newMultiplier.outputMultiplier !== 1) {
-    mult.outputMultiplier = newMultiplier.outputMultiplier
-  }
-  if (newMultiplier.cacheCreationMultiplier !== undefined && newMultiplier.cacheCreationMultiplier !== 1) {
-    mult.cacheCreationMultiplier = newMultiplier.cacheCreationMultiplier
-  }
-  if (newMultiplier.cacheReadMultiplier !== undefined && newMultiplier.cacheReadMultiplier !== 1) {
-    mult.cacheReadMultiplier = newMultiplier.cacheReadMultiplier
-  }
-
-  form.priceMultipliers[modelKey] = mult
-
-  // Reset form
-  newMultiplier.modelKey = ''
-  newMultiplier.inputMultiplier = undefined
-  newMultiplier.outputMultiplier = undefined
-  newMultiplier.cacheCreationMultiplier = undefined
-  newMultiplier.cacheReadMultiplier = undefined
-}
-
-const removePriceMultiplier = (modelKey: string) => {
-  delete form.priceMultipliers[modelKey]
-}
-
-const handleSubmit = async () => {
-  if (props.saving) return
-  if (!formRef.value) return
-
-  const { valid } = await formRef.value.validate()
-  if (!valid) return
-
-  // Commit a complete mapping even when the user uses the main save button
-  // instead of the inline ADD button.
-  if (!isCompositeChannel.value && String(newMapping.source || '').trim() && String(newMapping.target || '').trim()) {
-    addModelMapping()
-  }
-
-  const serviceType = form.serviceType as Channel['serviceType']
-  const isOAuth = serviceType === 'openai-oauth'
-  const isComposite = serviceType === 'composite'
-  const isResponsesImport =
-    props.channelType === 'messages' && serviceType === 'responses' && !!form.importFromResponsesChannelId
-
-  // Composite/OAuth channels should not send user-entered API keys
-  const processedApiKeys = isOAuth || isComposite || isResponsesImport ? [] : form.apiKeys.filter(key => key.trim())
-
-  // OAuth uses fixed endpoint; composite must have empty baseUrl (backend invariant)
-  const baseUrl = isOAuth
-    ? 'https://chatgpt.com/backend-api/codex/responses'
-    : isComposite
-      ? ''
-      : form.baseUrl.trim().replace(/\/$/, '')
-
-  const channelData: Record<string, unknown> = {
-    name: form.name.trim(),
-    serviceType,
-    baseUrl,
-    website: form.website.trim() || undefined,
-    insecureSkipVerify: form.insecureSkipVerify || undefined,
-    responseHeaderTimeout: form.responseHeaderTimeout || undefined,
-    description: form.description.trim(),
-    apiKeys: processedApiKeys,
-    modelMapping: form.modelMapping,
-    priceMultipliers: form.priceMultipliers,
-    codexPriorityStandardBilling: form.codexPriorityStandardBilling,
-    codexServiceTierOverride: showCodexServiceTierOverride.value ? form.codexServiceTierOverride : undefined,
-    responsesEncryptedReasoningMode: showResponsesEncryptedReasoningMode.value
-      ? form.responsesEncryptedReasoningMode
-      : undefined,
-    streamUsageUnsupported: showStreamUsageToggle.value ? form.streamUsageUnsupported : undefined,
-    responsesWebSocketEnabled: showResponsesWebSocketToggle.value ? form.responsesWebSocketEnabled : undefined,
-    responsesWebSocketKeyRotation: showResponsesWebSocketKeyRotationToggle.value
-      ? form.responsesWebSocketKeyRotation
-      : undefined,
-    continueThinkingEnabled: showContinueThinkingToggle.value ? form.continueThinkingEnabled : undefined,
-    degradeCheck: showDegradeCheck.value
-      ? { ...form.degradeCheck, rules: form.degradeCheck.rules.filter(rule => rule.model) }
-      : undefined,
-    // Quota settings - always send quotaType (empty string clears quota)
-    // Note: Use validNumber helper to convert NaN to undefined (v-model.number returns NaN for empty inputs)
-    quotaType: form.quotaType,
-    quotaLimit:
-      form.quotaType && typeof form.quotaLimit === 'number' && !Number.isNaN(form.quotaLimit)
-        ? form.quotaLimit
-        : undefined,
-    quotaResetAt: form.quotaType && form.quotaResetAt ? new Date(form.quotaResetAt).toISOString() : undefined,
-    quotaResetInterval:
-      form.quotaType && typeof form.quotaResetInterval === 'number' && !Number.isNaN(form.quotaResetInterval)
-        ? form.quotaResetInterval
-        : undefined,
-    quotaResetUnit: form.quotaType ? form.quotaResetUnit : undefined,
-    quotaModels: form.quotaType && form.quotaModels.length > 0 ? form.quotaModels : undefined,
-    quotaResetMode: form.quotaType ? form.quotaResetMode : undefined,
-    // Per-channel rate limiting
-    rateLimitRpm:
-      typeof form.rateLimitRpm === 'number' && !Number.isNaN(form.rateLimitRpm) && form.rateLimitRpm >= 0
-        ? Math.floor(form.rateLimitRpm)
-        : undefined,
-    queueEnabled: typeof form.rateLimitRpm === 'number' && form.rateLimitRpm > 0 ? form.queueEnabled : undefined,
-    queueTimeout:
-      typeof form.rateLimitRpm === 'number' && form.rateLimitRpm > 0 && form.queueEnabled
-        ? typeof form.queueTimeout === 'number' && !Number.isNaN(form.queueTimeout) && form.queueTimeout > 0
-          ? Math.floor(form.queueTimeout)
-          : 60
-        : undefined,
-    // Per-channel concurrency limit
-    maxConcurrent:
-      typeof form.maxConcurrent === 'number' && !Number.isNaN(form.maxConcurrent) && form.maxConcurrent >= 0
-        ? Math.floor(form.maxConcurrent)
-        : undefined,
-    concurrencyQueueEnabled:
-      typeof form.maxConcurrent === 'number' && form.maxConcurrent > 0 ? form.concurrencyQueueEnabled : undefined,
-    concurrencyQueueTimeout:
-      typeof form.maxConcurrent === 'number' && form.maxConcurrent > 0 && form.concurrencyQueueEnabled
-        ? typeof form.concurrencyQueueTimeout === 'number' &&
-          !Number.isNaN(form.concurrencyQueueTimeout) &&
-          form.concurrencyQueueTimeout > 0
-          ? Math.floor(form.concurrencyQueueTimeout)
-          : 300
-        : undefined,
-    // Per-channel API key load balance strategy
-    keyLoadBalance: form.keyLoadBalance || undefined,
-    // Content filter
-    contentFilter: form.contentFilterEnabled
-      ? {
-          enabled: true,
-          rules: normalizedContentFilterRules.value,
-          // Backward compatibility for older backend versions:
-          // old format only supports a single shared statusCode for all keywords.
-          keywords: normalizedContentFilterRules.value.map(rule => rule.keyword),
-          statusCode:
-            normalizedContentFilterRules.value.length > 0
-              ? normalizedContentFilterRules.value[0].statusCode || 429
-              : 429
-        }
-      : undefined
-  }
-
-  if (isResponsesImport) {
-    channelData.importFromResponsesChannelId = form.importFromResponsesChannelId
-  }
-
-  if (isOAuth && form.oauthTokens) {
-    channelData.oauthTokens = form.oauthTokens
-  }
-
-  if (isComposite) {
-    const normalized = normalizeCompositeMappings(form.compositeMappings)
-    const validationError = isResponsesComposite.value
-      ? validateResponsesCompositeMappings(normalized)
-      : validateCompositeMappings(normalized)
-    if (validationError) return
-
-    // Every rule sends its own chain. Explicit Responses rules used to be flattened to a
-    // single target here, which silently dropped the backups and the accepted-model list
-    // on the way out — the editor kept showing them until the channel was reloaded.
-    channelData.compositeMappings = normalized.map(m => ({
-      pattern: m.pattern,
-      matchType: m.matchType,
-      targetChannelId: m.targetChannelId,
-      targetPool: normalizeCompositePool(m.targetPool),
-      targetModel: m.targetModel || undefined,
-      acceptedResponseModels: m.acceptedResponseModels?.length ? m.acceptedResponseModels : undefined,
-      failoverTargets: getCompositeFailoverTargets(m).map(target => ({
-        pool: normalizeCompositePool(target.pool),
-        channelId: target.channelId
-      })),
-      failoverChain: m.failoverChain || []
-    }))
-  }
-
-  const removeExistingKeyIndexes =
-    isOAuth || isComposite || isResponsesImport ? [] : Array.from(pendingExistingKeyDeleteIndexes.value)
-
-  emit('save', channelData as Omit<Channel, 'index' | 'latency' | 'status'>, {
-    removeExistingKeyIndexes
-  })
-}
-
-const handleCancel = () => {
-  emit('update:show', false)
-  resetForm()
-}
-
-watch(
-  () => props.show,
-  newShow => {
-    if (newShow) {
-      // Reset tab to config when dialog opens
-      activeTab.value = 'config'
-      // Increment key to force CompositeChannelEditor re-creation
-      compositeEditorReopenCount.value++
-      api
-        .getModelAliases()
-        .then(config => {
-          aliasesConfig.value = config
-        })
-        .catch(err => {
-          console.warn('Failed to load model aliases config:', err)
-        })
-      if (props.channel) {
-        isQuickMode.value = false
-        loadChannelData(props.channel)
-      } else {
-        isQuickMode.value = true
-        resetForm()
-      }
-    }
-  }
-)
-
-watch(
-  () => props.channel,
-  newChannel => {
-    if (newChannel && props.show) {
-      loadChannelData(newChannel)
-    }
-  }
-)
-
-const handleKeydown = (event: KeyboardEvent) => {
-  if (event.key === 'Escape' && props.show) {
-    handleCancel()
-  }
-}
-
-onMounted(() => {
-  document.addEventListener('keydown', handleKeydown)
-})
-
-onUnmounted(() => {
-  document.removeEventListener('keydown', handleKeydown)
-})
+const isDark = computed(() => theme.global.current.value.dark)
+const headerClasses = computed(() => (isDark.value ? 'bg-surface text-high-emphasis' : 'bg-primary text-white'))
+const subtitleClasses = computed(() => (isDark.value ? 'text-medium-emphasis' : 'text-white-subtitle'))
+const headerIconStyle = { color: 'rgb(var(--v-theme-on-primary))' }
 </script>
 
 <style scoped>
