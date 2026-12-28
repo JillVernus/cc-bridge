@@ -15,7 +15,7 @@ export type NewChannel = Omit<Channel, 'index' | 'latency' | 'status'>
 export interface SaveChannelOptions {
   isQuickAdd?: boolean
   removeExistingKeyIndexes?: number[]
-  onSaved?: () => void // the channel is saved and its form can close; the list is still being loaded
+  onSaved?: () => void // the form can close
 }
 
 interface UseChannelsOptions {
@@ -159,14 +159,17 @@ export const useChannels = ({ pool, notify, onError }: UseChannelsOptions) => {
     try {
       if (existing) {
         await update(savedPool, existing, channel, options.removeExistingKeyIndexes ?? [])
+        // The form closes after this: opened again from the old list, it would remove keys by their old positions.
+        await load(savedPool)
+        options.onSaved?.()
       } else {
         const created = toCreatedChannel(channel, await api.addChannel(savedPool, channel))
         merge(savedPool, created)
         notify(t('channel.addSuccess'), 'success')
         if (options.isQuickAdd) await moveToFront(savedPool, created)
+        options.onSaved?.()
+        await load(savedPool)
       }
-      options.onSaved?.()
-      await load(savedPool)
     } catch (error) {
       if (isConflict(error)) {
         notify(t('channel.changedElsewhere'), 'warning')

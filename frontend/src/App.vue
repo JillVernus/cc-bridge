@@ -702,13 +702,22 @@ const closeChannelForm = () => {
   editingChannel.value = null
 }
 
-const saveChannel = (channel: NewChannel, options?: SaveChannelOptions) =>
-  save(channel, editingChannel.value, { ...options, onSaved: closeChannelForm })
+const saveChannel = (channel: NewChannel, options?: SaveChannelOptions) => {
+  const edited = editingChannel.value
+  return save(channel, edited, {
+    ...options,
+    onSaved: () => {
+      // The form can have been closed and opened for another channel in the meantime.
+      if (editingChannel.value === edited) closeChannelForm()
+    }
+  })
+}
 
 const editChannel = async (channel: Channel) => {
   editingChannel.value = channel
   if (activeTab.value === 'messages') {
     await ensureResponsesLoaded()
+    if (!isAuthenticated.value) return // the session ended meanwhile
   }
   showAddChannelModal.value = true
 }
@@ -736,6 +745,7 @@ const openAddChannelModal = async () => {
   editingChannel.value = null
   if (activeTab.value === 'messages') {
     await ensureResponsesLoaded()
+    if (!isAuthenticated.value) return // the session ended meanwhile
   }
   showAddChannelModal.value = true
 }

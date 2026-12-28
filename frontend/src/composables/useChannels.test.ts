@@ -133,27 +133,48 @@ describe('useChannels', () => {
     ])
   })
 
-  for (const existing of [null, stored(0)]) {
-    test(`the form can close before the list is loaded again after ${existing ? 'an edit' : 'adding'}`, async () => {
-      const { pool, requests, answers, channels } = setup('chat')
-      answers['POST /chat/channels'] = () => new Response('{"id":"id-7","index":7}')
-      const list = Promise.withResolvers<Response>()
-      answers['GET /chat/channels'] = () => list.promise
-      const closed = Promise.withResolvers<void>()
-      const saving = channels.save(form(), existing, { onSaved: closed.resolve })
-      await closed.promise
-
-      // A new channel is on the list at once, with the identity the next edit needs.
-      const shown = channels.channelsByPool.chat.channels.map(ch => [ch.id, ch.index, ch.name])
-      expect(shown).toEqual(existing ? [] : [['id-7', 7, 'New']])
-
-      pool.value = 'messages'
-      list.resolve(new Response('{"channels":[],"current":-1,"loadBalance":"random"}'))
-      await saving
-      expect(requests.at(-1)).toBe('GET /chat/channels')
-      expect(channels.channelsByPool.chat.loadBalance).toBe('random')
-    })
+  // Answers the list of the Chat pool only when told to.
+  const setupLateList = () => {
+    const context = setup('chat')
+    const list = Promise.withResolvers<Response>()
+    const requested = Promise.withResolvers<void>()
+    context.answers['GET /chat/channels'] = () => {
+      requested.resolve()
+      return list.promise
+    }
+    const answer = () => list.resolve(new Response(JSON.stringify({ channels: [stored(7)], current: -1, loadBalance: '' })))
+    return { ...context, requested: requested.promise, answer }
   }
+
+  test('the form for a new channel closes before the list is loaded', async () => {
+    const { pool, answers, channels, requested, answer } = setupLateList()
+    answers['POST /chat/channels'] = () => new Response('{"id":"id-7","index":7}')
+    let closed = false
+    const saving = channels.save(form(), null, { onSaved: () => (closed = true) })
+    await requested
+    expect(closed).toBe(true)
+    // The channel is on the list at once, with the identity the next edit needs.
+    expect(channels.channelsByPool.chat.channels.map(ch => [ch.id, ch.index, ch.name])).toEqual([['id-7', 7, 'New']])
+
+    pool.value = 'messages'
+    answer()
+    await saving
+    expect(channels.channelsByPool.chat.channels[0].name).toBe('Channel 7')
+  })
+
+  test('the form of an edit closes after the list is loaded, so it cannot be opened with old key positions', async () => {
+    const { channels, requested, answer } = setupLateList()
+    let shownWhenClosed: string[] | undefined
+    const saving = channels.save(form(), stored(7), {
+      removeExistingKeyIndexes: [0],
+      onSaved: () => (shownWhenClosed = channels.channelsByPool.chat.channels.map(ch => ch.name))
+    })
+    await requested
+    expect(shownWhenClosed).toBeUndefined()
+    answer()
+    await saving
+    expect(shownWhenClosed).toEqual(['Channel 7'])
+  })
 
   test('a key that is refused does not undo the edit', async () => {
     const { toasts, errors, answers, channels } = setup('messages')
