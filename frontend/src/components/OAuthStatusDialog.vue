@@ -60,7 +60,7 @@
               <div>
                 <div class="font-weight-medium">{{ t('oauth.quotaExceeded') }}</div>
                 <div v-if="oauthStatus.quota.recover_at" class="text-caption">
-                  {{ t('oauth.recoversAt', { time: formatDate(oauthStatus.quota.recover_at) }) }}
+                  {{ t('oauth.recoversAt', { time: formatDateTime(oauthStatus.quota.recover_at) }) }}
                 </div>
               </div>
             </div>
@@ -96,10 +96,10 @@
               <div class="d-flex justify-space-between text-caption mb-1">
                 <span
                   >{{ t('oauth.primaryWindow') }} ({{
-                    formatWindowDuration(oauthStatus.quota.codex_quota.primary_window_minutes)
+                    formatCodexWindowDuration(oauthStatus.quota.codex_quota.primary_window_minutes)
                   }})</span
                 >
-                <span>{{ t('oauth.availablePercent', { percent: formatPercentValue(primaryRemainingPercent) }) }}</span>
+                <span>{{ t('oauth.availablePercent', { percent: formatCodexPercent(primaryRemainingPercent) }) }}</span>
               </div>
               <v-progress-linear
                 :model-value="primaryRemainingPercent"
@@ -108,7 +108,7 @@
                 rounded
               />
               <div v-if="oauthStatus.quota.codex_quota.primary_reset_at" class="text-caption text-medium-emphasis mt-1">
-                {{ t('oauth.resetsAt', { time: formatDate(oauthStatus.quota.codex_quota.primary_reset_at) }) }}
+                {{ t('oauth.resetsAt', { time: formatDateTime(oauthStatus.quota.codex_quota.primary_reset_at) }) }}
               </div>
             </div>
 
@@ -117,11 +117,11 @@
               <div class="d-flex justify-space-between text-caption mb-1">
                 <span
                   >{{ t('oauth.secondaryWindow') }} ({{
-                    formatWindowDuration(oauthStatus.quota.codex_quota.secondary_window_minutes)
+                    formatCodexWindowDuration(oauthStatus.quota.codex_quota.secondary_window_minutes)
                   }})</span
                 >
                 <span>{{
-                  t('oauth.availablePercent', { percent: formatPercentValue(secondaryRemainingPercent) })
+                  t('oauth.availablePercent', { percent: formatCodexPercent(secondaryRemainingPercent) })
                 }}</span>
               </div>
               <v-progress-linear
@@ -134,7 +134,7 @@
                 v-if="oauthStatus.quota.codex_quota.secondary_reset_at"
                 class="text-caption text-medium-emphasis mt-1"
               >
-                {{ t('oauth.resetsAt', { time: formatDate(oauthStatus.quota.codex_quota.secondary_reset_at) }) }}
+                {{ t('oauth.resetsAt', { time: formatDateTime(oauthStatus.quota.codex_quota.secondary_reset_at) }) }}
               </div>
             </div>
 
@@ -148,11 +148,11 @@
                 <div class="mb-2">
                   <div class="d-flex justify-space-between text-caption mb-1">
                     <span
-                      >{{ t('oauth.primaryWindow') }} ({{ formatWindowDuration(limit.primary_window_minutes) }})</span
+                      >{{ t('oauth.primaryWindow') }} ({{ formatCodexWindowDuration(limit.primary_window_minutes) }})</span
                     >
                     <span>{{
                       t('oauth.availablePercent', {
-                        percent: formatPercentValue(getLimitRemainingPercent(limit, 'primary'))
+                        percent: formatCodexPercent(getLimitRemainingPercent(limit, 'primary'))
                       })
                     }}</span>
                   </div>
@@ -163,19 +163,19 @@
                     rounded
                   />
                   <div v-if="limit.primary_reset_at" class="text-caption text-medium-emphasis mt-1">
-                    {{ t('oauth.resetsAt', { time: formatDate(limit.primary_reset_at) }) }}
+                    {{ t('oauth.resetsAt', { time: formatDateTime(limit.primary_reset_at) }) }}
                   </div>
                 </div>
                 <div>
                   <div class="d-flex justify-space-between text-caption mb-1">
                     <span
                       >{{ t('oauth.secondaryWindow') }} ({{
-                        formatWindowDuration(limit.secondary_window_minutes)
+                        formatCodexWindowDuration(limit.secondary_window_minutes)
                       }})</span
                     >
                     <span>{{
                       t('oauth.availablePercent', {
-                        percent: formatPercentValue(getLimitRemainingPercent(limit, 'secondary'))
+                        percent: formatCodexPercent(getLimitRemainingPercent(limit, 'secondary'))
                       })
                     }}</span>
                   </div>
@@ -186,7 +186,7 @@
                     rounded
                   />
                   <div v-if="limit.secondary_reset_at" class="text-caption text-medium-emphasis mt-1">
-                    {{ t('oauth.resetsAt', { time: formatDate(limit.secondary_reset_at) }) }}
+                    {{ t('oauth.resetsAt', { time: formatDateTime(limit.secondary_reset_at) }) }}
                   </div>
                 </div>
               </div>
@@ -201,10 +201,10 @@
                     {{ resetCreditsRemainingText }}
                   </div>
                   <div v-if="resetCreditItems.length === 0 && resetCreditCreatedAt" class="text-caption text-medium-emphasis">
-                    {{ t('oauth.resetCreditCreatedAt', { time: formatDate(resetCreditCreatedAt) }) }}
+                    {{ t('oauth.resetCreditCreatedAt', { time: formatDateTime(resetCreditCreatedAt) }) }}
                   </div>
                   <div v-if="resetCreditItems.length === 0 && resetCreditExpiresAt" class="text-caption text-medium-emphasis">
-                    {{ t('oauth.resetCreditExpiresAt', { time: formatDate(resetCreditExpiresAt) }) }}
+                    {{ t('oauth.resetCreditExpiresAt', { time: formatDateTime(resetCreditExpiresAt) }) }}
                   </div>
                   <div v-if="resetCreditItems.length > 0" class="reset-credit-list mt-2">
                     <div
@@ -216,10 +216,10 @@
                         {{ credit.title || t('oauth.resetCreditItem', { index: creditIndex + 1 }) }}
                       </div>
                       <div v-if="credit.expires_at" class="text-caption text-medium-emphasis">
-                        {{ t('oauth.resetCreditExpiresAt', { time: formatDate(credit.expires_at) }) }}
+                        {{ t('oauth.resetCreditExpiresAt', { time: formatDateTime(credit.expires_at) }) }}
                       </div>
                       <div v-if="credit.granted_at || credit.created_at" class="text-caption text-medium-emphasis">
-                        {{ t('oauth.resetCreditCreatedAt', { time: formatDate(credit.granted_at || credit.created_at) }) }}
+                        {{ t('oauth.resetCreditCreatedAt', { time: formatDateTime(credit.granted_at || credit.created_at) }) }}
                       </div>
                     </div>
                   </div>
@@ -255,7 +255,7 @@
 
             <!-- Last Updated -->
             <div v-if="oauthStatus.quota.codex_quota.updated_at" class="text-caption text-medium-emphasis mt-2">
-              {{ t('oauth.lastUpdated', { time: formatDate(oauthStatus.quota.codex_quota.updated_at) }) }}
+              {{ t('oauth.lastUpdated', { time: formatDateTime(oauthStatus.quota.codex_quota.updated_at) }) }}
             </div>
           </div>
 
@@ -282,7 +282,7 @@
                 rounded
               />
               <div v-if="oauthStatus.quota.rate_limit.reset_requests" class="text-caption text-medium-emphasis mt-1">
-                {{ t('oauth.resetsAt', { time: formatDate(oauthStatus.quota.rate_limit.reset_requests) }) }}
+                {{ t('oauth.resetsAt', { time: formatDateTime(oauthStatus.quota.rate_limit.reset_requests) }) }}
               </div>
             </div>
 
@@ -302,13 +302,13 @@
                 rounded
               />
               <div v-if="oauthStatus.quota.rate_limit.reset_tokens" class="text-caption text-medium-emphasis mt-1">
-                {{ t('oauth.resetsAt', { time: formatDate(oauthStatus.quota.rate_limit.reset_tokens) }) }}
+                {{ t('oauth.resetsAt', { time: formatDateTime(oauthStatus.quota.rate_limit.reset_tokens) }) }}
               </div>
             </div>
 
             <!-- Last Updated -->
             <div v-if="oauthStatus.quota.rate_limit.updated_at" class="text-caption text-medium-emphasis">
-              {{ t('oauth.lastUpdated', { time: formatDate(oauthStatus.quota.rate_limit.updated_at) }) }}
+              {{ t('oauth.lastUpdated', { time: formatDateTime(oauthStatus.quota.rate_limit.updated_at) }) }}
             </div>
           </div>
 
@@ -379,7 +379,7 @@
                 t('oauth.subscriptionActiveUntil')
               }}</v-list-item-title>
               <v-list-item-subtitle class="font-weight-medium">{{
-                formatDate(oauthStatus.status.subscription_active_until)
+                formatDateTime(oauthStatus.status.subscription_active_until)
               }}</v-list-item-subtitle>
             </v-list-item>
 
@@ -392,7 +392,7 @@
                 t('oauth.tokenExpiry')
               }}</v-list-item-title>
               <v-list-item-subtitle class="font-weight-medium">{{
-                formatDate(oauthStatus.status.token_expires_at)
+                formatDateTime(oauthStatus.status.token_expires_at)
               }}</v-list-item-subtitle>
             </v-list-item>
 
@@ -405,7 +405,7 @@
                 t('oauth.lastRefresh')
               }}</v-list-item-title>
               <v-list-item-subtitle class="font-weight-medium">{{
-                formatDate(oauthStatus.status.last_refresh)
+                formatDateTime(oauthStatus.status.last_refresh)
               }}</v-list-item-subtitle>
             </v-list-item>
           </v-list>
@@ -451,6 +451,13 @@
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api, { type OAuthStatusResponse, type CodexQuotaInfo, type CodexQuotaLimitInfo } from '../services/api'
+import {
+  effectiveCodexUsedPercent,
+  formatCodexPercent,
+  formatCodexWindowDuration,
+  parseCodexResetTimestamp
+} from '../utils/codexQuotaDisplay'
+import { formatDateTime, formatNumber } from '../utils/format'
 
 const { t } = useI18n()
 
@@ -485,32 +492,8 @@ const clearQuotaResetTimer = () => {
   }
 }
 
-const parseResetTimestamp = (resetAt?: string): number | null => {
-  if (!resetAt) return null
-  const timestamp = Date.parse(resetAt)
-  if (!Number.isFinite(timestamp)) return null
-  return timestamp
-}
-
-const clampPercent = (percent: number): number => {
-  return Math.min(100, Math.max(0, percent))
-}
-
-const formatPercentValue = (percent: number): string => {
-  const clamped = clampPercent(percent)
-  if (Number.isInteger(clamped)) {
-    return `${clamped}`
-  }
-  return clamped.toFixed(2)
-}
-
-const getEffectiveUsedPercent = (usedPercent: number, resetAt?: string): number => {
-  const resetTimestamp = parseResetTimestamp(resetAt)
-  if (resetTimestamp !== null && quotaClock.value >= resetTimestamp) {
-    return 0
-  }
-  return clampPercent(usedPercent)
-}
+const getEffectiveUsedPercent = (usedPercent: number, resetAt?: string): number =>
+  effectiveCodexUsedPercent(usedPercent, resetAt, quotaClock.value)
 
 const codexQuota = computed(() => oauthStatus.value?.quota?.codex_quota)
 
@@ -591,11 +574,11 @@ const getNextQuotaResetTimestamp = (quota?: CodexQuotaInfo): number | null => {
 
   const now = Date.now()
   const candidates = [
-    parseResetTimestamp(quota.primary_reset_at),
-    parseResetTimestamp(quota.secondary_reset_at),
+    parseCodexResetTimestamp(quota.primary_reset_at),
+    parseCodexResetTimestamp(quota.secondary_reset_at),
     ...(quota.detailed_limits ?? []).flatMap(limit => [
-      parseResetTimestamp(limit.primary_reset_at),
-      parseResetTimestamp(limit.secondary_reset_at)
+      parseCodexResetTimestamp(limit.primary_reset_at),
+      parseCodexResetTimestamp(limit.secondary_reset_at)
     ])
   ].filter((timestamp): timestamp is number => timestamp !== null && timestamp > now)
 
@@ -671,40 +654,6 @@ const getRemainingColor = (usedPercent: number): string => {
   if (usedPercent >= 90) return 'error'
   if (usedPercent >= 70) return 'warning'
   return 'success'
-}
-
-const formatDate = (dateStr: string | undefined) => {
-  if (!dateStr) return '-'
-  try {
-    const date = new Date(dateStr)
-    return date.toLocaleString()
-  } catch {
-    return dateStr
-  }
-}
-
-const formatNumber = (num: number): string => {
-  if (num >= 1000000) {
-    return (num / 1000000).toFixed(1) + 'M'
-  }
-  if (num >= 1000) {
-    return (num / 1000).toFixed(1) + 'K'
-  }
-  return num.toString()
-}
-
-// Format window duration from minutes to human-readable string
-const formatWindowDuration = (minutes: number | undefined): string => {
-  if (!minutes) return ''
-  if (minutes >= 1440) {
-    const days = Math.round(minutes / 1440)
-    return `${days}d`
-  }
-  if (minutes >= 60) {
-    const hours = Math.round(minutes / 60)
-    return `${hours}h`
-  }
-  return `${minutes}m`
 }
 
 const loadStatus = async () => {

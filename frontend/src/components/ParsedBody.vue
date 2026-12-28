@@ -161,13 +161,13 @@
                     @click="toggleImageZoom(`piece-${idx}`)"
                   />
                   <div v-if="piece.size" class="text-caption text-medium-emphasis mt-1">
-                    {{ formatByteSize(piece.size) }}
+                    {{ formatFileSize(piece.size) }}
                   </div>
                 </div>
 
                 <div v-else-if="piece.role === 'sealed'">
                   <div class="text-caption text-medium-emphasis">
-                    {{ t('debugModal.parsedSections.sealedNote', { bytes: formatByteSize(piece.size || 0) }) }}
+                    {{ t('debugModal.parsedSections.sealedNote', { bytes: formatFileSize(piece.size || 0) }) }}
                   </div>
                   <template v-if="piece.text">
                     <div class="message-text mt-1">{{ visibleText(`piece-${idx}`, piece.text) }}</div>
@@ -190,14 +190,14 @@
 
                 <template v-else>
                   <div v-if="piece.size && piece.role === 'thinking'" class="text-caption text-medium-emphasis mb-1">
-                    {{ t('debugModal.parsedSections.sealedNote', { bytes: formatByteSize(piece.size) }) }}
+                    {{ t('debugModal.parsedSections.sealedNote', { bytes: formatFileSize(piece.size) }) }}
                   </div>
                   <pre v-if="piece.role === 'call' || piece.role === 'other'" class="code-text">{{
                     visibleText(`piece-${idx}`, piece.text) || t('debugModal.parsedSections.emptyValue')
                   }}</pre>
                   <div v-else-if="piece.text" class="message-text">{{ visibleText(`piece-${idx}`, piece.text) }}</div>
                   <div v-else class="text-caption text-medium-emphasis">
-                    {{ piece.size ? formatByteSize(piece.size) : t('debugModal.parsedSections.emptyValue') }}
+                    {{ piece.size ? formatFileSize(piece.size) : t('debugModal.parsedSections.emptyValue') }}
                   </div>
                   <v-btn
                     v-if="remainingChars(`piece-${idx}`, piece.text) > 0"
@@ -386,6 +386,7 @@ import {
   type ParsedResult,
   type PieceRole
 } from '../utils/debugBodyParser'
+import { formatFileSize } from '../utils/format'
 
 const { t } = useI18n()
 
@@ -620,11 +621,6 @@ function formatCompactCount(n: number): string {
   return String(n)
 }
 
-function formatByteSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 </script>
 
 <style scoped>

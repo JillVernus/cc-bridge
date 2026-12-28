@@ -104,11 +104,11 @@
       <template v-if="selectedView === 'latency'">
         <div class="summary-card">
           <div class="summary-label">{{ t('chart.summary.p50Latency') }}</div>
-          <div class="summary-value">{{ formatDurationMs(summary.p50DurationMs) }}</div>
+          <div class="summary-value">{{ formatAverageDuration(summary.p50DurationMs) }}</div>
         </div>
         <div class="summary-card">
           <div class="summary-label">{{ t('chart.summary.p95Latency') }}</div>
-          <div class="summary-value">{{ formatDurationMs(summary.p95DurationMs) }}</div>
+          <div class="summary-value">{{ formatAverageDuration(summary.p95DurationMs) }}</div>
         </div>
       </template>
       <template v-else-if="selectedView === 'cost' && canViewProviderCost">
@@ -182,6 +182,7 @@ import {
   type Duration,
   type PortalDataScope
 } from '../services/api'
+import { formatAverageDuration, formatNumber } from '../utils/format'
 
 // Register apexchart component
 const apexchart = VueApexCharts
@@ -341,20 +342,6 @@ const chartColors = {
   ]
 }
 
-// Format number for display
-const formatNumber = (num: number): string => {
-  if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M'
-  if (num >= 1000) return (num / 1000).toFixed(1) + 'K'
-  return num.toFixed(0)
-}
-
-const formatDurationMs = (ms: number): string => {
-  if (!ms || ms <= 0) return '--'
-  if (ms >= 10000) return (ms / 1000).toFixed(0) + 's'
-  if (ms >= 1000) return (ms / 1000).toFixed(1) + 's'
-  return Math.round(ms) + 'ms'
-}
-
 const formatCurrency = (amount: number): string => {
   if (typeof amount !== 'number' || Number.isNaN(amount)) return '--'
   const abs = Math.abs(amount)
@@ -375,7 +362,7 @@ const chartOptions = computed(() => {
           : mode === 'latency'
             ? val <= 0
               ? '0ms'
-              : formatDurationMs(val)
+              : formatAverageDuration(val)
             : mode === 'cost'
               ? formatCurrency(val)
               : formatNumber(val),
@@ -451,7 +438,7 @@ const chartOptions = computed(() => {
           mode === 'traffic'
             ? `${Math.round(val)} ${t('chart.unit.requests')}`
             : mode === 'latency'
-              ? formatDurationMs(val)
+              ? formatAverageDuration(val)
               : mode === 'cost'
                 ? formatCurrency(val)
                 : formatNumber(val)

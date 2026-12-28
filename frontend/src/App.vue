@@ -595,7 +595,7 @@
                 <v-icon color="primary">mdi-file-document</v-icon>
               </template>
               <v-list-item-title class="text-body-2 font-weight-medium">
-                {{ formatBackupDate(backup.createdAt) }}
+                {{ formatDateTime(backup.createdAt) }}
               </v-list-item-title>
               <v-list-item-subtitle class="text-caption">
                 {{ formatFileSize(backup.size) }}
@@ -713,6 +713,7 @@ import ReportView from './components/ReportView.vue'
 import CreditHistory from './components/CreditHistory.vue'
 import { useAppTheme } from './composables/useTheme'
 import { canAccessTab as canUserAccessTab, type NavTab } from './utils/authNavigation'
+import { formatDateTime, formatFileSize } from './utils/format'
 
 // i18n
 const { t } = useI18n()
@@ -1460,17 +1461,6 @@ const deleteBackup = async (filename: string) => {
     showToast(t('backup.deleteFailed'), 'error')
     console.error('Failed to delete backup:', error)
   }
-}
-
-const formatFileSize = (bytes: number): string => {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-const formatBackupDate = (dateString: string): string => {
-  const date = new Date(dateString)
-  return date.toLocaleString()
 }
 
 const handleKeydown = (event: KeyboardEvent) => {

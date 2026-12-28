@@ -74,6 +74,7 @@ import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
 import VueApexCharts from 'vue3-apexcharts'
 import { api, type ChannelStatsHistoryResponse, type Duration } from '../services/api'
+import { formatNumber } from '../utils/format'
 
 // Register apexchart component
 const apexchart = VueApexCharts
@@ -160,13 +161,6 @@ const hasData = computed(() => {
   return historyData.value.dataPoints.length > 0 &&
     historyData.value.dataPoints.some(dp => dp.requests > 0)
 })
-
-// Helper: format number for display
-const formatNumber = (num: number): string => {
-  if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M'
-  if (num >= 1000) return (num / 1000).toFixed(1) + 'K'
-  return num.toFixed(0)
-}
 
 // Chart options
 const chartOptions = computed(() => {

@@ -38,7 +38,7 @@ export const formatRequestLogDurationCompact = (ms: number | null): string => {
   return String(ms)
 }
 
-export const formatRequestLogTps = (tps: number | null): string => {
-  if (tps === null || !Number.isFinite(tps) || tps <= 0) return '-'
+export const formatRequestLogTps = (tps: number | null | undefined): string => {
+  if (!tps || !Number.isFinite(tps) || tps <= 0) return '-'
   return tps.toFixed(1)
 }

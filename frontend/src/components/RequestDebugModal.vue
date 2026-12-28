@@ -272,7 +272,7 @@
                 <div class="section-title mb-2">
                   <v-icon size="small" class="mr-1">mdi-code-json</v-icon>
                   {{ t('debugModal.body') }}
-                  <v-chip size="x-small" class="ml-2">{{ formatBytes(debugData.requestBody?.length || 0) }}</v-chip>
+                  <v-chip size="x-small" class="ml-2">{{ formatFileSize(debugData.requestBody?.length || 0) }}</v-chip>
                   <v-btn
                     v-if="debugData.requestBody"
                     icon
@@ -357,7 +357,7 @@
                 <div class="section-title mb-2">
                   <v-icon size="small" class="mr-1">mdi-code-json</v-icon>
                   {{ t('debugModal.body') }}
-                  <v-chip size="x-small" class="ml-2">{{ formatBytes(debugData.responseBody?.length || 0) }}</v-chip>
+                  <v-chip size="x-small" class="ml-2">{{ formatFileSize(debugData.responseBody?.length || 0) }}</v-chip>
                   <v-btn
                     v-if="debugData.responseBody"
                     icon
@@ -418,6 +418,7 @@ import { api, type DebugLogEntry, type RequestLog } from '../services/api'
 import { isRetryableDebugLogError } from '../utils/debugLogRetry'
 import { calculateRequestLogTps, formatRequestLogTps } from '../utils/requestLogTps'
 import ParsedBody from './ParsedBody.vue'
+import { formatFileSize } from '../utils/format'
 
 const { t } = useI18n()
 
@@ -583,13 +584,6 @@ const formatJson = (str: string | undefined): string => {
   } catch {
     return str
   }
-}
-
-const formatBytes = (bytes: number): string => {
-  if (bytes === 0) return '0 B'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 const formatDateTime = (dateStr: string | undefined): string => {

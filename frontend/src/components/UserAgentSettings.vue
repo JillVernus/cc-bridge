@@ -43,7 +43,7 @@
               :placeholder="t('userAgent.messagesPlaceholder')"
             />
             <div class="text-caption text-grey">
-              {{ t('userAgent.lastCapturedAt') }}: {{ formatDate(config.messages.lastCapturedAt) }}
+              {{ t('userAgent.lastCapturedAt') }}: {{ formatDateTime(config.messages.lastCapturedAt, t('userAgent.notCaptured')) }}
             </div>
           </v-card>
 
@@ -59,7 +59,7 @@
               :placeholder="t('userAgent.responsesPlaceholder')"
             />
             <div class="text-caption text-grey">
-              {{ t('userAgent.lastCapturedAt') }}: {{ formatDate(config.responses.lastCapturedAt) }}
+              {{ t('userAgent.lastCapturedAt') }}: {{ formatDateTime(config.responses.lastCapturedAt, t('userAgent.notCaptured')) }}
             </div>
           </v-card>
         </div>
@@ -79,6 +79,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type UserAgentConfig } from '../services/api'
+import { formatDateTime } from '../utils/format'
 
 const { t } = useI18n()
 
@@ -118,13 +119,6 @@ const isResponsesValid = computed(() => {
 })
 
 const hasValidationError = computed(() => !isMessagesValid.value || !isResponsesValid.value)
-
-const formatDate = (iso?: string): string => {
-  if (!iso) return t('userAgent.notCaptured')
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString()
-}
 
 const loadConfig = async () => {
   loading.value = true

@@ -173,6 +173,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type ForwardProxyConfig, type ForwardProxyDiscoveryEntry } from '../services/api'
+import { formatDateTime } from '../utils/format'
 
 const { t } = useI18n()
 
@@ -220,13 +221,6 @@ const headers = computed(() => [
   { title: t('forwardProxy.discoveryLastSeen'), key: 'lastSeenAt', sortable: true },
   { title: t('common.actions'), key: 'actions', sortable: false, align: 'end' as const }
 ])
-
-const formatDateTime = (value?: string) => {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString()
-}
 
 const discoveryEntryKey = (item: ForwardProxyDiscoveryEntry) => `${item.host}:${item.port}`
 

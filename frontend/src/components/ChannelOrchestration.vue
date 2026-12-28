@@ -827,6 +827,8 @@ import {
 import ChannelStatusBadge from './ChannelStatusBadge.vue'
 import ChannelStatsChart from './ChannelStatsChart.vue'
 import OAuthStatusDialog from './OAuthStatusDialog.vue'
+import { effectiveCodexUsedPercent, formatCodexPercent, parseCodexResetTimestamp } from '../utils/codexQuotaDisplay'
+import { formatDateTime } from '../utils/format'
 
 // i18n
 const { t } = useI18n()
@@ -927,39 +929,10 @@ const clearUsageQuotaRefreshTimer = () => {
   }
 }
 
-const parseResetTimestamp = (resetAt?: string): number | null => {
-  if (!resetAt) return null
-  const timestamp = Date.parse(resetAt)
-  if (!Number.isFinite(timestamp)) return null
-  return timestamp
-}
+const formatPercent = (percent: number): string => `${formatCodexPercent(percent)}%`
 
-const clampPercent = (percent: number): number => {
-  return Math.min(100, Math.max(0, percent))
-}
-
-const formatPercent = (percent: number): string => {
-  const clamped = clampPercent(percent)
-  if (Number.isInteger(clamped)) {
-    return `${clamped}%`
-  }
-  return `${clamped.toFixed(2)}%`
-}
-
-const formatDateTime = (value?: string): string => {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString()
-}
-
-const getEffectiveUsedPercent = (usedPercent: number, resetAt?: string): number => {
-  const resetTimestamp = parseResetTimestamp(resetAt)
-  if (resetTimestamp !== null && oauthQuotaClock.value >= resetTimestamp) {
-    return 0
-  }
-  return clampPercent(usedPercent)
-}
+const getEffectiveUsedPercent = (usedPercent: number, resetAt?: string): number =>
+  effectiveCodexUsedPercent(usedPercent, resetAt, oauthQuotaClock.value)
 
 const getOAuthWindowUsedPercent = (channel: Channel, window: 'primary' | 'secondary'): number => {
   const codexQuota = getChannelQuota(channel)?.codex_quota
@@ -1022,11 +995,11 @@ const getNextOAuthResetTimestamp = (codexQuota?: CodexQuotaInfo): number | null 
 
   const now = Date.now()
   const candidates = [
-    parseResetTimestamp(codexQuota.primary_reset_at),
-    parseResetTimestamp(codexQuota.secondary_reset_at),
+    parseCodexResetTimestamp(codexQuota.primary_reset_at),
+    parseCodexResetTimestamp(codexQuota.secondary_reset_at),
     ...(codexQuota.detailed_limits ?? []).flatMap(limit => [
-      parseResetTimestamp(limit.primary_reset_at),
-      parseResetTimestamp(limit.secondary_reset_at)
+      parseCodexResetTimestamp(limit.primary_reset_at),
+      parseCodexResetTimestamp(limit.secondary_reset_at)
     ])
   ].filter((timestamp): timestamp is number => timestamp !== null && timestamp > now)
 

@@ -1,32 +1,15 @@
 import { describe, expect, test } from 'bun:test'
-import { parse } from 'vue/compiler-sfc'
+import {
+  buildCreditTransactionFilter,
+  buildCreditTransactionListRequest,
+  formatCreditHistoryTokens,
+  hasCreditCostBreakdown,
+  resolveCreditTransactionTimestamp
+} from '../utils/creditHistory'
 
 const componentSourcePath = new URL('./CreditHistory.vue', import.meta.url)
 
 const readComponentSource = async () => Bun.file(componentSourcePath).text()
-
-const loadCreditHistoryHelpers = async () => {
-  const source = await readComponentSource()
-  const { descriptor } = parse(source, { filename: 'CreditHistory.vue' })
-  expect(descriptor.script?.content).toBeDefined()
-
-  const transpiler = new Bun.Transpiler({ loader: 'ts', target: 'browser' })
-  const code = transpiler
-    .transformSync(descriptor.script!.content)
-    .replace(/export const ([A-Za-z0-9_]+) =/g, 'const $1 =')
-    .replace(/export\s*\{\};?/g, '')
-  const helpers: Record<string, unknown> = {}
-  new Function(
-    'exports',
-    `${code}
-exports.buildCreditTransactionFilter = buildCreditTransactionFilter
-exports.buildCreditTransactionListRequest = buildCreditTransactionListRequest
-exports.resolveCreditTransactionTimestamp = resolveCreditTransactionTimestamp
-exports.formatCreditHistoryTokens = formatCreditHistoryTokens
-exports.hasCreditCostBreakdown = hasCreditCostBreakdown`
-  )(helpers)
-  return helpers
-}
 
 describe('CreditHistory component', () => {
   test('loads balance separately from server-filtered transaction history', async () => {
@@ -42,8 +25,6 @@ describe('CreditHistory component', () => {
   })
 
   test('builds server-side transaction filters for both regular users and admins', async () => {
-    const { buildCreditTransactionFilter } = await loadCreditHistoryHelpers()
-
     expect(
       buildCreditTransactionFilter({ isAdminUser: false, selectedType: 'debit', selectedUserId: 'user-2' })
     ).toEqual({
@@ -63,8 +44,6 @@ describe('CreditHistory component', () => {
   })
 
   test('builds the admin transaction list request with the selected userId', async () => {
-    const { buildCreditTransactionListRequest } = await loadCreditHistoryHelpers()
-
     expect(
       buildCreditTransactionListRequest({ isAdminUser: true, selectedType: 'debit', selectedUserId: 'user-selected' })
     ).toEqual({
@@ -77,8 +56,6 @@ describe('CreditHistory component', () => {
   })
 
   test('builds the normal-user transaction list request without a selected userId', async () => {
-    const { buildCreditTransactionListRequest } = await loadCreditHistoryHelpers()
-
     expect(
       buildCreditTransactionListRequest({ isAdminUser: false, selectedType: 'grant', selectedUserId: 'admin-selected' })
     ).toEqual({
@@ -90,7 +67,6 @@ describe('CreditHistory component', () => {
   })
 
   test('falls back from missing invalid and Go zero request timestamps to createdAt', async () => {
-    const { resolveCreditTransactionTimestamp } = await loadCreditHistoryHelpers()
     const createdAt = '2026-07-05T03:30:00Z'
 
     expect(resolveCreditTransactionTimestamp({ requestTime: undefined, createdAt })).toBe(createdAt)
@@ -102,7 +78,6 @@ describe('CreditHistory component', () => {
   })
 
   test('falls back from Go zero request time on transaction-shaped grant data', async () => {
-    const { resolveCreditTransactionTimestamp } = await loadCreditHistoryHelpers()
     const transaction = {
       id: 'credit-txn-1',
       userId: 'user-1',
@@ -150,8 +125,6 @@ describe('CreditHistory component', () => {
   })
 
   test('formats tokens and cost breakdown data from request logs', async () => {
-    const { formatCreditHistoryTokens, hasCreditCostBreakdown } = await loadCreditHistoryHelpers()
-
     expect(
       formatCreditHistoryTokens({
         inputTokens: 1200,

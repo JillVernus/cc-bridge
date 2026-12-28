@@ -134,7 +134,7 @@
                   </div>
                   <div class="d-flex justify-space-between mt-1">
                     <span>{{ t('requestLog.cacheHitRate') }}: {{ calcHitRate(data) }}%</span>
-                    <span>{{ t('requestLog.tps') }}: {{ formatSummaryTps(data.avgTps) }}</span>
+                    <span>{{ t('requestLog.tps') }}: {{ formatRequestLogTps(data.avgTps) }}</span>
                     <span class="font-weight-bold">{{ formatPriceSummary(data.cost) }}</span>
                   </div>
                 </div>
@@ -163,7 +163,7 @@
                 </div>
                 <div class="d-flex justify-space-between">
                   <span>{{ t('requestLog.cacheHitRate') }}: {{ calcHitRate(currentTotals) }}%</span>
-                  <span>{{ t('requestLog.tps') }}: {{ formatSummaryTps(currentTotals.avgTps) }}</span>
+                  <span>{{ t('requestLog.tps') }}: {{ formatRequestLogTps(currentTotals.avgTps) }}</span>
                   <span class="font-weight-bold">{{ formatPriceSummary(currentTotals.cost) }}</span>
                 </div>
               </div>
@@ -378,7 +378,7 @@
                       </v-tooltip>
                     </td>
                     <td class="text-end text-caption" :style="{ width: summaryColumnWidths.avgTps + 'px' }">
-                      {{ formatSummaryTps(data.avgTps) }}
+                      {{ formatRequestLogTps(data.avgTps) }}
                     </td>
                     <td class="text-end text-caption cost-cell" :style="{ width: summaryColumnWidths.cost + 'px' }">
                       {{ formatPriceSummary(data.cost) }}
@@ -442,7 +442,7 @@
                       class="text-end text-caption font-weight-bold"
                       :style="{ width: summaryColumnWidths.avgTps + 'px' }"
                     >
-                      {{ formatSummaryTps(currentTotals.avgTps) }}
+                      {{ formatRequestLogTps(currentTotals.avgTps) }}
                     </td>
                     <td
                       class="text-end text-caption font-weight-bold cost-cell"
@@ -1921,19 +1921,19 @@
             <template v-slot:activator="{ props }">
               <div v-bind="props" class="tokens-stacked">
                 <span class="token-cell input-color"
-                  ><span class="token-num">{{ formatTokensCompact(item.inputTokens) }}</span
+                  ><span class="token-num">{{ formatNumber(item.inputTokens, 2) }}</span
                   ><span class="token-sym">↑</span></span
                 >
                 <span class="token-cell output-color"
-                  ><span class="token-num">{{ formatTokensCompact(item.outputTokens) }}</span
+                  ><span class="token-num">{{ formatNumber(item.outputTokens, 2) }}</span
                   ><span class="token-sym">↓</span></span
                 >
                 <span class="token-cell cache-create-color cache-cell"
-                  ><span class="token-num">{{ formatTokensCompact(item.cacheCreationInputTokens) }}</span
+                  ><span class="token-num">{{ formatNumber(item.cacheCreationInputTokens, 2) }}</span
                   ><span class="token-sym">+</span></span
                 >
                 <span class="token-cell cache-hit-color cache-cell"
-                  ><span class="token-num">{{ formatTokensCompact(item.cacheReadInputTokens) }}</span
+                  ><span class="token-num">{{ formatNumber(item.cacheReadInputTokens, 2) }}</span
                   ><span class="token-sym">⚡</span></span
                 >
               </div>
@@ -2114,6 +2114,7 @@ import {
   summarizeCodexResetCredits,
   summarizeCodexUsage
 } from '../utils/codexQuotaDisplay'
+import { formatNumber } from '../utils/format'
 
 // i18n
 const { t } = useI18n()
@@ -4391,12 +4392,6 @@ const formatTime = (time: string) => {
   })
 }
 
-const formatNumber = (n: number) => {
-  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M'
-  if (n >= 1000) return (n / 1000).toFixed(1) + 'K'
-  return String(n)
-}
-
 // Format duration: 7-digit left-padded number + space + "ms" + trailing spacer.
 // Max 9999999ms = ~2.7 hours, sufficient for most requests.
 const formatDuration = (ms: number) => {
@@ -4571,13 +4566,6 @@ const formatTokens = (tokens: number, symbol: string) => {
   return numStr.padStart(6, '\u00A0') + '\u00A0' + symbol
 }
 
-// Compact token format for stacked display (2 decimals for precision)
-const formatTokensCompact = (tokens: number) => {
-  if (tokens >= 1000000) return (tokens / 1000000).toFixed(2) + 'M'
-  if (tokens >= 1000) return (tokens / 1000).toFixed(2) + 'K'
-  return String(tokens)
-}
-
 const formatPrice = (price: number) => {
   if (!price || price === 0) return '-'
   if (price < 0.0001) return '<$0.0001'
@@ -4596,11 +4584,6 @@ const formatPriceDetailed = (price: number) => {
 const formatPriceSummary = (price: number) => {
   if (!price || price === 0) return '$0.00'
   return '$' + price.toFixed(2)
-}
-
-const formatSummaryTps = (tps?: number) => {
-  if (!tps || !Number.isFinite(tps) || tps <= 0) return '-'
-  return tps.toFixed(1)
 }
 
 // Check if a request log has cost breakdown details

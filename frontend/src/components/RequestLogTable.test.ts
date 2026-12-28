@@ -139,8 +139,8 @@ describe('RequestLogTable summary Avg TPS', () => {
     expect(source).toContain("avgTps: t('requestLog.tps')")
     expect(source).toContain("toggleSummarySort('avgTps')")
     expect(source).toContain('summaryColumnWidths.avgTps')
-    expect(source).toContain('{{ formatSummaryTps(data.avgTps) }}')
-    expect(source).toContain('{{ formatSummaryTps(currentTotals.avgTps) }}')
+    expect(source).toContain('{{ formatRequestLogTps(data.avgTps) }}')
+    expect(source).toContain('{{ formatRequestLogTps(currentTotals.avgTps) }}')
   })
 
   test('models Avg TPS in request-log group stats and totals', async () => {
@@ -158,7 +158,7 @@ describe('RequestLogTable summary Avg TPS', () => {
     const mobileRows = source.slice(source.indexOf('<!-- Metrics -->'), source.indexOf('<!-- Mobile Total Card -->'))
     expectSourceOrder(mobileRows, [
       "{{ t('requestLog.cacheHitRate') }}: {{ calcHitRate(data) }}%",
-      "{{ t('requestLog.tps') }}: {{ formatSummaryTps(data.avgTps) }}",
+      "{{ t('requestLog.tps') }}: {{ formatRequestLogTps(data.avgTps) }}",
       '{{ formatPriceSummary(data.cost) }}'
     ])
 
@@ -168,7 +168,7 @@ describe('RequestLogTable summary Avg TPS', () => {
     )
     expectSourceOrder(mobileTotal, [
       "{{ t('requestLog.cacheHitRate') }}: {{ calcHitRate(currentTotals) }}%",
-      "{{ t('requestLog.tps') }}: {{ formatSummaryTps(currentTotals.avgTps) }}",
+      "{{ t('requestLog.tps') }}: {{ formatRequestLogTps(currentTotals.avgTps) }}",
       '{{ formatPriceSummary(currentTotals.cost) }}'
     ])
 
@@ -188,7 +188,7 @@ describe('RequestLogTable summary Avg TPS', () => {
     )
     expectSourceOrder(desktopBody, [
       '{{ calcHitRate(data) }}%',
-      '{{ formatSummaryTps(data.avgTps) }}',
+      '{{ formatRequestLogTps(data.avgTps) }}',
       '{{ formatPriceSummary(data.cost) }}'
     ])
 
@@ -196,7 +196,7 @@ describe('RequestLogTable summary Avg TPS', () => {
     const desktopFooter = source.slice(desktopFooterStart, source.indexOf('</tbody>', desktopFooterStart))
     expectSourceOrder(desktopFooter, [
       '{{ calcHitRate(currentTotals) }}%',
-      '{{ formatSummaryTps(currentTotals.avgTps) }}',
+      '{{ formatRequestLogTps(currentTotals.avgTps) }}',
       '{{ formatPriceSummary(currentTotals.cost) }}'
     ])
   })
@@ -284,8 +284,8 @@ describe('RequestLogTable token metrics', () => {
       "{{ t('requestLog.cacheCreation') }}: {{ formatNumber(item.cacheCreationInputTokens) }}"
     )
     expect(mobileMetrics).toContain("{{ t('requestLog.cacheHit') }}: {{ formatNumber(item.cacheReadInputTokens) }}")
-    expect(desktopTokens).toContain('formatTokensCompact(item.cacheCreationInputTokens)')
-    expect(desktopTokens).toContain('formatTokensCompact(item.cacheReadInputTokens)')
+    expect(desktopTokens).toContain('formatNumber(item.cacheCreationInputTokens, 2)')
+    expect(desktopTokens).toContain('formatNumber(item.cacheReadInputTokens, 2)')
     expect(desktopTokens).not.toContain('v-if="item.cacheCreationInputTokens')
     expect(desktopTokens).not.toContain('v-if="item.cacheReadInputTokens')
   })

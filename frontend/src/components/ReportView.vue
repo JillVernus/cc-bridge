@@ -53,7 +53,7 @@
       <div class="summary-row d-flex flex-wrap ga-3 mb-5">
         <div class="report-summary-card">
           <div class="rsc-label">{{ t('report.totalRequests') }}</div>
-          <div class="rsc-value">{{ fmtNum(stats?.totalRequests ?? 0) }}</div>
+          <div class="rsc-value">{{ formatNumber(stats?.totalRequests ?? 0) }}</div>
           <div class="rsc-sub">{{ t('report.successRate') }}: {{ successRate }}%</div>
         </div>
         <div class="report-summary-card">
@@ -62,12 +62,12 @@
         </div>
         <div class="report-summary-card">
           <div class="rsc-label">{{ t('report.totalTokens') }}</div>
-          <div class="rsc-value">{{ fmtNum(totalTokens) }}</div>
+          <div class="rsc-value">{{ formatNumber(totalTokens) }}</div>
           <div class="rsc-sub">
             {{
               t('report.inputOutput', {
-                input: fmtNum(stats?.totalTokens?.inputTokens ?? 0),
-                output: fmtNum(stats?.totalTokens?.outputTokens ?? 0)
+                input: formatNumber(stats?.totalTokens?.inputTokens ?? 0),
+                output: formatNumber(stats?.totalTokens?.outputTokens ?? 0)
               })
             }}
           </div>
@@ -82,8 +82,8 @@
         </div>
         <div class="report-summary-card">
           <div class="rsc-label">{{ t('report.avgLatency') }}</div>
-          <div class="rsc-value">{{ fmtDuration(stats?.avgLatencyMs ?? 0) }}</div>
-          <div class="rsc-sub">P95: {{ fmtDuration(stats?.p95LatencyMs ?? 0) }}</div>
+          <div class="rsc-value">{{ formatAverageDuration(stats?.avgLatencyMs ?? 0) }}</div>
+          <div class="rsc-sub">P95: {{ formatAverageDuration(stats?.p95LatencyMs ?? 0) }}</div>
         </div>
       </div>
 
@@ -250,14 +250,14 @@
             <tbody>
               <tr v-for="row in channelRows" :key="row.key">
                 <td>{{ row.name }}</td>
-                <td class="text-right">{{ fmtNum(row.count) }}</td>
+                <td class="text-right">{{ formatNumber(row.count) }}</td>
                 <td class="text-right">{{ row.count > 0 ? ((row.success / row.count) * 100).toFixed(1) : '0.0' }}%</td>
-                <td class="text-right">{{ fmtNum(row.inputTokens) }}</td>
-                <td class="text-right">{{ fmtNum(row.outputTokens) }}</td>
-                <td class="text-right">{{ fmtNum(getCacheTokens(row)) }}</td>
+                <td class="text-right">{{ formatNumber(row.inputTokens) }}</td>
+                <td class="text-right">{{ formatNumber(row.outputTokens) }}</td>
+                <td class="text-right">{{ formatNumber(getCacheTokens(row)) }}</td>
                 <td class="text-right">{{ fmtTps(row.avgTps) }}</td>
                 <td class="text-right">{{ fmtCurrency(row.cost) }}</td>
-                <td class="text-right">{{ fmtDuration(row.avgLatencyMs) }}</td>
+                <td class="text-right">{{ formatAverageDuration(row.avgLatencyMs) }}</td>
               </tr>
               <tr v-if="!channelRows.length">
                 <td colspan="9" class="text-center text-medium-emphasis">{{ t('common.noData') }}</td>
@@ -328,9 +328,9 @@
             <tbody>
               <tr v-for="row in modelRows" :key="row.key">
                 <td>{{ row.name }}</td>
-                <td class="text-right">{{ fmtNum(row.count) }}</td>
-                <td class="text-right">{{ fmtNum(row.inputTokens) }}</td>
-                <td class="text-right">{{ fmtNum(row.outputTokens) }}</td>
+                <td class="text-right">{{ formatNumber(row.count) }}</td>
+                <td class="text-right">{{ formatNumber(row.inputTokens) }}</td>
+                <td class="text-right">{{ formatNumber(row.outputTokens) }}</td>
                 <td class="text-right">{{ fmtTps(row.avgTps) }}</td>
                 <td class="text-right">{{ fmtCurrency(row.cost) }}</td>
                 <td class="text-right">{{ fmtCurrency(row.count > 0 ? row.cost / row.count : 0) }}</td>
@@ -380,8 +380,8 @@
             <tbody>
               <tr v-for="row in apiKeyRows" :key="row.key">
                 <td>{{ row.name }}</td>
-                <td class="text-right">{{ fmtNum(row.count) }}</td>
-                <td class="text-right">{{ fmtNum(row.inputTokens + row.outputTokens) }}</td>
+                <td class="text-right">{{ formatNumber(row.count) }}</td>
+                <td class="text-right">{{ formatNumber(row.inputTokens + row.outputTokens) }}</td>
                 <td class="text-right">{{ fmtTps(row.avgTps) }}</td>
                 <td class="text-right">{{ fmtCurrency(row.cost) }}</td>
               </tr>
@@ -430,8 +430,8 @@
             <tbody>
               <tr v-for="row in clientRows" :key="row.key">
                 <td>{{ row.name }}</td>
-                <td class="text-right">{{ fmtNum(row.count) }}</td>
-                <td class="text-right">{{ fmtNum(row.inputTokens + row.outputTokens) }}</td>
+                <td class="text-right">{{ formatNumber(row.count) }}</td>
+                <td class="text-right">{{ formatNumber(row.inputTokens + row.outputTokens) }}</td>
                 <td class="text-right">{{ fmtTps(row.avgTps) }}</td>
                 <td class="text-right">{{ fmtCurrency(row.cost) }}</td>
               </tr>
@@ -462,6 +462,7 @@ import {
   type APIKey,
   type PortalDataScope
 } from '../services/api'
+import { formatAverageDuration, formatNumber } from '../utils/format'
 
 const apexchart = VueApexCharts
 const { t } = useI18n()
@@ -781,13 +782,6 @@ const apiKeyRows = computed(() =>
 )
 const clientRows = computed(() => sortBreakdownRows(toRows(stats.value?.byClient)))
 
-// Format helpers
-function fmtNum(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M'
-  if (n >= 1_000) return (n / 1_000).toFixed(1) + 'K'
-  return n.toFixed(0)
-}
-
 function fmtCurrency(n: number): string {
   if (typeof n !== 'number' || Number.isNaN(n)) return '--'
   const abs = Math.abs(n)
@@ -795,13 +789,6 @@ function fmtCurrency(n: number): string {
   if (abs >= 0.01) return '$' + n.toFixed(2)
   if (abs > 0) return '$' + n.toFixed(4)
   return '$0.00'
-}
-
-function fmtDuration(ms: number): string {
-  if (!ms || ms <= 0) return '--'
-  if (ms >= 10_000) return (ms / 1_000).toFixed(0) + 's'
-  if (ms >= 1_000) return (ms / 1_000).toFixed(1) + 's'
-  return Math.round(ms) + 'ms'
 }
 
 function fmtTps(tps?: number): string {
@@ -1001,8 +988,8 @@ const tokenBreakdownOptions = computed(() => ({
   colors: ['#8b5cf6', '#f97316', '#22c55e', '#eab308'],
   plotOptions: { bar: { borderRadius: 2, columnWidth: '60%' } },
   xaxis: { type: 'category' as const, labels: { style: { fontSize: '10px' } } },
-  yaxis: { labels: { formatter: (v: number) => fmtNum(v) } },
-  tooltip: { y: { formatter: (v: number) => fmtNum(v) } },
+  yaxis: { labels: { formatter: (v: number) => formatNumber(v) } },
+  tooltip: { y: { formatter: (v: number) => formatNumber(v) } },
   dataLabels: { enabled: false },
   legend: { position: 'bottom' as const, fontSize: '10px' },
   grid: { borderColor: isDark.value ? '#333' : '#e5e7eb' }

@@ -140,7 +140,7 @@
           {{ item.username || item.userId }}
         </template>
         <template #item.issuedAt="{ item }">
-          {{ formatDate(item.issuedAt) }}
+          {{ formatDateTime(item.issuedAt) }}
         </template>
         <template #item.creditQuantity="{ item }">
           {{ item.creditQuantity || '-' }}
@@ -237,7 +237,7 @@
         </template>
 
         <template #item.createdAt="{ item }">
-          {{ formatDate(resolveCreditTransactionTimestamp(item)) }}
+          {{ formatDateTime(resolveCreditTransactionTimestamp(item)) }}
         </template>
 
         <template #item.sourceRequestLogId="{ item }">
@@ -335,89 +335,6 @@
   </div>
 </template>
 
-<script lang="ts">
-export type CreditHistoryTransactionType = 'grant' | 'debit'
-export type TransactionTypeFilter = 'all' | CreditHistoryTransactionType
-
-export interface CreditHistoryFilterState {
-  isAdminUser: boolean
-  selectedType: TransactionTypeFilter
-  selectedUserId: string
-}
-
-export interface CreditHistoryTimestampSource {
-  requestTime?: string
-  createdAt?: string
-}
-
-export interface CreditHistorySpendFields {
-  inputTokens?: number
-  outputTokens?: number
-  cacheCreationInputTokens?: number
-  cacheReadInputTokens?: number
-  inputCost?: number
-  outputCost?: number
-  cacheCreationCost?: number
-  cacheReadCost?: number
-}
-
-export interface CreditHistoryTransactionListRequest {
-  filter: ReturnType<typeof buildCreditTransactionFilter>
-}
-
-export const CREDIT_TRANSACTION_LIMIT = 100
-
-export const buildCreditTransactionFilter = ({
-  isAdminUser,
-  selectedType,
-  selectedUserId
-}: CreditHistoryFilterState) => {
-  const filter: { userId?: string; type?: CreditHistoryTransactionType; limit: number } = {
-    limit: CREDIT_TRANSACTION_LIMIT
-  }
-  if (selectedType !== 'all') {
-    filter.type = selectedType
-  }
-  if (isAdminUser && selectedUserId !== 'all') {
-    filter.userId = selectedUserId
-  }
-  return filter
-}
-
-export const buildCreditTransactionListRequest = (state: CreditHistoryFilterState) => ({
-  filter: buildCreditTransactionFilter(state)
-})
-
-export const usableCreditTimestamp = (value?: string) => {
-  if (!value) return undefined
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1) return undefined
-  return value
-}
-
-export const resolveCreditTransactionTimestamp = ({ requestTime, createdAt }: CreditHistoryTimestampSource) =>
-  usableCreditTimestamp(requestTime) || usableCreditTimestamp(createdAt)
-
-export const formatCreditHistoryTokenNumber = (tokens?: number) => {
-  const value = tokens ?? 0
-  if (value >= 1000000) return (value / 1000000).toFixed(2) + 'M'
-  if (value >= 1000) return (value / 1000).toFixed(2) + 'K'
-  return String(value)
-}
-
-export const formatCreditHistoryTokens = (item: CreditHistorySpendFields) => {
-  const parts: string[] = []
-  if (item.inputTokens) parts.push(`${formatCreditHistoryTokenNumber(item.inputTokens)} ↑`)
-  if (item.outputTokens) parts.push(`${formatCreditHistoryTokenNumber(item.outputTokens)} ↓`)
-  if (item.cacheCreationInputTokens) parts.push(`${formatCreditHistoryTokenNumber(item.cacheCreationInputTokens)} +`)
-  if (item.cacheReadInputTokens) parts.push(`${formatCreditHistoryTokenNumber(item.cacheReadInputTokens)} ⚡`)
-  return parts.length ? parts.join(' / ') : '-'
-}
-
-export const hasCreditCostBreakdown = (item: CreditHistorySpendFields) =>
-  !!(item.inputCost || item.outputCost || item.cacheCreationCost || item.cacheReadCost)
-</script>
-
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -430,6 +347,14 @@ import {
   type InvoiceRecord,
   type PortalUser
 } from '../services/api'
+import {
+  buildCreditTransactionListRequest,
+  formatCreditHistoryTokens,
+  hasCreditCostBreakdown,
+  resolveCreditTransactionTimestamp,
+  type TransactionTypeFilter
+} from '../utils/creditHistory'
+import { formatDateTime, formatNumber } from '../utils/format'
 import {
   DEFAULT_CURRENCY_PER_CREDIT,
   DEFAULT_INVOICE_CURRENCY,
@@ -580,20 +505,6 @@ const formatSignedAmount = (transaction: CreditTransaction) => {
   const prefix = transaction.type === 'grant' ? '+' : '-'
   const amount = Math.abs(transaction.amount)
   return transaction.type === 'debit' ? `${prefix}${formatDetailedCredit(amount)}` : `${prefix}${formatCredit(amount)}`
-}
-
-const formatNumber = (value?: number) => {
-  const n = value ?? 0
-  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M'
-  if (n >= 1000) return (n / 1000).toFixed(1) + 'K'
-  return String(n)
-}
-
-const formatDate = (value?: string) => {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString()
 }
 
 const loadUsers = async (rethrow = false) => {

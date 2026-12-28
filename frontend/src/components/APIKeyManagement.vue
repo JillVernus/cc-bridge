@@ -60,13 +60,13 @@
 
         <!-- Last Used -->
         <template v-slot:item.lastUsedAt="{ item }">
-          <span v-if="item.lastUsedAt">{{ formatDate(item.lastUsedAt) }}</span>
+          <span v-if="item.lastUsedAt">{{ formatDateTime(item.lastUsedAt) }}</span>
           <span v-else class="text-grey">{{ t('apiKeys.neverUsed') }}</span>
         </template>
 
         <!-- Created At -->
         <template v-slot:item.createdAt="{ item }">
-          {{ formatDate(item.createdAt) }}
+          {{ formatDateTime(item.createdAt) }}
         </template>
 
         <!-- Actions -->
@@ -495,6 +495,7 @@ import {
   type PortalUser
 } from '../services/api'
 import UserManagement from './UserManagement.vue'
+import { formatDateTime } from '../utils/format'
 
 const { t } = useI18n()
 
@@ -934,12 +935,6 @@ const getStatusColor = (status: string) => {
     default:
       return 'grey'
   }
-}
-
-const formatDate = (dateStr: string) => {
-  if (!dateStr) return '-'
-  const date = new Date(dateStr)
-  return date.toLocaleString()
 }
 
 const showSnackbar = (text: string, color: string) => {
