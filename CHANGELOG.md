@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.5.188
+
+- fix: In the new UI, "Load model names from the upstream" lists the names. Before, it only said how many there were.
+
 ## v1.5.187
 
 - fix: With model degrade detection, a second conversation uses the spare healthy account. Before, it could join the account of a conversation that had paused for 2 minutes. One that started before a spare was found now moves to it as soon as it would have to wait, instead of after 30 seconds of waiting.
