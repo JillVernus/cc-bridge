@@ -209,3 +209,23 @@ test('asks before unsaved changes are lost', async () => {
   await settle()
   expect(shown.has('section.panel')).toBe(false)
 })
+
+test('lists the model names that the upstream offers', async () => {
+  const models = [{ id: 'sol', owned_by: 'relay' }, { id: 'luna' }]
+  spies.push(spyOn(api, 'fetchUpstreamModels').mockImplementation(async () => ({ success: true, models })))
+  const { shown, row } = await open()
+  await row('first').find('button.edit').click()
+  await settle()
+  const panel = shown.find('section.panel')
+  await panel.find('button', 'Models').click()
+  await settle()
+  expect(panel.has('.upstream-models')).toBe(false)
+  await panel.find('button', 'Load model names').click()
+  await settle()
+  expect(
+    panel
+      .find('.upstream-models')
+      .all('li')
+      .map(({ text }) => text)
+  ).toEqual(['sol', 'luna'])
+})

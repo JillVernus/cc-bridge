@@ -1018,7 +1018,7 @@ export default {
     anyEffort: 'Any effort',
     addRename: 'Add a rename',
     fetchModels: 'Load model names from the upstream',
-    fetched: '{count} model names are suggested now.',
+    fetched: 'Models on the upstream: {count}. “Sent as” suggests these names.',
     prices: 'Price multiplier',
     pricesHint:
       '0.8 charges 80% of the list price. A model name also covers every model that starts with it. Empty or 0 is the list price.',

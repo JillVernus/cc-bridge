@@ -49,9 +49,12 @@
       </button>
     </div>
     <p v-if="mapping.fetchError" class="problem">{{ mapping.fetchError }}</p>
-    <p v-else-if="upstreamModels.length" class="unit">
-      {{ t('nextChannels.fetched', { count: upstreamModels.length }) }}
-    </p>
+    <template v-else-if="upstreamModels.length">
+      <p class="unit">{{ t('nextChannels.fetched', { count: upstreamModels.length }) }}</p>
+      <ul class="upstream-models">
+        <li v-for="model in upstreamModels" :key="model">{{ model }}</li>
+      </ul>
+    </template>
   </FormField>
 
   <FormField wide :label="t('nextChannels.prices')" :hint="t('nextChannels.pricesHint')">
@@ -157,6 +160,25 @@ const hasAllModels = computed(() => prices.value.some(({ model }) => model === A
   flex-wrap: wrap;
   gap: 4px 20px;
   width: 100%;
+}
+
+.upstream-models {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 4px 20px;
+  width: 100%;
+  max-height: 200px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font: 13px var(--mono);
+  list-style: none;
+}
+
+.upstream-models li {
+  overflow-wrap: anywhere;
 }
 
 .scroll {
