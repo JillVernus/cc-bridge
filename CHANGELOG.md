@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.5.189
+
+- fix: The log of the new UI marks the search, check and keep-alive requests of model degrade detection with a badge and a tinted row, also on phones and in narrow windows. Before, the mark was small grey text in the client column, which is often hidden.
+
 ## v1.5.188
 
 - fix: In the new UI, "Load model names from the upstream" lists the names. Before, it only said how many there were.
