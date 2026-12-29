@@ -16,6 +16,9 @@
       </button>
 
       <template v-else-if="id === 'model'">
+        <span v-if="checkKind" class="check-badge" :title="t(`requestLog.sessionCheckHint.${checkKind}`)">
+          <v-icon size="12">mdi-shield-search</v-icon>{{ t(`requestLog.sessionCheck.${checkKind}`) }}
+        </span>
         <b :title="modelTitle">{{ displayModel(item) || '–' }}</b>
         <v-icon v-if="hasModelMapping(item)" size="13" class="soft" :title="modelTitle">mdi-swap-horizontal</v-icon>
         <LogEffortBadge v-if="item.reasoningEffort" class="effort" :effort="item.reasoningEffort" />
@@ -35,10 +38,7 @@
       <span v-else-if="id === 'apiKey'" class="cut">{{ apiKeyName }}</span>
 
       <div v-else-if="id === 'client'" class="with-icon">
-        <span v-if="checkKind" class="check-label" :title="t(`requestLog.sessionCheckHint.${checkKind}`)">
-          {{ t(`requestLog.sessionCheck.${checkKind}`) }}
-        </span>
-        <span v-else-if="item.clientId" class="cut" :title="plainUserId(item.clientId)">{{ client }}</span>
+        <span v-if="item.clientId" class="cut" :title="plainUserId(item.clientId)">{{ client }}</span>
         <v-icon v-for="mark in clientMarks" :key="mark.icon" size="13" :color="mark.color" :title="mark.label">
           {{ mark.icon }}
         </v-icon>
@@ -139,12 +139,11 @@ const modelMarks = computed(() =>
       color: 'info',
       label: tierOverrideLabel(props.item)
     },
-    xInitiatorMark(props.item)
+    xInitiatorMark(props.item),
+    degradeCheckMark(props.item)
   ].filter(isMark)
 )
-const clientMarks = computed(() =>
-  [transportMark(props.item), continueThinkingMark(props.item), degradeCheckMark(props.item)].filter(isMark)
-)
+const clientMarks = computed(() => [transportMark(props.item), continueThinkingMark(props.item)].filter(isMark))
 
 // The channel of a running request can still change.
 const channel = computed(() =>
@@ -152,7 +151,10 @@ const channel = computed(() =>
 )
 const icon = computed(() => providerIcon(props.item.type))
 const checkKind = computed(() => sessionCheckKind(props.item))
-const client = computed(() => groupName('client', props.item.clientId ?? '', props.names))
+// The own requests have a readable ID, which would only become longer when shortened.
+const client = computed(() =>
+  checkKind.value ? props.item.clientId : groupName('client', props.item.clientId ?? '', props.names)
+)
 const apiKeyName = computed(() => {
   const { apiKeyId } = props.item
   return apiKeyId === undefined || apiKeyId === null ? '' : (props.names.apiKeys[apiKeyId] ?? String(apiKeyId))
@@ -186,6 +188,15 @@ const toggle = () => {
 .row {
   cursor: pointer;
   transition: background-color 0.5s;
+}
+
+/* A request of cc-bridge itself, such as a check for model degrade */
+.check {
+  background: color-mix(in srgb, var(--brand) 10%, var(--panel));
+}
+
+.check td:first-child {
+  box-shadow: inset 4px 0 var(--brand);
 }
 
 .row:hover,
@@ -235,6 +246,26 @@ td:last-child {
 .model .v-icon {
   margin-left: 6px;
   font-size: 12px;
+}
+
+/* It is in the model column because that one is never hidden. */
+.model .check-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  margin-right: 7px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--brand);
+  color: var(--brand-ink);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.model .check-badge .v-icon {
+  margin-left: 0;
 }
 
 /* The badge of the classic UI, in colors that are readable in both themes. */
@@ -293,11 +324,6 @@ td:last-child {
 
 .channel .cut {
   max-width: clamp(110px, 14cqw, 220px);
-}
-
-.check-label {
-  color: var(--soft);
-  font-style: italic;
 }
 
 .slow {
@@ -450,9 +476,14 @@ td:last-child {
     grid-area: 3 / 2 / 4 / 4;
   }
 
+  .check,
   .failed,
   .running {
     box-shadow: inset 4px 0 var(--edge);
+  }
+
+  .check {
+    --edge: var(--brand);
   }
 
   .failed {

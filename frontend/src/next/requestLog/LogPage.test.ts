@@ -77,6 +77,15 @@ describe('LogRow', () => {
     row.close()
   })
 
+  test('marks the requests of cc-bridge itself in a column that is never hidden', async () => {
+    const check = { clientId: 'cc-bridge', failoverInfo: 'session search', degradeCheck: 'fail' }
+    const row = await show(check)
+    expect(row.find('td.model').find('.check-badge').text).toContain('Search')
+    expect(row.find('td.model').text).toContain('mdi-shield-alert')
+    expect(row.find('td.client').text).toContain('cc-bridge')
+    expect((await show({ ...check, clientId: 'codex' })).has('.check-badge')).toBe(false)
+  })
+
   test.each([
     ['error', 502, '502 failed', true],
     ['timeout', 0, 'failed', true],

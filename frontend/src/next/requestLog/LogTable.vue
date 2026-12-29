@@ -207,19 +207,19 @@ th:last-child {
   }
 }
 
-@container log (max-width: 1100px) {
+@container log (max-width: 1120px) {
   :deep(.client) {
     display: none;
   }
 }
 
-@container log (max-width: 990px) {
+@container log (max-width: 1024px) {
   :deep(.speed) {
     display: none;
   }
 }
 
-@container log (max-width: 900px) {
+@container log (max-width: 940px) {
   :deep(.firstToken) {
     display: none;
   }
