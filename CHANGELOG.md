@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.5.190
+
+New UI:
+
+- feat: Quotas can be shown as left or as used, with a switch on the Logs page, the Channels pages and the account panel. All of them follow one choice, and the browser remembers it. The warning colors still depend on what is left.
+
 ## v1.5.189
 
 - fix: The log of the new UI marks the search, check and keep-alive requests of model degrade detection with a badge and a tinted row, also on phones and in narrow windows. Before, the mark was small grey text in the client column, which is often hidden.
