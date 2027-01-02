@@ -34,6 +34,10 @@
         {{ t('nextChannels.inUse') }}<span class="count">{{ inUse.length }}</span>
       </h2>
       <span v-if="inUse.length">{{ hint }}</span>
+      <div v-if="hasQuotas" class="reading">
+        {{ t('nextLogs.quota') }}
+        <QuotaSwitch />
+      </div>
     </div>
     <draggable
       v-if="inUse.length"
@@ -138,6 +142,7 @@ import { ENDPOINTS } from './channels/serviceTypes'
 import { useChannelActivity } from './channels/useChannelActivity'
 import ConfirmDialog from './ConfirmDialog.vue'
 import PageHeader from './PageHeader.vue'
+import QuotaSwitch from './QuotaSwitch.vue'
 
 const GLIDE = { duration: 240, easing: 'cubic-bezier(0.22, 0.8, 0.3, 1)' }
 
@@ -210,6 +215,8 @@ const hint = computed(() => {
   if (loadBalance !== 'failover') return t(`nextChannels.hints.${loadBalance === 'random' ? 'random' : 'roundRobin'}`)
   return t(`nextChannels.hints.${inUse.value.filter(isActive).length > 1 ? 'failover' : 'single'}`)
 })
+
+const hasQuotas = computed(() => inUse.value.some(ch => accountQuotaOf(ch) || (ch.quotaType && usageQuotaOf(ch))))
 
 const openChannel = ref<string | number | null>(null)
 const account = ref<Channel | null>(null)
@@ -306,6 +313,13 @@ const act = (action: ChannelAction, channel: Channel) => {
   align-items: center;
   gap: 8px;
   color: var(--soft);
+}
+
+.reading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 ol {

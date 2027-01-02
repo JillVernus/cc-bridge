@@ -18,6 +18,7 @@ mock.module('vuedraggable', () => ({
     }
   }
 }))
+const { quotaReading } = await import('../quotaReading')
 const { default: ChannelsPage } = await import('../ChannelsPage.vue')
 
 let browser: ReturnType<typeof installBrowser>
@@ -78,9 +79,11 @@ beforeEach(() => {
     channel('spare-b', 3, { status: 'disabled', serviceType: 'claude' })
   ]
 })
-afterEach(() => {
+afterEach(async () => {
   page?.close()
   spies.forEach(spy => spy.mockRestore())
+  quotaReading.value = 'remaining' // shared by all pages
+  await nextTick()
   browser.restore()
 })
 
@@ -228,4 +231,47 @@ test('lists the model names that the upstream offers', async () => {
       .all('li')
       .map(({ text }) => text)
   ).toEqual(['sol', 'luna'])
+})
+
+test('has no quota switch without a quota', async () => {
+  const { shown } = await open()
+  expect(shown.has('.quota-switch')).toBe(false)
+})
+
+test('shows the quotas in the list and of an account as left or as used', async () => {
+  channels[0].quotaType = 'credit'
+  channels[1].serviceType = 'openai-oauth'
+  const quota = {
+    codex_quota: { primary_used_percent: 94, secondary_used_percent: 17 },
+    rate_limit: { limit_requests: 200, remaining_requests: 50 }
+  }
+  const answers = {
+    getAllChannelUsageQuotas: async () => ({
+      0: { quotaType: 'credit', limit: 100, used: 70, remaining: 30, remainingPercent: 30 }
+    }),
+    getResponsesChannelOAuthStatusByStableId: async () => ({ configured: true, quota })
+  }
+  for (const [name, answer] of Object.entries(answers)) {
+    spies.push(spyOn(api, name as keyof typeof api).mockImplementation(answer as never))
+  }
+  const { shown, row } = await open()
+  const percents = (name: string) =>
+    row(name)
+      .find('div.quota')
+      .all('.percent')
+      .map(({ text }) => text)
+  expect(row('first').text).toContain('$30 of $100')
+  expect([...percents('first'), ...percents('second')]).toEqual(['30%', '6%', '83%'])
+
+  await shown.find('.quota-switch').find('button', 'Used').click()
+  expect(row('first').text).toContain('$70 of $100')
+  expect([...percents('first'), ...percents('second')]).toEqual(['70%', '94%', '17%'])
+  // The warning follows what is left, whichever number is shown.
+  expect(row('second').all('.low')).toHaveLength(1)
+  expect(row('second').find('.low').text).toContain('94%')
+
+  await row('second').find('button.quota').click()
+  await settle()
+  const numbers = shown.all('td.number').map(({ text }) => text)
+  expect(numbers).toEqual(['94%', '17%', '150 of 200'])
 })

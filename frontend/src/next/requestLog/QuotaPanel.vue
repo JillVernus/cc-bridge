@@ -1,12 +1,13 @@
 <template>
-  <section :aria-label="t('nextLogs.quotaLeft')">
-    <div class="head">
+  <section :aria-label="t('nextLogs.quota')">
+    <div class="head" :class="{ open }">
       <button type="button" class="toggle" :aria-expanded="open" @click="open = !open">
-        {{ t('nextLogs.quotaLeft') }}
+        {{ t('nextLogs.quota') }}
         <small v-if="lowAccounts">{{ t('nextLogs.lowAccounts', { count: lowAccounts }, lowAccounts) }}</small>
         <v-icon size="18">{{ open ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
       </button>
-      <h2>{{ t('nextLogs.quotaLeft') }}</h2>
+      <h2>{{ t('nextLogs.quota') }}</h2>
+      <QuotaSwitch class="reading" />
       <button
         type="button"
         class="link-button identify"
@@ -47,9 +48,9 @@
             </div>
           </td>
           <td v-for="(window, position) in account.windows" :key="window.key" :class="window.level">
-            <MeterBlocks class="blocks" :percent="window.remaining" />
+            <MeterBlocks class="blocks" :percent="shownPercent(window.remaining)" />
             <small v-if="window.duration !== USUAL_WINDOWS[position]">{{ window.duration }}</small>
-            <span class="percent">{{ window.percent }}%</span>
+            <span class="percent">{{ formatCodexPercent(shownPercent(window.remaining)) }}%</span>
             <button
               v-if="window.timeLeft"
               type="button"
@@ -101,10 +102,12 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SubscriptionAccountDialog from '../../components/SubscriptionAccountDialog.vue'
 import type { SubscriptionQuotaAccount } from '../../composables/useSubscriptionQuota'
-import { formatCodexObservedAge } from '../../utils/codexQuotaDisplay'
+import { formatCodexObservedAge, formatCodexPercent } from '../../utils/codexQuotaDisplay'
 import type { SubscriptionRequestEvent } from '../../utils/subscriptionIdentification'
 import { describeSubscriptionUsage } from '../../utils/subscriptionUsage'
 import MeterBlocks from '../MeterBlocks.vue'
+import { shownPercent } from '../quotaReading'
+import QuotaSwitch from '../QuotaSwitch.vue'
 
 const LOW_PERCENT = 25
 const USUAL_WINDOWS = ['5h', '7d'] // the titles of the columns
@@ -161,8 +164,12 @@ section {
 .head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 12px;
   margin: -5px 0 1px;
+}
+
+.identify {
+  margin-left: auto;
 }
 
 h2 {
@@ -266,6 +273,10 @@ small,
   color: var(--warn);
 }
 
+.empty {
+  --meter: var(--bad);
+}
+
 .empty .percent {
   color: var(--bad);
 }
@@ -294,7 +305,14 @@ small,
   }
 
   .head {
+    flex-wrap: wrap;
+    gap: 0;
     margin: 0;
+  }
+
+  .reading {
+    width: 100%;
+    margin-bottom: 6px;
   }
 
   .toggle {
@@ -303,6 +321,7 @@ small,
 
   h2,
   .head .identify,
+  .head:not(.open) .reading,
   table:not(.open) {
     display: none;
   }

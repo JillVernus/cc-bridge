@@ -25,7 +25,10 @@
       </p>
 
       <section v-if="limits.length">
-        <h3>{{ t('nextLogs.quotaLeft') }}</h3>
+        <div class="title">
+          <h3>{{ t('nextLogs.quota') }}</h3>
+          <QuotaSwitch />
+        </div>
         <table>
           <template v-for="limit in limits" :key="limit.name">
             <tbody>
@@ -34,8 +37,8 @@
               </tr>
               <tr v-for="window in limit.windows" :key="window.name" :class="{ low: window.left < 25 }">
                 <td>{{ window.name }}</td>
-                <td><MeterBlocks :percent="window.left" /></td>
-                <td class="number">{{ formatCodexPercent(window.left) }}%</td>
+                <td><MeterBlocks :percent="shownPercent(window.left)" /></td>
+                <td class="number">{{ formatCodexPercent(shownPercent(window.left)) }}%</td>
                 <td class="soft">{{ window.reset }}</td>
               </tr>
             </tbody>
@@ -45,12 +48,15 @@
       <p v-else-if="!rates.length" class="soft">{{ t('oauth.noQuotaData') }}</p>
 
       <section v-if="rates.length">
-        <h3>{{ t('oauth.rateLimits') }}</h3>
+        <div class="title">
+          <h3>{{ t('oauth.rateLimits') }}</h3>
+          <QuotaSwitch v-if="!limits.length" />
+        </div>
         <table>
           <tbody>
             <tr v-for="rate in rates" :key="rate.name" :class="{ low: rate.left < 25 }">
               <td>{{ rate.name }}</td>
-              <td><MeterBlocks :percent="rate.left" /></td>
+              <td><MeterBlocks :percent="shownPercent(rate.left)" /></td>
               <td class="number">{{ rate.text }}</td>
               <td class="soft">{{ rate.reset }}</td>
             </tr>
@@ -100,6 +106,8 @@ import { api, type Channel, type CodexQuotaInfo, type OAuthStatusResponse } from
 import { formatCodexPercent, formatCodexWindowDuration, summarizeCodexUsage } from '../../utils/codexQuotaDisplay'
 import { formatNumber } from '../../utils/format'
 import MeterBlocks from '../MeterBlocks.vue'
+import { quotaReading, shownPercent } from '../quotaReading'
+import QuotaSwitch from '../QuotaSwitch.vue'
 import SidePanel from '../SidePanel.vue'
 import { dateTime, timeLeft } from '../time'
 
@@ -193,7 +201,10 @@ const rates = computed(() => {
       ? {
           name,
           left: (left / limit) * 100,
-          text: t('nextChannels.leftOf', { left: formatNumber(left), limit: formatNumber(limit) }),
+          text: t('nextChannels.amountOf', {
+            amount: formatNumber(quotaReading.value === 'used' ? limit - left : left),
+            limit: formatNumber(limit)
+          }),
           reset: reset ? t('oauth.resetsAt', { time: dateTime(reset, props.now) || reset }) : ''
         }
       : []
@@ -284,6 +295,17 @@ h3 {
   margin: 0 0 6px;
   font-size: 15px;
   font-weight: 650;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.title h3 {
+  margin: 0;
 }
 
 table {

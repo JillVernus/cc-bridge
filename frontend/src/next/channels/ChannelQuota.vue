@@ -8,16 +8,16 @@
   >
     <span v-for="window in windows" :key="window.name" class="row" :class="{ low: window.left < LOW_PERCENT }">
       <span>{{ window.name }}</span>
-      <MeterBlocks :percent="window.left" />
-      <span class="percent">{{ formatCodexPercent(window.left) }}%</span>
+      <MeterBlocks :percent="shownPercent(window.left)" />
+      <span class="percent">{{ formatCodexPercent(shownPercent(window.left)) }}%</span>
       <span>{{ window.reset }}</span>
     </span>
   </button>
   <div v-if="usage" class="quota" :title="usage.title">
     <span class="row" :class="{ low: usage.left < LOW_PERCENT }">
       <span>{{ usage.sign }}</span>
-      <MeterBlocks :percent="usage.left" />
-      <span class="percent">{{ Math.round(usage.left) }}%</span>
+      <MeterBlocks :percent="shownPercent(usage.left)" />
+      <span class="percent">{{ Math.round(shownPercent(usage.left)) }}%</span>
     </span>
     <span class="text">{{ usage.text }}</span>
   </div>
@@ -30,6 +30,7 @@ import { useI18n } from 'vue-i18n'
 import type { Channel, ChannelConcurrencyEntry, ChannelUsageStatus, CodexQuotaInfo } from '../../services/api'
 import { formatCodexPercent, formatCodexWindowDuration, summarizeCodexUsage } from '../../utils/codexQuotaDisplay'
 import MeterBlocks from '../MeterBlocks.vue'
+import { quotaReading, shownPercent } from '../quotaReading'
 import { dateTime, dayOf, timeLeft } from '../time'
 
 const LOW_PERCENT = 25
@@ -73,11 +74,13 @@ const usage = computed(() => {
   const isCredit = channel.quotaType === 'credit'
   const amount = (value: number) =>
     isCredit ? `$${value.toFixed(value % 1 ? 2 : 0)}` : Math.round(value).toLocaleString('en')
-  const left = t('nextChannels.leftOf', { left: amount(status.remaining), limit: amount(status.limit) })
+  const shown = t('nextChannels.amountOf', { amount: amount(status[quotaReading.value]), limit: amount(status.limit) })
   return {
     sign: isCredit ? '$' : '#',
     left: status.remainingPercent,
-    text: status.nextResetAt ? t('nextChannels.renewsOn', { left, day: dayOf(status.nextResetAt, props.now) }) : left,
+    text: status.nextResetAt
+      ? t('nextChannels.renewsOn', { amount: shown, day: dayOf(status.nextResetAt, props.now) })
+      : shown,
     title: [
       status.nextResetAt && t('nextChannels.renewsAt', { time: dateTime(status.nextResetAt, props.now) }),
       channel.quotaModels?.length && t('nextChannels.countsOnly', { models: channel.quotaModels.join(', ') })
